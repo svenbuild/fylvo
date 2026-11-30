@@ -480,6 +480,13 @@ export default function DrivesSection() {
                       </Box>
                     )}
 
+                    {/* Fylvo: the sync folder is missing, or another folder is in its place */}
+                    {drive.mode !== "drive" && drive.status === "unavailable" && (
+                      <Typography variant="caption" color="text.secondary" component="p">
+                        {t("settings.driveStatus.unavailableHint")}
+                      </Typography>
+                    )}
+
                     {/* Fylvo: read-only shared folder */}
                     {drive.read_only && (
                       <Typography variant="caption" color="text.secondary" component="p">

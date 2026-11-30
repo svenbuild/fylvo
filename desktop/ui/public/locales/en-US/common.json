@@ -132,7 +132,8 @@
       "active": "Active",
       "eventPushLost": "Real-time connection lost",
       "credentialExpired": "Credentials expired",
-      "unavailable": "Sync folder unavailable"
+      "unavailable": "Sync folder unavailable",
+      "unavailableHint": "The drive goes on as soon as its own folder is back at this place. Did you move or restore the folder? Then disconnect the drive and add it again with an empty folder. The files in the old folder stay."
     },
     "vfs": {
       "title": "Drives",

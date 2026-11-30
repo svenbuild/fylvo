@@ -132,7 +132,8 @@
       "active": "Aktiv",
       "eventPushLost": "Echtzeit-Verbindung unterbrochen",
       "credentialExpired": "Anmeldedaten abgelaufen",
-      "unavailable": "Sync-Ordner nicht verfügbar"
+      "unavailable": "Sync-Ordner nicht verfügbar",
+      "unavailableHint": "Das Laufwerk läuft weiter, sobald sein eigener Ordner wieder an diesem Ort ist. Haben Sie den Ordner verschoben oder wiederhergestellt? Dann trennen Sie das Laufwerk und fügen es mit einem leeren Ordner neu hinzu. Die Dateien im alten Ordner bleiben."
     },
     "vfs": {
       "title": "Laufwerke",
