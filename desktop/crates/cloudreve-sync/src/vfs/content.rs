@@ -154,7 +154,7 @@ fn open_file(path: &Path, create: bool) -> std::io::Result<File> {
 
 impl Contents {
     /// The store in `dir`, with the cells of `rows` whose files still exist. Returns the keys
-    /// of rows without a file (to remove).
+    /// of rows without a file (to remove). Fails if a local change is there and cannot be opened.
     pub(crate) fn load(dir: PathBuf, rows: Vec<ContentRow>) -> Result<(Self, Vec<String>)> {
         std::fs::create_dir_all(&dir).context("create the content folder")?;
         let mut cells = HashMap::new();
@@ -180,9 +180,12 @@ impl Contents {
                     };
                     cells.insert(row.key, Arc::new(Cell::new(file, state)));
                 }
+                Err(e) if row.changed != 0 && e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e).with_context(|| format!("open the changed file {}", row.path));
+                }
                 Err(e) => {
                     if row.changed != 0 {
-                        tracing::warn!(target: "vfs", path = %row.path, error = %e, "A changed cached file cannot be opened, its change is dropped");
+                        tracing::warn!(target: "vfs", path = %row.path, error = %e, "A changed cached file is missing, its change is dropped");
                     }
                     lost.push(row.key)
                 }

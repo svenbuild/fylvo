@@ -465,6 +465,11 @@ impl VirtualDrive {
     /// Number of changes that were never uploaded (temp names left out). An error if the
     /// store cannot say (then nothing may be deleted).
     pub fn unsent_count(&self) -> Result<usize> {
+        // Also those whose record failed before.
+        let inos: Vec<u64> = self.drive.tree().nodes.keys().copied().collect();
+        for ino in inos {
+            self.drive.persist_change(ino).map_err(|e| anyhow::anyhow!("a change could not be recorded ({e:?})"))?;
+        }
         Ok(unsent(&self.drive.store)?.len())
     }
 
@@ -487,40 +492,69 @@ fn unsent(store: &store::Store) -> Result<Vec<String>> {
 }
 
 /// Copy the changes that were never uploaded to `target` (temp names left out). Returns how many
-/// files were saved. A file of which parts were never loaded is refused, or with `incomplete`
-/// saved as it is, under a name that says so.
+/// files were saved, all of them or an error. A file of which parts were never loaded is refused,
+/// or with `incomplete` saved as it is, under a name that says so.
 fn export_changes(store: &store::Store, contents: &content::Contents, target: &Path, incomplete: bool) -> Result<usize> {
     let rows = store.load_changes()?;
     let mut saved = 0;
     for row in rows.iter().filter(|r| r.local_only == 0) {
-        // Gone or no change anymore: an upload finished it.
-        let Some(cell) = contents.get(&row.key) else { continue };
+        let Some(cell) = contents.get(&row.key) else {
+            // Gone or no change anymore: an upload finished it, or its content is lost.
+            let found = std::fs::symlink_metadata(contents.path_of(&row.key));
+            if found.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                continue;
+            }
+            bail!("the content of {} cannot be read", row.path);
+        };
         // Under the gate: no write can be half in the copy.
         let _gate = cell.gate.write().unwrap_or_else(|e| e.into_inner());
         let (key, complete) = {
             let state = cell.lock();
-            if !state.changed {
-                continue;
-            }
             (state.key.clone(), state.is_complete())
         };
-        let mut destination = target.join(&row.path);
+        let mut path = row.path.clone();
         if !complete {
             if !incomplete {
                 bail!("{} is not complete on this computer", row.path);
             }
-            let mut name = destination.file_name().unwrap_or_default().to_os_string();
-            name.push(".incomplete");
-            destination.set_file_name(name);
+            let mut name = path.rsplit('/').next().unwrap_or_default().to_string();
+            while name.len() + INCOMPLETE.len() > 255 {
+                name.pop();
+            }
+            path = names::join(names::parent_of(&path), &format!("{name}{INCOMPLETE}"));
         }
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(contents.path_of(&key), &destination)
-            .with_context(|| format!("save {}", row.path))?;
+        let copy = || -> Result<()> {
+            let mut copy = create_export(target, &path)?;
+            std::io::copy(&mut std::fs::File::open(contents.path_of(&key))?, &mut copy)?;
+            Ok(copy.sync_all()?)
+        };
+        copy().with_context(|| format!("save {}", row.path))?;
         saved += 1;
     }
     Ok(saved)
+}
+
+const INCOMPLETE: &str = ".incomplete";
+
+/// A new file for `path` below `target`, or in a numbered folder there if something else has that
+/// place: nothing is ever overwritten.
+fn create_export(target: &Path, path: &str) -> std::io::Result<std::fs::File> {
+    use std::io::ErrorKind::{AlreadyExists, NotADirectory};
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut n = 1;
+    loop {
+        let destination = match n {
+            1 => target.join(path),
+            n => target.join(n.to_string()).join(path),
+        };
+        let created = std::fs::create_dir_all(destination.parent().unwrap_or(target)).and_then(|()| {
+            std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&destination)
+        });
+        match created {
+            Err(e) if matches!(e.kind(), AlreadyExists | NotADirectory) && n < 1000 => n += 1,
+            created => return created,
+        }
+    }
 }
 
 /// The store of a drive that is not mounted, for its removal.
@@ -536,6 +570,7 @@ impl UnmountedDrive {
         if !data_dir.join("index.db").exists() {
             return Ok(None);
         }
+        raise_open_file_limit();
         let store = store::Store::open(&data_dir.join("index.db"))?;
         let (contents, _) = content::Contents::load(data_dir.join("content"), store.load_contents()?)?;
         Ok(Some(Self { data_dir, store, contents }))
@@ -896,5 +931,110 @@ mod tests {
         assert_eq!(drive.export_unsent(&target, true).unwrap(), 2);
         assert_eq!(std::fs::read(target.join("Docs/new.txt")).unwrap(), b"Docs/new.txt");
         assert_eq!(std::fs::read(target.join("half.bin.incomplete")).unwrap(), b"half.bin");
+    }
+
+    fn unsent_change(data: &Path, path: &str, remote_len: i64) -> String {
+        std::fs::create_dir_all(data.join("content")).unwrap();
+        let store = store::Store::open(&data.join("index.db")).unwrap();
+        let key = format!("w-{}", uuid::Uuid::new_v4().simple());
+        std::fs::write(data.join("content").join(&key), path).unwrap();
+        let content = store::ContentRow {
+            key: key.clone(),
+            file_id: String::new(),
+            version: String::new(),
+            remote_len,
+            chunks: Vec::new(),
+            last_used: 0,
+            changed: 1,
+            path: path.into(),
+        };
+        let change = store::ChangeRow {
+            path: path.into(),
+            key: key.clone(),
+            file_id: None,
+            base: None,
+            local_only: 0,
+            open: 0,
+            size: 0,
+            mtime: 0,
+        };
+        store.save_change_and_content(&change, &content).unwrap();
+        key
+    }
+
+    #[test]
+    fn saving_changes_never_overwrites_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("drive");
+        const PART: i64 = 1 << 30;
+        // Names that ask for the same place, as a file and as a folder.
+        unsent_change(&data, "report.pdf", PART);
+        unsent_change(&data, "report.pdf.incomplete", 0);
+        unsent_change(&data, "half.bin", PART);
+        unsent_change(&data, "half.bin.incomplete/x.txt", 0);
+        unsent_change(&data, "there.txt", 0);
+        let long = "ö".repeat(127);
+        unsent_change(&data, &long, PART);
+        let target = dir.path().join("saved");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("there.txt"), "from before").unwrap();
+
+        let drive = UnmountedDrive::open(data).unwrap().unwrap();
+        assert_eq!(drive.export_unsent(&target, true).unwrap(), 6);
+        let mut saved = Vec::new();
+        let mut folders = vec![target.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                assert!(path.file_name().unwrap().len() <= 255);
+                match path.is_dir() {
+                    true => folders.push(path),
+                    false => saved.push(std::fs::read_to_string(path).unwrap()),
+                }
+            }
+        }
+        saved.sort();
+        let mut expected = ["from before", "half.bin", "half.bin.incomplete/x.txt", "report.pdf", "report.pdf.incomplete", "there.txt", &long];
+        expected.sort();
+        assert_eq!(saved, expected);
+        assert_eq!(std::fs::read_to_string(target.join("there.txt")).unwrap(), "from before");
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_read_is_not_thrown_away() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("drive");
+        let readable = unsent_change(&data, "a.txt", 0);
+        let file = data.join("content").join(unsent_change(&data, "b.txt", 0));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+        if std::fs::File::open(&file).is_ok() {
+            return; // root
+        }
+        assert!(UnmountedDrive::open(data.clone()).is_err());
+        assert!(file.exists());
+        // Became unreadable while it was open: an error too, so nothing is deleted.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let drive = UnmountedDrive::open(data.clone()).unwrap().unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+        assert!(drive.export_unsent(&dir.path().join("saved"), true).is_err());
+        // One whose content is really gone does not keep the drive for ever.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::remove_file(data.join("content").join(readable)).unwrap();
+        let drive = UnmountedDrive::open(data).unwrap().unwrap();
+        assert_eq!(drive.export_unsent(&dir.path().join("again"), true).unwrap(), 1);
+    }
+
+    /// A rename or write whose record failed is in the tree only.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_removal_counts_changes_that_were_not_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let drive = upload::tests::drive("http://127.0.0.1:9", dir.path()).await;
+        upload::tests::changed(&drive, "a.txt", None, "mine");
+        drive.stopping.store(true, Ordering::SeqCst);
+        let drive = VirtualDrive { drive, session: Default::default(), guard: Default::default(), tasks: Default::default() };
+        assert_eq!(drive.unsent_count().unwrap(), 1);
+        assert_eq!(drive.export_unsent(&dir.path().join("saved"), true).unwrap(), 1);
+        assert_eq!(std::fs::read(dir.path().join("saved/a.txt")).unwrap(), b"mine");
     }
 }
