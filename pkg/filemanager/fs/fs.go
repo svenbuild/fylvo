@@ -350,6 +350,7 @@ type (
 		CopyName string
 		// Fylvo: names taken in the destination of a move or copy (see WithOnConflict).
 		OnConflict      string
+		ReplaceNames    []string
 		ReportConflicts bool
 	}
 

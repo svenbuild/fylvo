@@ -325,6 +325,8 @@ type (
 		// Not for connected storages.
 		OnConflict      string `json:"on_conflict" binding:"omitempty,oneof=keep_both skip replace"`
 		ReportConflicts bool   `json:"report_conflicts"`
+		// Fylvo: the only names on_conflict replace may replace, see fs.WithReplaceNames.
+		ReplaceNames []string `json:"replace_names"`
 	}
 )
 
@@ -359,7 +361,8 @@ func (s *MoveFileService) Move(c *gin.Context) error {
 		return serializer.NewError(serializer.CodeParamErr, "unknown destination uri", err)
 	}
 
-	return m.MoveOrCopy(c, uris, dst, s.Copy, fs.WithOnConflict(s.OnConflict), fs.WithReportConflicts(s.ReportConflicts))
+	return m.MoveOrCopy(c, uris, dst, s.Copy, fs.WithOnConflict(s.OnConflict), fs.WithReportConflicts(s.ReportConflicts),
+		fs.WithReplaceNames(s.ReplaceNames))
 }
 
 type (

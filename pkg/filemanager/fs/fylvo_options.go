@@ -41,6 +41,14 @@ func WithOnConflict(resolution string) Option {
 	})
 }
 
+// WithReplaceNames limits ConflictReplace to the names the user was asked about. Any other name
+// that is taken fails the whole action with a NameTakenError. Nil is no limit.
+func WithReplaceNames(names []string) Option {
+	return OptionFunc(func(o *FsOption) {
+		o.ReplaceNames = names
+	})
+}
+
 // WithReportConflicts makes MoveOrCopy answer taken names with a NameTakenError, before
 // anything is changed, unless WithOnConflict resolves them.
 func WithReportConflicts(b bool) Option {
@@ -49,7 +57,8 @@ func WithReportConflicts(b bool) Option {
 	})
 }
 
-// NameTakenError lists the names that are taken in the destination (the first 20).
+// NameTakenError lists the names that are taken in the destination (the first 3000) and how many
+// there are.
 type NameTakenError struct {
 	Names []string `json:"names"`
 	Total int      `json:"total"`

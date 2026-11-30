@@ -16,8 +16,9 @@ import (
 // Fylvo: a name that is taken in the destination of a move or copy does not have to fail the
 // whole action, see fs.WithOnConflict and fs.WithReportConflicts.
 
-// maxReportedNames is how many taken names the answer lists.
-const maxReportedNames = 20
+// maxReportedNames is how many taken names the answer lists: all of them, as a client passes them
+// to fs.WithReplaceNames (max_batched_file of a new installation).
+const maxReportedNames = 3000
 
 // conflictPlan is what MoveOrCopy does after names that are taken were resolved.
 type conflictPlan struct {
@@ -84,6 +85,9 @@ func (f *DBFS) resolveConflicts(ctx context.Context, targets []*File, destinatio
 
 	plan.targets = make([]*File, 0, len(targets))
 	conflicts := make([]string, 0)
+	// Fails with the taken names: nothing resolves them, or one is taken the user was not asked about.
+	fails := o.OnConflict == ""
+	asked := lo.SliceToMap(o.ReplaceNames, func(name string) (string, bool) { return inventory.FoldName(name), true })
 	for _, target := range targets {
 		name := target.DisplayName()
 		folded := inventory.FoldName(name)
@@ -98,8 +102,12 @@ func (f *DBFS) resolveConflicts(ctx context.Context, targets []*File, destinatio
 		}
 
 		conflicts = append(conflicts, name)
+		// A name another target takes replaces nothing, see canReplace.
+		if o.OnConflict == fs.ConflictReplace && o.ReplaceNames != nil && present[0] != nil && !asked[folded] {
+			fails = true
+		}
 		switch {
-		case o.OnConflict == "":
+		case fails:
 			continue
 		case o.OnConflict == fs.ConflictSkip:
 			continue
@@ -129,7 +137,7 @@ func (f *DBFS) resolveConflicts(ctx context.Context, targets []*File, destinatio
 		plan.targets = append(plan.targets, target)
 	}
 
-	if o.OnConflict == "" && len(conflicts) > 0 {
+	if fails && len(conflicts) > 0 {
 		return nil, serializer.NewError(serializer.CodeNameTakenBatch, "Names are taken in the destination", &fs.NameTakenError{
 			Names: conflicts[:min(len(conflicts), maxReportedNames)],
 			Total: len(conflicts),

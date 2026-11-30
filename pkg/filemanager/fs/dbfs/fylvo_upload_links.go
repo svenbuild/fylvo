@@ -46,10 +46,14 @@ func (f *DBFS) freeName(ctx context.Context, navigator Navigator, taken *fs.URI)
 
 // numberedName puts number i into name, before its extension ext.
 func numberedName(name, ext string, i int) string {
+	addition := fmt.Sprintf(" (%d)%s", i, ext)
+	if len(addition) >= maxNameLength {
+		// An extension that long is none.
+		ext, addition = "", fmt.Sprintf(" (%d)", i)
+	}
 	base := strings.TrimSuffix(name, ext)
 	// A name that is as long as names may be makes room for the addition.
-	addition := fmt.Sprintf(" (%d)%s", i, ext)
-	if room := maxNameLength - len(addition); room > 0 && len(base) > room {
+	if room := maxNameLength - len(addition); len(base) > room {
 		base = strings.ToValidUTF8(base[:room], "")
 	}
 	return base + addition

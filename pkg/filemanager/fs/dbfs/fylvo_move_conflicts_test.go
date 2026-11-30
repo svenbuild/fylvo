@@ -3,7 +3,9 @@ package dbfs
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
@@ -66,7 +68,7 @@ func TestMoveReportsTakenNamesAndChangesNothing(t *testing.T) {
 	}
 }
 
-func TestMoveReportsTheFirstTakenNames(t *testing.T) {
+func TestMoveReportsAllTakenNames(t *testing.T) {
 	e := newSharedFolderEnv(t)
 	sources := make([]string, 0)
 	for i := 0; i < 25; i++ {
@@ -77,7 +79,7 @@ func TestMoveReportsTheFirstTakenNames(t *testing.T) {
 	err := e.moveOrCopyWith(e.as(e.owner), sources, "cloudreve://my/Shared", false, "", true)
 	var taken *fs.NameTakenError
 	require.True(t, errors.As(err, &taken))
-	require.Len(t, taken.Names, 20)
+	require.Len(t, taken.Names, 25)
 	require.Equal(t, 25, taken.Total)
 }
 
@@ -213,4 +215,77 @@ func TestReplaceStopsAtALockedFile(t *testing.T) {
 	requireCode(t, err, serializer.CodeLockConflict)
 	e.requireNames("cloudreve://my/Shared", "sub", "doc.txt")
 	require.Empty(t, e.trashNames())
+}
+
+func TestReplaceOnlyNamesThatWereAskedAbout(t *testing.T) {
+	for _, isCopy := range []bool{false, true} {
+		e := newSharedFolderEnv(t)
+		owner := e.as(e.owner)
+		sources := []string{"cloudreve://my/Private/new.txt", "cloudreve://my/Private/DOC.txt", "cloudreve://my/Private/sub"}
+		e.upload(owner, sources[0], 1)
+		e.upload(owner, sources[1], 1)
+		e.mkdir(owner, sources[2])
+		// Taken since the user was asked about doc.txt and sub.
+		e.upload(owner, "cloudreve://my/Shared/new.txt", 2)
+		replace := func(names []string) error {
+			_, err := owner.MoveOrCopy(e.ctx, []*fs.URI{e.uri(sources[0]), e.uri(sources[1]), e.uri(sources[2])}, e.uri("cloudreve://my/Shared"), isCopy,
+				fs.WithOnConflict(fs.ConflictReplace), fs.WithReplaceNames(names))
+			return err
+		}
+
+		for _, names := range [][]string{{}, {"doc.txt", "sub"}, {"DOC.txt", "new.txt"}} {
+			err := replace(names)
+			requireCode(t, err, serializer.CodeNameTakenBatch)
+			var taken *fs.NameTakenError
+			require.ErrorAs(t, err, &taken)
+			require.Equal(t, &fs.NameTakenError{Names: []string{"new.txt", "DOC.txt", "sub"}, Total: 3}, taken)
+			e.requireNames("cloudreve://my/Shared", "sub", "doc.txt", "new.txt")
+			e.requireNames("cloudreve://my/Private", "secret.txt", "DOC.txt", "new.txt", "sub")
+			require.Empty(t, e.trashNames())
+		}
+
+		// The names of the answer, in any spelling, and more than are taken.
+		require.NoError(t, replace([]string{"NEW.txt", "doc.txt", "sub", "other.txt"}))
+		e.requireNames("cloudreve://my/Shared", "sub", "sub (1)", "DOC.txt", "new.txt")
+		require.ElementsMatch(t, []string{"doc.txt", "new.txt"}, e.trashNames())
+	}
+}
+
+func TestNamesNumberedInTheActionNeedNoQuestion(t *testing.T) {
+	e := newSharedFolderEnv(t)
+	owner := e.as(e.owner)
+	sources := []*fs.URI{e.uri("cloudreve://my/Private/sub"), e.uri("cloudreve://my/Private/sub (1)")}
+	for _, source := range sources {
+		e.mkdir(owner, source.String())
+	}
+	_, err := owner.MoveOrCopy(e.ctx, sources, e.uri("cloudreve://my/Shared"), false,
+		fs.WithOnConflict(fs.ConflictReplace), fs.WithReplaceNames([]string{"sub"}))
+	require.NoError(t, err)
+	e.requireNames("cloudreve://my/Shared", "doc.txt", "sub", "sub (1)", "sub (1) (1)")
+}
+
+func TestNumberedNamesFit(t *testing.T) {
+	for _, length := range []int{1, 100, 245, 250, 251, 254} {
+		ext := "." + strings.Repeat("e", length-1)
+		name := strings.Repeat("ü", (maxNameLength-length)/2) + ext
+		seen := map[string]bool{name: true}
+		for _, i := range []int{1, 2, 10, 100} {
+			numbered := numberedName(name, ext, i)
+			require.NoError(t, validateFileName(numbered), numbered)
+			require.True(t, utf8.ValidString(numbered))
+			require.False(t, seen[numbered], "names differ")
+			seen[numbered] = true
+			if length <= 245 {
+				require.True(t, strings.HasSuffix(numbered, fmt.Sprintf(" (%d)%s", i, ext)))
+			}
+		}
+	}
+}
+
+func TestKeepBothWithALongExtension(t *testing.T) {
+	e := newSharedFolderEnv(t)
+	name := "a." + strings.Repeat("e", 253)
+	e.upload(e.as(e.owner), "cloudreve://my/Shared/"+name, 1)
+	require.NoError(t, e.moveOrCopyWith(e.as(e.owner), []string{"cloudreve://my/Shared/" + name}, "cloudreve://my/Shared", true, fs.ConflictKeepBoth, false))
+	e.requireNames("cloudreve://my/Shared", "sub", "doc.txt", name, name[:251]+" (1)")
 }
