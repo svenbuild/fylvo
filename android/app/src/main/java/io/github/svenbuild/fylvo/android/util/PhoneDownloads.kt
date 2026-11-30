@@ -23,10 +23,11 @@ inline fun saveToDownloads(context: Context, name: String, mimeType: String, wri
     val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Could not create download")
     try {
         resolver.openOutputStream(uri)!!.use { out -> write(out) }
+        // One that stayed pending would be removed by the phone after some days.
+        if (resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) < 1) throw IOException("Could not finish download")
     } catch (e: Exception) {
         resolver.delete(uri, null, null)
         throw e
     }
-    resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
     return uri
 }

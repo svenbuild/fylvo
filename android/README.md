@@ -85,7 +85,8 @@ Neither project is affiliated with or endorses Fylvo.
   otherwise both are kept. Files that fail are listed and never hold up the others
   (`data/FolderBackup.kt`).
 - "+" takes a photo with the phone's camera app (no camera permission). It lies in the app until it is
-  uploaded; one that does not arrive is kept in Download/Fylvo.
+  uploaded; one that does not arrive (also at sign-out and for another account) is kept in
+  Download/Fylvo, and when the phone is full it stays in the app until that works.
 - Files themselves can be sent to another app; they are fetched into the cache first.
 - Shares and received files (`api/v4/fylvo/inbox`): a notification (can be switched off) and a mark in
   the app, asked for every 15 minutes and when the app is opened. A tap on it, or on the message of a

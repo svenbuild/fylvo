@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import io.github.svenbuild.fylvo.android.data.prefs.FylvoActions
 import io.github.svenbuild.fylvo.android.util.CrUri
 import java.io.File
 
@@ -32,13 +33,17 @@ class SyncFolderSettings(private val context: Context) {
     /** Fylvo: drops everything; used on sign-out. */
     suspend fun clear() {
         context.syncFolderStore.edit { it.clear() }
-        withContext(Dispatchers.IO) { recordsFile.delete() }
+        withContext(Dispatchers.IO) {
+            context.filesDir.listFiles { f -> f.name.startsWith(RECORDS) }.orEmpty().forEach { it.delete() }
+        }
     }
 
-    private val recordsFile get() = File(context.filesDir, "folder_backup.jsonl")
-
-    /** Fylvo: read by the one run that is allowed at a time. */
-    internal fun records() = BackupRecords(recordsFile)
+    /**
+     * Fylvo: what is known about the backup into [remoteFolder] (another folder starts afresh); read by
+     * the one run that is allowed at a time.
+     */
+    internal fun records(remoteFolder: String) =
+        BackupRecords(File(context.filesDir, "$RECORDS-${FylvoActions.accountHash(remoteFolder)}.jsonl"))
 
     private object Keys {
         val enabled = booleanPreferencesKey("enabled")
@@ -95,7 +100,11 @@ class SyncFolderSettings(private val context: Context) {
     }
 
     suspend fun setRemoteFolder(folder: String) {
-        context.syncFolderStore.edit { it[Keys.remoteFolder] = folder.trim() }
+        context.syncFolderStore.edit {
+            // Fylvo: what an older version uploaded lies in the folder before.
+            if ((it[Keys.remoteFolder] ?: DEFAULT_FOLDER) != folder.trim()) it.remove(Keys.synced)
+            it[Keys.remoteFolder] = folder.trim()
+        }
     }
 
     suspend fun setWifiOnly(wifiOnly: Boolean) {
@@ -121,5 +130,6 @@ class SyncFolderSettings(private val context: Context) {
     companion object {
         const val DEFAULT_FOLDER = "${CrUri.MY_PREFIX}/Sync"
         private const val MAX_SHOWN = 30
+        private const val RECORDS = "folder_backup"
     }
 }

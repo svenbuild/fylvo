@@ -343,8 +343,8 @@ fun FilesScreen(
             val size = io.github.svenbuild.fylvo.android.work.CameraPhotos.fileOf(context, uri)?.length() ?: 0
             val queued = taken && size > 0 && app.sessionManager.refreshTokenNow().isNotEmpty() && UploadWorker.currentAccount(app) == account &&
                 UploadWorker.enqueueSafely(context, listOf(uri), target, listOf(name), expectedParentId = targetId, account = account)
-            // Not taken, or nowhere to go: a taken one is kept on the phone.
-            if (!queued) io.github.svenbuild.fylvo.android.work.CameraPhotos.release(context, uri, name, uploaded = !taken)
+            // Nowhere to go: kept on the phone (one that was not taken is empty and goes).
+            if (!queued) io.github.svenbuild.fylvo.android.work.CameraPhotos.release(context, uri, name, uploaded = false)
         }
     }
     fun takePhoto() {

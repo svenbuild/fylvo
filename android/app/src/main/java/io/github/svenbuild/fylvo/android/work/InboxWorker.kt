@@ -26,40 +26,46 @@ class InboxWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as FylvoApp
         app.settleKept()
-        val notifications = NotificationManagerCompat.from(app)
-        if (!app.inbox.enabled.first() || !notifications.areNotificationsEnabled()) return Result.success()
+        if (!app.inbox.enabled.first() || !NotificationManagerCompat.from(app).areNotificationsEnabled()) return Result.success()
         // Signed out: polling would only collect 401s.
         if (app.sessionManager.refreshTokenNow().isEmpty()) return Result.success()
-        val tag = app.sessionManager.sessionTag()
-        val fresh = app.inbox.check()
-        val unread = app.inbox.unread.first()
-        val account = app.accountPrefs.accountHash()
-        val texts = app.localized()
-        notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, texts.getString(R.string.channel_inbox), NotificationManager.IMPORTANCE_DEFAULT),
-        )
-        fresh.forEach { new ->
-            // With what was not looked at before ("5 files", not "2 files").
-            val item = unread.firstOrNull { it.kind == new.kind && it.id == new.id } ?: new
-            if (!app.sessionManager.isCurrent(tag)) return Result.success()
-            @Suppress("MissingPermission")
-            notifications.notify(
-                item.notificationId,
-                NotificationCompat.Builder(app, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.stat_notify_more)
-                    .setContentTitle(item.name)
-                    .setContentText(item.text(texts))
-                    .setContentIntent(FylvoActions.showIntent(app, item.uri, account, item.notificationId))
-                    .setAutoCancel(true)
-                    .build(),
-            )
-        }
+        check(app)
         return Result.success()
     }
 
     companion object {
         private const val WORK_NAME = "inbox_periodic"
         private const val CHANNEL_ID = "inbox"
+
+        /** Asks for news and says what is new, also when the app itself asked: what it read is not told again. */
+        suspend fun check(app: FylvoApp, ifOlderThanMs: Long = 0) {
+            val tag = app.sessionManager.sessionTag()
+            val fresh = app.inbox.check(ifOlderThanMs)
+            val notifications = NotificationManagerCompat.from(app)
+            if (fresh.isEmpty() || !app.inbox.enabled.first() || !notifications.areNotificationsEnabled()) return
+            val unread = app.inbox.unread.first()
+            val account = app.accountPrefs.accountHash()
+            val texts = app.localized()
+            notifications.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, texts.getString(R.string.channel_inbox), NotificationManager.IMPORTANCE_DEFAULT),
+            )
+            fresh.forEach { new ->
+                // With what was not looked at before ("5 files", not "2 files").
+                val item = unread.firstOrNull { it.kind == new.kind && it.id == new.id } ?: new
+                if (!app.sessionManager.isCurrent(tag)) return
+                @Suppress("MissingPermission")
+                notifications.notify(
+                    item.notificationId,
+                    NotificationCompat.Builder(app, CHANNEL_ID)
+                        .setSmallIcon(android.R.drawable.stat_notify_more)
+                        .setContentTitle(item.name)
+                        .setContentText(item.text(texts))
+                        .setContentIntent(FylvoActions.showIntent(app, item.uri, account, item.notificationId))
+                        .setAutoCancel(true)
+                        .build(),
+                )
+            }
+        }
 
         fun apply(context: Context) {
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(

@@ -114,6 +114,11 @@ class UploadQueue(private val dir: File) {
         if (isValidId(id)) File(dir, "$id.json").delete()
     }
 
+    /** What a save that was cut off left. */
+    fun deleteUnfinished() {
+        dir.listFiles { f -> f.name.endsWith(".tmp") }.orEmpty().forEach { it.delete() }
+    }
+
     /** Ids of all stored batches. */
     fun ids(): List<String> =
         dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().map { it.name.removeSuffix(".json") }.filter(::isValidId)

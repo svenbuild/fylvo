@@ -30,7 +30,6 @@ import io.github.svenbuild.fylvo.android.data.prefs.Incoming
 import io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue
 import io.github.svenbuild.fylvo.android.util.CrUri
 import io.github.svenbuild.fylvo.android.util.localized
-import io.github.svenbuild.fylvo.android.work.CameraPhotos
 import io.github.svenbuild.fylvo.android.work.InboxWorker
 import io.github.svenbuild.fylvo.android.work.SyncFolderWorker
 import io.github.svenbuild.fylvo.android.work.TaskPollWorker
@@ -237,7 +236,7 @@ class FylvoApp : Application(), ImageLoaderFactory {
             step { if (expired) offlineManager.forget() else offlineManager.deleteAll() }
             step { offlineEdits.forget() }
             // Fylvo: unsaved text stays for the same account after an expired session.
-            if (!expired) step { drafts.clear(); playback.clear() }
+            if (!expired) step { drafts.clear() }
             if (!keep) clearKept()
             // Grants other apps got to our documents (system Files app) end with the session.
             step {
@@ -276,14 +275,14 @@ class FylvoApp : Application(), ImageLoaderFactory {
         // Lists of uploads that were still waiting (their jobs are cancelled).
         step {
             withContext(Dispatchers.IO) {
-                filesDir.resolve("upload_batches").deleteRecursively()
-                CameraPhotos.clear(this@FylvoApp)
+                UploadWorker.dropAll(this@FylvoApp)
             }
         }
         step { io.github.svenbuild.fylvo.android.data.prefs.ShareTargetStore(this).clear() }
         step { syncFolderSettings.clear() }
         step { taskNotifySettings.clear() }
         step { inbox.clear() }
+        step { playback.clear() }
         step {
             contentResolver.persistedUriPermissions.forEach {
                 val flags = (if (it.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or

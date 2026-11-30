@@ -27,6 +27,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue
 import io.github.svenbuild.fylvo.android.ui.files.FilesScreen
@@ -35,6 +36,7 @@ import io.github.svenbuild.fylvo.android.ui.login.LoginScreen
 import io.github.svenbuild.fylvo.android.ui.login.LoginViewModel
 import io.github.svenbuild.fylvo.android.ui.theme.FylvoTheme
 import io.github.svenbuild.fylvo.android.util.CrUri
+import io.github.svenbuild.fylvo.android.work.InboxWorker
 import io.github.svenbuild.fylvo.android.work.UploadWorker
 
 // AppCompatActivity for the per-app language (util/AppLanguage.kt); the UI is all Compose.
@@ -65,7 +67,7 @@ class MainActivity : AppCompatActivity() {
         // Fylvo: settings changed on the web show up when coming back after a while.
         lifecycleScope.launch {
             if (app.sessionManager.isLoggedIn.first()) {
-                runCatching { app.settleKept(); app.inbox.check(ifOlderThanMs = INBOX_STALE_MS) }
+                runCatching { app.settleKept(); InboxWorker.check(app, ifOlderThanMs = INBOX_STALE_MS) }
                 runCatching { app.accountPrefs.refresh(ifOlderThanMs = io.github.svenbuild.fylvo.android.data.prefs.AccountPrefsRepository.STALE_MS) }
             }
         }
@@ -151,9 +153,13 @@ class MainActivity : AppCompatActivity() {
 private const val INBOX_STALE_MS = 60_000L
 private const val SHARE_WAITS = "share_waits"
 
-private fun Intent.carryShared(uris: List<Uri>) {
-    action = Intent.ACTION_SEND_MULTIPLE
-    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+/** Takes along [shared], handed to the app and not chosen a folder for yet, and the right to read it and [others]. */
+private fun Intent.carryShared(shared: List<Uri>, others: List<Uri>) {
+    if (shared.isNotEmpty()) {
+        action = Intent.ACTION_SEND_MULTIPLE
+        putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(shared))
+    }
+    val uris = (shared + others).distinct().ifEmpty { return }
     clipData = android.content.ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } }
     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 }
@@ -198,9 +204,13 @@ fun App() {
                 Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).apply(change),
             )
-            // Fylvo: a shared file that waits for the sign-in goes along, with the right to read it.
-            val waiting = IncomingQueue.waiting
-            runCatching { restart { if (waiting != null) carryShared(waiting) } }.onFailure { restart {} }
+            // Fylvo: a shared file that waits for the sign-in goes along, with the right to read it and
+            // those of uploads that wait too.
+            val waiting = IncomingQueue.waiting.orEmpty()
+            val borrowed = withContext(Dispatchers.IO) { runCatching { UploadWorker.borrowedUris(context) }.getOrDefault(emptyList()) }
+            runCatching { restart { carryShared(waiting, borrowed) } }
+                .recoverCatching { restart { carryShared(waiting, emptyList()) } }
+                .onFailure { restart {} }
         }
     }
 
@@ -221,7 +231,7 @@ fun App() {
             runCatching { io.github.svenbuild.fylvo.android.widget.FolderShortcuts.enableFor(context, app.accountPrefs.accountHash()) }
             runCatching { app.accountPrefs.refresh(ifOlderThanMs = io.github.svenbuild.fylvo.android.data.prefs.AccountPrefsRepository.STALE_MS) }
             app.startInbox()
-            runCatching { app.inbox.check(ifOlderThanMs = INBOX_STALE_MS) }
+            runCatching { InboxWorker.check(app, ifOlderThanMs = INBOX_STALE_MS) }
             // Fylvo: the group rights decide which actions are offered.
             runCatching { app.account.ensureLoaded() }
         }

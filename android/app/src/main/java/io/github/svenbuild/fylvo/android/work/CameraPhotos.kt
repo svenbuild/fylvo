@@ -40,7 +40,10 @@ object CameraPhotos {
         return if (path == DIR && name == plain) File(dir(context), name) else null
     }
 
-    /** The upload of the photo [uri] is over: it goes, when it did not arrive to the phone's downloads. */
+    /**
+     * The upload of the photo [uri] is over: it goes, when it did not arrive to the phone's downloads.
+     * It is only deleted once it is there (a full storage keeps it here for the next start).
+     */
     fun release(context: Context, uri: Uri, name: String, uploaded: Boolean) {
         val file = fileOf(context, uri) ?: return
         if (!uploaded && file.length() > 0) {
@@ -48,11 +51,20 @@ object CameraPhotos {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     saveToDownloads(context, name, "image/jpeg") { out -> file.inputStream().use { it.copyTo(out) } }
                 } else {
-                    val target = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return, name)
-                    file.copyTo(if (target.exists()) File(target.parentFile, file.name) else target)
+                    val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: throw java.io.IOException("no storage")
+                    val target = File(dir, name).let { if (it.exists()) File(dir, file.name) else it }
+                    try {
+                        file.copyTo(target)
+                    } catch (e: FileAlreadyExistsException) {
+                        throw e
+                    } catch (e: Exception) {
+                        target.delete()
+                        throw e
+                    }
                 }
             } catch (e: Exception) {
-                // Kept here and tried again at the next start.
+                // Kept here and tried again at the next start: as old as cleanUp wants it.
+                file.setLastModified(0)
                 Log.w("FylvoCamera", "Could not keep a photo: ${e.javaClass.simpleName}")
                 return
             }
@@ -63,16 +75,15 @@ object CameraPhotos {
         file.delete()
     }
 
-    /** Photos no upload needs (the app was stopped while the camera was open); a day old, so none being taken. */
+    /**
+     * Photos no upload needs (the app was stopped while the camera was open, or one could not be kept);
+     * a day old, so none being taken. Also while signed out.
+     */
     fun cleanUp(context: Context, queue: UploadQueue) {
         val needed = queue.ids().flatMap { id -> queue.load(id)?.items?.map { it.uri }.orEmpty() }
             .mapNotNull { fileOf(context, Uri.parse(it))?.name }.toSet()
         dir(context).listFiles().orEmpty()
             .filter { it.name !in needed && System.currentTimeMillis() - it.lastModified() > TimeUnit.DAYS.toMillis(1) }
             .forEach { release(context, FileProvider.getUriForFile(context, authority(context), it), it.name, uploaded = false) }
-    }
-
-    fun clear(context: Context) {
-        dir(context).deleteRecursively()
     }
 }

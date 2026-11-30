@@ -787,6 +787,25 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
 
+        /**
+         * Fylvo: files of waiting uploads the app can read only until it is closed (shared by other apps),
+         * so the right to read them can be handed on. Off the main thread.
+         */
+        fun borrowedUris(context: Context): List<Uri> {
+            val kept = context.contentResolver.persistedUriPermissions.map { it.uri }.toSet()
+            val queue = queue(context)
+            return queue.ids().mapNotNull(queue::load).flatMap { it.items }
+                .filter { it.state == UploadItem.State.Pending }.map { Uri.parse(it.uri) }.distinct()
+                .filter { uri ->
+                    uri !in kept && isForeignContentUri(context, uri) && context.checkUriPermission(
+                        uri, android.os.Process.myPid(), android.os.Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                }.take(MAX_BORROWED)
+        }
+
+        /** An intent holds about a megabyte. */
+        private const val MAX_BORROWED = 500
+
         /** The signed-in account, to bind a batch to it. Fylvo: by its id, an address can change hands. */
         suspend fun currentAccount(app: FylvoApp): String = app.sessionManager.accountNow().ifEmpty { oldAccount(app) }
 
@@ -904,10 +923,11 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
          * job), with their permissions. Runs off the main thread.
          */
         fun cleanUpOldBatches(context: Context) {
+            val queue = queue(context)
+            CameraPhotos.cleanUp(context, queue)
             // Fylvo: signed out, they wait for the account they belong to.
             val app = context.applicationContext as FylvoApp
             if (kotlinx.coroutines.runBlocking { app.sessionManager.refreshTokenNow().isEmpty() }) return
-            val queue = queue(context)
             val live = WorkManager.getInstance(context).getWorkInfosByTag(TAG).get()
                 .filter { !it.state.isFinished }
                 .flatMap { info -> info.tags.filter { it.startsWith(BATCH_TAG_PREFIX) }.map { it.removePrefix(BATCH_TAG_PREFIX) } }
@@ -918,7 +938,16 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 if (batch != null) releasePhotos(context, batch)
                 releaseUnused(context, queue, batch?.items?.map { it.uri }.orEmpty())
             }
-            CameraPhotos.cleanUp(context, queue)
+        }
+
+        /** Fylvo: forgets every list; its photos that did not arrive are kept first. Off the main thread. */
+        fun dropAll(context: Context) {
+            val queue = queue(context)
+            queue.ids().forEach { id ->
+                queue.load(id)?.let { releasePhotos(context, it) }
+                queue.delete(id)
+            }
+            queue.deleteUnfinished()
         }
 
         /** Fylvo: photos taken for [batch], which is over. */

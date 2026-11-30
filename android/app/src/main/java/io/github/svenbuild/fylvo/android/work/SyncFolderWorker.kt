@@ -75,7 +75,7 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
         File(applicationContext.cacheDir, STAGING).deleteRecursively()
         val backup = FolderBackup(
             server = RepoBackupServer(app.fileRepository, tag),
-            records = settings.records(),
+            records = settings.records(cfg.remoteFolder),
             remoteFolder = cfg.remoteFolder,
             uploadedBefore = settings.syncedNow(),
             stage = ::stageToCache,
