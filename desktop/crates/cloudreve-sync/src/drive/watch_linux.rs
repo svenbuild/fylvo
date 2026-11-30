@@ -144,33 +144,27 @@ fn in_pending_rename(path: &Path) -> bool {
 /// new files, not one each).
 static RESYNC: Mutex<Vec<(PathBuf, Instant, UnboundedSender<MountCommand>)>> = Mutex::new(Vec::new());
 
-/// Sends the put-off paths whose wait is over, per drive, until none is left.
-async fn resync_loop() {
+/// Sends the put-off paths of one drive whose wait is over, until none is left.
+async fn resync_loop(commands: UnboundedSender<MountCommand>) {
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let ready: Vec<(PathBuf, UnboundedSender<MountCommand>)> = {
+        let ready: Vec<PathBuf> = {
             let mut resync = RESYNC.lock().unwrap_or_else(|e| e.into_inner());
             let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut *resync)
                 .into_iter()
-                .partition(|(_, at, _)| at.elapsed() >= RENAME_SETTLE);
+                .partition(|(_, at, tx)| tx.same_channel(&commands) && at.elapsed() >= RENAME_SETTLE);
             *resync = waiting;
-            ready.into_iter().map(|(path, _, tx)| (path, tx)).collect()
+            ready.into_iter().map(|(path, _, _)| path).collect()
         };
-        let mut by_drive: Vec<(UnboundedSender<MountCommand>, Vec<PathBuf>)> = Vec::new();
-        for (path, tx) in ready {
-            match by_drive.iter_mut().find(|(known, _)| known.same_channel(&tx)) {
-                Some((_, paths)) => paths.push(path),
-                None => by_drive.push((tx, vec![path])),
-            }
-        }
-        for (tx, paths) in by_drive {
-            let _ = tx.send(MountCommand::Sync {
-                local_paths: paths,
+        if !ready.is_empty() {
+            let _ = commands.send(MountCommand::Sync {
+                local_paths: ready,
                 mode: SyncMode::PathOnly,
                 user_initiated: false,
             });
         }
-        if RESYNC.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        let resync = RESYNC.lock().unwrap_or_else(|e| e.into_inner());
+        if !resync.iter().any(|(_, _, tx)| tx.same_channel(&commands)) {
             return;
         }
     }
@@ -207,10 +201,10 @@ pub(crate) fn rename_settled(
     let now = Instant::now();
     unsettled.push((path.to_path_buf(), now));
     let mut resync = RESYNC.lock().unwrap_or_else(|e| e.into_inner());
-    let start = resync.is_empty();
+    let start = !resync.iter().any(|(_, _, tx)| tx.same_channel(commands));
     resync.push((path.to_path_buf(), now, commands.clone()));
     if start {
-        tokio::spawn(resync_loop());
+        tokio::spawn(resync_loop(commands.clone()));
     }
     false
 }
