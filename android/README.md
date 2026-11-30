@@ -34,8 +34,14 @@ Neither project is affiliated with or endorses Fylvo.
   address the user enters.
 - The bearer token goes only to that server's exact origin. No HTTP logging.
 - Sign-out also stops background jobs and deletes offline copies, cached
-  downloads and the folder-sync and notification settings. Edited files whose
-  changes are not on the server yet are asked about first (upload or discard).
+  downloads and the folder-backup and notification settings. Edited files whose
+  changes are not on the server yet are asked about first (upload or discard);
+  running uploads can finish first.
+- After an expired sign-in only the password is asked for. Waiting uploads, the
+  folder backup, a file shared into the app meanwhile and the folders used last
+  go on when the same account (by its id) signs in on the same server; for any
+  other account or server they are removed before anything is shown
+  (`FylvoApp.settleKept`).
 - Files of offline folders can be edited on the phone ("Edit"): the app makes
   a working copy, hands it to an editor app, and uploads every quiet save as a
   new version of the file (only if the file still has the version the edit is
@@ -73,6 +79,17 @@ Neither project is affiliated with or endorses Fylvo.
   password are never among them.
 - Own files go to the trash without a question, with Undo; in shares and connected storages, and
   when deleting for good, the app asks first.
+
+- Folder backup (Account): new files of a phone folder go up by themselves. An edited file becomes a
+  new version only of the file this phone uploaded before and only while nobody changed that one;
+  otherwise both are kept. Files that fail are listed and never hold up the others
+  (`data/FolderBackup.kt`).
+- "+" takes a photo with the phone's camera app (no camera permission). It lies in the app until it is
+  uploaded; one that does not arrive is kept in Download/Fylvo.
+- Files themselves can be sent to another app; they are fetched into the cache first.
+- Shares and received files (`api/v4/fylvo/inbox`): a notification (can be switched off) and a mark in
+  the app, asked for every 15 minutes and when the app is opened. A tap on it, or on the message of a
+  finished archive, opens the folder; only for the account it was made for.
 
 - 1.6 brings more of the web app's functions (see `design/android-parity-plan.md`), each offered
   only where the account's group and the file's rights allow it:
