@@ -108,7 +108,12 @@ export interface NavigateReconcileOptions {
   sync_view?: boolean;
   // The folder was opened (not reloaded): a listing seen lately is shown until the new one is there.
   opened?: boolean;
+  // Loads the shown listing again without hiding it.
+  background?: boolean;
 }
+
+// A next page that was wanted while a listing seen lately was being replaced.
+const nextPageWanted: { [index: number]: boolean } = {};
 
 // What asks for the first page of a folder.
 const listRequest = (fm: SingleManager, path: string, purePath?: string): ListFileService => {
@@ -247,6 +252,7 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
     }
     // Fylvo: no next page while another listing replaces this one (its cursor belongs to the old).
     if (opt?.next_page && replacing[index] !== undefined) {
+      nextPageWanted[index] = true;
       return;
     }
 
@@ -272,14 +278,17 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
     const uid = SessionManager.currentLoginOrNull()?.user.id;
     const keepable = !!uid && isPlainOwnFolder(path) && !list?.pagination.page;
     const askedAt = listCacheGeneration();
+    let shown = !!opt?.background;
     if (!opt?.next_page) {
+      nextPageWanted[index] = !!opt?.background && nextPageWanted[index];
       const kept = opt?.opened && keepable ? keptList(path, uid) : undefined;
       if (kept) {
         dispatch(applyListView(index, kept));
         dispatch(applyListResponse({ index, value: kept }));
         dispatch(folderOpened({ index, value: undefined }));
       }
-      dispatch(setFmLoading({ index, value: !kept }));
+      shown ||= !!kept;
+      dispatch(setFmLoading({ index, value: !shown }));
     }
     dispatch(setFmError({ index, value: undefined }));
 
@@ -356,6 +365,11 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
       return;
     }
 
+    // A file made or changed here meanwhile may be missing in this answer: ask again.
+    if (listRes && shown && askedAt != listCacheGeneration()) {
+      return dispatch(navigateReconcile(index, { background: true }));
+    }
+
     if (listRes) {
       const fsUri = new CrUri(path);
       dispatch(
@@ -403,6 +417,10 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
         dispatch(applyListResponse({ index, value: listRes }));
       }
       finish();
+      if (nextPageWanted[index]) {
+        nextPageWanted[index] = false;
+        dispatch(navigateReconcile(index, { next_page: true }));
+      }
     }
   };
 }
