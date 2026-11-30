@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.svenbuild.fylvo.android.api.FileObject
@@ -73,6 +74,11 @@ fun FolderPicker(
     /** Fylvo: the listed folder may be picked / get a new folder (connected storages: by its bits). */
     canPick: (String) -> Boolean = { true },
     canCreateIn: (String) -> Boolean = { true },
+    /** Fylvo: folders one tap away in the first listing: last used and favourites, with their ids. */
+    recent: List<ShareTarget> = emptyList(),
+    favorites: List<ShareTarget> = emptyList(),
+    /** The id of the listed folder; a shortcut whose address holds another folder now is refused. */
+    folderId: (String) -> String? = { null },
 ) {
     var current by remember { mutableStateOf(startUri) }
     var folders by remember { mutableStateOf<List<FileObject>?>(null) }
@@ -80,17 +86,24 @@ fun FolderPicker(
     var mkdirOpen by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
+    /** Fylvo: the folder a shortcut led to; it can be picked once it was listed and has that id. */
+    var shortcut by remember { mutableStateOf<ShareTarget?>(null) }
 
     LaunchedEffect(current, reload) {
         folders = null
         error = null
         runCatching { loadFolders(current) }
-            .onSuccess { folders = it }
+            .onSuccess {
+                if (shortcut?.uri == current && folderId(current) != shortcut?.id) error = UiText.Res(R.string.share_folder_changed)
+                else folders = it
+            }
             .onFailure { error = userError(it) }
     }
 
     val atRoot = CrUri.isRoot(current)
-    BackHandler { if (atRoot) onDismiss() else current = CrUri.parent(current) }
+    /** Fylvo: from the folder of a shortcut back to the shortcuts. */
+    fun up() { current = if (shortcut?.uri == current) startUri else CrUri.parent(current) }
+    BackHandler { if (atRoot) onDismiss() else up() }
 
     // Drawn as an overlay inside the files screen rather than a Dialog window:
     // dialog windows sit below the status bar and then overflow the Scaffold.
@@ -114,7 +127,7 @@ fun FolderPicker(
                             if (atRoot) {
                                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = stringResource(R.string.cancel)) }
                             } else {
-                                IconButton(onClick = { current = CrUri.parent(current) }) {
+                                IconButton(onClick = ::up) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.up))
                                 }
                             }
@@ -133,7 +146,7 @@ fun FolderPicker(
                             .padding(16.dp),
                         horizontalArrangement = Arrangement.End,
                     ) {
-                        Button(onClick = { onPick(current) }, enabled = !isExcluded(current, excluded) && canPick(current)) {
+                        Button(onClick = { onPick(current) }, enabled = !isExcluded(current, excluded) && canPick(current) && (shortcut?.uri != current || folders != null)) {
                             Text(stringResource(confirmLabel, CrUri.displayName(current)))
                         }
                     }
@@ -141,7 +154,26 @@ fun FolderPicker(
             ) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {
                     val list = folders
+                    val shortcuts = if (current != startUri) emptyList() else listOf(R.string.share_last_used to recent, R.string.favorites to favorites)
+                        .map { (label, targets) -> label to targets.filter { it.uri != startUri && !isExcluded(it.uri, excluded) } }
+                        .filter { it.second.isNotEmpty() }
                     when {
+                        // Fylvo: the shortcuts do not wait for the listing.
+                        shortcuts.isNotEmpty() -> LazyColumn {
+                            shortcuts.forEach { (label, targets) ->
+                                item { Label(stringResource(label)) }
+                                items(targets) { target ->
+                                    FolderRow(
+                                        CrUri.displayName(target.uri), CrUri.displayPath(CrUri.parent(target.uri)),
+                                        color = colorOf(target.color),
+                                    ) { shortcut = target; folders = null; current = target.uri }
+                                }
+                            }
+                            item { Label(CrUri.displayName(current)) }
+                            if (error != null) item { Text(error?.asString().orEmpty(), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) }
+                            else if (list == null) item { LoadingMoreRow() }
+                            items(list.orEmpty(), key = { it.path }) { folder -> SubfolderRow(folder, excluded) { current = folder.path } }
+                        }
                         error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(error?.asString().orEmpty(), color = MaterialTheme.colorScheme.error)
                         }
@@ -161,26 +193,7 @@ fun FolderPicker(
                             }
                         }
                         else -> LazyColumn {
-                            items(list, key = { it.path }) { folder ->
-                                val disabled = isExcluded(folder.path, excluded)
-                                ListItem(
-                                    modifier = Modifier.clickable(enabled = !disabled) { current = folder.path },
-                                    headlineContent = {
-                                        Text(
-                                            folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            color = if (disabled) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                            else MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    },
-                                    supportingContent = if (disabled) ({ Text(stringResource(R.string.being_moved)) }) else null,
-                                    leadingContent = {
-                                        Icon(
-                                            Icons.Default.Folder, contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (disabled) 0.4f else 1f),
-                                        )
-                                    },
-                                )
-                            }
+                            items(list, key = { it.path }) { folder -> SubfolderRow(folder, excluded) { current = folder.path } }
                         }
                     }
                 }
@@ -204,6 +217,33 @@ fun FolderPicker(
             onDismiss = { mkdirOpen = false },
         )
     }
+}
+
+@Composable
+private fun SubfolderRow(folder: FileObject, excluded: Set<String>, onClick: () -> Unit) {
+    val disabled = isExcluded(folder.path, excluded)
+    FolderRow(folder.name, if (disabled) stringResource(R.string.being_moved) else null, disabled = disabled, onClick = onClick)
+}
+
+@Composable
+private fun FolderRow(name: String, detail: String?, color: Color? = null, disabled: Boolean = false, onClick: () -> Unit) {
+    ListItem(
+        modifier = Modifier.clickable(enabled = !disabled, onClick = onClick),
+        headlineContent = {
+            Text(
+                name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (disabled) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                else MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        supportingContent = if (detail != null) ({ Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
+        leadingContent = {
+            Icon(
+                Icons.Default.Folder, contentDescription = null,
+                tint = color ?: MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (disabled) 0.4f else 1f),
+            )
+        },
+    )
 }
 
 /**

@@ -112,7 +112,7 @@ fun ShareTargetSheet(
 }
 
 @Composable
-private fun Label(text: String) {
+internal fun Label(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,

@@ -78,7 +78,7 @@
         <item quantity="other">Delete %d items forever?</item>
     </plurals>
     <string name="cannot_be_undone">This can\'t be undone.</string>
-    <string name="delete_to_trash_note">Items are moved to the trash and can be restored from the web app.</string>
+    <string name="delete_to_trash_note">It goes to the trash of the owner, who can restore it.</string>
 
     <!-- Snackbar messages -->
     <string name="upload_cancelled">Upload cancelled</string>
@@ -103,6 +103,12 @@
         <item quantity="one">Moved %1$d item to %2$s</item>
         <item quantity="other">Moved %1$d items to %2$s</item>
     </plurals>
+    <plurals name="moved_back_items">
+        <item quantity="one">Moved %d item back</item>
+        <item quantity="other">Moved %d items back</item>
+    </plurals>
+    <string name="moved_back_some">Moved back %1$d of %2$d</string>
+    <string name="move_already_here">Already in this folder.</string>
     <string name="moved_to_trash_one">%s moved to trash</string>
     <string name="moved_to_trash_many">%d items moved to trash</string>
     <string name="moved_to_owner_trash_one">%s moved to the owner\'s trash</string>
@@ -186,6 +192,10 @@
     <string name="ascending">Ascending</string>
     <string name="descending">Descending</string>
     <string name="select_all">Select all</string>
+    <plurals name="select_all_partly">
+        <item quantity="one">Not everything could be loaded. Only %d item is selected.</item>
+        <item quantity="other">Not everything could be loaded. Only %d items are selected.</item>
+    </plurals>
 
     <!-- Selection: info bar, selection button and its menu -->
     <plurals name="n_selected">
@@ -221,6 +231,12 @@
     <string name="already_exists_one">\"%s\" already exists</string>
     <string name="already_exist_many">%d files already exist</string>
     <string name="upload_conflict_note">Replace keeps the old copy as a previous version. Keep both uploads under a new name.</string>
+    <plurals name="move_conflict_title">
+        <item quantity="one">%d name is already taken</item>
+        <item quantity="other">%d names are already taken</item>
+    </plurals>
+    <string name="move_conflict_note">In %s. Keep both gives the new ones a free name. Replace moves the old files to the trash (folders are always kept). Skip leaves these out.</string>
+    <string name="move_conflict_note_no_replace">In %s. Keep both gives the new ones a free name. Skip leaves these out.</string>
     <string name="replace">Replace</string>
     <string name="keep_both">Keep both</string>
     <string name="skip">Skip</string>

@@ -1,0 +1,132 @@
+package io.github.svenbuild.fylvo.android.ui.editor
+
+import android.app.Application
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.snapshots.Snapshot
+import io.github.svenbuild.fylvo.android.FakeServer
+import io.github.svenbuild.fylvo.android.api.ApiClient
+import io.github.svenbuild.fylvo.android.api.FileObject
+import io.github.svenbuild.fylvo.android.data.Draft
+import io.github.svenbuild.fylvo.android.data.DraftStore
+import io.github.svenbuild.fylvo.android.data.FileRepository
+import io.github.svenbuild.fylvo.android.data.SessionManager
+import io.github.svenbuild.fylvo.android.data.TextRepository
+import io.github.svenbuild.fylvo.android.waitUntil
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** Fylvo: unsaved text survives the app being closed, and nothing newer is overwritten by it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class DraftRestoreTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val drafts by lazy { DraftStore(tmp.root.resolve("drafts")) }
+    private var gone = false
+    private val server: FakeServer = FakeServer { request, _ -> answer(request) }
+
+    private fun answer(request: String): String = when {
+        gone -> """{"code":40016,"msg":"gone"}"""
+        request.startsWith("POST /api/v4/file/url") -> """{"code":0,"data":{"urls":[{"url":"${server.url}/text"}],"expires":""}}"""
+        request.startsWith("GET /text") -> "on the server"
+        request.startsWith("PUT /api/v4/file/content") -> """{"code":0,"data":{"type":0,"id":"f1","name":"a.txt","path":"cloudreve://my/a.txt","primary_entity":"v3"}}"""
+        else -> """{"code":404,"msg":"none"}"""
+    }
+
+    private fun editor(account: String = "acc"): TextEditorViewModel {
+        val context = RuntimeEnvironment.getApplication()
+        val session = SessionManager(context)
+        runBlocking { session.saveServerUrl(server.url) }
+        val api = ApiClient(session)
+        return TextEditorViewModel(TextRepository(api, FileRepository(api), tmp.root, session), session, drafts, { account }) { false }
+    }
+
+    private val file = FileObject(type = 0, id = "f1", name = "a.txt", path = "cloudreve://my/a.txt", size = 13, primaryEntity = "v2", owned = true)
+    private fun list() = runBlocking { drafts.list("acc") }
+
+    private fun TextEditorViewModel.opened(target: EditorTarget) = apply {
+        open(target)
+        waitUntil("opened") { !state.value.loading }
+    }
+
+    private fun TextEditorViewModel.type(content: String) {
+        text.setTextAndPlaceCursorAtEnd(content)
+        Snapshot.sendApplyNotifications()
+    }
+
+    @After fun stop() = server.close()
+
+    @Test fun typedTextIsKeptByItselfAndComesBack() {
+        editor().opened(EditorTarget.Existing(file)).apply {
+            assertEquals("on the server", text.text.toString())
+            type("my change")
+            waitUntil("kept") { list().isNotEmpty() }
+        }
+        // Another start of the app.
+        val again = editor().opened(EditorTarget.Existing(file))
+        assertEquals("my change", again.text.text.toString())
+        assertTrue(again.dirty)
+        assertEquals("v2", list().single().entity)
+    }
+
+    @Test fun itStaysBasedOnItsOwnVersion() {
+        drafts.put("acc", Draft("a.txt", file.path, "f1", "v1", text = "older change"))
+        val e = editor().opened(EditorTarget.Existing(file))
+        e.save()
+        waitUntil("saved") { !e.state.value.saving && e.state.value.wroteSomething }
+        // The server decides by the version of the draft, so a newer one is never replaced unasked.
+        assertTrue(server.requests.any { it.first.startsWith("PUT") && "previous=v1" in it.first })
+        assertFalse(e.dirty)
+        waitUntil("draft gone") { list().isEmpty() }
+    }
+
+    @Test fun aFileThatIsGoneStillGivesItsText() {
+        drafts.put("acc", Draft("a.txt", file.path, "f1", "v1", text = "only here"))
+        gone = true
+        val e = editor().opened(EditorTarget.Existing(file))
+        assertEquals("only here", e.text.text.toString())
+        assertEquals(null, e.state.value.loadError)
+    }
+
+    @Test fun closingDropsTheDraft() {
+        val e = editor().opened(EditorTarget.Existing(file))
+        e.type("discarded")
+        e.keepDraft()
+        assertEquals(1, list().size)
+        e.close()
+        waitUntil("gone") { list().isEmpty() }
+    }
+
+    @Test fun aDraftThatIsAlreadyOnTheServerIsDropped() {
+        drafts.put("acc", Draft("a.txt", file.path, "f1", "v1", text = "on the server"))
+        val e = editor().opened(EditorTarget.Existing(file))
+        assertFalse(e.dirty)
+        waitUntil("gone") { list().isEmpty() }
+    }
+
+    @Test fun aNewFileComesBackAndAnEmptyOneLeavesNothing() {
+        val target = EditorTarget.New("cloudreve://my", "n.txt")
+        editor().opened(target).apply { keepDraft() }
+        assertEquals(0, list().size)
+        editor().opened(target).apply { type("note"); keepDraft() }
+        assertEquals("note", list().single().text)
+        assertEquals("note", editor().opened(target).text.text.toString())
+        // Another account gets nothing of it.
+        assertEquals("", editor("other").opened(target).text.text.toString())
+    }
+
+    @Test fun anAddressWithASharePasswordIsNeverStored() {
+        editor().opened(EditorTarget.New("cloudreve://abc:pw@share", "n.txt")).apply { type("note"); keepDraft() }
+        editor().opened(EditorTarget.Existing(file.copy(path = "cloudreve://abc:pw@share/a.txt"))).apply { type("change"); keepDraft() }
+        assertEquals(0, list().size)
+    }
+}

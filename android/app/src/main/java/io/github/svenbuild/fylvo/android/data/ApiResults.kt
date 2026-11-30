@@ -18,7 +18,7 @@ private fun <T> Response<ApiResponse<T>>.checked(): ApiResponse<T> {
     if (!isSuccessful) throw ApiException(code(), "HTTP ${code()}")
     val body = body() ?: throw ApiException(-1, "Empty response")
     if (body.code != 0) {
-        throw ApiException(body.code, body.msg.ifEmpty { "API error ${body.code}" }, body.innerCodes, body.reason, body.failedPaths)
+        throw ApiException(body.code, body.msg.ifEmpty { "API error ${body.code}" }, body.innerCodes, body.reason, body.failedPaths, body.nameClash)
     }
     return body
 }

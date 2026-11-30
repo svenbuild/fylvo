@@ -77,6 +77,7 @@ private val Context.shareTargetStore by preferencesDataStore(name = "share_targe
 class ShareTargetStore(private val context: Context) {
     private val uriKey = stringPreferencesKey("uri")
     private val idKey = stringPreferencesKey("id")
+    private val recentKey = stringPreferencesKey("recent")
 
     /** The folder and its id (null for My files itself, which cannot be replaced). */
     suspend fun get(): Pair<String, String?>? {
@@ -94,10 +95,32 @@ class ShareTargetStore(private val context: Context) {
         }
     }
 
+    /** Fylvo: the folders below My files files were moved or copied to, the last one first (address and id). */
+    suspend fun recent(): List<Pair<String, String>> = decodeRecent(context.shareTargetStore.data.first()[recentKey])
+
+    suspend fun addRecent(uri: String, id: String) {
+        if (!FylvoActions.openAllowed(uri)) return
+        context.shareTargetStore.edit { it[recentKey] = withRecent(it[recentKey], uri, id) }
+    }
+
     suspend fun clear() {
         context.shareTargetStore.edit { it.clear() }
     }
 }
+
+private const val MAX_RECENT = 5
+
+/** Fylvo: [ShareTargetStore.recent] as it is stored: one "address id" per line (neither holds a blank). */
+internal fun decodeRecent(stored: String?): List<Pair<String, String>> = stored.orEmpty().lines().mapNotNull { line ->
+    val uri = line.substringBefore(' ')
+    val id = line.substringAfter(' ', "")
+    if (id.isNotEmpty() && FylvoActions.openAllowed(uri)) uri to id else null
+}
+
+/** [stored] with the folder [uri] in front; a folder that moved or was replaced is listed once. */
+internal fun withRecent(stored: String?, uri: String, id: String): String =
+    (listOf(uri to id) + decodeRecent(stored).filter { it.first != uri && it.second != id })
+        .take(MAX_RECENT).joinToString("\n") { "${it.first} ${it.second}" }
 
 /** Fylvo: requests that wait for the screen (process lifetime, survives a rebuilt activity). */
 object IncomingQueue {

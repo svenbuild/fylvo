@@ -77,7 +77,7 @@
         <item quantity="other">%d Elemente endgültig löschen?</item>
     </plurals>
     <string name="cannot_be_undone">Das kann nicht rückgängig gemacht werden.</string>
-    <string name="delete_to_trash_note">Die Elemente kommen in den Papierkorb und lassen sich in der Web-App wiederherstellen.</string>
+    <string name="delete_to_trash_note">Das kommt in den Papierkorb des Besitzers und lässt sich dort wiederherstellen.</string>
 
     <!-- Snackbar messages -->
     <string name="upload_cancelled">Upload abgebrochen</string>
@@ -102,6 +102,12 @@
         <item quantity="one">%1$d Element nach %2$s verschoben</item>
         <item quantity="other">%1$d Elemente nach %2$s verschoben</item>
     </plurals>
+    <plurals name="moved_back_items">
+        <item quantity="one">%d Element zurückverschoben</item>
+        <item quantity="other">%d Elemente zurückverschoben</item>
+    </plurals>
+    <string name="moved_back_some">%1$d von %2$d zurückverschoben</string>
+    <string name="move_already_here">Liegt schon in diesem Ordner.</string>
     <string name="moved_to_trash_one">%s in den Papierkorb verschoben</string>
     <string name="moved_to_trash_many">%d Elemente in den Papierkorb verschoben</string>
     <string name="moved_to_owner_trash_one">%s in den Papierkorb des Besitzers verschoben</string>
@@ -185,6 +191,10 @@
     <string name="ascending">Aufsteigend</string>
     <string name="descending">Absteigend</string>
     <string name="select_all">Alle auswählen</string>
+    <plurals name="select_all_partly">
+        <item quantity="one">Es konnte nicht alles geladen werden. Nur %d Element ist ausgewählt.</item>
+        <item quantity="other">Es konnte nicht alles geladen werden. Nur %d Elemente sind ausgewählt.</item>
+    </plurals>
 
     <!-- Selection: info bar, selection button and its menu -->
     <plurals name="n_selected">
@@ -220,6 +230,12 @@
     <string name="already_exists_one">„%s“ ist schon vorhanden</string>
     <string name="already_exist_many">%d Dateien sind schon vorhanden</string>
     <string name="upload_conflict_note">Ersetzen behält die alte Datei als frühere Version. Beide behalten lädt unter neuem Namen hoch.</string>
+    <plurals name="move_conflict_title">
+        <item quantity="one">%d Name ist schon vergeben</item>
+        <item quantity="other">%d Namen sind schon vergeben</item>
+    </plurals>
+    <string name="move_conflict_note">In %s. Beide behalten gibt den neuen einen freien Namen. Ersetzen legt die alten Dateien in den Papierkorb (Ordner bleiben immer). Überspringen lässt diese weg.</string>
+    <string name="move_conflict_note_no_replace">In %s. Beide behalten gibt den neuen einen freien Namen. Überspringen lässt diese weg.</string>
     <string name="replace">Ersetzen</string>
     <string name="keep_both">Beide behalten</string>
     <string name="skip">Überspringen</string>

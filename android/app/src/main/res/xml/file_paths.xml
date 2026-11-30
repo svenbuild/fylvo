@@ -7,5 +7,7 @@
     <cache-path name="downloads" path="downloads/" />
     <files-path name="offline" path="offline/" />
     <files-path name="edit" path="offline-edit/files/" />
+    <!-- Saved downloads on Android 9 (later ones are in the phone's Downloads). -->
+    <external-files-path name="saved" path="Download/" />
     <cache-path name="updates" path="updates/" />
 </paths>

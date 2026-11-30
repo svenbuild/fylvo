@@ -84,6 +84,9 @@
     <string name="editor_outcome_unknown">It is not known whether the save reached the storage. Your text stays here; reload the file before saving again.</string>
     <string name="editor_unsaved_title">Save changes?</string>
     <string name="editor_unsaved_text">Your changes are not saved yet.</string>
+    <string name="editor_draft_restored">Your unsaved text is back.</string>
+    <string name="editor_draft_title">Unsaved text</string>
+    <string name="editor_draft_text">\"%s\" was not saved when the app closed. Keep editing?</string>
     <string name="editor_discard">Discard</string>
     <string name="editor_keep_editing">Keep editing</string>
     <string name="editor_changed_title">The file was changed meanwhile</string>

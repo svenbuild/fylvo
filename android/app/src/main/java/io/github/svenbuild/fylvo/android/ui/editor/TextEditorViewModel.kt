@@ -2,12 +2,15 @@ package io.github.svenbuild.fylvo.android.ui.editor
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.svenbuild.fylvo.android.R
 import io.github.svenbuild.fylvo.android.api.FileObject
 import io.github.svenbuild.fylvo.android.api.SessionTag
 import io.github.svenbuild.fylvo.android.data.ApiException
+import io.github.svenbuild.fylvo.android.data.Draft
+import io.github.svenbuild.fylvo.android.data.DraftStore
 import io.github.svenbuild.fylvo.android.data.SessionManager
 import io.github.svenbuild.fylvo.android.data.TextRepository
 import io.github.svenbuild.fylvo.android.util.Connected
@@ -18,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -30,7 +34,8 @@ sealed interface EditorTarget {
 
 /**
  * Fylvo 1.6: the text editor's state (design/android-parity-plan.md, 4). The text lives here, so it
- * survives turning the phone, and never in saved screen state (it can be large).
+ * survives turning the phone, and never in saved screen state (it can be large). What is not saved
+ * yet is also kept as a draft on the phone, for when the app is closed or crashes.
  *
  * Every opening is one [Edit]: loads and saves carry it, and an answer for an edit that is no
  * longer the open one (closed, another file opened) changes nothing. All requests belong to the
@@ -39,6 +44,9 @@ sealed interface EditorTarget {
 class TextEditorViewModel(
     private val texts: TextRepository,
     private val session: SessionManager,
+    private val drafts: DraftStore,
+    /** The account drafts belong to (a hash). */
+    private val accountHash: suspend () -> String,
     /** A working copy of the offline editing is open for this file (then the app does not save). */
     private val hasWorkingCopy: (FileObject) -> Boolean,
 ) : ViewModel() {
@@ -69,6 +77,9 @@ class TextEditorViewModel(
         var entity = ""
         var bom = false
         var file: FileObject? = null
+        /** The account and the draft kept for this edit ("": none). */
+        var account = ""
+        var draftKey = ""
     }
 
     val text = TextFieldState()
@@ -79,45 +90,127 @@ class TextEditorViewModel(
     /** What the screen asked to open (the editor may move on to a copy it saved). */
     private var opened: EditorTarget? = null
     private var job: Job? = null
+    private var draftJob: Job? = null
 
     val dirty: Boolean get() = text.text.toString() != _state.value.saved || _state.value.unsavedNew
 
     fun open(target: EditorTarget) {
         if (opened == target) return
         job?.cancel()
+        draftJob?.cancel()
         opened = target
         val e = Edit(session.sessionTag())
         edit = e
         text.setTextAndPlaceCursorAtEnd("")
-        when (target) {
-            is EditorTarget.New -> _state.value = State(target = target, loading = false, unsavedNew = true)
-            is EditorTarget.Existing -> {
-                _state.value = State(target = target, loading = true)
-                job = viewModelScope.launch {
-                    try {
-                        val loaded = texts.load(target.file, e.tag)
-                        if (edit !== e) return@launch
-                        e.file = target.file
-                        e.uri = target.file.path
-                        e.fileId = loaded.fileId
-                        e.entity = loaded.entity
-                        e.bom = loaded.bom
-                        text.setTextAndPlaceCursorAtEnd(loaded.text)
-                        _state.update { it.copy(loading = false, saved = loaded.text) }
-                    } catch (ex: kotlinx.coroutines.CancellationException) {
-                        throw ex
-                    } catch (ex: Exception) {
-                        if (edit !== e) return@launch
-                        val error = when (ex) {
-                            is TextRepository.NotText -> UiText.Res(R.string.editor_not_text)
-                            is TextRepository.TooLarge -> UiText.Res(R.string.editor_too_large)
-                            else -> userError(ex)
-                        }
-                        _state.update { it.copy(loading = false, loadError = error) }
-                    }
+        _state.value = State(target = target, loading = true, unsavedNew = target is EditorTarget.New)
+        job = viewModelScope.launch {
+            e.account = runCatching { accountHash() }.getOrDefault("")
+            when (target) {
+                is EditorTarget.New -> {
+                    val draft = drafts.list(e.account).firstOrNull { it.key == newDraft(target, "").key }
+                    if (edit !== e) return@launch
+                    if (draft != null) restore(e, draft)
+                    _state.update { it.copy(loading = false) }
                 }
+                is EditorTarget.Existing -> load(e, target.file)
+            }
+            if (_state.value.loadError == null) keepDrafts()
+        }
+    }
+
+    private suspend fun load(e: Edit, file: FileObject) {
+        val draft = drafts.ofFile(e.account, file.id)
+        e.file = file
+        e.uri = file.path
+        // Also one that turns out to be saved already: it goes when the editor has settled.
+        e.draftKey = draft?.key.orEmpty()
+        try {
+            val loaded = texts.load(file, e.tag)
+            if (edit !== e) return
+            e.fileId = loaded.fileId
+            e.entity = loaded.entity
+            e.bom = loaded.bom
+            text.setTextAndPlaceCursorAtEnd(loaded.text)
+            if (draft != null && draft.text != loaded.text) restore(e, draft)
+            _state.update { it.copy(loading = false, saved = loaded.text) }
+        } catch (ex: kotlinx.coroutines.CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            if (edit !== e) return
+            // The file cannot be read, its unsaved text can.
+            if (draft != null) {
+                e.fileId = draft.fileId
+                e.bom = draft.bom
+                restore(e, draft)
+                _state.update { it.copy(loading = false) }
+                return
+            }
+            val error = when (ex) {
+                is TextRepository.NotText -> UiText.Res(R.string.editor_not_text)
+                is TextRepository.TooLarge -> UiText.Res(R.string.editor_too_large)
+                else -> userError(ex)
+            }
+            _state.update { it.copy(loading = false, loadError = error) }
+        }
+    }
+
+    // ---- drafts ---------------------------------------------------------------
+
+    private fun newDraft(target: EditorTarget.New, content: String) = Draft(target.name, target.parentUri, text = content)
+
+    /**
+     * The text of [draft] instead of the loaded one. It stays based on its own version, so saving it
+     * over a newer one asks first.
+     */
+    private fun restore(e: Edit, draft: Draft) {
+        e.draftKey = draft.key
+        e.entity = draft.entity
+        text.setTextAndPlaceCursorAtEnd(draft.text)
+        _state.update { it.copy(message = UiText.Res(R.string.editor_draft_restored)) }
+    }
+
+    /** Keeps the draft up to date while the editor is open, a moment after the last key. */
+    private fun keepDrafts() {
+        draftJob?.cancel()
+        draftJob = viewModelScope.launch {
+            snapshotFlow { text.text.toString() }.collectLatest {
+                kotlinx.coroutines.delay(DRAFT_DELAY_MS)
+                keepDraft()
             }
         }
+    }
+
+    /** Writes the draft of unsaved text now, or removes it when everything is saved. */
+    fun keepDraft() {
+        val e = edit ?: return
+        val s = _state.value
+        val target = s.target ?: return
+        if (s.loading || s.loadError != null || !session.isCurrent(e.tag)) return
+        val content = text.text.toString()
+        val draft = when {
+            content == s.saved -> null
+            // An address with a share password is never stored.
+            target is EditorTarget.New && e.file == null -> newDraft(target, content).takeUnless { CrUri.hasSecret(it.uri) }
+            e.fileId.isEmpty() || CrUri.hasSecret(e.uri) -> null
+            else -> Draft(target.name, e.uri, e.fileId, e.entity, e.bom, content)
+        }
+        if (e.draftKey != draft?.key.orEmpty()) dropDraft(e)
+        if (draft != null) {
+            drafts.put(e.account, draft)
+            e.draftKey = draft.key
+        }
+    }
+
+    private fun dropDraft(e: Edit) {
+        if (e.draftKey.isNotEmpty()) drafts.remove(e.account, e.draftKey)
+        e.draftKey = ""
+    }
+
+    /** What was kept when the app was closed or crashed, the newest first; empty while the editor is open. */
+    suspend fun leftDrafts(): List<Draft> = if (_state.value.target != null) emptyList() else drafts.list(accountHash())
+
+    fun discardDraft(draft: Draft) {
+        viewModelScope.launch { drafts.remove(accountHash(), draft.key) }
     }
 
     fun save() = run { e, current, content ->
@@ -153,6 +246,9 @@ class TextEditorViewModel(
     fun close() {
         job?.cancel()
         job = null
+        draftJob?.cancel()
+        draftJob = null
+        edit?.let(::dropDraft)
         edit = null
         opened = null
         text.setTextAndPlaceCursorAtEnd("")
@@ -194,6 +290,7 @@ class TextEditorViewModel(
                         message = UiText.Res(R.string.editor_saved),
                     )
                 }
+                keepDraft()
             } catch (ex: kotlinx.coroutines.CancellationException) {
                 throw ex
             } catch (ex: ApiException) {
@@ -213,5 +310,9 @@ class TextEditorViewModel(
                 if (edit === e) _state.update { it.copy(saving = false) }
             }
         }
+    }
+
+    private companion object {
+        const val DRAFT_DELAY_MS = 800L
     }
 }

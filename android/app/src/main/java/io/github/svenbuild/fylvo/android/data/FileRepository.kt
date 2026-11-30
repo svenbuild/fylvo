@@ -41,6 +41,8 @@ class ApiException(
     val reason: String? = null,
     /** Fylvo: the addresses that failed in a batch answer (40081); the others worked. */
     val failedPaths: Set<String> = emptySet(),
+    /** Fylvo: the taken names of a move or copy that changed nothing (40909). */
+    val nameClash: io.github.svenbuild.fylvo.android.api.NameClash? = null,
 ) : Exception(message) {
     companion object {
         /** Server envelope code for "login required" (session expired or revoked). */
@@ -332,9 +334,20 @@ class FileRepository(private val api: ApiClient) {
         writeService(uri).renameFile(RenameFileRequest(uri = uri, newName = newName, ids = ids?.takeIf { it.isNotEmpty() })).unwrapEmpty()
     }
 
-    /** Moves (or copies) [uris] into the folder [dst]. Fylvo: [ids] as for [rename]. */
-    suspend fun move(uris: List<String>, dst: String, copy: Boolean, ids: Map<String, String>? = null) {
-        writeService(dst).moveFiles(MoveFileRequest(uris = uris, dst = dst, copy = copy, ids = ids?.takeIf { it.isNotEmpty() })).unwrapEmpty()
+    /**
+     * Moves (or copies) [uris] into the folder [dst]. Fylvo: [ids] as for [rename]. [onConflict] says
+     * what happens to taken names, [reportConflicts] asks for them ([ApiException.nameClash]).
+     */
+    suspend fun move(
+        uris: List<String>, dst: String, copy: Boolean, ids: Map<String, String>? = null,
+        onConflict: String? = null, reportConflicts: Boolean = false,
+    ) {
+        writeService(dst).moveFiles(
+            MoveFileRequest(
+                uris = uris, dst = dst, copy = copy, ids = ids?.takeIf { it.isNotEmpty() },
+                onConflict = onConflict, reportConflicts = reportConflicts,
+            ),
+        ).unwrapEmpty()
     }
 
     private suspend fun writeService(uri: String): ApiService =

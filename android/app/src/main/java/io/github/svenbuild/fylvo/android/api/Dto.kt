@@ -15,7 +15,13 @@ data class ApiResponse<T>(
     @Transient val reason: String? = null,
     /** Fylvo: the addresses that failed in a batch answer (keys of `aggregated_error`). */
     @Transient val failedPaths: Set<String> = emptySet(),
+    /** Fylvo: the taken names of a move or copy (40909). */
+    @Transient val nameClash: NameClash? = null,
 )
+
+/** Fylvo: names a move or copy would meet in its target: the first ones ([names]) and how many. */
+@Serializable
+data class NameClash(val names: List<String> = emptyList(), val total: Int = 0)
 
 @Serializable
 data class Token(
@@ -205,7 +211,16 @@ data class MoveFileRequest(
     val copy: Boolean = false,
     /** Fylvo: inside a connected storage the row id per address, also for [dst]; not sent elsewhere. */
     val ids: Map<String, String>? = null,
+    /** Fylvo: what happens to taken names (see [ON_CONFLICT_KEEP_BOTH]); an older server ignores it. */
+    @SerialName("on_conflict") val onConflict: String? = null,
+    /** Fylvo: taken names are answered with 40909 and nothing is moved. */
+    @SerialName("report_conflicts") val reportConflicts: Boolean = false,
 )
+
+/** Fylvo: the answers of [MoveFileRequest.onConflict]. */
+const val ON_CONFLICT_KEEP_BOTH = "keep_both"
+const val ON_CONFLICT_SKIP = "skip"
+const val ON_CONFLICT_REPLACE = "replace"
 
 @Serializable
 data class DeleteFileRequest(

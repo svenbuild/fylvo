@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
@@ -34,6 +35,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import io.github.svenbuild.fylvo.android.api.FileObject
 import io.github.svenbuild.fylvo.android.ui.files.FileKind
 import io.github.svenbuild.fylvo.android.ui.files.fileIconOf
+import io.github.svenbuild.fylvo.android.ui.files.fileKey
 import io.github.svenbuild.fylvo.android.ui.files.fileIconTint
 import io.github.svenbuild.fylvo.android.ui.files.FilesViewModel
 import io.github.svenbuild.fylvo.android.ui.files.subtitleFor
@@ -112,9 +115,12 @@ fun PreviewScreen(
     val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, files.lastIndex)) { files.size }
     var chromeVisible by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
-    val current = files[pager.currentPage]
+    // Fylvo: a deleted file leaves the list; behind the last one the one before it shows.
+    val position = pager.currentPage.coerceIn(0, files.lastIndex)
+    val current = files[position]
+    val filesState by viewModel.state.collectAsState()
     // Fylvo: shown from the copy on this phone because the server failed.
-    val staleCopies = viewModel.state.collectAsState().value.staleCopies
+    val staleCopies = filesState.staleCopies
     val dark = previewKindOf(current).let { it == PreviewKind.IMAGE || it == PreviewKind.VIDEO }
 
     BackHandler(onBack = onClose)
@@ -143,11 +149,15 @@ fun PreviewScreen(
         contentColor = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
     ) {
       Box(Modifier.fillMaxSize()) {
-        HorizontalPager(state = pager, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize()) { page ->
-            PreviewPage(
+        HorizontalPager(
+            state = pager, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize(),
+            // Fylvo: each page keeps its own picture when a file before it leaves the list.
+            key = { files.getOrNull(it)?.let(::fileKey) ?: it },
+        ) { page ->
+            if (page <= files.lastIndex) PreviewPage(
                 file = files[page],
                 viewModel = viewModel,
-                active = page == pager.currentPage,
+                active = page == position,
                 chromeVisible = chromeVisible,
                 onChromeChange = { chromeVisible = it },
                 onTap = { chromeVisible = !chromeVisible },
@@ -164,7 +174,7 @@ fun PreviewScreen(
                         Text(
                             buildString {
                                 append(io.github.svenbuild.fylvo.android.ui.files.fileSubtitle(current))
-                                if (files.size > 1) append(" · " + stringResource(R.string.position_of, pager.currentPage + 1, files.size))
+                                if (files.size > 1) append(" · " + stringResource(R.string.position_of, position + 1, files.size))
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = if (dark) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -220,6 +230,12 @@ fun PreviewScreen(
                     actionIconContentColor = Color.White,
                 ) else TopAppBarDefaults.topAppBarColors(),
             )
+        }
+        // Fylvo: a download started here shows here.
+        if (current.path in filesState.downloading) {
+            val fraction = filesState.downloading[current.path]
+            val bar = Modifier.fillMaxWidth().align(Alignment.BottomCenter).navigationBarsPadding()
+            if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = bar) else LinearProgressIndicator(bar)
         }
       }
     }

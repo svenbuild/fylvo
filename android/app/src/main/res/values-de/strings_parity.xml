@@ -84,6 +84,9 @@
     <string name="editor_outcome_unknown">Es ist nicht bekannt, ob das Speichern beim Speicher angekommen ist. Dein Text bleibt hier; lade die Datei neu, bevor du nochmals speicherst.</string>
     <string name="editor_unsaved_title">Änderungen speichern?</string>
     <string name="editor_unsaved_text">Deine Änderungen sind noch nicht gespeichert.</string>
+    <string name="editor_draft_restored">Dein ungespeicherter Text ist wieder da.</string>
+    <string name="editor_draft_title">Ungespeicherter Text</string>
+    <string name="editor_draft_text">„%s“ war noch nicht gespeichert, als die App geschlossen wurde. Weiter bearbeiten?</string>
     <string name="editor_discard">Verwerfen</string>
     <string name="editor_keep_editing">Weiter bearbeiten</string>
     <string name="editor_changed_title">Die Datei wurde inzwischen geändert</string>

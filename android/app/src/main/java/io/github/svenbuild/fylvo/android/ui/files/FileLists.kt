@@ -264,10 +264,11 @@ internal fun dayGroups(state: FilesUiState): Map<String, List<FileObject>>? =
     if (state.virtual && !state.inTrash && state.effectiveMode == ViewMode.LIST) state.files.groupBy { dayKey(it.updatedAt) } else null
 
 /** Fylvo: the files in the order they are shown (day groups one after another). */
-internal fun displayOrder(state: FilesUiState): List<FileObject> = dayGroups(state)?.values?.flatten() ?: state.files
+internal fun displayOrder(state: FilesUiState): List<FileObject> =
+    if (state.searchQuery != null) state.searchResults else dayGroups(state)?.values?.flatten() ?: state.files
 
 /** A visible item of a lazy list or grid, in the list's own pointer coordinates. */
-private class DragItem(
+internal class DragItem(
     val key: Any,
     val top: Int,
     val height: Int,
@@ -290,7 +291,7 @@ private val AutoScrollStep = 20.dp
  * keeps scrolling. After a valid long press every move and the release are consumed before the
  * rows see them, so the row's tap does not fire as well.
  */
-private fun Modifier.dragSelect(
+internal fun Modifier.dragSelect(
     currentUri: String,
     mode: ViewMode,
     scroll: ScrollableState,

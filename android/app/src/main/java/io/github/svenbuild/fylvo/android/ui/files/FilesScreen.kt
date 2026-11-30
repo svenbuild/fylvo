@@ -25,13 +25,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DriveFolderUpload
 import androidx.compose.material.icons.automirrored.outlined.Article
@@ -122,8 +121,11 @@ fun FilesScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val listState = rememberLazyListState()
-    val gridState = rememberLazyGridState()
+    // Fylvo: every place keeps where it was scrolled to.
+    val scrolls = rememberSaveable(saver = ScrollMemory.Saver) { ScrollMemory() }
+    val scrollPlace = if (state.searchQuery != null) "search" else state.currentUri
+    val listState = scrolls.list(scrollPlace)
+    val gridState = scrolls.grid(scrollPlace)
 
     var mkdirOpen by remember { mutableStateOf(false) }
     var addSheetOpen by remember { mutableStateOf(false) }
@@ -141,6 +143,11 @@ fun FilesScreen(
     var discardTarget by remember { mutableStateOf<EditEntry?>(null) }
     /** Paths to move/copy and whether it is a copy; non-null shows the folder picker. */
     var movePick by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
+    /** Fylvo: the folders the picker offers first (My files only). */
+    val shareTargets = remember { io.github.svenbuild.fylvo.android.data.prefs.ShareTargetStore(context.applicationContext) }
+    val recentTargets by produceState(emptyList<ShareTarget>(), movePick) {
+        if (movePick != null) value = shareTargets.recent().map { (uri, id) -> ShareTarget(uri, id) }
+    }
     /** Fylvo: row ids of a connected storage, taken when a move or delete of several rows starts. */
     var actionIds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     /** Folder the search was opened from (scope chip), null when opened at root/home. */
@@ -223,7 +230,7 @@ fun FilesScreen(
     val groupArchive = accountState.group(Permissions.GROUP_ARCHIVE)
     // Fylvo 1.6: the text editor; its view model keeps the text when the phone is turned.
     val editor = androidx.lifecycle.viewmodel.compose.viewModel(key = "text-editor") {
-        io.github.svenbuild.fylvo.android.ui.editor.TextEditorViewModel(app.texts, app.sessionManager) { f -> viewModel.state.value.editOf(f) != null }
+        io.github.svenbuild.fylvo.android.ui.editor.TextEditorViewModel(app.texts, app.sessionManager, app.drafts, prefsRepo::accountHash) { f -> viewModel.state.value.editOf(f) != null }
     }
     val editorState by editor.state.collectAsState()
     /** Fylvo 1.6: "New text file" / "New Markdown note" asks for a name first. */
@@ -307,9 +314,29 @@ fun FilesScreen(
     val reconnectShown by rememberUpdatedState(state.inConnected && state.errorCode == Connected.CODE_RECONNECT)
     var wasPaused by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
-        if (wasPaused && reconnectShown) viewModel.refresh()
+        if (wasPaused) { if (reconnectShown) viewModel.refresh() else if (online(context)) viewModel.refreshOnReturn() }
         wasPaused = false
         onPauseOrDispose { wasPaused = true }
+    }
+
+    // Fylvo: and when the phone is online again.
+    DisposableEffect(Unit) {
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+        var offline = !online(context)
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: android.net.Network) { offline = true }
+            override fun onAvailable(network: android.net.Network) {
+                if (!offline) return
+                offline = false
+                scope.launch {
+                    // The new connection is not always usable at once.
+                    kotlinx.coroutines.delay(1_000)
+                    viewModel.refreshOnReturn()
+                }
+            }
+        }
+        val registered = runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess
+        onDispose { if (registered) connectivity.unregisterNetworkCallback(callback) }
     }
 
     LaunchedEffect(state.snackbar) {
@@ -350,6 +377,7 @@ fun FilesScreen(
     fun openSearch() {
         val s = state
         searchOpenedFrom = if (!s.home && !s.virtual && CrUri.isSearchScope(s.currentUri)) s.currentUri else null
+        scrolls.forget("search")
         viewModel.openSearch()
     }
 
@@ -398,7 +426,8 @@ fun FilesScreen(
             openWithSystemApp(file)
             return
         }
-        val siblings = if (alone || inSearch || state.home) listOf(file) else viewModel.previewableSiblings(file)
+        // Fylvo: swiping goes through the list it was opened from, also search results and Recent.
+        val siblings = if (alone) listOf(file) else viewModel.previewableSiblings(file, if (state.home && !inSearch) state.recent else state.shownFiles)
         preview = siblings to siblings.indexOfFirst { it.path == file.path }.coerceAtLeast(0)
     }
 
@@ -610,40 +639,44 @@ fun FilesScreen(
     }
 
     /** The listed rows of the selection; paths not listed (a refresh in progress) have none. */
-    val selectedFiles = state.files.filter { it.path in state.selected }
+    val selectedFiles = state.shownFiles.filter { it.path in state.selected }
     val selectedOne = selectedFiles.singleOrNull()?.takeIf { state.selected.size == 1 }
     val selection = selectionActions(
         selected = selectedFiles,
         count = state.selected.size,
         ctx = SelectionContext(
-            inTrash = state.inTrash,
-            offlineMode = state.offlineMode,
-            virtual = state.virtual,
+            // Fylvo: search results are own rows, whatever folder is behind them.
+            inTrash = state.inTrash && !inSearch,
+            offlineMode = state.offlineMode && !inSearch,
+            virtual = state.virtual || inSearch,
             offlineShown = selectedOne != null && (state.offlineCovered(selectedOne) || state.offlineAllowed(selectedOne)),
             editable = selectedOne != null && state.canEdit(selectedOne),
             edited = selectedOne != null && state.editOf(selectedOne) != null,
-            connected = state.inConnected,
+            connected = state.inConnected && !inSearch,
             star = starOfSelection(selectedFiles.map(::starOf)).takeIf { selectedFiles.size == state.selected.size }
                 ?: io.github.svenbuild.fylvo.android.data.prefs.StarState.NONE,
-            metadata = !state.offlineMode && !state.inConnected && io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs.canEditMetadata(selectedFiles) &&
+            metadata = (inSearch || (!state.offlineMode && !state.inConnected)) && io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs.canEditMetadata(selectedFiles) &&
                 selectedFiles.size == state.selected.size,
             groupShare = groupShare,
             more = selectedOne?.let(::moreActions).orEmpty(),
-            compress = selectedFiles.size > 1 && selectedFiles.size == state.selected.size &&
+            compress = !inSearch && selectedFiles.size > 1 && selectedFiles.size == state.selected.size &&
                 Permissions.canArchiveFrom(selectedFiles, groupArchive) && Permissions.canArchiveInto(state.parent),
             pinnable = selectedOne != null && selectedOne.owned == true &&
                 io.github.svenbuild.fylvo.android.data.prefs.FylvoActions.openAllowed(selectedOne.path) &&
                 io.github.svenbuild.fylvo.android.widget.FolderShortcuts.canPin(context),
         ),
     )
-    val listingBusy = state.loading || state.revalidating
+    val listingBusy = state.selectingAll || if (inSearch) state.searchLoading else state.loading || state.revalidating
 
     fun selectionEnabled(action: SelectionAction): Boolean =
         selectionActionEnabled(action, state.selected.size, busy = listingBusy, batchSaving = state.batchSaving)
 
+    /** Fylvo: own files go to the trash at once, with Undo; everything else is asked about first. */
+    fun deleteFile(file: FileObject) { if (hasOwnTrash(file.path)) viewModel.delete(file) else deleteTarget = file }
+
     /** Runs [action] on the selected rows as they are listed right now. */
     fun onSelectionAction(action: SelectionAction) {
-        val targets = state.files.filter { it.path in state.selected }
+        val targets = state.shownFiles.filter { it.path in state.selected }
         val paths = targets.map { it.path }
         val one = targets.singleOrNull()?.takeIf { state.selected.size == 1 }
         menuOpen = false
@@ -651,15 +684,15 @@ fun FilesScreen(
         when (action) {
             SelectionAction.SELECT_ALL -> viewModel.selectAll()
             SelectionAction.DETAILS -> one?.let { detailsTarget = it }
-            SelectionAction.SHOW_IN_FOLDER -> one?.let { viewModel.navigateTo(FileObject(type = 1, path = CrUri.parent(it.path))) }
+            SelectionAction.SHOW_IN_FOLDER -> one?.let { if (inSearch) closeSearch(); viewModel.navigateTo(FileObject(type = 1, path = CrUri.parent(it.path))) }
             SelectionAction.SHARE -> one?.let { shareLink(it) }
             SelectionAction.DOWNLOAD -> when {
                 one != null -> viewModel.saveToDevice(context, one)
                 targets.isNotEmpty() -> viewModel.saveAllToDevice(context, targets)
             }
             SelectionAction.DELETE -> when {
-                one != null -> deleteTarget = one
-                paths.isNotEmpty() -> deleteSelectedTarget = paths
+                one != null -> deleteFile(one)
+                paths.isNotEmpty() -> if (paths.all(::hasOwnTrash)) viewModel.deletePaths(paths) else deleteSelectedTarget = paths
             }
             SelectionAction.MOVE -> if (paths.isNotEmpty()) movePick = paths to false
             SelectionAction.COPY -> if (paths.isNotEmpty()) movePick = paths to true
@@ -977,17 +1010,18 @@ fun FilesScreen(
                     actionsFor = { file ->
                         FileActions(
                             onOpen = {
-                                if (file.isFolder) {
+                                if (state.selecting) viewModel.toggleSelected(file)
+                                else if (file.isFolder) {
                                     closeSearch()
                                     viewModel.navigateTo(file)
                                 } else {
                                     openFile(file)
                                 }
                             },
-                            // Fylvo: no selection in search; a long press opens the file's sheet.
-                            onLongPress = { sheetTarget = file },
-                            longPressLabel = optionsLabel,
-                            longPressOnRow = true,
+                            // Fylvo: a long press selects, like in a folder (the list detects it).
+                            onLongPress = { viewModel.toggleSelected(file) },
+                            longPressLabel = if (file.path in state.selected) deselectLabel else selectLabel,
+                            longPressOnRow = false,
                         )
                     },
                 )
@@ -1088,6 +1122,13 @@ fun FilesScreen(
         )
     }
 
+    /** Fylvo: a deleted file leaves the viewer, which goes on with the next one. */
+    fun leavePreview(file: FileObject) {
+        val (files, index) = preview ?: return
+        val left = files.filter { it.path != file.path }
+        preview = if (left.isEmpty()) null else left to index
+    }
+
     var lastPreview by remember { mutableStateOf(preview) }
     if (preview != null) lastPreview = preview
     AnimatedVisibility(
@@ -1104,7 +1145,10 @@ fun FilesScreen(
             onShare = { shareLink(it) },
             onDownload = { f -> viewModel.saveToDevice(context, f) },
             onOpenWith = { openWithSystemApp(it) },
-            onDelete = { preview = null; deleteTarget = it },
+            onDelete = { file ->
+                deleteFile(file)
+                if (hasOwnTrash(file.path)) leavePreview(file)
+            },
             canShare = { Permissions.canShare(it, groupShare) },
             canDelete = Permissions::canModifyFile,
             canEdit = { f ->
@@ -1125,6 +1169,36 @@ fun FilesScreen(
                 viewModel.refresh()
             }
         }
+    }
+
+    // Fylvo: text that was not saved when the app was closed or crashed.
+    var leftDraft by remember { mutableStateOf<io.github.svenbuild.fylvo.android.data.Draft?>(null) }
+    LaunchedEffect(Unit) { leftDraft = runCatching { editor.leftDrafts().firstOrNull() }.getOrNull() }
+    leftDraft?.let { draft ->
+        AlertDialog(
+            onDismissRequest = { leftDraft = null },
+            title = { Text(stringResource(R.string.editor_draft_title)) },
+            text = { Text(stringResource(R.string.editor_draft_text, draft.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    leftDraft = null
+                    scope.launch {
+                        // The file where it is now; when it cannot be found, its text alone (saved as a copy then).
+                        val target = if (draft.fileId.isEmpty()) io.github.svenbuild.fylvo.android.ui.editor.EditorTarget.New(draft.uri, draft.name)
+                        else io.github.svenbuild.fylvo.android.ui.editor.EditorTarget.Existing(
+                            (if (Connected.isConnected(draft.uri)) null else runCatching { app.fileRepository.fileById(draft.fileId) }.getOrNull())
+                                ?: FileObject(type = 0, id = draft.fileId, name = draft.name, path = draft.uri, size = -1, primaryEntity = draft.entity),
+                        )
+                        editor.open(target)
+                    }
+                }) { Text(stringResource(R.string.editor_keep_editing)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { leftDraft = null; editor.discardDraft(draft) }) {
+                    Text(stringResource(R.string.editor_discard), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
     }
 
     if (addSheetOpen) {
@@ -1473,7 +1547,7 @@ fun FilesScreen(
             onDownload = { viewModel.saveToDevice(context, file) },
             onToggleOffline = { sheetTarget = null; viewModel.toggleOffline(file) },
             onRename = { sheetTarget = null; renameTarget = file },
-            onDelete = { sheetTarget = null; deleteTarget = file },
+            onDelete = { sheetTarget = null; deleteFile(file) },
             onMove = { sheetTarget = null; movePick = listOf(file.path) to false },
             onCopy = { sheetTarget = null; movePick = listOf(file.path) to true },
             onDetails = { sheetTarget = null; detailsTarget = file },
@@ -1506,6 +1580,11 @@ fun FilesScreen(
         )
     }
 
+    /** Fylvo: the favourite folders of My files, as targets for files. */
+    fun favoriteTargets(): List<ShareTarget> = prefsState.favorites?.files.orEmpty()
+        .filter { it.isFolder && io.github.svenbuild.fylvo.android.data.prefs.FylvoActions.openAllowed(it.path) }
+        .map { ShareTarget(it.path, it.id, io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs.folderColor(it)) }
+
     var lastPick by remember { mutableStateOf(movePick) }
     if (movePick != null) lastPick = movePick
     AnimatedVisibility(
@@ -1525,8 +1604,13 @@ fun FilesScreen(
             // Fylvo: in a connected storage only into folders that allow it.
             canPick = { viewModel.pickerAllowsMoveInto(it) },
             canCreateIn = { viewModel.pickerAllowsMoveInto(it) },
+            // Only between own folders: a move stays in its share or storage.
+            recent = if (paths.all { hasOwnTrash(it) }) recentTargets else emptyList(),
+            favorites = if (paths.all { hasOwnTrash(it) }) favoriteTargets().filter { f -> recentTargets.none { it.uri == f.uri } } else emptyList(),
+            folderId = viewModel::pickerFolderId,
             onPick = { dst ->
                 movePick = null
+                viewModel.pickerFolderId(dst)?.let { id -> scope.launch { shareTargets.addRecent(dst, id) } }
                 viewModel.moveTo(paths, dst, copy, ids = actionIds.takeIf { Connected.isConnected(dst) }, dstId = viewModel.pickerFolderId(dst))
             },
             onDismiss = { movePick = null },
@@ -1585,11 +1669,14 @@ fun FilesScreen(
             note = connectedDeleteNote(file.path),
             onConfirm = {
                 viewModel.delete(file)
+                leavePreview(file)
                 deleteTarget = null
             },
             onDismiss = { deleteTarget = null },
         )
     }
+
+    state.moveConflict?.let { MoveConflictDialog(it, viewModel::resolveMoveConflict) }
 
     deleteForeverTarget?.let { paths ->
         val n = paths.size
@@ -1808,18 +1895,18 @@ fun FilesScreen(
     }
 
     // Fylvo 1.6: messages also show over the pages above the list (Account pages, shares, ...).
-    if (accountOpen || page != null || customizeOpen || offlineOpen) {
+    // Fylvo: and over the viewer.
+    if (accountOpen || page != null || customizeOpen || offlineOpen || preview != null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            SnackbarHost(snackbar, Modifier.padding(bottom = 104.dp))
+            SnackbarHost(snackbar, if (preview != null) Modifier.navigationBarsPadding().padding(bottom = 24.dp) else Modifier.padding(bottom = 104.dp))
         }
     }
 
     // Fylvo: "Save in Fylvo" for shared files: the folder is chosen first.
     shareUris?.takeIf { io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.session?.let(app.sessionManager::isCurrent) == true }?.let { uris ->
-        val shareStore = remember { io.github.svenbuild.fylvo.android.data.prefs.ShareTargetStore(context.applicationContext) }
         // First: whether the folder used last was read yet; second: that folder.
         val lastRead by produceState<Pair<Boolean, ShareTarget?>>(initialValue = false to null) {
-            value = true to shareStore.get()?.let { (uri, id) -> ShareTarget(uri, id) }
+            value = true to shareTargets.get()?.let { (uri, id) -> ShareTarget(uri, id) }
         }
         val last = lastRead.second
         // The chosen folder lives with the shared files (it survives a rebuilt screen).
@@ -1831,9 +1918,7 @@ fun FilesScreen(
         var pickingShareFolder by remember(uris) { mutableStateOf(false) }
         /** Counts the folder choices; a late answer for an older one is dropped. */
         var pickSeq by remember(uris) { mutableStateOf(0) }
-        val favoriteFolders = prefsState.favorites?.files.orEmpty()
-            .filter { it.isFolder && io.github.svenbuild.fylvo.android.data.prefs.FylvoActions.openAllowed(it.path) && it.path != last?.uri }
-            .map { ShareTarget(it.path, it.id, io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs.folderColor(it)) }
+        val favoriteFolders = favoriteTargets().filter { it.uri != last?.uri }
         // Preselected: the folder used last, else My files.
         LaunchedEffect(lastRead.first, uris) { if (lastRead.first && chosen == null) choose(last ?: ShareTarget(CrUri.MY_PREFIX, null)) }
         fun closeShare() {
@@ -1911,7 +1996,7 @@ fun FilesScreen(
                         if (io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.share.value !== uris || !stillChosen) { shareBusy = false; return@launch }
                         withContext(Dispatchers.IO) {
                             UploadWorker.enqueueSafely(context, uris, target.uri, expectedParentId = target.id, account = account)
-                            if (target.id != null) shareStore.set(target.uri, target.id) else shareStore.set(target.uri, "")
+                            if (target.id != null) shareTargets.set(target.uri, target.id) else shareTargets.set(target.uri, "")
                         }
                         closeShare()
                     }
@@ -1932,7 +2017,7 @@ fun FilesScreen(
                         key = io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs.ICON_COLOR, value = hex.orEmpty(), remove = hex == null,
                     )
                     customizeResult(prefsRepo.patchMetadata(folders.map { it.path }, listOf(patch)))
-                    viewModel.refresh()
+                    viewModel.reload()
                 }
             },
             onDismiss = { colorTarget = null },
@@ -1952,7 +2037,7 @@ fun FilesScreen(
             },
             onDismiss = {
                 tagsTarget = null
-                viewModel.refresh()
+                viewModel.reload()
             },
         )
     }
@@ -1979,9 +2064,11 @@ private fun rememberScrollingDown(useGrid: Boolean, listState: LazyListState, gr
     var down by remember { mutableStateOf(false) }
     // Both states persist for the screen's lifetime; key on the active mode or
     // grid mode would keep watching the dead list state after one list view.
-    LaunchedEffect(useGrid) {
-        var lastIndex = 0
-        var lastOffset = 0
+    LaunchedEffect(useGrid, listState, gridState) {
+        // Fylvo: another place begins where it was left, that is no scrolling.
+        var lastIndex = if (useGrid) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex
+        var lastOffset = if (useGrid) gridState.firstVisibleItemScrollOffset else listState.firstVisibleItemScrollOffset
+        down = false
         snapshotFlow {
             if (useGrid) gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
             else listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
@@ -1996,12 +2083,20 @@ private fun rememberScrollingDown(useGrid: Boolean, listState: LazyListState, gr
     return down
 }
 
+/** Fylvo: the phone has a connection (not whether the server answers). */
+private fun online(context: Context): Boolean =
+    context.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork != null
+
 /** False when no app on the phone opens this kind of file (the file stays in the cache). */
-private fun openWithSystem(context: Context, local: File): Boolean {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", local)
+private fun openWithSystem(context: Context, local: File): Boolean =
+    openWithSystem(context, FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", local))
+
+/** Fylvo: the same for a saved download. */
+internal fun openWithSystem(context: Context, uri: android.net.Uri): Boolean {
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     return try {
         context.startActivity(intent)

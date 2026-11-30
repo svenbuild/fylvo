@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,9 +46,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import io.github.svenbuild.fylvo.android.api.FileObject
+import io.github.svenbuild.fylvo.android.data.ViewMode
 import io.github.svenbuild.fylvo.android.util.CrUri
 import io.github.svenbuild.fylvo.android.util.asString
 
@@ -116,6 +119,7 @@ fun SearchResults(
     fullTextAvailable: Boolean = false,
     tags: List<String> = emptyList(),
 ) {
+    val haptics = LocalHapticFeedback.current
     var filtersOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -188,13 +192,25 @@ fun SearchResults(
             }
             state.searchError != null -> Hint(Icons.Outlined.SearchOff, state.searchError.asString())
             state.searchResults.isEmpty() -> Hint(Icons.Outlined.SearchOff, stringResource(R.string.no_files_match, query))
-            else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            else -> LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .dragSelect("search", ViewMode.LIST, listState, viewModel, haptics) {
+                        val info = listState.layoutInfo
+                        info.visibleItemsInfo.map { DragItem(it.key, top = it.offset - info.viewportStartOffset, height = it.size) }
+                    },
+                // Fylvo: room for the selection button, as in a folder.
+                contentPadding = PaddingValues(bottom = 88.dp),
+            ) {
                 items(state.searchResults, key = ::fileKey) { file ->
                     FileListItem(
                         file = file,
                         thumbUrl = rememberThumbUrl(viewModel, file),
-                        selecting = false,
-                        selected = false,
+                        selecting = state.selecting,
+                        selected = file.path in state.selected,
+                        downloadProgress = state.downloading[file.path],
+                        downloading = file.path in state.downloading,
                         subtitle = state.searchSnippets[file.path]?.let { io.github.svenbuild.fylvo.android.util.SearchQuery.snippet(it).first.take(120) }
                             ?: "${fileSubtitle(file)} · ${CrUri.parentDisplayName(file.path)}",
                         actions = rememberActions(actionsFor(file)),

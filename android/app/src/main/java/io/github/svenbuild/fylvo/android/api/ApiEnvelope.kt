@@ -51,8 +51,12 @@ fun <T> decodeApiResponse(json: Json, dataSerializer: KSerializer<T>, text: Stri
     return ApiResponse(
         code = code, msg = msg, data = data, innerCodes = innerCodes(obj), reason = reasonOf(obj),
         failedPaths = (obj["aggregated_error"] as? JsonObject)?.keys.orEmpty(),
+        nameClash = if (code == CODE_NAME_TAKEN_BATCH) dataElement?.let { runCatching { json.decodeFromJsonElement(NameClash.serializer(), it) }.getOrNull() } else null,
     )
 }
+
+/** Fylvo: names of a move or copy are taken in the target; nothing was moved. */
+private const val CODE_NAME_TAKEN_BATCH = 40909
 
 /** Codes of the single failures inside `aggregated_error` (batch answer 40081). */
 private fun innerCodes(obj: JsonObject): List<Int> {

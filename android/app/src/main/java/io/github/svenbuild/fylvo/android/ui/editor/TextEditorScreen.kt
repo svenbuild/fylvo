@@ -46,6 +46,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.launch
 import io.github.svenbuild.fylvo.android.R
 import io.github.svenbuild.fylvo.android.ui.files.FileKind
@@ -92,6 +94,8 @@ fun TextEditorScreen(viewModel: TextEditorViewModel, onClose: (wroteSomething: B
         }
     }
     BackHandler { leave() }
+    // Fylvo: the app may be closed in the background.
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.keepDraft() }
 
     LaunchedEffect(state.message) {
         state.message?.let {
