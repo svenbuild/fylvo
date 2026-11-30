@@ -60,9 +60,10 @@ AAPT2="${TOOLS}aapt2"; [ -f "${AAPT2}.exe" ] && AAPT2="${AAPT2}.exe"
 
 # 1. Signature: valid, exactly one signer, the Fylvo release key.
 CERTS="$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null)" || fail "the APK signature is not valid (unsigned?)"
-SIGNERS="$(printf '%s\n' "$CERTS" | grep -c 'certificate SHA-256 digest:' || true)"
+# Some build tools print its certificate once per signature scheme.
+CERT="$(printf '%s\n' "$CERTS" | sed -n 's/.*certificate SHA-256 digest: *//p' | tr -d '\r' | sort -u)"
+SIGNERS="$(printf '%s\n' "$CERT" | grep -c . || true)"
 [ "$SIGNERS" = "1" ] || fail "expected exactly one signer, found $SIGNERS"
-CERT="$(printf '%s\n' "$CERTS" | sed -n 's/.*certificate SHA-256 digest: *//p' | tr -d '\r')"
 [ "$CERT" = "$RELEASE_CERT" ] || fail "signed with $CERT, not with the Fylvo release key (debug build?)"
 
 # 2. Package and version from the manifest.

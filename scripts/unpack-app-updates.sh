@@ -52,7 +52,8 @@ check_android() {
   local tools certs code
   check android apk
   tools="$(ls -d "${ANDROID_HOME:?ANDROID_HOME is not set}"/build-tools/*/ | sort -V | tail -1)"
-  certs="$("${tools}apksigner" verify --print-certs "$FILE" | sed -n 's/.*certificate SHA-256 digest: *//p')" || fail "the APK signature is not valid"
+  # Some build tools print the certificate of one signer once per signature scheme.
+  certs="$("${tools}apksigner" verify --print-certs "$FILE" | sed -n 's/.*certificate SHA-256 digest: *//p' | sort -u)" || fail "the APK signature is not valid"
   [ "$certs" = "$CERT" ] || fail "the APK is not signed with the Fylvo release key only"
   code="$("${tools}aapt2" dump badging "$FILE" | sed -n "1s/.* versionCode='\([0-9]*\)'.*/\1/p")"
   [ "$code" = "$(field android version_code)" ] || fail "the APK has another version than its release.json"
