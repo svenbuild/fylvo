@@ -83,6 +83,8 @@ type (
 		OwnerID         int
 		FileID          int
 		Props           *types.ShareProps
+		// Fylvo: the members of Existed stay as they are in the moment of the write.
+		KeepMembers bool
 	}
 
 	ListShareArgs struct {
@@ -138,6 +140,13 @@ func (c *shareClient) Upsert(ctx context.Context, params *CreateShareParams) (*e
 		// Fylvo: what came in over the link stays counted, as it is counted right now.
 		if current, err := c.client.Share.Get(ctx, params.Existed.ID); err == nil && current.Props != nil && params.Props != nil {
 			params.Props.Uploaded = current.Props.Uploaded
+			// Whoever left the shared folder since it was read does not come back.
+			params.Props.Members = lo.Filter(params.Props.Members, func(m types.ShareMember, _ int) bool {
+				return params.Existed.Props.Member(m.UserID) == nil || current.Props.Member(m.UserID) != nil
+			})
+			if params.KeepMembers {
+				params.Props.Members = current.Props.Members
+			}
 		}
 
 		createQuery := c.client.Share.

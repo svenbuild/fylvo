@@ -130,7 +130,7 @@ func newShares(ctx context.Context, dep dependency.Dep, m manager.FileManager, u
 
 func newUploads(ctx context.Context, dep dependency.Dep, m manager.FileManager, u *ent.User, since time.Time,
 	isNew func(time.Time) bool) ([]InboxItem, error) {
-	entries, err := activityClient(dep).ListShareUploads(ctx, since, int(activity.FileUpload))
+	entries, err := activityClient(dep).ListShareEntries(ctx, since, int(activity.FileUpload))
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeDBError, "Failed to list uploads", err)
 	}
@@ -146,25 +146,52 @@ func newUploads(ctx context.Context, dep dependency.Dep, m manager.FileManager, 
 		return nil, serializer.NewError(serializer.CodeDBError, "Failed to list shares", err)
 	}
 
-	items := []InboxItem{}
+	// What members add to a shared folder is their daily work, not a delivery. folders holds the
+	// folder of every share that is left.
+	folders := make(map[int]int, len(byShare))
+	for id, uploads := range byShare {
+		folders[id] = uploads[0].ParentID
+	}
 	for _, share := range shares {
-		// What members add to a shared folder is their daily work, not a delivery.
 		if share.Props.IsMemberOnly() || share.Edges.File == nil {
+			delete(folders, share.ID)
 			continue
 		}
-		folder, err := m.TraverseFile(ctx, share.Edges.File.ID)
-		if err != nil || folder.Uri(false).FileSystem() != constants.FileSystemMy {
+		folders[share.ID] = share.Edges.File.ID
+	}
+	// What came in stays when its link is removed. The log tells what the share was.
+	if len(shares) < len(byShare) {
+		removed, err := activityClient(dep).ListShareEntries(ctx, time.Now().Add(-inboxMaxAge), int(activity.ShareDelete))
+		if err != nil {
+			return nil, serializer.NewError(serializer.CodeDBError, "Failed to list removed shares", err)
+		}
+		for _, e := range removed {
+			if _, ok := folders[e.ShareID]; !ok || e.OwnerID != u.ID || e.Content == nil {
+				continue
+			}
+			if e.Content.Target == activity.ShareKindMembers {
+				delete(folders, e.ShareID)
+			} else {
+				folders[e.ShareID] = e.FileID
+			}
+		}
+	}
+
+	items := []InboxItem{}
+	for id, folderID := range folders {
+		folder, err := m.TraverseFile(ctx, folderID)
+		if err != nil || folder.OwnerID() != u.ID || folder.Uri(false).FileSystem() != constants.FileSystemMy {
 			continue
 		}
 
-		uploads := byShare[share.ID]
+		uploads := byShare[id]
 		who := ""
 		if uploaders := lo.Uniq(lo.Map(uploads, func(e *ent.Activity, _ int) int { return e.UserID })); len(uploaders) == 1 && uploaders[0] != 0 {
 			if uploader, ok := loadUsers(ctx, dep, uploaders)[uploaders[0]]; ok {
 				who = uploader.Nick
 			}
 		}
-		items = append(items, InboxItem{Kind: inboxUpload, ID: hashid.EncodeShareID(dep.HashIDEncoder(), share.ID),
+		items = append(items, InboxItem{Kind: inboxUpload, ID: hashid.EncodeShareID(dep.HashIDEncoder(), id),
 			At: uploads[0].CreatedAt.UTC(), Who: who, Name: folder.DisplayName(), URI: folder.Uri(false).String(), Count: len(uploads)})
 	}
 	return items, nil

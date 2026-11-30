@@ -1,10 +1,14 @@
 package fylvo
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
+	entactivity "github.com/cloudreve/Cloudreve/v4/ent/activity"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
@@ -112,6 +116,45 @@ func TestInboxUploads(t *testing.T) {
 	require.Equal(t, "outsider", items[0].Who)
 }
 
+func TestInboxUploadsOutliveTheirLink(t *testing.T) {
+	e := newActivityEnv(t)
+	recorder := activity.Start(activityClient(e.dep), e.dep.Logger())
+	t.Cleanup(recorder.Close)
+	link, members := e.shareID(e.link), e.shareID(e.memberShare)
+	at := time.Now().Add(-time.Minute)
+	e.uploaded(0, link, at)
+	e.uploaded(e.outsider.ID, link, at.Add(time.Second))
+	e.uploaded(e.member.ID, members, at)
+	remove := func(id int) {
+		share, err := e.dep.ShareClient().GetByID(context.WithValue(e.ctx, inventory.LoadShareFile{}, true), id)
+		require.NoError(t, err)
+		require.NoError(t, e.dep.ShareClient().Delete(e.ctx, id))
+		activity.RecordShare(e.ctx, activity.ShareDelete, e.owner.ID, share, nil)
+	}
+	want := []InboxItem{{Kind: "upload", ID: e.uri(e.link).ID(""), Name: "Shared", URI: "cloudreve://my/Shared", Count: 2}}
+	inbox := func() []InboxItem {
+		items := e.inbox(e.owner, at.Add(-time.Second))
+		for i := range items {
+			items[i].At = time.Time{}
+		}
+		return items
+	}
+
+	remove(link)
+	remove(members)
+	recorder.Flush()
+	require.Equal(t, want, inbox(), "of a link also what signed-in visitors brought, of a shared folder nothing")
+	require.Empty(t, e.inbox(e.outsider, at.Add(-time.Second)))
+
+	// Without the entry of the removal, the uploads tell the folder.
+	_, err := e.client.Activity.Delete().Where(entactivity.Type(int(activity.ShareDelete)), entactivity.ShareID(link)).Exec(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, want, inbox())
+
+	require.NoError(t, manager.NewFileManager(e.dep, e.owner).Delete(e.ctx, []*fs.URI{e.uri("cloudreve://my/Shared")}))
+	require.Empty(t, inbox(), "a folder in the trash is not told")
+}
+
 func TestContacts(t *testing.T) {
 	e := newActivityEnv(t)
 	first, second := e.newUser("first"), e.newUser("second")
@@ -181,4 +224,64 @@ func TestMembersAreDatedOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.WithinDuration(t, old, *share.Props.Member(e.member.ID).AddedAt, time.Millisecond)
 	require.WithinDuration(t, time.Now(), *share.Props.Member(e.outsider.ID).AddedAt, 5*time.Second)
+}
+
+// duringUpdate does something between reading a share and writing it.
+type duringUpdate struct {
+	inventory.ShareClient
+	do func()
+}
+
+func (c *duringUpdate) Upsert(ctx context.Context, params *inventory.CreateShareParams) (*ent.Share, error) {
+	c.do()
+	return c.ShareClient.Upsert(ctx, params)
+}
+
+// editWhile edits the shared folder as its owner while do happens.
+func (e *activityEnv) editWhile(args *manager.CreateShareArgs, do func()) *ent.Share {
+	dep := dependency.NewDependency(dependency.WithLogger(e.dep.Logger()), dependency.WithConfigPath(filepath.Join(e.t.TempDir(), "conf.ini")),
+		dependency.WithDbClient(e.client), dependency.WithKV(e.dep.KV()), dependency.WithHashIDEncoder(e.hasher),
+		dependency.WithShareClient(&duringUpdate{e.dep.ShareClient(), do}))
+	args.ExistedShareID, args.MemberOnly = e.shareID(e.memberShare), true
+	share, err := manager.NewFileManager(dep, e.owner).CreateOrUpdateShare(context.WithValue(e.ctx, dependency.DepCtx{}, dep),
+		e.uri("cloudreve://my/Shared"), args)
+	require.NoError(e.t, err)
+	return share
+}
+
+func TestLeavingWinsOverAnEditOfTheOwner(t *testing.T) {
+	for name, members := range map[string]func(e *activityEnv) []types.ShareMember{
+		"without members": func(e *activityEnv) []types.ShareMember { return nil },
+		"with members": func(e *activityEnv) []types.ShareMember {
+			return []types.ShareMember{{UserID: e.member.ID}, {UserID: e.outsider.ID}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newActivityEnv(t)
+			expires := time.Now().Add(time.Hour)
+			share := e.editWhile(&manager.CreateShareArgs{Members: members(e), Expire: &expires}, func() {
+				_, err := e.dep.ShareClient().RemoveMember(e.ctx, e.shareID(e.memberShare), e.member.ID)
+				require.NoError(t, err)
+			})
+			require.NotNil(t, share.Expires, "the rest of the edit is stored")
+			require.True(t, share.Props.IsMemberOnly())
+			require.Nil(t, share.Props.Member(e.member.ID))
+			require.Equal(t, members(e) != nil, share.Props.Member(e.outsider.ID) != nil)
+
+			// The owner can add the person again.
+			share, err := manager.NewFileManager(e.dep, e.owner).CreateOrUpdateShare(e.ctx, e.uri("cloudreve://my/Shared"), &manager.CreateShareArgs{
+				ExistedShareID: e.shareID(e.memberShare), MemberOnly: true, Members: []types.ShareMember{{UserID: e.member.ID}}})
+			require.NoError(t, err)
+			require.NotNil(t, share.Props.Member(e.member.ID))
+		})
+	}
+}
+
+func TestAnEditWithoutMembersKeepsThem(t *testing.T) {
+	e := newActivityEnv(t)
+	share := e.editWhile(&manager.CreateShareArgs{}, func() {
+		require.NoError(t, e.client.Share.UpdateOneID(e.shareID(e.memberShare)).SetProps(&types.ShareProps{MemberOnly: true,
+			Members: []types.ShareMember{{UserID: e.member.ID}, {UserID: e.outsider.ID}}}).Exec(e.ctx))
+	})
+	require.Len(t, share.Props.Members, 2, "somebody added meanwhile stays")
 }

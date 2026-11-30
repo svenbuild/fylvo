@@ -381,6 +381,7 @@ func (l *manager) CreateOrUpdateShare(ctx context.Context, path *fs.URI, args *C
 		RemainDownloads: remainDownloads,
 		Existed:         existed,
 		Props:           props,
+		KeepMembers:     args.Members == nil,
 	})
 
 	if err != nil {

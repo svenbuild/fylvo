@@ -34,8 +34,8 @@ type (
 		CreateBulk(ctx context.Context, entries []*ent.ActivityCreate) error
 		// List returns entries matching args, newest first.
 		List(ctx context.Context, args *ListActivityArgs) (*ListActivityResult, error)
-		// ListShareUploads returns the uploads that came in through a share since t, newest first.
-		ListShareUploads(ctx context.Context, t time.Time, uploadType int) ([]*ent.Activity, error)
+		// ListShareEntries returns the entries of a type that name a share since t, newest first.
+		ListShareEntries(ctx context.Context, t time.Time, entryType int) ([]*ent.Activity, error)
 		// DeleteBefore removes up to limit entries older than t and returns how many it removed.
 		DeleteBefore(ctx context.Context, t time.Time, limit int) (int, error)
 	}
@@ -140,16 +140,16 @@ func (c *activityClient) List(ctx context.Context, args *ListActivityArgs) (*Lis
 	return res, nil
 }
 
-func (c *activityClient) ListShareUploads(ctx context.Context, t time.Time, uploadType int) ([]*ent.Activity, error) {
+func (c *activityClient) ListShareEntries(ctx context.Context, t time.Time, entryType int) ([]*ent.Activity, error) {
 	// Only by date, see DeleteBefore: SQLite would read all entries of an owner. It compares
 	// dates as text, so the hour covers a change of the offset (summer time); callers look at
 	// the exact date and the owner.
 	entries, err := c.client.Activity.Query().
-		Where(activity.CreatedAtGT(t.Local().Add(-time.Hour)), activity.Type(uploadType), activity.ShareIDGT(0)).
+		Where(activity.CreatedAtGT(t.Local().Add(-time.Hour)), activity.Type(entryType), activity.ShareIDGT(0)).
 		Order(activity.ByCreatedAt(sql.OrderDesc())).
 		All(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list uploads through shares: %w", err)
+		return nil, fmt.Errorf("failed to list entries of shares: %w", err)
 	}
 
 	return entries, nil
