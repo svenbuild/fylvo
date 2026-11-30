@@ -144,3 +144,10 @@ func (f *fileClient) hasExactChild(ctx context.Context, parent *ent.File, name s
 	}
 	return f.client.File.Query().Where(file.FileChildren(parent.ID), file.Name(name)).Exist(ctx)
 }
+
+func (f *fileClient) ListChildNames(ctx context.Context, parent int) ([]*ent.File, error) {
+	return f.client.File.Query().
+		Where(file.FileChildren(parent)).
+		Select(file.FieldID, file.FieldName, file.FieldType).
+		All(ctx)
+}

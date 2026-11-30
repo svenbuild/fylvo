@@ -214,7 +214,7 @@ func TestExistingTwinsStayUsable(t *testing.T) {
 	require.NoError(t, err)
 	parent, err := e.client.File.Get(e.ctx, legacy.FileChildren)
 	require.NoError(t, err)
-	require.NoError(t, e.fileClient.SetParent(e.ctx, []*ent.File{legacy}, parent))
+	require.NoError(t, e.fileClient.SetParent(e.ctx, []*ent.File{legacy}, parent, nil))
 
 	// A twin can be renamed to a free name, not to another spelling of its twin.
 	requireCode(t, e.rename(owner, "cloudreve://my/Shared/Doc.txt", "DOC.txt"), serializer.CodeNameCaseTaken)

@@ -348,6 +348,9 @@ type (
 		ModifiedAt *time.Time
 		// Fylvo: name of the copy (see WithCopyName).
 		CopyName string
+		// Fylvo: names taken in the destination of a move or copy (see WithOnConflict).
+		OnConflict      string
+		ReportConflicts bool
 	}
 
 	// Option extra options for sending requests

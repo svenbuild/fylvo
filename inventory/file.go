@@ -182,7 +182,10 @@ type FileClient interface {
 	// Rename renames a file
 	Rename(ctx context.Context, original *ent.File, newName string) (*ent.File, error)
 	// SetParent sets parent of group of files
-	SetParent(ctx context.Context, files []*ent.File, parent *ent.File) error
+	// Fylvo: names holds, by ID, the files that get another name with the move.
+	SetParent(ctx context.Context, files []*ent.File, parent *ent.File, names map[int]string) error
+	// ListChildNames Fylvo: lists ID, name and type of the entries of a folder.
+	ListChildNames(ctx context.Context, parent int) ([]*ent.File, error)
 	// CreateFile creates a file with given parameters, returns created File, default Entity, and storage diff for owner.
 	CreateFile(ctx context.Context, root *ent.File, args *CreateFileParameters) (*ent.File, *ent.Entity, StorageDiff, error)
 	// UpgradePlaceholder upgrades a placeholder entity to a real version entity
@@ -1051,9 +1054,16 @@ func (f *fileClient) CreateEntity(ctx context.Context, file *ent.File, args *Ent
 	return created, diff, nil
 }
 
-func (f *fileClient) SetParent(ctx context.Context, files []*ent.File, parent *ent.File) error {
-	groups, _ := f.batchInCondition(intsets.MaxInt, 10, 1, lo.Map(files, func(file *ent.File, index int) int {
-		return file.ID
+func (f *fileClient) SetParent(ctx context.Context, files []*ent.File, parent *ent.File, names map[int]string) error {
+	for id, name := range names {
+		if err := f.client.File.UpdateOneID(id).SetParent(parent).SetName(name).Exec(ctx); err != nil {
+			return fmt.Errorf("failed to set parent field and name: %w", err)
+		}
+	}
+
+	groups, _ := f.batchInCondition(intsets.MaxInt, 10, 1, lo.FilterMap(files, func(file *ent.File, index int) (int, bool) {
+		_, named := names[file.ID]
+		return file.ID, !named
 	}))
 	for _, group := range groups {
 		_, err := f.client.File.Update().SetParent(parent).Where(group).Save(ctx)

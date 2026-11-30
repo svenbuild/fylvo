@@ -337,30 +337,9 @@ func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 		return serializer.NewError(serializer.CodeDBError, "Failed to start transaction", err)
 	}
 
-	for _, target := range targets {
-		modifiedAt, err := keptModifiedAt(ctx, fc, target.Model)
-		if err != nil {
-			_ = inventory.Rollback(tx)
-			return serializer.NewError(serializer.CodeDBError, "failed to read file date", err)
-		}
-
-		// Perform soft-delete
-		if err := fc.SoftDelete(ctx, target.Model); err != nil {
-			_ = inventory.Rollback(tx)
-			return serializer.NewError(serializer.CodeDBError, "failed to soft-delete file", err)
-		}
-
-		// Save restore uri into metadata
-		if err := fc.UpsertMetadata(ctx, target.Model, map[string]string{
-			MetadataRestoreUri: target.Uri(true).String(),
-			MetadataExpectedCollectTime: strconv.FormatInt(
-				time.Now().Add(time.Duration(target.Owner().Edges.Group.Settings.TrashRetention)*time.Second).Unix(),
-				10),
-			MetadataRestoreModifiedAt: modifiedAt,
-		}, nil); err != nil {
-			_ = inventory.Rollback(tx)
-			return serializer.NewError(serializer.CodeDBError, "failed to update metadata", err)
-		}
+	if err := moveToTrash(ctx, fc, targets); err != nil {
+		_ = inventory.Rollback(tx)
+		return err
 	}
 
 	// Commit transaction
@@ -374,6 +353,33 @@ func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 	f.emitFileDeleted(ctx, targets...)
 
 	return ae.Aggregate()
+}
+
+// moveToTrash moves the targets to the trash of their owner, in the transaction of fc.
+func moveToTrash(ctx context.Context, fc inventory.FileClient, targets []*File) error {
+	for _, target := range targets {
+		modifiedAt, err := keptModifiedAt(ctx, fc, target.Model)
+		if err != nil {
+			return serializer.NewError(serializer.CodeDBError, "failed to read file date", err)
+		}
+
+		// Perform soft-delete
+		if err := fc.SoftDelete(ctx, target.Model); err != nil {
+			return serializer.NewError(serializer.CodeDBError, "failed to soft-delete file", err)
+		}
+
+		// Save restore uri into metadata
+		if err := fc.UpsertMetadata(ctx, target.Model, map[string]string{
+			MetadataRestoreUri: target.Uri(true).String(),
+			MetadataExpectedCollectTime: strconv.FormatInt(
+				time.Now().Add(time.Duration(target.Owner().Edges.Group.Settings.TrashRetention)*time.Second).Unix(),
+				10),
+			MetadataRestoreModifiedAt: modifiedAt,
+		}, nil); err != nil {
+			return serializer.NewError(serializer.CodeDBError, "failed to update metadata", err)
+		}
+	}
+	return nil
 }
 
 func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([]fs.Entity, *fs.IndexDiff, error) {
@@ -639,7 +645,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 	}
 
 	ae := serializer.NewAggregateError()
-	fileNavGroup := make(map[Navigator][]*File)
+	navigators := make(map[*File]Navigator)
 	dstRootPath := destination.Uri(true)
 	ctx = context.WithValue(ctx, inventory.LoadFileEntity{}, true)
 	ctx = context.WithValue(ctx, inventory.LoadFileMetadata{}, true)
@@ -692,12 +698,17 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 		}
 
 		targets = append(targets, target)
-		if isCopy {
-			if _, ok := fileNavGroup[navigator]; !ok {
-				fileNavGroup[navigator] = make([]*File, 0)
-			}
-			fileNavGroup[navigator] = append(fileNavGroup[navigator], target)
-		}
+		navigators[target] = navigator
+	}
+
+	// Fylvo: names that are taken in the destination, see fylvo_move_conflicts.go.
+	plan, err := f.resolveConflicts(ctx, targets, destination, dst, isCopy, o.FsOption)
+	if err != nil {
+		return nil, err
+	}
+	targets = plan.targets
+	if o.CopyName != "" && len(targets) == 1 {
+		plan.names[targets[0].ID()] = o.CopyName
 	}
 
 	indexDiff := &fs.IndexDiff{}
@@ -710,7 +721,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 		// Lock destination
 		dstBase := destination.Uri(true)
 		dstLockTargets := lo.Map(targets, func(value *File, key int) *LockByPath {
-			return &LockByPath{dstBase.Join(lo.Ternary(o.CopyName != "", o.CopyName, value.Name())), destination, value.Type(), ""}
+			return &LockByPath{dstBase.Join(plan.name(value)), destination, value.Type(), ""}
 		})
 		allLockTargets := make([]*LockByPath, 0, len(targets)*2)
 		if !isCopy {
@@ -725,6 +736,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 			allLockTargets = append(allLockTargets, dstRestoreTargets...)
 		}
 		allLockTargets = append(allLockTargets, dstLockTargets...)
+		allLockTargets = append(allLockTargets, plan.replacedLocks()...)
 		ls, err := f.acquireByPath(ctx, -1, f.user, false, fs.LockApp(fs.ApplicationMoveCopy), allLockTargets...)
 		defer func() { _ = f.Release(ctx, ls) }()
 		if err != nil {
@@ -738,6 +750,10 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 				entry: f.activityEntry(activity.FileMove, target, nil)}
 		})
 
+		trashed := lo.Map(plan.replaced, func(replaced *File, _ int) activity.Entry {
+			return f.activityEntry(activity.FileTrash, replaced, nil)
+		})
+
 		// Start transaction to move files
 		fc, tx, ctx, err := inventory.WithTx(ctx, f.fileClient)
 		if err != nil {
@@ -749,10 +765,15 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 			storageDiff         inventory.StorageDiff
 			indexDiffBatch      *fs.IndexDiff
 		)
+		if err = plan.trashReplaced(ctx, fc, destination); err != nil {
+			_ = inventory.Rollback(tx)
+			return nil, err
+		}
 		if isCopy {
-			copiedNewTargetsMap, storageDiff, indexDiffBatch, err = f.copyFiles(ctx, fileNavGroup, destination, fc, o.CopyName)
+			fileNavGroup := lo.GroupBy(targets, func(target *File) Navigator { return navigators[target] })
+			copiedNewTargetsMap, storageDiff, indexDiffBatch, err = f.copyFiles(ctx, fileNavGroup, destination, fc, plan.names)
 		} else {
-			storageDiff, indexDiffBatch, err = f.moveFiles(ctx, targets, destination, fc, dstNavigator)
+			storageDiff, indexDiffBatch, err = f.moveFiles(ctx, targets, destination, fc, plan.names)
 		}
 
 		if err != nil {
@@ -765,6 +786,11 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 		if err := inventory.CommitWithStorageDiff(ctx, tx, f.l, f.userClient); err != nil {
 			return nil, serializer.NewError(serializer.CodeDBError, "Failed to commit move change", err)
 		}
+
+		for _, e := range trashed {
+			activity.Record(ctx, e)
+		}
+		f.emitFileDeleted(ctx, plan.replaced...)
 
 		for i, target := range targets {
 			if isCopy {
@@ -779,8 +805,11 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 				e.Content.ToFolder = folderName(destination)
 				activity.Record(ctx, e)
 			} else {
-				f.emitFileMoved(ctx, target, destination)
+				f.emitFileMoved(ctx, target, destination, plan.name(target))
 				if e, ok := before[i].moved(destination); ok {
+					if name, renamed := plan.names[target.ID()]; renamed {
+						e.Content.OldName, e.Content.Name = e.Content.Name, name
+					}
 					activity.Record(ctx, e)
 				}
 			}
@@ -1009,10 +1038,10 @@ func (f *DBFS) deleteFiles(ctx context.Context, targets map[Navigator][]*File, f
 	return allStaleEntities, storageDiff, indexToDelete, nil
 }
 
-// copyFiles copies the targets into destination. copyName, if not empty, is the name of the copy
-// of the one target.
+// copyFiles copies the targets into destination. names holds, by ID, the targets whose copy gets
+// another name.
 func (f *DBFS) copyFiles(ctx context.Context, targets map[Navigator][]*File, destination *File, fc inventory.FileClient,
-	copyName string) (map[int]*ent.File, inventory.StorageDiff, *fs.IndexDiff, error) {
+	names map[int]string) (map[int]*ent.File, inventory.StorageDiff, *fs.IndexDiff, error) {
 	if f.user.Edges.Group == nil {
 		return nil, nil, nil, fmt.Errorf("user group not loaded")
 	}
@@ -1083,9 +1112,9 @@ func (f *DBFS) copyFiles(ctx context.Context, targets map[Navigator][]*File, des
 			}
 			copied, diff, err := fc.Copy(ctx, &inventory.CopyParameter{
 				Files: lo.Map(targets, func(item *File, index int) *ent.File {
-					if level == 0 && copyName != "" {
+					if name, ok := names[item.ID()]; ok && level == 0 {
 						renamed := *item.Model
-						renamed.Name = copyName
+						renamed.Name = name
 						return &renamed
 					}
 					return item.Model
@@ -1138,13 +1167,13 @@ func (f *DBFS) copyFiles(ctx context.Context, targets map[Navigator][]*File, des
 	return newTargetsMap, storageDiff, indexDiff, nil
 }
 
-func (f *DBFS) moveFiles(ctx context.Context, targets []*File, destination *File, fc inventory.FileClient, n Navigator) (inventory.StorageDiff, *fs.IndexDiff, error) {
+func (f *DBFS) moveFiles(ctx context.Context, targets []*File, destination *File, fc inventory.FileClient, names map[int]string) (inventory.StorageDiff, *fs.IndexDiff, error) {
 	models := lo.Map(targets, func(value *File, key int) *ent.File {
 		return value.Model
 	})
 
 	// Change targets' parent
-	if err := fc.SetParent(ctx, models, destination.Model); err != nil {
+	if err := fc.SetParent(ctx, models, destination.Model, names); err != nil {
 		return nil, nil, writeError(err, "Failed to move file")
 	}
 
@@ -1159,7 +1188,11 @@ func (f *DBFS) moveFiles(ctx context.Context, targets []*File, destination *File
 		}
 
 		// renaming it to its original name
-		if _, err := fc.Rename(ctx, file.Model, file.DisplayName()); err != nil {
+		restoredName, ok := names[file.ID()]
+		if !ok {
+			restoredName = file.DisplayName()
+		}
+		if _, err := fc.Rename(ctx, file.Model, restoredName); err != nil {
 			return storageDiff, nil, writeError(err, "Failed to rename file from trash bin to its original name")
 		}
 
@@ -1173,5 +1206,18 @@ func (f *DBFS) moveFiles(ctx context.Context, targets []*File, destination *File
 		}
 	}
 
-	return storageDiff, nil, nil
+	// Fylvo: the search index follows a name that changed with the move.
+	indexDiff := &fs.IndexDiff{}
+	for _, file := range targets {
+		name, renamed := names[file.ID()]
+		if _, indexed := file.Metadata()[FullTextIndexKey]; renamed && indexed {
+			indexDiff.IndexToRename = append(indexDiff.IndexToRename, fs.IndexDiffRenameDetails{
+				Uri:      *destination.Uri(false).Join(name),
+				FileID:   file.ID(),
+				EntityID: file.PrimaryEntityID(),
+			})
+		}
+	}
+
+	return storageDiff, indexDiff, nil
 }

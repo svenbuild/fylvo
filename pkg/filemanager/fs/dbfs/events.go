@@ -61,7 +61,7 @@ func (f *DBFS) emitFileDeleted(ctx context.Context, files ...*File) {
 	}
 }
 
-func (f *DBFS) emitFileMoved(ctx context.Context, src, dst *File) {
+func (f *DBFS) emitFileMoved(ctx context.Context, src, dst *File, name string) {
 	srcSubMap := lo.SliceToMap(f.getEligibleSubscriber(ctx, src, true), func(subscriber foundSubscriber) (string, *foundSubscriber) {
 		return subscriber.ID(), &subscriber
 	})
@@ -77,7 +77,7 @@ func (f *DBFS) emitFileMoved(ctx context.Context, src, dst *File) {
 				Type:   eventhub.EventTypeRename,
 				FileID: hashid.EncodeFileID(f.hasher, src.Model.ID),
 				From:   subscriber.relativePath(src),
-				To:     path.Join(dstSub.relativePath(dst), src.Name()),
+				To:     path.Join(dstSub.relativePath(dst), name),
 			})
 			delete(dstSubMap, subId)
 		} else {
@@ -95,7 +95,7 @@ func (f *DBFS) emitFileMoved(ctx context.Context, src, dst *File) {
 		subscriber.Publish(eventhub.Event{
 			Type:   eventhub.EventTypeCreate,
 			FileID: hashid.EncodeFileID(f.hasher, src.Model.ID),
-			From:   path.Join(subscriber.relativePath(dst), src.Name()),
+			From:   path.Join(subscriber.relativePath(dst), name),
 		})
 	}
 

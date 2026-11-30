@@ -24,6 +24,9 @@ const (
 	CodeArchiveWrongPassword = 40907
 	// CodeArchiveIncomplete the server would leave something out of the archive
 	CodeArchiveIncomplete = 40908
+	// CodeNameTakenBatch names of a move or copy are taken in the destination and nothing was
+	// changed; data holds the first of them and how many there are. Only sent when asked for.
+	CodeNameTakenBatch = 40909
 
 	// 40920 to 40929: connected storages (pkg/connected).
 

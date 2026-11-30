@@ -25,17 +25,8 @@ const maxNameLength = 255
 
 // freeName returns an address next to taken that no file has yet: "name (1).ext" and so on.
 func (f *DBFS) freeName(ctx context.Context, navigator Navigator, taken *fs.URI) (*fs.URI, error) {
-	ext := path.Ext(taken.Name())
-	base := strings.TrimSuffix(taken.Name(), ext)
-
 	for i := 1; i <= maxFreeNameTries; i++ {
-		// A name that is as long as names may be makes room for the addition.
-		addition := fmt.Sprintf(" (%d)%s", i, ext)
-		if room := maxNameLength - len(addition); room > 0 && len(base) > room {
-			base = strings.ToValidUTF8(base[:room], "")
-		}
-
-		candidate := taken.DirUri().Join(base + addition)
+		candidate := taken.DirUri().Join(numberedName(taken.Name(), path.Ext(taken.Name()), i))
 		closest, err := f.getFileByPath(ctx, navigator, candidate)
 		if err != nil && !ent.IsNotFound(err) {
 			return nil, fmt.Errorf("failed to look for a free name: %w", err)
@@ -51,6 +42,17 @@ func (f *DBFS) freeName(ctx context.Context, navigator Navigator, taken *fs.URI)
 	}
 
 	return nil, fs.ErrFileExisted
+}
+
+// numberedName puts number i into name, before its extension ext.
+func numberedName(name, ext string, i int) string {
+	base := strings.TrimSuffix(name, ext)
+	// A name that is as long as names may be makes room for the addition.
+	addition := fmt.Sprintf(" (%d)%s", i, ext)
+	if room := maxNameLength - len(addition); room > 0 && len(base) > room {
+		base = strings.ToValidUTF8(base[:room], "")
+	}
+	return base + addition
 }
 
 // nameTaken reports whether target is taken: by an entry of exactly that name or by one whose

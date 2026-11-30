@@ -321,6 +321,10 @@ type (
 		Copy bool     `json:"copy"`
 		// Ids is for addresses of a connected storage (Fylvo): the ids of the rows as last listed.
 		Ids connectedIDs `json:"ids"`
+		// Fylvo: what happens to names the destination already holds, see fs.WithOnConflict.
+		// Not for connected storages.
+		OnConflict      string `json:"on_conflict" binding:"omitempty,oneof=keep_both skip replace"`
+		ReportConflicts bool   `json:"report_conflicts"`
 	}
 )
 
@@ -355,7 +359,7 @@ func (s *MoveFileService) Move(c *gin.Context) error {
 		return serializer.NewError(serializer.CodeParamErr, "unknown destination uri", err)
 	}
 
-	return m.MoveOrCopy(c, uris, dst, s.Copy)
+	return m.MoveOrCopy(c, uris, dst, s.Copy, fs.WithOnConflict(s.OnConflict), fs.WithReportConflicts(s.ReportConflicts))
 }
 
 type (
