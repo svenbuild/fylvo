@@ -5,6 +5,8 @@ import { getFileInfo } from "../../../api/api.ts";
 import { FileResponse } from "../../../api/explorer.ts";
 import { closeSidebar } from "../../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
+import { useViewerBack } from "../../Viewers/viewerBack.ts";
+import { FileManagerIndex } from "../FileManager.tsx";
 import { SideBarProps } from "./Sidebar.tsx";
 import SidebarContent from "./SidebarContent.tsx";
 import { rowUnsupported } from "../Connected/ConnectedMark.tsx";
@@ -22,6 +24,12 @@ const SidebarDialog = ({ inPhotoViewer }: SideBarProps) => {
   const dispatch = useAppDispatch();
   const sidebarOpen = useAppSelector((state) => state.globalState.sidebarOpen);
   const sidebarTarget = useAppSelector((state) => state.globalState.sidebarTarget);
+  // Fylvo: of the open folder, or of a picture opened from elsewhere; not on other pages.
+  const imageOpen = useAppSelector((state) => !!state.globalState.imageViewer?.open);
+  const folderOpen = useAppSelector((state) => !!state.fileManager[FileManagerIndex.main].path);
+  const open = !!sidebarOpen && (imageOpen || folderOpen);
+  // The picture is hidden behind the details: Back leads to it.
+  useViewerBack(open && imageOpen, () => dispatch(closeSidebar()));
   // null: not valid, undefined: not loaded, FileResponse: loaded
   const [target, setTarget] = useState<FileResponse | undefined | null>(undefined);
 
@@ -58,7 +66,7 @@ const SidebarDialog = ({ inPhotoViewer }: SideBarProps) => {
     <Dialog
       fullScreen
       TransitionComponent={Transition}
-      open={!!sidebarOpen}
+      open={open}
       onClose={() => {
         dispatch(closeSidebar());
       }}

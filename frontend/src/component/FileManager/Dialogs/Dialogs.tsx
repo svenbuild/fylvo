@@ -24,6 +24,7 @@ import EpubViewer from "../../Viewers/EpubViewer/EpubViewer.tsx";
 import ImageViewer from "../../Viewers/ImageViewer/ImageViewer.tsx";
 import CreateNew from "./CreateNew.tsx";
 import { useAppSelector } from "../../../redux/hooks.ts";
+import { Theme, useMediaQuery } from "@mui/material";
 import React, { Component, lazy, ReactNode, Suspense } from "react";
 import DirectLinks from "./DirectLinks/DirectLinks.tsx";
 
@@ -36,6 +37,7 @@ const ColumnSetting = lazy(() => import("../Explorer/ListView/ColumnSetting.tsx"
 const ExcalidrawViewer = lazy(() => import("../../Viewers/Excalidraw/ExcalidrawViewer.tsx"));
 const DirectLinksControl = lazy(() => import("./DirectLinksControl.tsx"));
 const ArchivePreview = lazy(() => import("../../Viewers/ArchivePreview/ArchivePreview.tsx"));
+const SidebarDialog = lazy(() => import("../Sidebar/SidebarDialog.tsx"));
 const DesktopMountSetup = lazy(() => import("./DesktopMountSetup.tsx"));
 
 // A dialog whose code failed to load shows nothing; the file manager stays.
@@ -67,6 +69,9 @@ const Dialogs = () => {
   const archivePreview = useAppSelector((state) => state.globalState.archiveViewer);
   const desktopMountSetup = useAppSelector((state) => state.globalState.desktopMountSetupDialogOpen);
 
+  const sidebarOpen = useAppSelector((state) => state.globalState.sidebarOpen);
+  const isTablet = useMediaQuery((theme: Theme) => theme.breakpoints.down("md"));
+
   return (
     <>
       <CreateNew />
@@ -94,6 +99,11 @@ const Dialogs = () => {
       <CustomViewer />
       <EpubViewer />
       <ImageViewer />
+      {isTablet && sidebarOpen != undefined && (
+        <LazyDialog>
+          <SidebarDialog />
+        </LazyDialog>
+      )}
       {showCreateArchive != undefined && (
         <LazyDialog>
           <CreateArchive />

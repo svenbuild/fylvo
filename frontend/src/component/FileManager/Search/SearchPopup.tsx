@@ -101,7 +101,8 @@ const SearchPopup = () => {
   const [keywords, setKeywords] = useState("");
   const [searchedKeyword, setSearchedKeyword] = useState("");
   const [treeSearchResults, setTreeSearchResults] = useState<FileResponse[]>([]);
-  const [nameResults, setNameResults] = useState<FileResponse[]>([]);
+  // Fylvo: with what they were searched for; they are not shown for anything else.
+  const [found, setFound] = useState<{ keywords: string; files: FileResponse[] }>();
   const [fullTextResults, setFullTextResults] = useState<FullTextSearchResultType[]>([]);
   const [fullTextTotal, setFullTextTotal] = useState(0);
   const [fullTextLoading, setFullTextLoading] = useState(false);
@@ -246,16 +247,16 @@ const SearchPopup = () => {
   // (each search walks the folders at the provider).
   useEffect(() => {
     if (keywords.trim().length < 2) {
-      setNameResults([]);
+      setFound(undefined);
       return;
     }
     const abort = new AbortController();
     const timer = setTimeout(() => {
-      const found: FileResponse[][] = [];
+      const answers: FileResponse[][] = [];
       fullSearchOptions
         .filter((base) => !inConnectedStorage(base))
         .forEach((base, i) => {
-          found[i] = [];
+          answers[i] = [];
           dispatch(
             getFileList(
               { uri: nameSearchUri(base, keywords) ?? base, page_size: nameResultCount, page: 0 },
@@ -267,9 +268,9 @@ const SearchPopup = () => {
             .catch(() => [])
             .then((files) => {
               if (!abort.signal.aborted) {
-                found[i] = files;
-                const byPath = new Map(found.flat().map((f) => [f.path, f]));
-                setNameResults([...byPath.values()].slice(0, nameResultCount));
+                answers[i] = files;
+                const byPath = new Map(answers.flat().map((f) => [f.path, f]));
+                setFound({ keywords, files: [...byPath.values()].slice(0, nameResultCount) });
               }
             });
         });
@@ -280,10 +281,12 @@ const SearchPopup = () => {
     };
   }, [keywords, fullSearchOptions, dispatch]);
 
+  const nameResults = useMemo(() => (found?.keywords === keywords ? found.files : []), [found, keywords]);
   // Already listed above.
   const otherTreeResults = useMemo(
-    () => treeSearchResults.filter((f) => !nameResults.some((n) => n.path == f.path)),
-    [treeSearchResults, nameResults],
+    () =>
+      searchedKeyword === keywords ? treeSearchResults.filter((f) => !nameResults.some((n) => n.path == f.path)) : [],
+    [treeSearchResults, searchedKeyword, keywords, nameResults],
   );
 
   const onEnter = useCallback(
