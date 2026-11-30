@@ -15,6 +15,7 @@ export interface GroupSelectionInputProps {
   emptyText?: string;
   fullWidth?: boolean;
   required?: boolean;
+  disabled?: boolean;
 }
 
 const AnonymousGroupId = 3;
@@ -27,6 +28,7 @@ const GroupSelectionInput = ({
   emptyText,
   fullWidth,
   required,
+  disabled,
 }: GroupSelectionInputProps) => {
   const dispatch = useAppDispatch();
   const [loading, setLoading] = useState(true);
@@ -58,7 +60,7 @@ const GroupSelectionInput = ({
   return (
     <FormControl fullWidth={fullWidth}>
       <DenseSelect
-        disabled={loading}
+        disabled={loading || disabled}
         value={value}
         onChange={(e) => handleChange(e.target.value as string)}
         required={required}

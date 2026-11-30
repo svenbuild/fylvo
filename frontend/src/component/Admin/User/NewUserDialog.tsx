@@ -5,13 +5,12 @@ import { adminControlSx } from "../Common/AdminPage.tsx";
 import { useNavigate } from "react-router-dom";
 import { upsertUser } from "../../../api/api";
 import { User, UserStatus } from "../../../api/dashboard";
-import { InviteResponse } from "../../../api/fylvo.ts";
 import { useAppDispatch } from "../../../redux/hooks";
 import { DenseFilledTextField } from "../../Common/StyledComponents";
 import DraggableDialog from "../../Dialogs/DraggableDialog";
 import SettingForm from "../../Pages/Setting/SettingForm";
 import GroupSelectionInput from "../Common/GroupSelectionInput";
-import { copyInvite } from "./inviteLink.ts";
+import { CopiedInvite, copyInvite } from "./inviteLink.ts";
 import InviteLinkField from "./InviteLinkField.tsx";
 import MustChangePasswordSwitch from "./MustChangePasswordSwitch";
 
@@ -43,7 +42,7 @@ const NewUserDialog = ({ open, onClose, onCreated, onInvited }: NewUserDialogPro
   const formRef = useRef<HTMLFormElement>(null);
   // Fylvo: by default the person gets a link and sets the own password.
   const [byLink, setByLink] = useState(true);
-  const [invite, setInvite] = useState<InviteResponse | undefined>();
+  const [invite, setInvite] = useState<CopiedInvite | undefined>();
 
   useEffect(() => {
     if (open) {
@@ -55,6 +54,9 @@ const NewUserDialog = ({ open, onClose, onCreated, onInvited }: NewUserDialogPro
   }, [open]);
 
   const handleSubmit = () => {
+    if (loading) {
+      return;
+    }
     if (!formRef.current?.checkValidity()) {
       formRef.current?.reportValidity();
       return;
@@ -121,6 +123,7 @@ const NewUserDialog = ({ open, onClose, onCreated, onInvited }: NewUserDialogPro
                 exclusive
                 fullWidth
                 size="small"
+                disabled={loading}
                 onChange={(_e, mode) => mode && setByLink(mode == "link")}
               >
                 <ToggleButton value="link" sx={{ textTransform: "none" }}>
@@ -137,8 +140,8 @@ const NewUserDialog = ({ open, onClose, onCreated, onInvited }: NewUserDialogPro
                 required
                 type="email"
                 autoFocus
-                disabled={!!invite}
-                value={user.email}
+                disabled={loading || !!invite}
+                value={invite?.email ?? user.email}
                 onChange={(e) => setUser({ ...user, email: e.target.value })}
               />
             </SettingForm>
@@ -164,6 +167,7 @@ const NewUserDialog = ({ open, onClose, onCreated, onInvited }: NewUserDialogPro
               <SettingForm title={t("user.group")} lgWidth={12}>
                 <GroupSelectionInput
                   required
+                  disabled={loading}
                   value={user.group_users?.toString() ?? ""}
                   onChange={(e) => setUser({ ...user, group_users: parseInt(e) })}
                   fullWidth

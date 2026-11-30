@@ -17,7 +17,6 @@ import { useCallback, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sendCalibrateUserStorage } from "../../../../api/api";
 import { UserStatus } from "../../../../api/dashboard";
-import { InviteResponse } from "../../../../api/fylvo.ts";
 import { useAppDispatch } from "../../../../redux/hooks";
 import { DefaultCloseAction } from "../../../Common/Snackbar/snackbar";
 import { DenseFilledTextField, DenseSelect, SecondaryButton } from "../../../Common/StyledComponents";
@@ -27,7 +26,7 @@ import Delete from "../../../Icons/Delete";
 import SettingForm from "../../../Pages/Setting/SettingForm";
 import { CapacityBar } from "../../../Pages/Setting/StorageSetting";
 import GroupSelectionInput from "../../Common/GroupSelectionInput";
-import { copyInvite } from "../inviteLink.ts";
+import { CopiedInvite, copyInvite } from "../inviteLink.ts";
 import InviteLinkField from "../InviteLinkField.tsx";
 import MustChangePasswordSwitch from "../MustChangePasswordSwitch";
 import { UserDialogContext } from "./UserDialog";
@@ -127,7 +126,7 @@ const UserForm = ({ reload, setLoading }: { reload: () => void; setLoading: (loa
   );
 
   // Fylvo: for a forgotten password: the person sets a new one with the link.
-  const [signInLink, setSignInLink] = useState<InviteResponse | undefined>();
+  const [signInLink, setSignInLink] = useState<CopiedInvite | undefined>();
   const onCopySignInLink = useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
       e.preventDefault();
@@ -228,7 +227,7 @@ const UserForm = ({ reload, setLoading }: { reload: () => void; setLoading: (loa
                 </Typography>
               )}
             </SettingForm>
-            {signInLink && <InviteLinkField invite={signInLink} noContainer />}
+            {signInLink && signInLink.email == loaded?.email && <InviteLinkField invite={signInLink} noContainer />}
             <SettingForm title={t("user.createdAt")} noContainer lgWidth={6}>
               <DenseFilledTextField
                 fullWidth
