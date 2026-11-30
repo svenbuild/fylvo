@@ -1,9 +1,9 @@
 // base class of all uploaders
 import axios, { CanceledError, CancelTokenSource } from "axios";
-import { EncryptionCipher, PolicyType } from "../../../../api/explorer.ts";
+import { ConflictChoice, EncryptionCipher, PolicyType } from "../../../../api/explorer.ts";
 import CrUri from "../../../../util/uri.ts";
 import { createUploadSession, deleteUploadSession } from "../api";
-import { UploaderError } from "../errors";
+import { isNetworkError, UploaderError } from "../errors";
 import UploadManager from "../index";
 import Logger from "../logger";
 import { Task } from "../types";
@@ -53,7 +53,7 @@ export interface Progress {
 
 export interface RetryOption {
   overwrite?: boolean;
-  new_prefix?: string;
+  new_name?: string;
 }
 
 const resumePolicy = [
@@ -66,6 +66,7 @@ const resumePolicy = [
   PolicyType.ks3,
 ];
 const deleteUploadSessionDelay = 500;
+const maxNameNumber = 100;
 
 export const uploadPromisePool: {
   [key: string]: {
@@ -82,6 +83,8 @@ export default abstract class Base {
   public child?: Base[];
   public status: Status = Status.added;
   public error?: Error;
+  // Fylvo: failed because the server could not be reached; the manager tries again by itself.
+  public waiting = false;
   public progress?: UploadProgress;
 
   public id = ++Base.id;
@@ -214,6 +217,7 @@ export default abstract class Base {
     }
 
     this.canceledByUser = true;
+    this.waiting = false;
     this.cancelToken.cancel();
     await this.cancelUploadSession();
     this.transit(Status.canceled);
@@ -223,14 +227,52 @@ export default abstract class Base {
     this.reset();
     if (opt?.overwrite) {
       this.task.overwrite = true;
-    } else if (opt?.new_prefix) {
-      this.task.name = opt.new_prefix + this.task.name;
+    } else if (opt?.new_name) {
+      this.task.name = opt.new_name;
+    } else if (this.task.batch?.conflict == "none") {
+      // Fylvo: tried again by the user: a taken name is asked about again.
+      this.task.batch.conflict = undefined;
     }
     this.start();
   };
 
+  // Fylvo: what the user chose for a name that is taken. False when that is not possible.
+  public resolveConflict = (choice: ConflictChoice): boolean => {
+    switch (choice) {
+      case "replace":
+        if (this.task.overwrite) {
+          return false;
+        }
+        this.retry({ overwrite: true });
+        return true;
+      case "keep_both": {
+        const number = (this.task.nameNumber ?? 0) + 1;
+        if (number > maxNameNumber) {
+          return false;
+        }
+        const name = (this.task.originalName ??= this.task.name);
+        this.task.nameNumber = number;
+        const dot = name.lastIndexOf(".");
+        const end = dot > 0 ? dot : name.length;
+        this.retry({ new_name: `${name.slice(0, end)} (${number})${name.slice(end)}` });
+        return true;
+      }
+      case "skip":
+        this.cancel();
+        return true;
+    }
+  };
+
+  // Fylvo: the server stayed out of reach.
+  public stopWaiting = () => {
+    this.waiting = false;
+    this.error = new Error(this.error?.message);
+    this.subscriber.onError(this.error);
+  };
+
   protected reset = () => {
     this.canceledByUser = false;
+    this.waiting = false;
     this.cancelToken = axios.CancelToken.source();
     this.progress = {
       total: {
@@ -246,14 +288,24 @@ export default abstract class Base {
       return;
     }
 
-    if (!(e instanceof UploaderError && e.Retryable()) || !resumePolicy.includes(this.task.policy.type)) {
+    const network = isNetworkError(e);
+    const resumable =
+      resumePolicy.includes(this.task.policy.type) && (network || (e instanceof UploaderError && e.Retryable()));
+    if (!resumable) {
       this.logger.warn("Non-resume error occurs, clean resume ctx cache");
       this.cancelUploadSession();
+    } else if (network && this.task.session && (this.task.policy.chunk_concurrency ?? 1) > 1) {
+      // Fylvo: with several chunks at once, one can look sent without having arrived: all again,
+      // in the same session.
+      this.task.chunkProgress.forEach((c) => (c.loaded = 0));
+      utils.setResumeCtx(this.task, this.logger);
     }
 
     this.status = Status.error;
     this.error = e;
+    this.waiting = network && (resumable || inConnectedStorage(this.task.dst) || !this.task.session);
     this.subscriber.onError(e);
+    this.manager.taskFailed(this);
   }
 
   protected cancelUploadSession = (): Promise<void> => {
@@ -277,6 +329,9 @@ export default abstract class Base {
 
   protected transit(status: Status) {
     this.status = status;
+    if (status === Status.finished) {
+      this.manager.networkWorks();
+    }
     if (this.promiseId && status === Status.finished) {
       const promise = uploadPromisePool[this.promiseId];
       delete uploadPromisePool[this.promiseId];

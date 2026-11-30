@@ -1,21 +1,22 @@
 import React from "react";
-import Backdrop from "@mui/material/Backdrop";
-import { Box, Typography } from "@mui/material";
+import { Box, Fade, Typography } from "@mui/material";
 import { useTranslation } from "react-i18next";
 import CloudArrowIUp from "../Icons/CloudArrowIUp.tsx";
 
 export function DropFileBackground({ open }: { open: boolean }) {
   const { t } = useTranslation();
   return (
-    <Backdrop
-      sx={{
-        zIndex: (theme) => theme.zIndex.drawer + 1,
-        color: "text.primary",
-      }}
-      open={open}
-    >
+    // Fylvo: the folders below stay visible and reachable, so files can be dropped on one of them.
+    <Fade in={open} unmountOnExit>
       <Box
         sx={{
+          position: "fixed",
+          bottom: 24,
+          left: "50%",
+          transform: "translateX(-50%)",
+          zIndex: (theme) => theme.zIndex.modal + 1,
+          pointerEvents: "none",
+          color: "text.primary",
           display: "flex",
           alignItems: "center",
           gap: 1,
@@ -30,6 +31,6 @@ export function DropFileBackground({ open }: { open: boolean }) {
         <CloudArrowIUp color="action" />
         <Typography variant="subtitle2">{t("uploader.dropFileHere")}</Typography>
       </Box>
-    </Backdrop>
+    </Fade>
   );
 }

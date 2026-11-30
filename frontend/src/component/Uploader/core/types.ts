@@ -1,9 +1,16 @@
-import { StoragePolicy, UploadCredential } from "../../../api/explorer.ts";
+import { ConflictChoice, StoragePolicy, UploadCredential } from "../../../api/explorer.ts";
 import { ChunkProgress } from "./uploader/chunk";
 
 export enum TaskType {
   file,
   resumeHint,
+}
+
+// Fylvo: the files added at once. What to do with taken names is asked once for all of them ("none":
+// the question was closed).
+export interface UploadBatch {
+  canReplace: boolean;
+  conflict?: ConflictChoice | "none";
 }
 
 export interface Task {
@@ -19,6 +26,10 @@ export interface Task {
   chunkProgress: ChunkProgress[];
   resumed: boolean;
   overwrite?: boolean;
+  batch?: UploadBatch;
+  // Fylvo: the name before it got a number, and that number.
+  originalName?: string;
+  nameNumber?: number;
 }
 
 type Nullable<T> = T | null;

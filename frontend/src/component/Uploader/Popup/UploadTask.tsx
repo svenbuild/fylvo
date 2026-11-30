@@ -19,7 +19,7 @@ import Play from "../../Icons/Play.tsx";
 import RenameFilled from "../../Icons/RenameFilled.tsx";
 import { useUpload } from "../UseUpload.js";
 import { SelectType } from "../core";
-import { CreateUploadSessionError, UploaderError } from "../core/errors";
+import { isConflict as isConflictError, UploaderError } from "../core/errors";
 import Base, { Status } from "../core/uploader/base";
 import TaskDetail from "./TaskDetail.js";
 
@@ -100,6 +100,7 @@ export default function UploadTask({
   onRefresh,
 }: UploadTaskProps) {
   const { t } = useTranslation("application", { keyPrefix: "uploader" });
+  const { t: tAll } = useTranslation("application");
   const theme = useTheme();
   const [taskHover, setTaskHover] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -142,7 +143,11 @@ export default function UploadTask({
               textOverflow: "ellipsis",
             }}
           >
-            {getErrMsg(error)}
+            {uploader.waiting
+              ? t("waitingForNetwork")
+              : isConflictError(error)
+                ? tAll("modals.nameTaken")
+                : getErrMsg(error)}
             <br />
           </Box>
         );
@@ -258,11 +263,10 @@ export default function UploadTask({
   };
 
   const secondaryAction = useMemo(() => {
-    if (!taskHover && !fullScreen) {
+    const isConflict = status === Status.error && isConflictError(error);
+    if (!taskHover && !fullScreen && !isConflict) {
       return <></>;
     }
-
-    const isConflict = error instanceof CreateUploadSessionError && error.IsConflictError();
 
     const actions: {
       show: boolean;
@@ -280,15 +284,15 @@ export default function UploadTask({
       },
       {
         show: status === Status.error && isConflict,
-        title: t("rename"),
-        click: () => retry({ new_prefix: t("fileCopyName") }),
+        title: tAll("modals.keepBoth"),
+        click: () => uploader.resolveConflict("keep_both"),
         icon: <RenameFilled fontSize="small" />,
         loading: false,
       },
       {
         show: status === Status.error && isConflict,
-        title: t("overwrite"),
-        click: () => retry({ overwrite: true }),
+        title: tAll("modals.replace"),
+        click: () => uploader.resolveConflict("replace"),
         icon: <DocumentArrowDownFilled fontSize="small" />,
         loading: false,
       },
@@ -334,7 +338,7 @@ export default function UploadTask({
         ))}
       </>
     );
-  }, [status, loading, taskHover, fullScreen, uploader, t]);
+  }, [status, error, loading, taskHover, fullScreen, uploader, t]);
 
   const fileIcon = useMemo(() => {
     if (!fullScreen) {

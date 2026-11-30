@@ -11,10 +11,13 @@ import {
   setUploadRawFiles,
 } from "../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks.ts";
+import { askConflict } from "../../redux/thunks/dialog.ts";
+import { loadFolder } from "../../redux/thunks/file.ts";
 import { refreshFileList, updateUserCapacity } from "../../redux/thunks/filemanager.ts";
 import SessionManager, { UserSettings } from "../../session";
-import { isUploadOnly } from "../../util/permission.ts";
+import { canModifyFile, isUploadOnly } from "../../util/permission.ts";
 import useActionDisplayOpt from "../FileManager/ContextMenu/useActionDisplayOpt.ts";
+import { DefaultCloseAction, RunAction } from "../Common/Snackbar/snackbar.tsx";
 import { FileManagerIndex } from "../FileManager/FileManager.tsx";
 import UploadManager, { SelectType } from "./core";
 import { UploaderError } from "./core/errors";
@@ -25,7 +28,6 @@ import TaskList from "./Popup/TaskList.tsx";
 
 let totalProgressCollector: NodeJS.Timeout | null = null;
 let lastProgressStart = -1;
-let dragCounter = 0;
 
 const defaultClipboardImageName = "image.png";
 
@@ -37,6 +39,7 @@ const Uploader = () => {
   const [dropBgOpen, setDropBgOpen] = useState(false);
 
   const uploadEnabled = useRef<boolean>(false);
+  const dropBlocked = useRef<boolean>(false);
 
   const totalProgress = useAppSelector((state) => state.globalState.uploadProgress);
   const taskListOpen = useAppSelector((state) => state.globalState.uploadTaskListOpen);
@@ -63,6 +66,7 @@ const Uploader = () => {
   }, [uploaders]);
 
   useEffect(() => {
+    dropBlocked.current = !!exclidrawOpen;
     if (!parent || exclidrawOpen) {
       uploadEnabled.current = false;
       return;
@@ -106,20 +110,33 @@ const Uploader = () => {
       onToast: (type, msg) => {
         enqueueSnackbar(msg, { variant: type });
       },
-      onDropOver: (_e) => {
-        if (!uploadEnabled.current) {
-          return;
+      onDragging: setDropBgOpen,
+      acceptDrop: (onFolder) => !dropBlocked.current && (onFolder || uploadEnabled.current),
+      onDropTarget: async (uri) => {
+        try {
+          const { parent, policy, opt } = await dispatch(loadFolder(uri));
+          if (opt.showUpload && policy) {
+            return { path: uri, policy, canReplace: !!parent && canModifyFile(parent) };
+          }
+        } catch (e) {
+          // Not there any more, or not allowed.
         }
-        dragCounter++;
-        setDropBgOpen((value) => !value);
+        enqueueSnackbar(t("application:uploader.cannotUploadHere"), {
+          variant: "warning",
+          action: DefaultCloseAction,
+        });
+        return undefined;
       },
-      onDropLeave: (_e) => {
-        if (!uploadEnabled.current) {
-          return false;
-        }
-        dragCounter--;
-        setDropBgOpen((value) => !value);
-        return true;
+      onConflict: (names, canReplace) => dispatch(askConflict(names, names.length, canReplace)),
+      onSkipped: (uploader) => setUploaders((uploaders) => uploaders.filter((u) => u.id != uploader.id)),
+      onFailed: (failed) => {
+        enqueueSnackbar(t("application:uploader.uploadsFailed", { num: failed.length }), {
+          variant: "warning",
+          autoHideDuration: 10000,
+          action: RunAction(t("application:uploader.retry"), () =>
+            failed.filter((u) => u.status === Status.error).forEach((u) => u.retry()),
+          ),
+        });
       },
       onProactiveFileAdded: taskAdded(),
       onPoolEmpty: () => {
@@ -129,6 +146,10 @@ const Uploader = () => {
           enqueueSnackbar(t("application:share.dropBoxUploaded", { count: done.length }), { variant: "success" });
         }
         setTimeout(() => {
+          // Fylvo: nothing new while the server is out of reach; the list would only show an error.
+          if (done.length == 0 && uploadersRef.current.some((u) => u.waiting)) {
+            return;
+          }
           dispatch(refreshFileList(0));
           dispatch(updateUserCapacity(0));
         }, 1000);
@@ -137,8 +158,8 @@ const Uploader = () => {
   }, [enqueueSnackbar, taskAdded, dispatch]);
 
   useEffect(() => {
-    uploadManager.setPolicy(policy, path);
-  }, [policy, path]);
+    uploadManager.setPolicy(policy, path, !!parent && canModifyFile(parent));
+  }, [policy, path, parent]);
 
   const handleUploaderError = useCallback(
     (e: any) => {

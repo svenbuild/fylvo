@@ -1,6 +1,6 @@
-import { memo, useCallback, useContext, useEffect } from "react";
+import { memo, useCallback, useContext, useEffect, useRef } from "react";
 import { useDrag, useDrop } from "react-dnd";
-import { getEmptyImage } from "react-dnd-html5-backend";
+import { getEmptyImage, NativeTypes } from "react-dnd-html5-backend";
 import { FileResponse, FileType } from "../../../api/explorer.ts";
 import { setDragging } from "../../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
@@ -13,6 +13,7 @@ import { canModifyFile } from "../../../util/permission.ts";
 import { FileBlockProps } from "../Explorer/Explorer.tsx";
 import { FileManagerIndex } from "../FileManager.tsx";
 import { FmIndexContext } from "../FmIndexContext.tsx";
+import { setUploadTarget } from "./uploadTargets.ts";
 
 export interface DragItem {
   target: FileResponse;
@@ -76,7 +77,8 @@ export const useFileDrag = ({ file, includeSelected, dropUri }: UseFileDragProps
   });
 
   const [{ canDrop, isOver }, drop] = useDrop({
-    accept: "file",
+    // Fylvo: files from the computer show the folder under them; the uploader takes them (uploadTargets).
+    accept: ["file", NativeTypes.FILE],
     drop: () => (file ? { uri: getFileLinkedUri(file) } : { uri: dropUri }),
     collect: (monitor) => ({
       isOver: monitor.isOver(),
@@ -97,6 +99,17 @@ export const useFileDrag = ({ file, includeSelected, dropUri }: UseFileDragProps
   });
   const isActive = canDrop && isOver;
 
+  const uploadTarget = useRef<string>();
+  const folderUri = file ? (file.type == FileType.folder ? getFileLinkedUri(file) : undefined) : dropUri;
+  uploadTarget.current = fmIndex == FileManagerIndex.main && folderUri != NoOpDropUri ? folderUri : undefined;
+  const dropRef = useCallback(
+    (element: any) => {
+      drop(element);
+      setUploadTarget(element, uploadTarget);
+    },
+    [drop],
+  );
+
   useEffect(() => {
     preview(getEmptyImage(), { captureDraggingState: true });
     // eslint-disable-next-line
@@ -109,7 +122,7 @@ export const useFileDrag = ({ file, includeSelected, dropUri }: UseFileDragProps
     }
   }, [isDragging]);
 
-  return [drag, drop, isActive, isDragging] as const;
+  return [drag, dropRef, isActive, isDragging] as const;
 };
 
 export interface DndWrappedFileProps extends FileBlockProps {

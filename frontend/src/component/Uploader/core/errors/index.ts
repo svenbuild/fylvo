@@ -1,3 +1,4 @@
+import axios from "axios";
 import { StoragePolicy } from "../../../../api/explorer.ts";
 import { AppError, Response } from "../../../../api/request.ts";
 import i18next from "../../../../i18n";
@@ -63,6 +64,20 @@ export class UploaderError implements Error {
     return RETRY_ERROR_LIST.includes(this.name);
   }
 }
+
+// Fylvo: the server could not be reached (it may well be there again in a while).
+export const isNetworkError = (e: unknown): boolean => {
+  const err = e instanceof HTTPError ? e.axiosErr : e;
+  if (!axios.isAxiosError(err)) {
+    return false;
+  }
+  return err.response
+    ? [502, 503, 504].includes(err.response.status)
+    : ["ERR_NETWORK", "ECONNABORTED", "ETIMEDOUT"].includes(err.code ?? "");
+};
+
+// Fylvo: a name that is there already at the destination.
+export const isConflict = (e: unknown): boolean => e instanceof CreateUploadSessionError && e.IsConflictError();
 
 // file failed storage policy validation
 export class FileValidateError extends UploaderError {
