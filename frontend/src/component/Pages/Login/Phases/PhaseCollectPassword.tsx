@@ -58,7 +58,7 @@ const PhaseCollectPassword = ({
               onChange={(e) => setPwd(e.target.value)}
               icon={<Password />}
               value={pwd}
-              autoComplete={"true"}
+              autoComplete={"current-password"}
             />
             <Link sx={{ mt: 1 }} underline="hover" variant="body2" href={"#"} onClick={onForget}>
               {t("login.forgetPassword")}

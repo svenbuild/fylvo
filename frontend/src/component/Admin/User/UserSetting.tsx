@@ -186,6 +186,7 @@ const UserSetting = () => {
           setUserDialogID(user.id);
           setUserDialogOpen(true);
         }}
+        onInvited={() => fetchUsers()}
       />
       <UserDialog
         open={userDialogOpen}

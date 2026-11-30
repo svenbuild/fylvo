@@ -1,5 +1,5 @@
 import { DialogContent, Stack, Typography } from "@mui/material";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { defaultPath } from "../../../hooks/useNavigation.tsx";
 import { closeDesktopMountSetupDialog } from "../../../redux/globalStateSlice.ts";
@@ -18,6 +18,13 @@ const DesktopMountSetup = () => {
   const callbackState = useAppSelector((state) => state.globalState.desktopMountSetupState);
 
   const [path, setPath] = useState(defaultPath);
+
+  // Fylvo: all files are chosen each time it opens, so one click (or Enter) is enough.
+  useEffect(() => {
+    if (open) {
+      setPath(defaultPath);
+    }
+  }, [open]);
 
   const uri = useMemo(() => {
     try {
@@ -54,7 +61,8 @@ const DesktopMountSetup = () => {
       showActions
       showCancel
       onAccept={onAccept}
-      disabled={!path}
+      autoFocusOk
+      disabled={!path || !displayName}
       dialogProps={{
         open: open ?? false,
         onClose: onClose,

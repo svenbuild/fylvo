@@ -87,6 +87,7 @@ import {
   GrantResponse,
   GrantService,
   LoginResponse,
+  MaybeSignedIn,
   Passkey,
   PasskeyCredentialOption,
   PasswordLoginRequest,
@@ -1279,7 +1280,7 @@ export function sendPreparePasskeyLogin(): ThunkResponse<PreparePasskeyLoginResp
   };
 }
 
-export function sendSinUp(req: SignUpService): ThunkResponse<User> {
+export function sendSinUp(req: SignUpService): ThunkResponse<MaybeSignedIn> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
@@ -1333,7 +1334,7 @@ export function sendResetEmail(req: SendResetEmailService): ThunkResponse<User> 
   };
 }
 
-export function sendReset(uid: string, req: ResetPasswordService): ThunkResponse<User> {
+export function sendReset(uid: string, req: ResetPasswordService): ThunkResponse<MaybeSignedIn> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(

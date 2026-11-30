@@ -103,6 +103,8 @@ export interface DraggableDialogProps {
   showCancel?: boolean;
   hideOk?: boolean;
   okText?: string;
+  // Fylvo: everything is chosen already, Enter is enough.
+  autoFocusOk?: boolean;
   cancelText?: string;
   title?: string | React.ReactNode;
   onAccept?: () => void;
@@ -149,6 +151,7 @@ const DraggableDialog = (props: DraggableDialogProps) => {
                 disabled={props.disabled}
                 loading={props.loading}
                 variant={"contained"}
+                autoFocus={props.autoFocusOk}
                 onClick={props.onAccept}
                 color="primary"
               >

@@ -9,6 +9,7 @@ import { CSSTransition, SwitchTransition } from "react-transition-group";
 import { sendSinUp } from "../../../api/api.ts";
 import { AppError, Code } from "../../../api/request.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
+import { refreshUserSession } from "../../../redux/thunks/session.ts";
 import PageTitle from "../../../router/PageTitle.tsx";
 import { useQuery } from "../../../util";
 import { Captcha, CaptchaParams } from "../../Common/Captcha/Captcha.tsx";
@@ -92,8 +93,13 @@ const SignUp = () => {
         ...captchaState.current,
       }),
     )
-      .then(() => {
-        navigate("/session?phase=email&email=" + encodeURIComponent(email));
+      .then((res) => {
+        // Fylvo: signed in right away; an older server asks for the sign-in.
+        if (res?.user && res.token) {
+          dispatch(refreshUserSession({ user: res.user, token: res.token }, null));
+        } else {
+          navigate("/session?phase=email&email=" + encodeURIComponent(email));
+        }
         enqueueSnackbar({
           message: t("login.signUpSuccess"),
           variant: "success",
@@ -185,7 +191,7 @@ const SignUp = () => {
                         onChange={(e) => setPassword(e.target.value)}
                         icon={<Password />}
                         value={password}
-                        autoComplete={"false"}
+                        autoComplete={"new-password"}
                       />
                     </FormControl>
                     <FormControl variant="standard" margin="normal" required fullWidth>
@@ -203,7 +209,7 @@ const SignUp = () => {
                         onChange={(e) => setPasswordRepeat(e.target.value)}
                         icon={<Password />}
                         value={passwordRepeat}
-                        autoComplete={"false"}
+                        autoComplete={"new-password"}
                       />
                     </FormControl>
                     {reg_captcha && (

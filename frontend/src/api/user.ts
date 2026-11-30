@@ -66,6 +66,14 @@ export interface LoginResponse {
   token: Token;
 }
 
+// Fylvo: an answer that may sign in right away (a new account, a new password), or ask for the second
+// factor first. Older servers answer only the user.
+export interface MaybeSignedIn extends User {
+  user?: User;
+  token?: Token;
+  two_fa_session?: string;
+}
+
 export interface TwoFALoginRequest {
   otp: string;
   session_id: string;
