@@ -21,6 +21,7 @@ import VideoViewer from "../../Viewers/Video/VideoViewer.tsx";
 import PdfViewer from "../../Viewers/PdfViewer.tsx";
 import CustomViewer from "../../Viewers/CustomViewer.tsx";
 import EpubViewer from "../../Viewers/EpubViewer/EpubViewer.tsx";
+import ImageViewer from "../../Viewers/ImageViewer/ImageViewer.tsx";
 import CreateNew from "./CreateNew.tsx";
 import { useAppSelector } from "../../../redux/hooks.ts";
 import React, { Component, lazy, ReactNode, Suspense } from "react";
@@ -92,6 +93,7 @@ const Dialogs = () => {
       <PdfViewer />
       <CustomViewer />
       <EpubViewer />
+      <ImageViewer />
       {showCreateArchive != undefined && (
         <LazyDialog>
           <CreateArchive />

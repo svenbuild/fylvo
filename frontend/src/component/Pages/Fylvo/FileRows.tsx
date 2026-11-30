@@ -1,8 +1,10 @@
-import { Box, ButtonBase, IconButton, Tooltip, Typography } from "@mui/material";
+import { Box, ButtonBase, IconButton, Link, Tooltip, Typography } from "@mui/material";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { FileResponse, FileType } from "../../../api/explorer.ts";
 import { hoverSurface } from "../../../fylvoTheme.ts";
 import { useAppDispatch } from "../../../redux/hooks.ts";
+import { loadViewers, openListedFile } from "../../../redux/thunks/file.ts";
 import { navigateToPath } from "../../../redux/thunks/filemanager.ts";
 import { sizeToString } from "../../../util";
 import CrUri from "../../../util/uri.ts";
@@ -11,23 +13,47 @@ import FileIcon from "../../FileManager/Explorer/FileIcon.tsx";
 import { FileManagerIndex } from "../../FileManager/FileManager.tsx";
 import StarFilled from "../../Icons/StarFilled.tsx";
 
-// Fylvo: a calm list of files for the start page and the favorites page. A folder opens; a file
-// opens its folder.
-
-export const openFileLocation = (file: FileResponse) => {
-  if (file.type == FileType.folder) {
-    return navigateToPath(FileManagerIndex.main, file.path);
-  }
-  return navigateToPath(FileManagerIndex.main, new CrUri(file.path).parent().toString());
-};
+// Fylvo: a calm list of files for the start page and the favorites page. A click opens the file or
+// folder; the name of the folder it is in leads there.
 
 const folderOf = (file: FileResponse) => {
   try {
-    const elements = new CrUri(file.path).parent().elements();
-    return elements.length ? elements.join(" / ") : undefined;
+    const parent = new CrUri(file.path).parent();
+    const elements = parent.elements();
+    return elements.length ? { name: elements.join(" / "), path: parent.toString() } : undefined;
   } catch (e) {
     return undefined;
   }
+};
+
+const FolderLink = ({ file }: { file: FileResponse }) => {
+  const dispatch = useAppDispatch();
+  const folder = folderOf(file);
+  if (!folder) {
+    return null;
+  }
+  return (
+    <>
+      <Link
+        component="button"
+        type="button"
+        variant="inherit"
+        color="inherit"
+        underline="hover"
+        // Not the row it lies in.
+        onMouseDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          dispatch(navigateToPath(FileManagerIndex.main, folder.path));
+        }}
+      >
+        {folder.name}
+      </Link>
+      {file.type == FileType.file && " · "}
+    </>
+  );
 };
 
 export interface FileRowsProps {
@@ -38,6 +64,10 @@ export interface FileRowsProps {
 const FileRows = ({ files, onUnstar }: FileRowsProps) => {
   const { t } = useTranslation("application");
   const dispatch = useAppDispatch();
+  // The icons come with it.
+  useEffect(() => {
+    dispatch(loadViewers()).catch(() => undefined);
+  }, [dispatch]);
   return (
     <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
       {files.map((file, i) => (
@@ -52,7 +82,8 @@ const FileRows = ({ files, onUnstar }: FileRowsProps) => {
           }}
         >
           <ButtonBase
-            onClick={() => dispatch(openFileLocation(file))}
+            component="div"
+            onClick={() => dispatch(openListedFile(file))}
             sx={{
               flexGrow: 1,
               minWidth: 0,
@@ -70,9 +101,8 @@ const FileRows = ({ files, onUnstar }: FileRowsProps) => {
                 {file.name}
               </Typography>
               <Typography variant="caption" color="text.secondary" noWrap component="div">
-                {[folderOf(file), file.type == FileType.file ? sizeToString(file.size) : undefined]
-                  .filter(Boolean)
-                  .join(" · ")}
+                <FolderLink file={file} />
+                {file.type == FileType.file && sizeToString(file.size)}
                 {file.type == FileType.file && (
                   <>
                     {" · "}

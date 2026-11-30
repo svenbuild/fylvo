@@ -25,6 +25,9 @@ export const inlineRenameDrawn = (fmIndex: number, path: string) => !!drawn.get(
 // list); the card takes it up again when it is drawn again.
 let draft: { key: string; value: string } | undefined;
 
+// True while a name is being typed into a card.
+export const inlineRenaming = (fmIndex: number) => !!draft?.key.startsWith(`${fmIndex}|`);
+
 // True while such a rename waits for its card: the keys of the file manager are left alone then,
 // as they were while the field had the focus. Dropped when the selection moved on.
 export function inlineRenameAway(fmIndex: number, cancel = false): AppThunk<boolean> {

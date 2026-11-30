@@ -99,6 +99,7 @@ export function setTargetPath(index: number, path: string): AppThunk {
 
 // Fylvo: one counter per file manager, so a slow listing of one is not dropped by another.
 const generations: { [index: number]: number } = {};
+export const listingGeneration = (index: number) => generations[index];
 // Fylvo: the running search of a connected storage, by file manager.
 const connectedSearch: { [index: number]: AbortController | undefined } = {};
 // Fylvo: the generation of a listing that replaces the shown one, while it is on its way (a next
@@ -109,7 +110,7 @@ export interface NavigateReconcileOptions {
   sync_view?: boolean;
 }
 
-const pageSize = (fm: SingleManager) => {
+export const pageSize = (fm: SingleManager) => {
   let pageSize = Math.max(fm.pageSize, MinPageSize);
   return Math.min(fm.pageSize, fm.list?.props.max_page_size ?? pageSize);
 };
@@ -157,7 +158,8 @@ export function checkOpenViewerQuery(index: number): AppThunk {
     currentUrl.searchParams.delete("open");
     currentUrl.searchParams.delete("version");
     currentUrl.searchParams.delete("size");
-    window.history.replaceState({}, "", currentUrl.toString());
+    // Fylvo: the state of the entry stays (router, viewerBack.ts).
+    window.history.replaceState(window.history.state, "", currentUrl.toString());
 
     if (!fileId) {
       return;
@@ -631,19 +633,19 @@ export function resetFm(index: number): AppThunk {
 // Regex to split by spaces, but keep anything in quotes together
 const SPACE_RE = / +(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)/;
 
+// Fylvo: undefined when there is nothing to search for (only spaces).
+export const nameSearchUri = (base: string, keyword: string): string | undefined => {
+  const name = keyword.split(SPACE_RE).filter((x) => x);
+  return name.length > 0 ? new CrUri(base).setSearchParam({ name, case_folding: true }).toString() : undefined;
+};
+
 export function quickSearch(index: number, base: string, keyword: string): AppThunk {
   return async (dispatch, _getState) => {
-    const names = keyword.split(SPACE_RE).filter((x) => x);
-    // Fylvo: nothing to search for (only spaces).
-    if (names.length == 0) {
+    const uri = nameSearchUri(base, keyword);
+    if (!uri) {
       return;
     }
-    const crUri = new CrUri(base);
-    crUri.setSearchParam({
-      name: names,
-      case_folding: true,
-    });
-    dispatch(navigateToPath(index, crUri.toString()));
+    dispatch(navigateToPath(index, uri));
     dispatch(setSearchPopup(false));
   };
 }
@@ -899,6 +901,8 @@ export function setLayoutSetting(index: number, value: string): AppThunk {
 
 let localCustomView: Record<string, ExplorerView> = {};
 
+export const customView = (purePath?: string): ExplorerView | undefined => localCustomView[purePath ?? ""];
+
 export const clearLocalCustomView = () => {
   localCustomView = {};
 };
@@ -981,7 +985,7 @@ export function uploadRawFile(files: File): AppThunk<Promise<Task>> {
   };
 }
 
-function sortByLocalCompare(files: FileResponse[], mixed?: boolean, isDesc?: boolean): FileResponse[] {
+export function sortByLocalCompare(files: FileResponse[], mixed?: boolean, isDesc?: boolean): FileResponse[] {
   if (files.length === 0) {
     return files;
   }

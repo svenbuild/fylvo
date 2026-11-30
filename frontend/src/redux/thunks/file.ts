@@ -512,6 +512,23 @@ export function fileDoubleClicked(index: number, file: FileResponse, e?: React.M
   };
 }
 
+// Fylvo: opens a file outside the file view (start page, search). What it can be opened with is loaded with
+// the file view, so it may be missing here.
+export function loadViewers(): AppThunk<Promise<void>> {
+  return async (dispatch, getState) => {
+    if (getState().siteConfig.explorer.loaded == ConfigLoadState.NotLoaded) {
+      await dispatch(loadSiteConfig("explorer"));
+    }
+  };
+}
+
+export function openListedFile(file: FileResponse): AppThunk<Promise<void>> {
+  return async (dispatch) => {
+    await dispatch(loadViewers());
+    await dispatch(fileDoubleClicked(FileManagerIndex.main, file));
+  };
+}
+
 export function fileIconClicked(index: number, file: FileResponse, e?: React.MouseEvent<HTMLElement>): AppThunk {
   return async (dispatch, _getState) => {
     if (e) {

@@ -1,10 +1,11 @@
-import { ListItem, ListItemAvatar, ListItemButton, ListItemText } from "@mui/material";
+import { Box, ListItem, ListItemAvatar, ListItemButton, ListItemText } from "@mui/material";
 import React from "react";
 import { FileResponse, FileType } from "../../../api/explorer.ts";
 import { raisedSelectedSurface } from "../../../fylvoTheme.ts";
 import { ContextMenuTypes } from "../../../redux/fileManagerSlice.ts";
 import { useAppDispatch } from "../../../redux/hooks.ts";
-import { openFileContextMenu } from "../../../redux/thunks/file.ts";
+import { setSearchPopup } from "../../../redux/globalStateSlice.ts";
+import { openFileContextMenu, openListedFile } from "../../../redux/thunks/file.ts";
 import CrUri from "../../../util/uri.ts";
 import FileIcon from "../Explorer/FileIcon.tsx";
 import FileBadge from "../FileBadge.tsx";
@@ -37,7 +38,14 @@ const SearchResultItem = ({ file, primary, secondary }: SearchResultItemProps) =
             fontWeight: 600,
           },
         })}
-        onClick={(e) =>
+        // Fylvo: a click opens the file or folder; the menu is on the right click.
+        onClick={() => {
+          if (file.type == FileType.folder) {
+            dispatch(setSearchPopup(false));
+          }
+          dispatch(openListedFile(file));
+        }}
+        onContextMenu={(e) =>
           dispatch(openFileContextMenu(FileManagerIndex.main, file, true, e, ContextMenuTypes.searchResult))
         }
       >
@@ -69,15 +77,24 @@ const SearchResultItem = ({ file, primary, secondary }: SearchResultItemProps) =
             },
           }}
         />
-        <FileBadge
-          clickable
-          variant={"outlined"}
-          sx={{ px: 1, minWidth: 0, maxWidth: { xs: 140, sm: 160 } }}
-          simplifiedFile={{
-            path: new CrUri(file.path).parent().toString(),
-            type: FileType.folder,
+        <Box
+          component="span"
+          sx={{ minWidth: 0 }}
+          onClick={(e: React.MouseEvent) => {
+            e.stopPropagation();
+            dispatch(setSearchPopup(false));
           }}
-        />
+        >
+          <FileBadge
+            clickable
+            variant={"outlined"}
+            sx={{ px: 1, minWidth: 0, maxWidth: { xs: 140, sm: 160 } }}
+            simplifiedFile={{
+              path: new CrUri(file.path).parent().toString(),
+              type: FileType.folder,
+            }}
+          />
+        </Box>
       </ListItemButton>
     </ListItem>
   );

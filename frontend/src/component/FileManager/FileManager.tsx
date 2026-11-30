@@ -7,6 +7,7 @@ import { resetDialogs } from "../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks.ts";
 import { isMacbook } from "../../redux/thunks/file.ts";
 import { resetFm, selectAll } from "../../redux/thunks/filemanager.ts";
+import { revalidateFolder } from "../../redux/thunks/revalidate.ts";
 import {
   cancelCut,
   clipSelection,
@@ -19,7 +20,6 @@ import {
   undoLast,
 } from "../../redux/thunks/shortcuts.ts";
 import { uploadListClass } from "../Uploader/Popup/uploadListClass.ts";
-import ImageViewer from "../Viewers/ImageViewer/ImageViewer.tsx";
 import Explorer from "./Explorer/Explorer.tsx";
 import { FmIndexContext } from "./FmIndexContext.tsx";
 import PaginationFooter from "./Pagination/PaginationFooter.tsx";
@@ -59,6 +59,24 @@ export const FileManager = ({ index = 0, initialPath, skipRender }: FileManagerP
       };
     }
   }, []);
+
+  // Fylvo: back in this tab, or online again: the folder may have changed meanwhile.
+  useEffect(() => {
+    if (index != FileManagerIndex.main) {
+      return;
+    }
+    const revalidate = () => {
+      if (document.visibilityState == "visible") {
+        dispatch(revalidateFolder(index));
+      }
+    };
+    document.addEventListener("visibilitychange", revalidate);
+    window.addEventListener("online", revalidate);
+    return () => {
+      document.removeEventListener("visibilitychange", revalidate);
+      window.removeEventListener("online", revalidate);
+    };
+  }, [dispatch, index]);
 
   // Fylvo: when a folder opens, the focused file card goes away and the focus with it. The file
   // view takes it back, so the keys keep working (not when the focus is somewhere else).
@@ -267,7 +285,6 @@ export const FileManager = ({ index = 0, initialPath, skipRender }: FileManagerP
         </Box>
         <PaginationFooter />
       </Stack>
-      {index == FileManagerIndex.main && <ImageViewer />}
     </FmIndexContext.Provider>
   );
 };

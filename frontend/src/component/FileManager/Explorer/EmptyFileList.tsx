@@ -16,13 +16,15 @@ import React, { memo, useContext, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { NavigatorCapability } from "../../../api/explorer.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
-import { uploadClicked } from "../../../redux/thunks/filemanager.ts";
+import { navigateToPath, uploadClicked } from "../../../redux/thunks/filemanager.ts";
+import SessionManager from "../../../session";
 import Boolset from "../../../util/boolset.ts";
 import { isUploadOnly } from "../../../util/permission.ts";
+import { defaultPath } from "../../../hooks/useNavigation.tsx";
 import { SelectType } from "../../Uploader/core";
 import Upload from "../../Icons/Upload.tsx";
 import { FileManagerIndex } from "../FileManager.tsx";
-import { Filesystem } from "../../../util/uri.ts";
+import CrUri, { Filesystem } from "../../../util/uri.ts";
 import Nothing from "../../Common/Nothing.tsx";
 import ArrowSync from "../../Icons/ArrowSync.tsx";
 import FolderLink from "../../Icons/FolderLink.tsx";
@@ -144,6 +146,26 @@ export const SharedWithMeEmpty = () => {
   );
 };
 
+// Fylvo: the same search one level wider: everything in the same place, then the own files.
+const widerSearch = (path?: string): string | undefined => {
+  try {
+    const uri = new CrUri(path ?? "");
+    if (!uri.is_search()) {
+      return undefined;
+    }
+    if (!uri.is_root()) {
+      return uri.base(false);
+    }
+    const params = uri.searchParams();
+    // In the trash a name is kept in another field; that search does not carry over.
+    return params && uri.fs() != Filesystem.my && uri.fs() != Filesystem.trash && SessionManager.currentLoginOrNull()
+      ? new CrUri(defaultPath).setSearchParam(params).toString()
+      : undefined;
+  } catch (e) {
+    return undefined;
+  }
+};
+
 const EmptyFileList = memo(
   React.forwardRef(({ ...rest }: EmptyFileListProps, ref) => {
     const { t } = useTranslation("application");
@@ -154,6 +176,8 @@ const EmptyFileList = memo(
     const capability = useAppSelector((state) => state.fileManager[fmIndex].list?.props.capability);
 
     const parent = useAppSelector((state) => state.fileManager[fmIndex].list?.parent);
+    const path = useAppSelector((state) => state.fileManager[fmIndex].path);
+    const wider = useMemo(() => widerSearch(path), [path]);
     const dispatch = useAppDispatch();
     // Fylvo: the list of an "upload only" link is always empty for visitors, explain why.
     const uploadOnly = fmIndex == FileManagerIndex.main && !search_params && isUploadOnly(parent);
@@ -212,6 +236,16 @@ const EmptyFileList = memo(
                 secondary={search_params || !canCreate ? undefined : t("fileManager.orClickUploadButton")}
               />
             </Box>
+            {wider && (
+              <Button
+                variant="outlined"
+                size="small"
+                sx={{ mt: 1 }}
+                onClick={() => dispatch(navigateToPath(fmIndex, wider))}
+              >
+                {t("fileManager.searchEverywhere")}
+              </Button>
+            )}
             <ConnectedOmitted />
             {recursion_limit_reached && <SearchLimitReached />}
           </>

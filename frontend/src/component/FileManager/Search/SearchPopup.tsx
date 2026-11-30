@@ -16,7 +16,8 @@ import { TransitionProps } from "@mui/material/transitions";
 import Fuse from "fuse.js";
 import { forwardRef, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sendFullTextSearch } from "../../../api/api.ts";
+import { getFileList, sendFullTextSearch } from "../../../api/api.ts";
+import { inConnectedStorage } from "../../../api/connected.ts";
 import {
   FileResponse,
   FullTextSearchResults,
@@ -25,7 +26,7 @@ import {
 import { defaultPath } from "../../../hooks/useNavigation.tsx";
 import { setSearchPopup } from "../../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
-import { openAdvancedSearch, quickSearch } from "../../../redux/thunks/filemanager.ts";
+import { nameSearchUri, openAdvancedSearch, quickSearch } from "../../../redux/thunks/filemanager.ts";
 import SessionManager from "../../../session";
 import CrUri, { Filesystem } from "../../../util/uri.ts";
 import AutoHeight from "../../Common/AutoHeight.tsx";
@@ -89,6 +90,8 @@ export const GrowDialogTransition = forwardRef(function Transition(
   return <Grow ref={ref} {...props} />;
 });
 
+const nameResultCount = 20;
+
 const SearchPopup = () => {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
@@ -98,6 +101,7 @@ const SearchPopup = () => {
   const [keywords, setKeywords] = useState("");
   const [searchedKeyword, setSearchedKeyword] = useState("");
   const [treeSearchResults, setTreeSearchResults] = useState<FileResponse[]>([]);
+  const [nameResults, setNameResults] = useState<FileResponse[]>([]);
   const [fullTextResults, setFullTextResults] = useState<FullTextSearchResultType[]>([]);
   const [fullTextTotal, setFullTextTotal] = useState(0);
   const [fullTextLoading, setFullTextLoading] = useState(false);
@@ -238,6 +242,50 @@ const SearchPopup = () => {
     return res;
   }, [open, path, single_file_view, keywords]);
 
+  // Fylvo: names found by the server while typing, the current folder first. Not in connected storages
+  // (each search walks the folders at the provider).
+  useEffect(() => {
+    if (keywords.trim().length < 2) {
+      setNameResults([]);
+      return;
+    }
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      const found: FileResponse[][] = [];
+      fullSearchOptions
+        .filter((base) => !inConnectedStorage(base))
+        .forEach((base, i) => {
+          found[i] = [];
+          dispatch(
+            getFileList(
+              { uri: nameSearchUri(base, keywords) ?? base, page_size: nameResultCount, page: 0 },
+              true,
+              abort.signal,
+            ),
+          )
+            .then((res) => res.files)
+            .catch(() => [])
+            .then((files) => {
+              if (!abort.signal.aborted) {
+                found[i] = files;
+                const byPath = new Map(found.flat().map((f) => [f.path, f]));
+                setNameResults([...byPath.values()].slice(0, nameResultCount));
+              }
+            });
+        });
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [keywords, fullSearchOptions, dispatch]);
+
+  // Already listed above.
+  const otherTreeResults = useMemo(
+    () => treeSearchResults.filter((f) => !nameResults.some((n) => n.path == f.path)),
+    [treeSearchResults, nameResults],
+  );
+
   const onEnter = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -308,7 +356,17 @@ const SearchPopup = () => {
             <>
               <SearchSectionLabel>{t("navbar.searchFilesTitle")}</SearchSectionLabel>
               <FullSearchOption keyword={keywords} options={fullSearchOptions} />
-              {(fullTextResults.length > 0 || fullTextLoading || treeSearchResults.length > 0) && <Divider />}
+              {(nameResults.length > 0 ||
+                fullTextResults.length > 0 ||
+                fullTextLoading ||
+                otherTreeResults.length > 0) && <Divider />}
+            </>
+          )}
+          {nameResults.length > 0 && (
+            <>
+              <SearchSectionLabel>{t("navbar.filesFound")}</SearchSectionLabel>
+              <FuzzySearchResult keyword={keywords} files={nameResults} />
+              {(fullTextResults.length > 0 || fullTextLoading || otherTreeResults.length > 0) && <Divider />}
             </>
           )}
           {fullTextSearchEnabled && isLoggedIn && (fullTextResults.length > 0 || fullTextLoading) && (
@@ -320,13 +378,13 @@ const SearchPopup = () => {
                 hasMore={fullTextResults.length < fullTextTotal}
                 onLoadMore={loadMoreFullText}
               />
-              {treeSearchResults.length > 0 && <Divider />}
+              {otherTreeResults.length > 0 && <Divider />}
             </>
           )}
-          {treeSearchResults.length > 0 && (
+          {otherTreeResults.length > 0 && (
             <>
               <SearchSectionLabel>{t("navbar.recentlyViewed")}</SearchSectionLabel>
-              <FuzzySearchResult keyword={searchedKeyword} files={treeSearchResults} />
+              <FuzzySearchResult keyword={searchedKeyword} files={otherTreeResults} />
             </>
           )}
         </AutoHeight>
