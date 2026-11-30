@@ -463,7 +463,7 @@ impl ChunkUploader {
                 error = %error_msg,
                 "Upload failed"
             );
-            return Err(anyhow::anyhow!("Upload failed: {}", error_msg));
+            return Err(error_msg.context("upload failed"));
         }
 
         info!(
@@ -560,7 +560,7 @@ impl ChunkUploader {
                         );
 
                         // Mark error state to stop all uploads
-                        pool_state.set_error(e.to_string());
+                        pool_state.set_error(e);
                         cancel_token.cancel();
                         pool_state.worker_done();
                         return;
@@ -589,7 +589,7 @@ struct UploadPoolState {
     /// Chunks waiting to be uploaded
     pending_chunks: Mutex<Vec<ChunkInfo>>,
     /// Error message if any upload failed
-    error: Mutex<Option<String>>,
+    error: Mutex<Option<anyhow::Error>>,
     /// Flag indicating an error occurred
     has_error: AtomicBool,
     /// Number of active workers
@@ -632,7 +632,7 @@ impl UploadPoolState {
     }
 
     /// Set error state
-    fn set_error(&self, msg: String) {
+    fn set_error(&self, msg: anyhow::Error) {
         self.has_error.store(true, Ordering::SeqCst);
         if let Ok(mut error) = self.error.try_lock() {
             if error.is_none() {
@@ -642,8 +642,8 @@ impl UploadPoolState {
     }
 
     /// Get the error message if any
-    fn get_error(&self) -> Option<String> {
-        self.error.try_lock().ok().and_then(|e| e.clone())
+    fn get_error(&self) -> Option<anyhow::Error> {
+        self.error.try_lock().ok().and_then(|mut e| e.take())
     }
 
     /// Get current active worker count
@@ -757,7 +757,7 @@ async fn upload_chunk_with_retry(
                 // Use the captured counter to get bytes sent after stream was consumed
                 let bytes_sent = bytes_sent_counter.load(Ordering::SeqCst);
                 tracker.reset_chunk_bytes(bytes_sent);
-                if attempt == config.max_retries {
+                if attempt == config.max_retries || !crate::tasks::upload::is_temporary(&e) {
                     error!(
                         target: "uploader::chunk",
                         chunk = chunk.index,

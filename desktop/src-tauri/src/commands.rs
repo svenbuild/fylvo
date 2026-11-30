@@ -64,14 +64,7 @@ fn is_new_or_empty_folder(path: &std::path::Path) -> bool {
 /// Check if a directory is empty (has no files or subdirectories)
 #[tauri::command]
 pub async fn is_dir_empty(path: String) -> CommandResult<bool> {
-    let p = std::path::Path::new(&path);
-    if !p.exists() || !p.is_dir() {
-        return Ok(true);
-    }
-    match std::fs::read_dir(p) {
-        Ok(mut entries) => Ok(entries.next().is_none()),
-        Err(_) => Ok(true),
-    }
+    Ok(is_new_or_empty_folder(std::path::Path::new(&path)))
 }
 
 /// List all configured drives
@@ -193,12 +186,13 @@ pub async fn add_drive(
         extra: Default::default(),
     };
 
-    // Fylvo (Linux): a sync folder must exist when the drive starts (a missing one means it was
-    // removed while the app was off); a new one, like the suggested `~/Fylvo`, is made here.
-    #[cfg(target_os = "linux")]
+    // Only create a folder for a new drive.
     if drive_config.mode == cloudreve_sync::DriveMode::Sync {
         std::fs::create_dir_all(&drive_config.sync_path).map_err(|e| e.to_string())?;
     }
+
+    #[cfg(target_os = "linux")]
+    let first_drive = app_state.drive_manager.get_drives_info().await.map_err(|e| e.to_string())?.is_empty();
 
     // Add drive to manager (with the cause, e.g. a file system that cannot be synced)
     let id = app_state
@@ -213,6 +207,13 @@ pub async fn add_drive(
         .persist()
         .await
         .map_err(|e| e.to_string())?;
+
+    #[cfg(target_os = "linux")]
+    if first_drive {
+        if let Err(err) = crate::linux::enable_autostart_default() {
+            tracing::warn!(target: "main", error = %err, "Failed to enable startup with the session");
+        }
+    }
 
     Ok(id)
 }
@@ -492,6 +493,29 @@ fn show_main_window_at_position(app: &AppHandle, position: Position) {
 pub async fn show_file_in_explorer(path: String) -> CommandResult<()> {
     showfile::show_path_in_file_manager(&path);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn open_recent_file(
+    state: State<'_, AppStateHandle>,
+    path: String,
+    parent: Option<bool>,
+) -> CommandResult<()> {
+    let manager = &state.get().ok_or_else(|| "App not yet initialized".to_string())?.drive_manager;
+    let drive = manager.search_drive_by_child_path(&path).await
+        .ok_or_else(|| t!("syncFolderUnavailable").to_string())?;
+    let root = drive.get_sync_path().await;
+    tokio::task::spawn_blocking(move || {
+        let path = std::path::Path::new(&path);
+        let target = if !parent.unwrap_or(false) && path.exists() {
+            path
+        } else {
+            path.parent()
+                .filter(|folder| folder.starts_with(root) && folder.is_dir())
+                .ok_or_else(|| t!("syncFolderUnavailable").to_string())?
+        };
+        tauri_plugin_opener::open_path(target, None::<&str>).map_err(|err| err.to_string())
+    }).await.map_err(|err| err.to_string())?
 }
 
 /// Command to show the add-drive window

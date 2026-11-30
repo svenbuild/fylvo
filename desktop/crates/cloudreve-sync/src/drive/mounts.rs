@@ -9,10 +9,11 @@ use crate::drive::commands::ManagerCommand;
 use crate::drive::commands::MountCommand;
 use crate::drive::event_blocker::EventBlocker;
 use crate::drive::guard::DeletionGuardState;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use crate::drive::ignore::IgnoreMatcher;
 #[cfg(not(target_os = "linux"))]
 use crate::drive::sync::group_fs_events;
+use crate::drive::sync::SyncMode;
 #[cfg(windows)]
 use crate::drive::utils::recycle_bin_url;
 use crate::inventory::{DrivePropsUpdate, InventoryDb, TaskRecord};
@@ -194,6 +195,8 @@ pub struct Mount {
     pub(crate) drive_letter_handle: Mutex<Option<JoinHandle<()>>>,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) drive_letter_closed: AtomicBool,
+    root_handle: Option<SyncFolderHandle>,
+    sync_folder_missing: AtomicBool,
     /// Fylvo: local renames the app makes itself, not sent to the server (see `case.rs`).
     pub(crate) own_renames: crate::drive::case::OwnRenames,
     /// Fylvo: names whose case rename waits for a retry (one timer per name).
@@ -260,6 +263,8 @@ impl Mount {
         let cr_client_arc = Arc::new(cr_client);
         let id = config.id.clone();
         let mode = config.mode;
+        let root_handle = (mode == DriveMode::Sync)
+            .then(|| sync_folder_handle(&config.sync_path)).flatten();
         let queue_config = resolve_task_queue_config(&config);
         // Fylvo (Linux): leftovers of a crash are put right before the queue can start a
         // persisted download (which would open a new temp file of the same kind). A walk of the
@@ -279,6 +284,7 @@ impl Mount {
             queue_config,
             config.sync_path.clone(),
             config.remote_path.clone(),
+            command_tx.clone(),
         )
         .await;
 
@@ -333,12 +339,44 @@ impl Mount {
             drive_letter_notified: AtomicBool::new(false),
             drive_letter_handle: Mutex::new(None),
             drive_letter_closed: AtomicBool::new(false),
+            root_handle,
+            sync_folder_missing: AtomicBool::new(false),
             own_renames: Default::default(),
             case_retries: Default::default(),
             #[cfg(target_os = "linux")]
             vfs: None,
             mode,
         }
+    }
+
+    pub(crate) fn sync_folder_available(&self) -> bool {
+        let available = self.root_handle.as_ref().is_some_and(|original| {
+            sync_folder_handle(&self.task_queue.sync_path).as_ref() == Some(original)
+        });
+        if !available {
+            self.sync_folder_missing.store(true, Ordering::SeqCst);
+        }
+        available
+    }
+
+    pub(crate) async fn recover_sync_folder(&self, root: &Path) -> Result<()> {
+        if !self.sync_folder_available() || !self.sync_folder_missing.swap(false, Ordering::SeqCst) {
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        crate::drive::watch_linux::unwatch(root);
+        #[cfg(windows)]
+        self.fs_watcher.lock().await.take();
+        if let Err(err) = self.start_fs_watcher().await {
+            self.sync_folder_missing.store(true, Ordering::SeqCst);
+            return Err(err);
+        }
+        self.command_tx.send(MountCommand::Sync {
+            local_paths: vec![root.to_path_buf()],
+            mode: SyncMode::FullHierarchy,
+            user_initiated: false,
+        }).context("failed to sync the folder after it returned")?;
+        Ok(())
     }
 
     /// Fylvo: whether this is a virtual drive (no sync engine runs for it).
@@ -478,7 +516,10 @@ impl Mount {
         let sync_path = self.config.read().await.sync_path.clone();
         crate::drive::local_linux::check_file_system(&sync_path)?;
         crate::drive::local_linux::register_sync_root(&sync_path);
-        self.start_fs_watcher().await?;
+        if let Err(e) = self.start_fs_watcher().await {
+            crate::drive::local_linux::unregister_sync_root(&sync_path);
+            return Err(e);
+        }
         Ok(())
     }
 
@@ -552,8 +593,12 @@ impl Mount {
             )
             .context("failed to connect to sync root")?;
 
+        drop(config);
+        if let Err(e) = self.start_fs_watcher().await {
+            let _ = connection.disconnect();
+            return Err(e);
+        }
         self.connection = Some(connection);
-        self.start_fs_watcher().await?;
         Ok(())
     }
 
@@ -662,6 +707,11 @@ impl Mount {
                     let busy = crate::activity::enter().await;
                     spawn(async move {
                         let _busy = busy;
+                        if user_initiated {
+                            for path in &local_paths {
+                                crate::tasks::upload::reset_upload_failures(path);
+                            }
+                        }
                         match s_clone.sync_paths(local_paths, mode).await {
                             Ok(_) => {
                                 if user_initiated {
@@ -981,5 +1031,45 @@ fn resolve_task_queue_config(config: &DriveConfig) -> TaskQueueConfig {
 
     TaskQueueConfig {
         max_concurrent: concurrency,
+    }
+}
+
+#[cfg(windows)]
+type SyncFolderHandle = same_file::Handle;
+#[cfg(target_os = "linux")]
+type SyncFolderHandle = (u64, u64);
+
+fn sync_folder_handle(path: &Path) -> Option<SyncFolderHandle> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    #[cfg(windows)]
+    return same_file::Handle::from_path(path).ok();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.dev(), meta.ino()))
+    }
+}
+
+#[cfg(test)]
+mod sync_folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_or_replaced_sync_folder_is_not_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let away = dir.path().join("away");
+        std::fs::create_dir(&root).unwrap();
+        let original = sync_folder_handle(&root).unwrap();
+        std::fs::rename(&root, &away).unwrap();
+        assert!(sync_folder_handle(&root).is_none());
+        std::fs::create_dir(&root).unwrap();
+        assert_ne!(sync_folder_handle(&root).as_ref(), Some(&original));
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::rename(&away, &root).unwrap();
+        assert_eq!(sync_folder_handle(&root).as_ref(), Some(&original));
     }
 }

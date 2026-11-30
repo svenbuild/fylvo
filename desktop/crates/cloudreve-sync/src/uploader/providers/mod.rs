@@ -186,3 +186,11 @@ pub async fn complete_upload(
         }
     }
 }
+
+/// Keep the HTTP status for backoff decisions without logging the signed upload URL.
+pub(super) fn check_temporary_http_error(response: &reqwest::Response) -> anyhow::Result<()> {
+    if cloudreve_api::error::is_temporary_http_status(response.status()) {
+        response.error_for_status_ref().map_err(reqwest::Error::without_url)?;
+    }
+    Ok(())
+}

@@ -29,6 +29,11 @@ type PageState = "url_input" | "waiting" | "final_setup" | "setting_up" | "succe
 const isLinux = platform() === "linux";
 type DriveMode = "drive" | "sync";
 
+function normalizeSiteUrl(value: string) {
+  const trimmed = value.trim();
+  return !trimmed || trimmed.includes("://") ? trimmed : `https://${trimmed}`;
+}
+
 /** The first free `~/Fylvo`, `~/Fylvo 2`, ... (not a drive yet, empty or not there yet). */
 async function suggestedDriveFolder(): Promise<string> {
   const home = await homeDir();
@@ -120,7 +125,8 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
   const [snackbarOpen, setSnackbarOpen] = useState(false);
   const [logo, setLogo] = useState(defaultLogo);
   const [authorizeUrl, setAuthorizeUrl] = useState<string | null>(null);
-  const [pageState, setPageState] = useState<PageState>(isReauthorize ? "url_input" : "url_input");
+  const [pageState, setPageState] = useState<PageState>("url_input");
+  const [finishSignIn, setFinishSignIn] = useState(false);
   const [localPath, setLocalPath] = useState("");
   const [folderNotEmpty, setFolderNotEmpty] = useState(false);
   const [driveMode, setDriveMode] = useState<DriveMode>(isLinux ? "drive" : "sync");
@@ -150,17 +156,18 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
         return;
       }
 
-      // Store the auth code in the session
+      if (pkceSessionRef.current.callbackData?.code === callbackData.code) return;
+      pkceSessionRef.current.tokens = undefined;
       pkceSessionRef.current.callbackData = callbackData;
-
-      // Transition to final setup page
-      if (callbackData.name) setDriveName(callbackData.name);
-      // Fylvo (Linux): the folder is filled in, so one click finishes the setup.
-      if (isLinux) {
-        suggestedDriveFolder().then((path) => {
-          setLocalPath((current) => current || path);
-        }).catch(() => {});
+      if (isReauthorize) {
+        setFinishSignIn(true);
+        return;
       }
+
+      if (callbackData.name) setDriveName(callbackData.name);
+      suggestedDriveFolder().then((path) => {
+        setLocalPath((current) => current || path);
+      }).catch(() => {});
       setPageState("final_setup");
     }).then((fn) => {
       unlisten = fn;
@@ -171,11 +178,12 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
         unlisten();
       }
     };
-  }, [t]);
+  }, [t, isReauthorize]);
 
   // Fetch site icon when URL changes and is valid
   const handleUrlBlur = () => {
-    const trimmedUrl = siteUrl.trim();
+    const trimmedUrl = normalizeSiteUrl(siteUrl);
+    setSiteUrl(trimmedUrl);
     if (!isValidUrl(trimmedUrl) || trimmedUrl === lastFetchedUrl.current) {
       return;
     }
@@ -206,7 +214,7 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
 
   // Reset logo when URL is cleared or becomes invalid
   useEffect(() => {
-    if (!siteUrl.trim() || !isValidUrl(siteUrl.trim())) {
+    if (!siteUrl.trim() || !isValidUrl(normalizeSiteUrl(siteUrl))) {
       setLogo(defaultLogo);
       lastFetchedUrl.current = "";
       currentIconUrl.current = undefined;
@@ -296,7 +304,7 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await startAuthorization(siteUrl);
+    await startAuthorization(normalizeSiteUrl(siteUrl));
   };
 
   const handleOpenAuthorizeUrl = async () => {
@@ -350,10 +358,8 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
     }
   };
 
-  const handleFinish = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const finishDrive = useCallback(async () => {
     setPageState("setting_up");
-    // TODO: Call backend to complete drive setup
 
     let tokens: TokenResponse;
     try {
@@ -370,7 +376,7 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
         const message = error instanceof Error ? error.message : String(error);
         setError(t("addDrive.errors.connectionFailed", { message }));
       }
-      setPageState("final_setup");
+      setPageState(isReauthorize ? "waiting" : "final_setup");
       setSnackbarOpen(true);
       return;
     }
@@ -394,15 +400,29 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
           mode: isLinux ? driveMode : undefined,
         }
       });
-      // Success - switch to success state
-      setPageState("success");
+      if (isReauthorize) {
+        await getCurrentWindow().close();
+      } else {
+        setPageState("success");
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setError(t("addDrive.errors.addDriveFailed", { message }));
-      setPageState("final_setup");
+      setPageState(isReauthorize ? "waiting" : "final_setup");
       setSnackbarOpen(true);
     }
-  }
+  }, [driveId, driveMode, driveName, isReauthorize, localPath, t]);
+
+  useEffect(() => {
+    if (!finishSignIn) return;
+    setFinishSignIn(false);
+    void finishDrive();
+  }, [finishSignIn, finishDrive]);
+
+  const handleFinish = (event: React.FormEvent) => {
+    event.preventDefault();
+    void finishDrive();
+  };
 
   const handleOpenDriveAndClose = async () => {
     const pathToOpen = localPath.endsWith('/') || localPath.endsWith('\\') ? localPath : localPath + '/';
@@ -509,7 +529,7 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
               </Typography>
             </>
           ) : pageState === "final_setup" ? (
-            // Final setup state - local path input (hidden in reauthorize mode)
+            // Confirm the suggested drive setup
             <>
               <Typography
                 sx={{ mt: 2 }}
@@ -517,7 +537,7 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
                 component="h1"
                 fontWeight={500}
               >
-                {isReauthorize ? t("addDrive.reauthorizeTitle") : t("addDrive.finalSetupTitle")}
+                {t("addDrive.finalSetupTitle")}
               </Typography>
 
               <Typography
@@ -525,7 +545,7 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
                 color="text.secondary"
                 textAlign="center"
               >
-                {isReauthorize ? t("addDrive.reauthorizeDescription") : t("addDrive.finalSetupDescription")}
+                {t("addDrive.finalSetupDescription")}
               </Typography>
 
               <Box
@@ -540,7 +560,6 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
                 }}
               >
                 <FilledTextField
-                  disabled={mode === "reauthorize"}
                   fullWidth
                   autoComplete="off"
                   label={t("addDrive.localDriveName")}
@@ -624,17 +643,14 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
                   fullWidth
                   disabled={folderNotEmpty}
                 >
-                  {isReauthorize ? t("addDrive.reauthorizeConfirm") : t("addDrive.finish")}
+                  {t("addDrive.finish")}
                 </Button>
 
-                <Button
-                  variant="text"
-                  size="large"
-                  fullWidth
-                  onClick={handleBack}
-                >
-                  {t("addDrive.back")}
-                </Button>
+                {!isReauthorize && (
+                  <Button variant="text" size="large" fullWidth onClick={handleBack}>
+                    {t("addDrive.back")}
+                  </Button>
+                )}
               </Box>
             </>
           ) : pageState === "waiting" ? (
@@ -686,14 +702,11 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
                   {linkCopied ? t("addDrive.linkCopied") : t("addDrive.copyLink")}
                 </Button>
 
-                <Button
-                  variant="text"
-                  size="large"
-                  fullWidth
-                  onClick={handleBack}
-                >
-                  {t("addDrive.back")}
-                </Button>
+                {!isReauthorize && (
+                  <Button variant="text" size="large" fullWidth onClick={handleBack}>
+                    {t("addDrive.back")}
+                  </Button>
+                )}
               </Box>
             </>
           ) : (
@@ -741,7 +754,6 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
                   onChange={(e) => setSiteUrl(e.target.value)}
                   onBlur={handleUrlBlur}
                   variant="filled"
-                  type="url"
                   required
                 />
 

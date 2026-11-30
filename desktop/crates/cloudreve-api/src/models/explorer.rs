@@ -69,6 +69,7 @@ pub struct FolderSummary {
 pub struct ExtendedInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub storage_policy: Option<StoragePolicy>,
+    #[serde(default)]
     pub storage_policy_inherited: bool,
     pub storage_used: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -112,6 +113,10 @@ pub struct Entity {
 /// Share information
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Share {
+    #[serde(default)]
+    pub member_only: bool,
+    #[serde(default)]
+    pub allow_upload: bool,
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -149,6 +154,22 @@ pub struct Share {
     pub password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_readme: Option<bool>,
+}
+
+impl Share {
+    /// The defaults used by the web Share dialog.
+    pub fn is_plain_link(&self) -> bool {
+        !self.member_only
+            && !self.allow_upload
+            && !self.password_protected
+            && !self.is_private.unwrap_or(false)
+            && !self.expired.unwrap_or(false)
+            && self.expires.is_none()
+            && self.remain_downloads.is_none()
+            && !self.share_view.unwrap_or(false)
+            && !self.show_readme.unwrap_or(false)
+            && !self.url.is_empty()
+    }
 }
 
 /// Storage policy type
@@ -571,4 +592,28 @@ pub enum FileEvent {
     ReconnectRequired,
     /// Batch of file events with data
     Event(Vec<FileEventData>),
+}
+
+#[cfg(test)]
+mod share_link_tests {
+    use super::*;
+
+    #[test]
+    fn extended_file_response_reuses_only_a_plain_share() {
+        let response = serde_json::json!({
+            "storage_used": 0,
+            "shares": [
+                { "id": "member", "url": "https://example.com/s/member", "member_only": true,
+                  "owner": { "id": "user", "nickname": "Owner", "created_at": "2026-01-01T00:00:00Z" },
+                  "unlocked": true, "visited": 0 },
+                { "id": "plain", "url": "https://example.com/s/plain",
+                  "owner": { "id": "user", "nickname": "Owner", "created_at": "2026-01-01T00:00:00Z" },
+                  "unlocked": true, "visited": 0 }
+            ]
+        });
+        let ext: ExtendedInfo = serde_json::from_value(response).unwrap();
+        let shares = ext.shares.unwrap();
+        assert!(!shares[0].is_plain_link());
+        assert!(shares[1].is_plain_link());
+    }
 }

@@ -4,6 +4,9 @@ export interface DriveConfig {
   instance_url: string;
   sync_path: string;
   icon_path?: string;
+  status: "active" | "event_push_lost" | "credential_expired" | "unavailable";
+  held_deletions: unknown[];
+  vfs?: { online: boolean; changes_waiting: number; changes_failed: number };
 }
 
 export interface TaskProgress {
@@ -39,6 +42,7 @@ export interface StatusSummary {
   drives: DriveConfig[];
   active_tasks: TaskWithProgress[];
   finished_tasks: TaskRecord[];
+  failed_task?: TaskRecord;
 }
 
 export interface FileIconResponse {

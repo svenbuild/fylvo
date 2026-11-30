@@ -141,6 +141,7 @@ async fn init_sync_service(app: AppHandle) -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     linux::install_desktop_integration(&[
         linux::Entry { label: format!("Fylvo: {}", t!("viewOnline")), arg: linux::VIEW_ONLINE_ARG },
+        linux::Entry { label: format!("Fylvo: {}", t!("copyShareLink")), arg: linux::COPY_SHARE_LINK_ARG },
         linux::Entry { label: format!("Fylvo: {}", t!("vfsPinEntry")), arg: linux::PIN_ARG },
         linux::Entry { label: format!("Fylvo: {}", t!("vfsUnpinEntry")), arg: linux::UNPIN_ARG },
     ]);
@@ -192,11 +193,14 @@ fn handle_file_command(argv: &[String]) -> bool {
         tracing::warn!(target: "main", "A file manager entry was used before the app was ready");
         return true;
     };
-    if option == linux::VIEW_ONLINE_ARG {
-        let _ = state
-            .drive_manager
-            .get_command_sender()
-            .send(cloudreve_sync::drive::commands::ManagerCommand::ViewOnline { path });
+    if matches!(option, linux::VIEW_ONLINE_ARG | linux::COPY_SHARE_LINK_ARG) {
+        use cloudreve_sync::drive::commands::ManagerCommand;
+        let command = if option == linux::COPY_SHARE_LINK_ARG {
+            ManagerCommand::CopyShareLink { path }
+        } else {
+            ManagerCommand::ViewOnline { path }
+        };
+        let _ = state.drive_manager.get_command_sender().send(command);
         return true;
     }
     let manager = state.drive_manager.clone();
@@ -441,6 +445,7 @@ pub fn run() {
             commands::get_drives_info,
             commands::get_file_icon,
             commands::show_file_in_explorer,
+            commands::open_recent_file,
             commands::show_add_drive_window,
             commands::show_reauthorize_window,
             commands::show_settings_window,

@@ -210,5 +210,10 @@ impl ApiError {
     }
 }
 
+/// HTTP errors for which another attempt can succeed without changing the request.
+pub fn is_temporary_http_status(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
+}
+
 /// Result type alias for API operations
 pub type ApiResult<T> = Result<T, ApiError>;

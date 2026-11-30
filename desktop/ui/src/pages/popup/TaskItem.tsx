@@ -4,16 +4,19 @@ import {
   Link,
   ListItem,
   ListItemIcon,
+  IconButton,
   ListItemText,
   Typography,
 } from "@mui/material";
 import {
   CheckCircle as CheckCircleIcon,
+  FolderOpen as FolderIcon,
   Error as ErrorIcon,
   CloudUpload as UploadIcon,
   CloudDownload as DownloadIcon,
 } from "@mui/icons-material";
 import { invoke } from "@tauri-apps/api/core";
+import { message } from "@tauri-apps/plugin-dialog";
 import TimeAgo from "react-timeago";
 import { useTranslation } from "react-i18next";
 import type { TaskWithProgress, TaskRecord } from "./types";
@@ -47,10 +50,12 @@ export default function TaskItem({ task, isActive = false }: TaskItemProps) {
     return t(`timeAgo.${unitKey}${suffix === "ago" ? "Ago" : "FromNow"}`, `${value} ${unitKey} ${suffix}`, { value });
   };
 
-  const handleShowInExplorer = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    invoke("show_file_in_explorer", { path: task.local_path });
+  const openTarget = async (parent = false) => {
+    try {
+      await invoke("open_recent_file", { path: task.local_path, parent });
+    } catch (error) {
+      await message(String(error), { kind: "error" });
+    }
   };
 
   const getStatusBadge = () => {
@@ -92,6 +97,13 @@ export default function TaskItem({ task, isActive = false }: TaskItemProps) {
 
   return (
     <ListItem
+      id={`task-${task.id}`}
+      secondaryAction={!isActive && (
+        <IconButton size="small" aria-label={t("popup.openFolder")} title={parentFolderName}
+          onClick={() => void openTarget(true)}>
+          <FolderIcon fontSize="small" />
+        </IconButton>
+      )}
       sx={{
         px: 2,
         py: 1,
@@ -125,9 +137,12 @@ export default function TaskItem({ task, isActive = false }: TaskItemProps) {
       </ListItemIcon>
       <ListItemText
         primary={
-          <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>
-            {fileName}
-          </Typography>
+          isActive ? <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>{fileName}</Typography> :
+            <Link component="button" variant="body2" underline="hover" color="text.primary"
+              onClick={() => void openTarget()}
+              sx={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 500 }}>
+              {fileName}
+            </Link>
         }
         slotProps={{ secondary: { component: "div" } }}
         secondary={
@@ -147,24 +162,7 @@ export default function TaskItem({ task, isActive = false }: TaskItemProps) {
                 )}
               </Typography>
             )}
-            {!isActive && (
-              <>
-                <Typography variant="caption" color="text.secondary" component="span" sx={{ flexShrink: 0, whiteSpace: "pre" }}>
-                  {" · "}
-                </Typography>
-                <Link
-                  component="button"
-                  variant="caption"
-                  color="text.secondary"
-                  onClick={handleShowInExplorer}
-                  underline="always"
-                  title={parentFolderName}
-                  sx={{ flexShrink: 0, maxWidth: "60%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}
-                >
-                  {parentFolderName}
-                </Link>
-              </>
-            )}
+
           </Box>
             {isActive && (
               <LinearProgress

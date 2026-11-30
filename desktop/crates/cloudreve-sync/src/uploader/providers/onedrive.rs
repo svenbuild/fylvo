@@ -88,6 +88,7 @@ where
         .await
         .with_context(|| format!("failed to upload chunk {} to OneDrive", chunk.index))?;
 
+    super::check_temporary_http_error(&response)?;
     let status = response.status();
 
     if status.is_success() || status.as_u16() == 202 {
@@ -141,6 +142,7 @@ pub async fn query_session_status(
         .await
         .context("failed to query OneDrive session status")?;
 
+    super::check_temporary_http_error(&response)?;
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();

@@ -37,6 +37,7 @@ pub struct TaskQueue {
     pub inventory: Arc<InventoryDb>,
     pub sync_path: PathBuf,
     pub remote_base: String,
+    mount_commands: UnboundedSender<crate::drive::commands::MountCommand>,
     config: TaskQueueConfig,
     semaphore: Arc<Semaphore>,
     command_tx: UnboundedSender<QueueCommand>,
@@ -44,6 +45,7 @@ pub struct TaskQueue {
     inflight: AtomicUsize,
     idle_notify: Notify,
     shutting_down: AtomicBool,
+    closed_to_uploads: std::sync::Mutex<bool>,
     cancel_requested: AtomicBool,
     progress: Arc<DashMap<String, TaskProgress>>,
     task_handles: DashMap<String, JoinHandle<()>>,
@@ -56,6 +58,15 @@ pub struct TaskQueue {
     later: DashMap<String, ()>,
 }
 
+struct InFlight(Arc<TaskQueue>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.inflight.fetch_sub(1, Ordering::SeqCst);
+        self.0.idle_notify.notify_waiters();
+    }
+}
+
 impl TaskQueue {
     pub async fn new(
         drive_id: impl Into<String>,
@@ -64,6 +75,7 @@ impl TaskQueue {
         config: TaskQueueConfig,
         sync_path: PathBuf,
         remote_base: String,
+        mount_commands: UnboundedSender<crate::drive::commands::MountCommand>,
     ) -> Arc<Self> {
         let drive_id = drive_id.into();
         let max_concurrent = config.max_concurrent.max(1);
@@ -76,6 +88,7 @@ impl TaskQueue {
             cr_client,
             sync_path,
             remote_base,
+            mount_commands,
             config: sanitized_config,
             semaphore: Arc::new(Semaphore::new(max_concurrent)),
             command_tx,
@@ -83,6 +96,7 @@ impl TaskQueue {
             inflight: AtomicUsize::new(0),
             idle_notify: Notify::new(),
             shutting_down: AtomicBool::new(false),
+            closed_to_uploads: std::sync::Mutex::new(false),
             cancel_requested: AtomicBool::new(false),
             progress: Arc::new(DashMap::new()),
             task_handles: DashMap::new(),
@@ -92,14 +106,6 @@ impl TaskQueue {
         });
 
         queue.spawn_dispatcher(command_rx).await;
-        if let Err(err) = queue.resume_incomplete_tasks().await {
-            warn!(
-                target: "tasks::queue",
-                drive = %queue.drive_id,
-                error = %err,
-                "Failed to resume pending tasks from inventory"
-            );
-        }
         queue
     }
 
@@ -113,7 +119,12 @@ impl TaskQueue {
 
     /// Queue a task, unless one of the same kind is pending or running for the path already.
     pub async fn enqueue(&self, payload: TaskPayload) -> Result<()> {
-        if self.shutting_down.load(Ordering::SeqCst) {
+        let closed = self.closed_to_uploads.lock().unwrap();
+        self.enqueue_locked(payload, *closed)
+    }
+
+    fn enqueue_locked(&self, payload: TaskPayload, closed: bool) -> Result<()> {
+        if self.shutting_down.load(Ordering::SeqCst) || (closed && payload.kind == TaskKind::Upload) {
             return Err(anyhow!("task queue is shutting down"));
         }
 
@@ -173,6 +184,29 @@ impl TaskQueue {
             Some(&self.drive_id),
             Some(&[TaskStatus::Pending, TaskStatus::Running]),
         )
+    }
+
+    pub(crate) async fn finish_uploads_for_removal(&self) -> Result<()> {
+        loop {
+            {
+                let mut closed = self.closed_to_uploads.lock().unwrap();
+                let active = self.list_active_tasks()?.iter().any(|task| task.task_type == "upload");
+                if !active && self.inflight.load(Ordering::SeqCst) == 0 {
+                    if let Some(failed) = self.inventory.unresolved_failures(Some(&self.drive_id))?
+                        .into_iter().find(|task| task.task_type == "upload" && std::path::Path::new(&task.local_path).exists())
+                    {
+                        anyhow::bail!("{}: {}",
+                            t!("removeUploadFailed", "name" => failed.local_path),
+                            failed.error.unwrap_or_default());
+                    }
+                    if self.later.is_empty() {
+                        *closed = true;
+                        return Ok(());
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 
     pub async fn ongoing_progress(&self) -> Vec<TaskProgress> {
@@ -364,16 +398,15 @@ impl TaskQueue {
 
         self.inflight.fetch_add(1, Ordering::SeqCst);
         let queue_for_execute = Arc::clone(self);
-        let queue_for_notify = Arc::clone(self);
+        let inflight = InFlight(Arc::clone(self));
         let task_id = task.task_id.clone();
         let handle_task_id = task_id.clone();
 
         let handle = tokio::spawn(async move {
+            let _inflight = inflight;
             queue_for_execute.execute_task(task).await;
             drop(permit);
-            queue_for_notify.inflight.fetch_sub(1, Ordering::SeqCst);
-            queue_for_notify.idle_notify.notify_waiters();
-            queue_for_notify.task_handles.remove(&handle_task_id);
+            _inflight.0.task_handles.remove(&handle_task_id);
         });
 
         self.task_handles.insert(task_id, handle);
@@ -531,13 +564,17 @@ impl TaskQueue {
                     self.inventory.get_task_status(&task.task_id),
                     Ok(Some(TaskStatus::Cancelled))
                 );
-                if task.payload.kind == TaskKind::Upload
-                    && !cancelled
-                    && crate::drive::case::is_name_case_taken(&err)
-                {
-                    let path = &task.payload.local_path;
-                    if let Some(delay) = crate::tasks::upload::retry_name_taken_after(path) {
-                        self.upload_later(path.clone(), delay, crate::activity::enter_now());
+                let path = &task.payload.local_path;
+                let mut retry = None;
+                let mut conflict = false;
+                if task.payload.kind == TaskKind::Upload && !cancelled {
+                    use crate::tasks::upload;
+                    if upload::is_conflict_error(&err) {
+                        conflict = true;
+                    } else if upload::is_temporary(&err) {
+                        retry = Some(upload::automatic_retry_after(path));
+                    } else if crate::drive::case::is_name_case_taken(&err) {
+                        retry = upload::retry_name_taken_after(path);
                     }
                 }
                 if let Err(update_err) = self.inventory.update_task(
@@ -555,6 +592,17 @@ impl TaskQueue {
                         error = %update_err,
                         "Failed to persist task failure state"
                     );
+                }
+                if let Some(delay) = retry {
+                    self.upload_later(path.clone(), delay, crate::activity::enter_now());
+                }
+                if conflict {
+                    use crate::drive::{commands::MountCommand, sync::SyncMode};
+                    let _ = self.mount_commands.send(MountCommand::Sync {
+                        local_paths: vec![path.clone()],
+                        mode: SyncMode::PathOnly,
+                        user_initiated: false,
+                    });
                 }
                 self.cleanup_task_entry(&task.task_id).await;
                 return;
@@ -574,7 +622,7 @@ impl TaskQueue {
         // One waiting upload per file, however many uploads ask for one meanwhile (on Windows
         // all spellings of a name are one file).
         let key = crate::drive::case::disk_key(&path.to_string_lossy());
-        if !delay.is_zero() && self.later.insert(key.clone(), ()).is_some() {
+        if self.later.insert(key.clone(), ()).is_some() {
             return;
         }
         let queue = Arc::clone(self);
@@ -583,9 +631,13 @@ impl TaskQueue {
             let _busy = busy;
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
-                queue.later.remove(&key);
             }
-            if let Err(err) = queue.enqueue(TaskPayload::upload(path.clone())).await {
+            let closed = queue.closed_to_uploads.lock().unwrap();
+            queue.later.remove(&key);
+            if crate::tasks::upload::permanently_failed(&path) {
+                return;
+            }
+            if let Err(err) = queue.enqueue_locked(TaskPayload::upload(path.clone()), *closed) {
                 warn!(target: "tasks::queue", drive = %queue.drive_id, path = %path.display(), error = %err, "Failed to queue the upload again");
             }
         });
@@ -738,7 +790,7 @@ impl TaskQueue {
         self.cancel_tokens.remove(task_id);
     }
 
-    async fn resume_incomplete_tasks(self: &Arc<Self>) -> Result<()> {
+    pub(crate) async fn resume_incomplete_tasks(self: &Arc<Self>) -> Result<()> {
         let records = self.inventory.list_tasks(
             Some(&self.drive_id),
             Some(&[TaskStatus::Pending, TaskStatus::Running]),

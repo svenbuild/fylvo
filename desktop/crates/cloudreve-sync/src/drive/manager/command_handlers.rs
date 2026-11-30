@@ -1,7 +1,7 @@
 use super::DriveManager;
 use crate::drive::commands::{ManagerCommand, MountCommand};
 use crate::drive::utils::{local_path_to_cr_uri, view_online_url};
-use crate::utils::toast::send_conflict_toast;
+use crate::utils::toast;
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -113,12 +113,14 @@ impl DriveManager {
                         }
                     });
                 }
-                ManagerCommand::ShowConflictToast { path } => {
-                    let path = path.clone();
+                ManagerCommand::CopyShareLink { path } => {
                     spawn(async move {
-                        let result = manager.handle_show_conflict_toast(path.clone()).await;
-                        if let Err(e) = result {
-                            tracing::error!(target: "drive::manager", path = %path.display(), error = %e, "Failed to show conflict toast");
+                        match manager.handle_copy_share_link(path).await {
+                            Ok(()) => toast::send_general_text_toast(&t!("shareLinkCopied"), &t!("shareAnyoneCanOpen")),
+                            Err(e) => {
+                                tracing::warn!(target: "drive::manager", error = %e, "Could not copy share link");
+                                toast::send_warning_toast(&t!("shareLinkCopyFailed"), &t!("shareLinkCopyFailedMessage"));
+                            }
                         }
                     });
                 }
@@ -212,29 +214,46 @@ impl DriveManager {
         Ok(())
     }
 
-    /// Handle ShowConflictToast command
-    pub(super) async fn handle_show_conflict_toast(&self, path: PathBuf) -> Result<()> {
-        tracing::debug!(target: "drive::manager", path = %path.display(), "ShowConflictToast command");
+    async fn handle_copy_share_link(&self, path: PathBuf) -> Result<()> {
+        use cloudreve_api::{client::RequestOptions, api::ExplorerApi, models::explorer::GetFileInfoService};
 
-        // Find the drive that contains this path
-        let mount = self
-            .search_drive_by_child_path(path.to_str().unwrap_or(""))
-            .await
-            .ok_or_else(|| anyhow::anyhow!("No drive found for path: {:?}", path))?;
-
-        // Query inventory for file metadata
-        let file_meta = self
-            .inventory
-            .query_by_path(path.to_str().unwrap_or(""))
-            .context("Failed to query file metadata")?
-            .ok_or_else(|| anyhow::anyhow!("File not found in inventory: {:?}", path))?;
-
+        // Keep the clipboard owner alive on Linux. Serialize lookups and creation so two
+        // clicks on the same item reuse the first link.
+        static CLIPBOARD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
+        static SHARE_LINK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _share_link = SHARE_LINK.lock().await;
+        let mount = self.search_drive_by_child_path(path.to_str().context("invalid path")?)
+            .await.context("path is not in a drive")?;
         let config = mount.get_config().await;
+        let path = if mount.is_virtual() { path } else { path.canonicalize()? };
+        let root = if mount.is_virtual() { config.sync_path } else { config.sync_path.canonicalize()? };
+        let uri = local_path_to_cr_uri(path, root, config.remote_path)?.to_string();
+        let info = mount.cr_client.get_file_info(&GetFileInfoService {
+            uri: Some(uri),
+            extended: Some(true),
+            id: None,
+            folder_summary: None,
+        }).await?;
+        let plain = info.extended_info.and_then(|details| details.shares)
+            .unwrap_or_default().into_iter().find(|share| share.is_plain_link());
 
-        // Send the conflict toast
-        send_conflict_toast(&config.id, &path, file_meta.id);
-
-        Ok(())
+        let link = match plain {
+            Some(share) => share.url,
+            None => {
+                // These are the defaults in the web Share dialog (a public, unrestricted link).
+                mount.cr_client.put::<_, String>("/share", &serde_json::json!({ "uri": info.path }),
+                    RequestOptions::new()).await?
+            }
+        };
+        anyhow::ensure!(!link.is_empty(), "server returned an empty share link");
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut clipboard = CLIPBOARD.lock().unwrap();
+            if clipboard.is_none() {
+                *clipboard = Some(arboard::Clipboard::new()?);
+            }
+            clipboard.as_mut().unwrap().set_text(link)?;
+            Ok(())
+        }).await?
     }
 
     /// Handle OpenProfileUrl command - opens user profile page in browser

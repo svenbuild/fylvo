@@ -7,7 +7,6 @@ use std::{
 };
 
 
-use crate::utils::toast::send_conflict_toast;
 use crate::{
     drive::{placeholder::CrPlaceholder, utils::local_path_to_cr_uri},
     inventory::{ConflictState, FileMetadata, InventoryDb},
@@ -181,9 +180,9 @@ impl<'a> UploadTask<'a> {
         // this size, and the change check in `file_uploaded` compares with it.
         let mut file_size = 0;
         if !is_directory {
-            let Some(started) = content_state(&self.task.payload.local_path) else {
-                let err = anyhow::anyhow!("the file cannot be read right now");
-                return self.handle_error(Err(err)).await;
+            let started = match try_content_state(&self.task.payload.local_path) {
+                Ok(started) => started,
+                Err(err) => return self.handle_error(Err(err.into())).await,
             };
             file_size = started.0;
             let info = &mut self.local_file.as_mut().unwrap().local_file_info;
@@ -198,11 +197,8 @@ impl<'a> UploadTask<'a> {
         }
 
         // Handle empty files and directories separately
-        let upload_res = match (
-            is_directory,
-            file_size == 0 && !self.task.payload.force_override,
-            self.inventory_meta.is_none(),
-        ) {
+        let known_version = self.inventory_meta.as_ref().is_some_and(|row| !row.etag.is_empty());
+        let upload_res = match (is_directory, file_size == 0, !known_version) {
             (true, _, _) => self.create_empty_file_or_folder().await,
             (false, true, true) => self.create_empty_file_or_folder().await,
             (false, true, false) => self.clear_file_content().await,
@@ -222,7 +218,7 @@ impl<'a> UploadTask<'a> {
                 // Fylvo: a refused name (40905) can pass with a case rename any moment, any
                 // other failure waits before the sync tries the file again.
                 if !crate::drive::case::is_name_case_taken(&e) {
-                    note_failure(path);
+                    note_failure(path, &e);
                 }
                 if is_conflict_error(&e) {
                     warn!(
@@ -247,15 +243,7 @@ impl<'a> UploadTask<'a> {
                         );
                     }
 
-                    // Send conflict toast
-                    send_conflict_toast(
-                        self.drive_id,
-                        &self.task.payload.local_path,
-                        self.inventory_meta
-                            .as_ref()
-                            .map(|meta| meta.id)
-                            .unwrap_or(0),
-                    )
+
                 }
 
                 // Fylvo: the server has the name in other upper/lower case. Tried again only
@@ -313,7 +301,6 @@ impl<'a> UploadTask<'a> {
     async fn upload_file_with_uploader(&mut self) -> Result<()> {
         let local_file = self.local_file.as_ref().unwrap();
         let file_size = local_file.local_file_info.file_size.unwrap_or(0);
-        let is_new_file = self.inventory_meta.is_none();
 
         info!(
             target: "tasks::upload",
@@ -332,16 +319,8 @@ impl<'a> UploadTask<'a> {
         .context("failed to convert local path to cloudreve uri")?
         .to_string();
 
-        // If conflict state is set to Override, omit previous_version to force upload without version check
-        let previous_version = if let Some(meta) = &self.inventory_meta {
-            if matches!(meta.conflict_state, Some(ConflictState::Override)) {
-                String::new() // Omit previous version when user chose to override
-            } else {
-                meta.etag.clone()
-            }
-        } else {
-            String::new()
-        };
+        let previous_version = self.inventory_meta.as_ref()
+            .map(|meta| meta.etag.clone()).unwrap_or_default();
 
         let params = UploadParams {
             local_path: self.task.payload.local_path.clone(),
@@ -354,7 +333,7 @@ impl<'a> UploadTask<'a> {
                 .last_modified
                 .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
                 .map(|t| t.as_millis() as i64),
-            overwrite: !is_new_file || self.task.payload.force_override,
+            overwrite: !previous_version.is_empty(),
             previous_version,
             task_id: self.task.task_id.clone(),
             drive_id: self.drive_id.to_string(),
@@ -540,8 +519,12 @@ impl<'a> UploadTask<'a> {
 pub(crate) type ContentState = (u64, SystemTime);
 
 pub(crate) fn content_state(path: &Path) -> Option<ContentState> {
-    let meta = std::fs::metadata(path).ok()?;
-    Some((meta.len(), meta.modified().ok()?))
+    try_content_state(path).ok()
+}
+
+fn try_content_state(path: &Path) -> std::io::Result<ContentState> {
+    let meta = std::fs::metadata(path)?;
+    Ok((meta.len(), meta.modified()?))
 }
 
 /// How long the sync waits before it tries again a file whose upload failed.
@@ -556,7 +539,9 @@ const NAME_TAKEN_RETRY: Duration = Duration::from_secs(90);
 /// Recent upload trouble of a path.
 #[derive(Default)]
 struct Recent {
-    failed_at: Option<Instant>,
+    failed_until: Option<Instant>,
+    failed_content: Option<Option<ContentState>>,
+    temporary_failures: usize,
     uploads_again: u32,
     name_retries: u32,
     uploaded_at: Option<Instant>,
@@ -571,8 +556,46 @@ fn with_recent<T>(path: &Path, f: impl FnOnce(&mut Recent) -> T) -> T {
     f(recent.get_or_insert_with(HashMap::new).entry(key).or_default())
 }
 
-fn note_failure(path: &Path) {
-    with_recent(path, |recent| recent.failed_at = Some(Instant::now()));
+const RETRY_SECS: [u64; 5] = [60, 120, 300, 600, 1800];
+
+fn note_failure(path: &Path, error: &anyhow::Error) {
+    let content = content_state(path);
+    with_recent(path, |recent| {
+        if is_temporary(error) {
+            let delay = Duration::from_secs(RETRY_SECS[recent.temporary_failures.min(RETRY_SECS.len() - 1)]);
+            recent.temporary_failures = recent.temporary_failures.saturating_add(1);
+            recent.failed_until = Some(Instant::now() + delay);
+            recent.failed_content = None;
+        } else if !is_conflict_error(error) {
+            recent.failed_until = None;
+            recent.failed_content = Some(content);
+        }
+    });
+}
+
+pub(crate) fn automatic_retry_after(path: &Path) -> Duration {
+    with_recent(path, |recent| {
+        recent.failed_until.map(|until| until.saturating_duration_since(Instant::now())).unwrap_or_default()
+    })
+}
+
+pub(crate) fn is_temporary(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        if let Some(http) = cause.downcast_ref::<reqwest::Error>() {
+            return http.is_timeout() || http.is_connect()
+                || http.status().is_some_and(cloudreve_api::error::is_temporary_http_status);
+        }
+        if let Some(api) = cause.downcast_ref::<ApiError>() {
+            return matches!(api, ApiError::LockConflict { .. } | ApiError::ApiError {
+                code: 408 | 429 | 500 | 502 | 503 | 504 | 50010, ..
+            });
+        }
+        cause.downcast_ref::<std::io::Error>().is_some_and(|err| {
+            matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                | std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted)
+                || (cfg!(windows) && matches!(err.raw_os_error(), Some(32 | 33)))
+        })
+    })
 }
 
 /// The upload of a path ended in sync: its trouble is forgotten, the time is kept for
@@ -581,7 +604,8 @@ fn forget_uploads(path: &Path) {
     let mut recent = RECENT.lock().unwrap();
     let recent = recent.get_or_insert_with(HashMap::new);
     recent.retain(|_, entry| {
-        entry.failed_at.is_some()
+        entry.failed_until.is_some_and(|until| until > Instant::now())
+            || entry.failed_content.is_some()
             || entry.uploads_again > 0
             || entry.name_retries > 0
             || entry.uploaded_at.is_some_and(|at| at.elapsed() < UPLOADED_RECENTLY)
@@ -619,7 +643,7 @@ pub(crate) fn upload_again_after(path: &Path) -> Duration {
             Duration::ZERO
         } else {
             // A sync pass waits as well (see `failed_recently`).
-            recent.failed_at = Some(Instant::now());
+            recent.failed_until = Some(Instant::now() + RETRY_FAILED_AFTER);
             RETRY_FAILED_AFTER
         }
     })
@@ -635,15 +659,29 @@ pub(crate) fn retry_name_taken_after(path: &Path) -> Option<Duration> {
     })
 }
 
-/// Whether an upload of `path` failed less than `RETRY_FAILED_AFTER` ago. A sync pass does not
-/// send such a file again yet: a refusal that does not pass (quota, size, rights) would else
-/// send it on every pass. A change of the file uploads it at once, as before.
+pub(crate) fn reset_upload_failures(path: &Path) {
+    let roots = [path.to_path_buf()];
+    if let Some(recent) = RECENT.lock().unwrap().as_mut() {
+        for (key, state) in recent {
+            if crate::drive::guard::is_under_any_case(Path::new(key), &roots) {
+                state.failed_until = None;
+                state.failed_content = None;
+                state.temporary_failures = 0;
+                state.name_retries = 0;
+            }
+        }
+    }
+}
+
+pub(crate) fn permanently_failed(path: &Path) -> bool {
+    let failed_content = with_recent(path, |recent| recent.failed_content);
+    failed_content.is_some_and(|content| content == content_state(path))
+}
+
+/// Backoff from temporary failures and unchanged files whose upload was refused.
 pub(crate) fn failed_recently(path: &Path) -> bool {
-    with_recent(path, |recent| {
-        recent
-            .failed_at
-            .is_some_and(|at| at.elapsed() < RETRY_FAILED_AFTER)
-    })
+    with_recent(path, |recent| recent.failed_until.is_some_and(|until| until > Instant::now()))
+        || permanently_failed(path)
 }
 
 /// Whether an upload failed because the server has another version than the one the file was
@@ -664,6 +702,24 @@ pub(crate) fn upload_is_current(created: Option<&str>, file: &FileResponse) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_retries_only_for_temporary_errors() {
+        let timed_out = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        assert!(is_temporary(&timed_out.context("upload failed")));
+        for code in [403, 507, 40020, 40022, 40076] {
+            let error = ApiError::ApiError {
+                code, message: String::new(), error_detail: None,
+                correlation_id: None, aggregated_errors: None,
+            };
+            assert!(!is_temporary(&anyhow::Error::new(error)));
+        }
+        let path = Path::new("/tmp/fylvo-test-temporary-backoff");
+        note_failure(path, &std::io::Error::new(std::io::ErrorKind::TimedOut, "offline").into());
+        assert!(automatic_retry_after(path) > Duration::from_secs(59));
+        note_failure(path, &std::io::Error::new(std::io::ErrorKind::TimedOut, "offline").into());
+        assert!(automatic_retry_after(path) > Duration::from_secs(119));
+    }
 
     fn file(primary: Option<&str>) -> FileResponse {
         FileResponse {
@@ -693,7 +749,7 @@ mod tests {
     fn a_failed_upload_waits_before_the_sync_tries_it_again() {
         let path = Path::new(r"C:\S\failed.txt");
         assert!(!failed_recently(path));
-        note_failure(path);
+        note_failure(path, &std::io::Error::new(std::io::ErrorKind::TimedOut, "offline").into());
         assert!(failed_recently(path));
         // The sync may ask with the server's spelling (one file on Windows, another on Linux).
         assert_eq!(failed_recently(Path::new(r"C:\S\Failed.TXT")), cfg!(windows));

@@ -51,6 +51,11 @@
     "recent": "Zuletzt",
     "syncingStatus": "{{count}} Datei(en) werden synchronisiert...",
     "upToDate": "Ihre Dateien sind aktuell.",
+    "openFolder": "Ordner öffnen",
+    "deletionHeld": "Zurückgehaltene Löschung prüfen",
+    "someFilesFailed": "Einige Dateien konnten nicht synchronisiert werden",
+    "reconnecting": "Verbindung wird wiederhergestellt …",
+    "statusUnavailable": "Sync-Status nicht verfügbar. Erneut versuchen",
     "waiting": "Warten...",
     "processing": "Verarbeitung..."
   },
@@ -86,9 +91,10 @@
     "storage": "Speicher",
     "openFolder": "Ordner öffnen",
     "openSite": "Website öffnen",
-    "reauthorize": "Erneut autorisieren",
-    "deleteDrive": "Entfernen",
-    "deleteDriveConfirm": "Möchten Sie \"{{name}}\" wirklich entfernen?",
+    "reauthorize": "Neu anmelden",
+    "deleteDrive": "Laufwerk trennen",
+    "deleteDriveConfirm": "{{name}} von diesem Computer trennen? Laufende Uploads werden zuerst abgeschlossen. Ihre Dateien bleiben auf dem Server.",
+    "finishingUploads": "Uploads werden abgeschlossen …",
     "ignorePatterns": "Ignoriermuster",
     "ignorePatternsTitle": "Ignoriermuster bearbeiten",
     "ignorePatternsDescription": "Geben Sie gitignore-Muster ein, eines pro Zeile. Übereinstimmende Dateien werden nicht synchronisiert.",
@@ -121,7 +127,8 @@
     "driveStatus": {
       "active": "Aktiv",
       "eventPushLost": "Echtzeit-Verbindung unterbrochen",
-      "credentialExpired": "Anmeldedaten abgelaufen"
+      "credentialExpired": "Anmeldedaten abgelaufen",
+      "unavailable": "Sync-Ordner nicht verfügbar"
     },
     "vfs": {
       "title": "Laufwerke",

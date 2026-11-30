@@ -82,7 +82,7 @@ Good to know about the drive:
   sign out and in). Without it, starting Fylvo Desktop again from the menu opens its window.
 - **Right-click "Fylvo: View online":** under "Scripts" in GNOME Files, directly in the menu in
   Dolphin. The app adds the entries when it starts.
-- **Autostart:** in the app's settings (creates `~/.config/autostart/fylvo-desktop.desktop`).
+- **Autostart:** enabled when you add your first drive. You can turn it off in the app's settings.
 - **Supported file systems:** ext4, btrfs, xfs, f2fs. USB sticks with FAT/exFAT and network shares
   are refused (the properties the app uses to detect changes are not stable there).
 - **Very many folders:** Linux limits how many folders a program can watch. If the app says "Not

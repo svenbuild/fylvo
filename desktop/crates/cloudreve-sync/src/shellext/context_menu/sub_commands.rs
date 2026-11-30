@@ -1,4 +1,4 @@
-use super::{ResolveConflictCommandHandler, SyncNowCommandHandler, ViewOnlineCommandHandler};
+use super::{SyncNowCommandHandler, ViewOnlineCommandHandler};
 use crate::{drive::manager::DriveManager, utils::app::AppRoot};
 use std::sync::{Arc, Mutex};
 use windows::{
@@ -110,7 +110,9 @@ macro_rules! sub_command_factory {
 
 sub_command_factory!(create_view_online_command, ViewOnlineCommandHandler);
 sub_command_factory!(create_sync_now_command, SyncNowCommandHandler);
-sub_command_factory!(create_resolve_conflict_command, ResolveConflictCommandHandler);
+fn create_copy_share_command(drive_manager: Arc<DriveManager>, app_root: AppRoot) -> IExplorerCommand {
+    ViewOnlineCommandHandler::copy_share(drive_manager, app_root).into()
+}
 
 const SUB_COMMAND_FACTORIES: [SubCommandFactory; 3] =
-    [create_view_online_command, create_sync_now_command, create_resolve_conflict_command];
+    [create_view_online_command, create_copy_share_command, create_sync_now_command];

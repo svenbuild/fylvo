@@ -1,6 +1,7 @@
 import { shellSurface } from "../../theme";
 import {
   Box,
+  Link,
   IconButton,
   List,
   Typography,
@@ -8,12 +9,15 @@ import {
 } from "@mui/material";
 import {
   Folder as FolderIcon,
+  FolderOpen as FolderOpenIcon,
+  ErrorOutline as ErrorIcon,
   CheckCircle as CheckCircleIcon,
   Refresh as RefreshIcon,
 } from "@mui/icons-material";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { message } from "@tauri-apps/plugin-dialog";
 import { platform } from "@tauri-apps/plugin-os";
 import { useTranslation } from "react-i18next";
 import Settings from "../../common/icons/Settings";
@@ -62,6 +66,7 @@ export default function Popup() {
       });
       setSummary(result);
     } catch (error) {
+      setSummary(null);
       console.error("Failed to fetch status summary:", error);
     } finally {
       isFetchingRef.current = false;
@@ -102,10 +107,56 @@ export default function Popup() {
     }
   };
 
-  const hasActiveTasks =
-    summary?.active_tasks && summary.active_tasks.length > 0;
-  const hasFinishedTasks =
-    summary?.finished_tasks && summary.finished_tasks.length > 0;
+  const drives = summary?.drives ?? [];
+  const selected = drives.find((drive) => drive.id === selectedDrive);
+  const visibleDrives = selected ? [selected] : drives;
+  const signIn = visibleDrives.find((drive) => drive.status === "credential_expired");
+  const held = visibleDrives.some((drive) => drive.held_deletions.length > 0);
+  const unavailable = visibleDrives.some((drive) => drive.status === "unavailable");
+  const reconnecting = visibleDrives.some((drive) => drive.status === "event_push_lost" || drive.vfs?.online === false);
+  const failed = summary?.failed_task;
+  const finishedTasks = summary?.finished_tasks ?? [];
+  const recent = failed && !finishedTasks.some((task) => task.id === failed.id)
+    ? [failed, ...finishedTasks] : finishedTasks;
+  const virtualFailed = visibleDrives.some((drive) => (drive.vfs?.changes_failed ?? 0) > 0);
+  const hasActiveTasks = (summary?.active_tasks.length ?? 0) > 0;
+  const hasFinishedTasks = recent.length > 0;
+  let problem: { label: string; resolve?: () => void } | undefined;
+  if (signIn) {
+    problem = {
+      label: t("settings.reauthorize"),
+      resolve: () => void invoke("show_reauthorize_window", {
+        driveId: signIn.id,
+        siteUrl: signIn.instance_url,
+        driveName: signIn.name,
+      }),
+    };
+  } else if (held) {
+    problem = { label: t("popup.deletionHeld"), resolve: handleSettings };
+  } else if (failed) {
+    problem = {
+      label: t("popup.someFilesFailed"),
+      resolve: () => document.getElementById(`task-${failed.id}`)?.scrollIntoView({ block: "center" }),
+    };
+  } else if (virtualFailed) {
+    problem = { label: t("popup.someFilesFailed"), resolve: handleSettings };
+  } else if (unavailable) {
+    problem = { label: t("settings.driveStatus.unavailable"), resolve: handleSettings };
+  } else if (reconnecting) {
+    problem = { label: t("popup.reconnecting"), resolve: handleSettings };
+  } else if (!summary && !loading) {
+    problem = { label: t("popup.statusUnavailable"), resolve: fetchSummary };
+  }
+  const syncingCount = (summary?.active_tasks.length ?? 0) +
+    visibleDrives.reduce((count, drive) => count + (drive.vfs?.changes_waiting ?? 0), 0);
+
+  const openFolder = async (path: string) => {
+    try {
+      await invoke("open_recent_file", { path });
+    } catch (error) {
+      await message(String(error), { kind: "error" });
+    }
+  };
 
   return (
     <Box
@@ -143,9 +194,17 @@ export default function Popup() {
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <FylvoLogo height={28} />
           </Box>
-          <IconButton size="small" onClick={handleSettings} aria-label={t("settings.title")}>
-            <Settings fontSize="small" />
-          </IconButton>
+          <Box>
+            {(selected ?? (drives.length === 1 ? drives[0] : undefined)) && (
+              <IconButton size="small" onClick={() => void openFolder((selected ?? drives[0]).sync_path)}
+                aria-label={t("popup.openFolder")} title={t("popup.openFolder")}>
+                <FolderOpenIcon fontSize="small" />
+              </IconButton>
+            )}
+            <IconButton size="small" onClick={handleSettings} aria-label={t("settings.title")}>
+              <Settings fontSize="small" />
+            </IconButton>
+          </Box>
         </Box>
 
         {/* Drive filter chips */}
@@ -235,7 +294,7 @@ export default function Popup() {
                 >
                   {t("popup.recent", "Recent")}
                 </Typography>
-                {summary?.finished_tasks.map((task) => (
+                {recent.map((task) => (
                   <TaskItem key={task.id} task={task} />
                 ))}
               </>
@@ -244,43 +303,28 @@ export default function Popup() {
         )}
       </Box>
 
-      {/* Footer Status */}
-      <Box
-        sx={{
-          px: 2,
-          py: 1,
-          borderTop: 1,
-          borderColor: "divider",
-          display: "flex",
-          alignItems: "center",
-          gap: 1,
-        }}
-      >
-        {hasActiveTasks ? (
-          <RefreshIcon
-            sx={{
-              fontSize: 18,
-              color: "primary.main",
-              animation: "spin 1s linear infinite",
-              "@keyframes spin": {
-                "0%": { transform: "rotate(0deg)" },
-                "100%": { transform: "rotate(360deg)" },
-              },
-            }}
-          />
-        ) : (
-          <CheckCircleIcon
-            sx={{ fontSize: 18, color: "success.main" }}
-          />
-        )}
-        <Typography variant="caption" color="text.secondary">
-          {hasActiveTasks
-            ? t("popup.syncingStatus", "Syncing {{count}} file(s)...", {
-                count: summary?.active_tasks.length ?? 0,
-              })
-            : t("popup.upToDate", "Your files are up to date")}
-        </Typography>
-      </Box>
+      {(problem || drives.length > 0) && (
+        <Box sx={{ px: 2, py: 1, borderTop: 1, borderColor: "divider", display: "flex", alignItems: "center", gap: 1 }}>
+          {problem ? (
+            <>
+              <ErrorIcon sx={{ fontSize: 18, color: "warning.main" }} />
+              <Link component="button" variant="caption" onClick={problem.resolve}>{problem.label}</Link>
+            </>
+          ) : syncingCount > 0 ? (
+            <>
+              <RefreshIcon sx={{ fontSize: 18, color: "primary.main" }} />
+              <Typography variant="caption" color="text.secondary">
+                {t("popup.syncingStatus", { count: syncingCount })}
+              </Typography>
+            </>
+          ) : (
+            <>
+              <CheckCircleIcon sx={{ fontSize: 18, color: "success.main" }} />
+              <Typography variant="caption" color="text.secondary">{t("popup.upToDate")}</Typography>
+            </>
+          )}
+        </Box>
+      )}
     </Box>
   );
 }

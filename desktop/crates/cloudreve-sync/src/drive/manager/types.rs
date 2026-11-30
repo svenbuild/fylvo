@@ -12,11 +12,12 @@ pub struct DriveState {
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusSummary {
     /// All configured drives (unfiltered)
-    pub drives: Vec<DriveConfig>,
+    pub drives: Vec<DriveInfo>,
     /// Active tasks (pending/running) with optional live progress info
     pub active_tasks: Vec<TaskWithProgress>,
     /// Recently finished tasks (completed/failed/cancelled)
     pub finished_tasks: Vec<TaskRecord>,
+    pub failed_task: Option<TaskRecord>,
 }
 
 /// A task record with optional live progress information
@@ -134,6 +135,7 @@ pub enum DriveInfoStatus {
     EventPushLost,
     /// Credentials have expired
     CredentialExpired,
+    Unavailable,
 }
 
 /// Format bytes into a human-readable string (e.g., "1.5 GB")

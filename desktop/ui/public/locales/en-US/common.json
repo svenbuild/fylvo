@@ -51,6 +51,11 @@
     "recent": "Recent",
     "syncingStatus": "Syncing {{count}} file(s)...",
     "upToDate": "Your files are up to date.",
+    "openFolder": "Open folder",
+    "deletionHeld": "Review pending deletion",
+    "someFilesFailed": "Some files could not sync",
+    "reconnecting": "Reconnecting…",
+    "statusUnavailable": "Could not read sync status. Try again",
     "waiting": "Waiting...",
     "processing": "Processing..."
   },
@@ -86,9 +91,10 @@
     "storage": "Storage",
     "openFolder": "Open folder",
     "openSite": "Open site",
-    "reauthorize": "Reauthorize",
-    "deleteDrive": "Delete",
-    "deleteDriveConfirm": "Are you sure you want to delete \"{{name}}\"?",
+    "reauthorize": "Sign in again",
+    "deleteDrive": "Disconnect drive",
+    "deleteDriveConfirm": "Disconnect {{name}} from this computer? Pending uploads finish first. Your files on the server stay.",
+    "finishingUploads": "Finishing uploads…",
     "ignorePatterns": "Ignore patterns",
     "ignorePatternsTitle": "Edit ignore patterns",
     "ignorePatternsDescription": "Enter gitignore-style patterns, one per line. Matching files will not be synced.",
@@ -121,7 +127,8 @@
     "driveStatus": {
       "active": "Active",
       "eventPushLost": "Real-time connection lost",
-      "credentialExpired": "Credentials expired"
+      "credentialExpired": "Credentials expired",
+      "unavailable": "Sync folder unavailable"
     },
     "vfs": {
       "title": "Drives",

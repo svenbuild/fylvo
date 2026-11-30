@@ -13,39 +13,14 @@ use std::{
     time::Duration,
 };
 
-const MAX_RETRIES: u32 = 5;
-const INITIAL_BACKOFF_SECS: u64 = 1;
-const MAX_BACKOFF_SECS: u64 = 32;
-const LONG_RETRY_DELAY_SECS: u64 = 3600; // 1 hour
+const MAX_RETRY_SECS: u64 = 30;
+// The server sends a keep-alive every 30 seconds.
+const EVENT_TIMEOUT: Duration = Duration::from_secs(35);
 
-struct BackoffState {
-    retry_count: u32,
-    current_delay: Duration,
-}
-
-impl BackoffState {
-    fn new() -> Self {
-        Self {
-            retry_count: 0,
-            current_delay: Duration::from_secs(INITIAL_BACKOFF_SECS),
-        }
-    }
-
-    fn reset(&mut self) {
-        self.retry_count = 0;
-        self.current_delay = Duration::from_secs(INITIAL_BACKOFF_SECS);
-    }
-
-    fn next_delay(&mut self) -> Option<Duration> {
-        if self.retry_count >= MAX_RETRIES {
-            return None;
-        }
-        let delay = self.current_delay;
-        self.retry_count += 1;
-        self.current_delay =
-            Duration::from_secs((self.current_delay.as_secs() * 2).min(MAX_BACKOFF_SECS));
-        Some(delay)
-    }
+fn retry_delay(delay: &mut u64) -> Duration {
+    let wait = Duration::from_secs(*delay);
+    *delay = (*delay * 2).min(MAX_RETRY_SECS);
+    wait
 }
 
 enum ListenResult {
@@ -57,71 +32,64 @@ enum ListenResult {
 impl Mount {
     pub async fn process_remote_events(s: Arc<Self>) {
         tracing::info!(target: "drive::remote_events", "Listening to remote events");
-        let mut backoff = BackoffState::new();
+        let mut delay = 1;
         // Fylvo: know the rights (read-only shared folder) before the first full sync.
-        s.refresh_capabilities().await;
-
-        let sync_path = {
-            let config = s.config.read().await;
-            config.sync_path.clone()
-        };
-
+        let _ = tokio::time::timeout(Duration::from_secs(10), s.refresh_capabilities()).await;
         loop {
-            let result = s.listen_remote_events().await;
+            if s.get_status_flags().await.is_credential_expired() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+            let result = s.listen_remote_events(&mut delay).await;
+            s.set_event_push_subscribed(false).await;
             match result {
-                ListenResult::ReconnectRequired => {
-                    tracing::info!(target: "drive::remote_events", "Reconnect required, re-subscribing immediately");
-                    backoff.reset();
-                    continue;
+                ListenResult::ReconnectRequired => continue,
+                ListenResult::Error(e) => {
+                    tracing::warn!(target: "drive::remote_events", error = %e, "Event connection lost, retrying");
                 }
                 ListenResult::StreamEnded => {
-                    tracing::warn!(target: "drive::remote_events", "Event stream ended unexpectedly, reconnecting");
-                    backoff.reset();
-                    continue;
+                    tracing::warn!(target: "drive::remote_events", "Event stream ended unexpectedly, retrying");
                 }
-                ListenResult::Error(e) => {
-                    if let Some(delay) = backoff.next_delay() {
-                        tracing::error!(
-                            target: "drive::remote_events",
-                            error = %e,
-                            retry_count = backoff.retry_count,
-                            delay_secs = delay.as_secs(),
-                            "Failed to listen to remote events, retrying"
-                        );
-                        tokio::time::sleep(delay).await;
-                    } else {
-                        tracing::error!(
-                            target: "drive::remote_events",
-                            error = %e,
-                            "Max retries reached, waiting 1 hour before retrying. Triggerring full sync..."
-                        );
-                        tokio::time::sleep(Duration::from_secs(10)).await;
-                        let _ = s.command_tx.send(MountCommand::Sync {
-                            local_paths: vec![sync_path.clone()],
-                            mode: SyncMode::FullHierarchy,
-                            user_initiated: false,
-                        });
-                        tokio::time::sleep(Duration::from_secs(LONG_RETRY_DELAY_SECS)).await;
-                        backoff.reset();
-                    }
-                }
+            }
+            let wait = retry_delay(&mut delay);
+            tokio::time::sleep(wait).await;
+            if wait.as_secs() == MAX_RETRY_SECS && s.sync_folder_available() {
+                // Older servers can still sync when the event endpoint is unavailable.
+                let _ = s.command_tx.send(MountCommand::Sync {
+                    local_paths: vec![s.get_sync_path().await],
+                    mode: SyncMode::FullHierarchy,
+                    user_initiated: false,
+                });
             }
         }
     }
 
-    async fn listen_remote_events(&self) -> ListenResult {
+    async fn listen_remote_events(&self, delay: &mut u64) -> ListenResult {
         let (remote_base, sync_path) = {
             let config = self.config.read().await;
             (config.remote_path.clone(), config.sync_path.clone())
         };
 
-        let mut subscription = match self.cr_client.subscribe_file_events(&remote_base).await {
-            Ok(sub) => sub,
+        let mut subscription = match tokio::time::timeout(
+            Duration::from_secs(10),
+            self.cr_client.subscribe_file_events(&remote_base),
+        ).await {
+            Ok(Ok(sub)) => sub,
+            Ok(Err(e)) => return ListenResult::Error(e.into()),
             Err(e) => return ListenResult::Error(e.into()),
         };
 
         loop {
-            match subscription.next_event().await {
+            let next = match tokio::time::timeout(EVENT_TIMEOUT, subscription.next_event()).await {
+                Ok(result) => result,
+                Err(_) => return ListenResult::ReconnectRequired,
+            };
+            if next.as_ref().is_ok_and(Option::is_some) {
+                if let Err(err) = self.recover_sync_folder(&sync_path).await {
+                    tracing::warn!(target: "drive::remote_events", error = %err, "Could not resume the sync folder");
+                }
+            }
+            match next {
                 Ok(Some(event)) => match event {
                     FileEvent::Event(events) => {
                         // Fylvo: counted for the updater (activity.rs).
@@ -132,12 +100,14 @@ impl Mount {
                         }
                     }
                     FileEvent::Resumed => {
+                        *delay = 1;
                         self.set_event_push_subscribed(true).await;
                         tracing::debug!(target: "drive::remote_events", "Subscription resumed");
                     }
                     FileEvent::Subscribed => {
+                        *delay = 1;
                         self.set_event_push_subscribed(true).await;
-                        tracing::info!(target: "drive::remote_events", "New subscribtion, triggger full sync...");
+                        tracing::info!(target: "drive::remote_events", "Subscribed, starting full sync");
                         let _ = self.command_tx.send(MountCommand::Sync {
                             local_paths: vec![sync_path.clone()],
                             mode: SyncMode::FullHierarchy,
@@ -149,16 +119,13 @@ impl Mount {
                     }
                     FileEvent::ReconnectRequired => {
                         tracing::debug!(target: "drive::remote_events", "Reconnect required");
-                        self.set_event_push_subscribed(false).await;
                         return ListenResult::ReconnectRequired;
                     }
                 },
                 Ok(None) => {
-                    self.set_event_push_subscribed(false).await;
                     return ListenResult::StreamEnded;
                 }
                 Err(e) => {
-                    self.set_event_push_subscribed(false).await;
                     return ListenResult::Error(e.into());
                 }
             }
@@ -571,4 +538,16 @@ fn safe_server_path(path: &str) -> bool {
     path.trim_start_matches('/')
         .split('/')
         .all(|part| !matches!(part, "." | ".."))
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+
+    #[test]
+    fn retries_are_bounded_even_after_a_long_outage() {
+        let mut delay = 1;
+        let waits: Vec<_> = (0..10).map(|_| retry_delay(&mut delay).as_secs()).collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 30, 30, 30]);
+    }
 }

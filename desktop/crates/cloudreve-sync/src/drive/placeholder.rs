@@ -52,7 +52,7 @@ mod linux;
 
 /// Fylvo: turn a fully hydrated placeholder into a normal file.
 #[cfg(windows)]
-fn revert_placeholder(path: &std::path::Path) -> Result<()> {
+pub(crate) fn revert_placeholder(path: &std::path::Path) -> Result<()> {
     let mut placeholder = OpenOptions::new()
         .write_access()
         .exclusive()

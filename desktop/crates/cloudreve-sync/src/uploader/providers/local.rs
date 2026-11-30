@@ -103,6 +103,7 @@ where
         .await
         .context("failed to upload chunk")?;
 
+    super::check_temporary_http_error(&response)?;
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();

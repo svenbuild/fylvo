@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// The command line options the file manager entries pass with the selected path.
 pub const VIEW_ONLINE_ARG: &str = "--view-online";
+pub const COPY_SHARE_LINK_ARG: &str = "--copy-share-link";
 /// Fylvo: keep a folder of a virtual drive on this computer / free its space again.
 pub const PIN_ARG: &str = "--pin";
 pub const UNPIN_ARG: &str = "--unpin";
@@ -81,15 +82,29 @@ pub fn autostart_enabled() -> bool {
     autostart_file().is_some_and(|file| file.exists())
 }
 
+pub fn enable_autostart_default() -> std::io::Result<()> {
+    let file = autostart_file().ok_or_else(|| std::io::Error::other("no home folder"))?;
+    if !file.with_extension("disabled").exists() && !file.exists() {
+        set_autostart(true)?;
+    }
+    Ok(())
+}
+
 /// Switch starting with the session on or off.
 pub fn set_autostart(enabled: bool) -> std::io::Result<()> {
     let file = autostart_file()
         .ok_or_else(|| std::io::Error::other("no home folder"))?;
+    let disabled = file.with_extension("disabled");
     if enabled {
         let entry = autostart_entry(&launcher())
             .ok_or_else(|| std::io::Error::other("the program path cannot be written to a desktop file"))?;
-        write_file(&file, &entry, false)
+        write_file(&file, &entry, false)?;
+        match std::fs::remove_file(disabled) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     } else {
+        write_file(&disabled, "disabled\n", false)?;
         match std::fs::remove_file(&file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -188,7 +203,7 @@ fn remove_old_nautilus_scripts(folder: &Path, labels: &[String]) {
 
 /// A file manager command in a command line: the option and the path after it.
 pub fn file_command(argv: &[String]) -> Option<(&'static str, PathBuf)> {
-    [VIEW_ONLINE_ARG, PIN_ARG, UNPIN_ARG].into_iter().find_map(|option| {
+    [VIEW_ONLINE_ARG, COPY_SHARE_LINK_ARG, PIN_ARG, UNPIN_ARG].into_iter().find_map(|option| {
         let at = argv.iter().position(|arg| arg == option)?;
         argv.get(at + 1).map(|path| (option, PathBuf::from(path)))
     })

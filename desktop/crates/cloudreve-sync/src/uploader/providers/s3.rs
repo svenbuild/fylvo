@@ -48,6 +48,7 @@ where
         .await
         .with_context(|| format!("failed to upload chunk {}", chunk.index))?;
 
+    super::check_temporary_http_error(&response)?;
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
@@ -130,6 +131,7 @@ pub async fn complete_upload_oss(http_client: &HttpClient, session: &UploadSessi
         .await
         .context("failed to complete OSS upload")?;
 
+    super::check_temporary_http_error(&response)?;
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
@@ -171,6 +173,7 @@ pub async fn complete_upload_s3like(
         .await
         .context("failed to complete S3-like upload")?;
 
+    super::check_temporary_http_error(&response)?;
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
@@ -202,6 +205,7 @@ pub async fn complete_upload_obs(http_client: &HttpClient, session: &UploadSessi
         .await
         .context("failed to complete OBS upload")?;
 
+    super::check_temporary_http_error(&response)?;
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();

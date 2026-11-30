@@ -407,6 +407,22 @@ impl VirtualDrive {
         Ok(())
     }
 
+    pub(crate) async fn finish_uploads_for_removal(&self) -> Result<()> {
+        loop {
+            let status = self.status();
+            if status.changes_waiting == 0 {
+                return Ok(());
+            }
+            anyhow::ensure!(status.online && status.changes_failed == 0, "{}", t!("removeVirtualUploadFailed"));
+            anyhow::ensure!(
+                !self.drive.tree().nodes.values().any(|node| node.writers > 0 && node.change.is_some()),
+                "{}", t!("removeCloseFiles")
+            );
+            self.drive.upload_wake.notify_one();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
     /// After `stop`: wait (up to a minute) until running uploads are done.
     pub async fn wait_idle(&self) {
         for _ in 0..300 {

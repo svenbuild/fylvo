@@ -12,6 +12,7 @@ use windows::{
 pub struct ViewOnlineCommandHandler {
     drive_manager: Arc<DriveManager>,
     app_root: AppRoot,
+    copy_share: bool,
 
     #[allow(dead_code)]
     site: Option<IUnknown>,
@@ -22,14 +23,19 @@ impl ViewOnlineCommandHandler {
         Self {
             drive_manager,
             app_root,
+            copy_share: false,
             site: None,
         }
     }
+    pub fn copy_share(drive_manager: Arc<DriveManager>, app_root: AppRoot) -> Self {
+        Self { copy_share: true, ..Self::new(drive_manager, app_root) }
+    }
+
 }
 
 impl IExplorerCommand_Impl for ViewOnlineCommandHandler_Impl {
     fn GetTitle(&self, _items: Option<&IShellItemArray>) -> Result<PWSTR> {
-        let title = t!("viewOnline");
+        let title = if self.copy_share { t!("copyShareLink") } else { t!("viewOnline") };
         let hstring = HSTRING::from(title.as_ref());
         unsafe { SHStrDupW(&hstring) }
     }
@@ -46,7 +52,11 @@ impl IExplorerCommand_Impl for ViewOnlineCommandHandler_Impl {
 
     fn GetCanonicalName(&self) -> Result<GUID> {
         tracing::trace!(target: "shellext::context_menu:view_online", "GetCanonicalName called");
-        Ok(GUID::from_u128(0x75253df9_8849_41a1_9c1c_b9fcf77176cf))
+        Ok(GUID::from_u128(if self.copy_share {
+            0x797f6b24_0505_4fbc_aa84_760dcf8a2298
+        } else {
+            0x75253df9_8849_41a1_9c1c_b9fcf77176cf
+        }))
     }
 
     fn GetState(&self, items: Option<&IShellItemArray>, _oktobeslow: BOOL) -> Result<u32> {
@@ -90,7 +100,12 @@ impl IExplorerCommand_Impl for ViewOnlineCommandHandler_Impl {
                 // Send command through channel to async processor
                 let command_tx = self.drive_manager.get_command_sender();
 
-                if let Err(e) = command_tx.send(ManagerCommand::ViewOnline { path: path.clone() }) {
+                let command = if self.copy_share {
+                    ManagerCommand::CopyShareLink { path }
+                } else {
+                    ManagerCommand::ViewOnline { path }
+                };
+                if let Err(e) = command_tx.send(command) {
                     tracing::error!(target: "shellext::context_menu", error = %e, "Failed to send ViewOnline command");
                 }
             }

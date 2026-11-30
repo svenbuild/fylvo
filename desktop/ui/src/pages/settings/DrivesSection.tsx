@@ -77,6 +77,7 @@ export default function DrivesSection() {
   const [patternsError, setPatternsError] = useState<string | null>(null);
   // Fylvo: one answer at a time for a held deletion.
   const [resolving, setResolving] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
 
   const fetchDrives = useCallback(async () => {
     if (isFetchingRef.current) return;
@@ -150,11 +151,14 @@ export default function DrivesSection() {
 
     if (!confirmed) return;
 
+    setRemoving(driveId);
     try {
       await invoke("remove_drive", { driveId });
-      await fetchDrives();
     } catch (error) {
-      console.error("Failed to delete drive:", error);
+      await message(String(error), { kind: "error" });
+    } finally {
+      setRemoving(null);
+      await fetchDrives();
     }
   };
 
@@ -239,6 +243,7 @@ export default function DrivesSection() {
       case "active":
         return "success.main";
       case "event_push_lost":
+      case "unavailable":
         return "warning.main";
       case "credential_expired":
         return "error.main";
@@ -260,6 +265,8 @@ export default function DrivesSection() {
         return t("settings.driveStatus.eventPushLost");
       case "credential_expired":
         return t("settings.driveStatus.credentialExpired");
+      case "unavailable":
+        return t("settings.driveStatus.unavailable");
       default:
         return status;
     }
@@ -456,7 +463,7 @@ export default function DrivesSection() {
                   </Box>
                 </Box>
 
-                {hasDriveLetters && <DriveLetterRow drive={drive} onChanged={fetchDrives} />}
+                {hasDriveLetters && drive.status !== "unavailable" && <DriveLetterRow drive={drive} onChanged={fetchDrives} />}
                 {drive.mode === "drive" && <VirtualDriveRow drive={drive} onChanged={fetchDrives} />}
 
                 {/* Fylvo: held mass deletions */}
@@ -507,7 +514,7 @@ export default function DrivesSection() {
                     </SecondaryButton>
                   )}
 
-                  {drive.mode !== "drive" && (
+                  {drive.mode !== "drive" && drive.status !== "unavailable" && (
                     <SecondaryButton
                       size="small"
                       startIcon={<FilterListRounded />}
@@ -522,9 +529,10 @@ export default function DrivesSection() {
                     color="error"
                     sx={{ ml: "auto" }}
                     startIcon={<DeleteOutlineRounded />}
+                    disabled={removing !== null}
                     onClick={() => handleDelete(drive.id, drive.name)}
                   >
-                    {t("settings.deleteDrive")}
+                    {removing === drive.id ? t("settings.finishingUploads") : t("settings.deleteDrive")}
                   </SecondaryErrorButton>
                 </Box>
               </CardContent>

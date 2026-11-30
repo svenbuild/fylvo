@@ -41,7 +41,7 @@ export interface HeldDeletion {
   version: number;
 }
 
-export type DriveStatus = "active" | "event_push_lost" | "credential_expired";
+export type DriveStatus = "active" | "event_push_lost" | "credential_expired" | "unavailable";
 
 export interface CapacitySummary {
   total: number;

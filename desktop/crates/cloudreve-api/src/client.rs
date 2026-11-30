@@ -434,6 +434,9 @@ impl Client {
 
         // Execute request
         let response = request.send().await?;
+        if crate::error::is_temporary_http_status(response.status()) {
+            response.error_for_status_ref().map_err(reqwest::Error::without_url)?;
+        }
         let response_text = response.text().await?;
 
         // First parse as a generic Value to check the error code

@@ -1,4 +1,19 @@
 _version: 2
+copyShareLink:
+  en-US: "Copy share link"
+  de: "Freigabelink kopieren"
+shareLinkCopied:
+  en-US: "Share link copied"
+  de: "Freigabelink kopiert"
+shareAnyoneCanOpen:
+  en-US: "Anyone with the link can open it."
+  de: "Alle mit dem Link können ihn öffnen."
+shareLinkCopyFailed:
+  en-US: "Could not copy the share link"
+  de: "Freigabelink konnte nicht kopiert werden"
+shareLinkCopyFailedMessage:
+  en-US: "Check your connection and whether you can share this item, then try again."
+  de: "Prüfen Sie Ihre Verbindung und ob Sie dieses Element teilen dürfen. Versuchen Sie es dann erneut."
 viewOnline:
   en-US: "View online"
   zh-CN: "在线查看"
@@ -168,11 +183,11 @@ resolveTooltip:
   pl: "Wykonaj wybraną akcję"
   it: "Esegui l'azione selezionata"
 conflictRenamed:
-  en-US: "Conflicted file was renamed."
+  en-US: "Both versions were kept."
   zh-CN: "冲突文件已重命名。"
   zh-TW: "衝突檔案已重新命名。"
   ja: "競合ファイルの名前が変更されました。"
-  de: "Konfliktdatei wurde umbenannt."
+  de: "Beide Versionen wurden behalten."
   fr: "Le fichier en conflit a été renommé."
   es: "El archivo en conflicto fue renombrado."
   ko: "충돌 파일의 이름이 변경되었습니다."
@@ -443,6 +458,21 @@ syncFailedTitle:
   ru: "Ошибка синхронизации"
   pl: "Synchronizacja nie powiodła się"
   it: "Sincronizzazione non riuscita"
+syncFolderUnavailable:
+  en-US: "The sync folder is unavailable."
+  de: "Der Sync-Ordner ist nicht verfügbar."
+driveWillRetry:
+  en-US: "%{name} stays configured. Fylvo will try to connect again."
+  de: "%{name} bleibt eingerichtet. Fylvo versucht erneut, das Laufwerk zu verbinden."
+removeUploadFailed:
+  en-US: "This file could not be uploaded"
+  de: "Diese Datei konnte nicht hochgeladen werden"
+removeVirtualUploadFailed:
+  en-US: "Uploads could not finish. Check your connection and the drive’s upload status."
+  de: "Die Uploads konnten nicht abgeschlossen werden. Prüfen Sie die Verbindung und den Upload-Status des Laufwerks."
+removeCloseFiles:
+  en-US: "Close files being edited so their uploads can finish."
+  de: "Schliessen Sie die Dateien, die Sie bearbeiten, damit die Uploads fertig werden."
 driveLoadFailed:
   en-US: "Failed to load drive"
   zh-CN: "加载云盘失败"
@@ -627,11 +657,11 @@ addDriveWindowTitle:
   pl: "Dodaj dysk"
   it: "Aggiungi unità"
 reauthorizeWindowTitle:
-  en-US: "Reauthorize Drive"
+  en-US: "Sign in again"
   zh-CN: "重新授权云盘"
   zh-TW: "重新授權雲端硬碟"
   ja: "ドライブを再認証"
-  de: "Laufwerk erneut autorisieren"
+  de: "Neu anmelden"
   fr: "Réautoriser le disque"
   es: "Volver a autorizar la unidad"
   ko: "드라이브 다시 인증"

@@ -17,7 +17,7 @@ use crate::{
         commands::MountCommand, guard::is_under_any_case, mounts::Mount, sync::SyncMode,
         utils::move_no_replace,
     },
-    inventory::{ConflictState, TaskStatus},
+    inventory::TaskStatus,
     tasks::{TaskKind, TaskPayload},
 };
 use anyhow::{Context, Result};
@@ -622,18 +622,7 @@ impl Mount {
                 continue;
             }
             let result = match kind {
-                TaskKind::Upload => {
-                    // The user's "overwrite the server's version" lives on in the inventory.
-                    let force = path.to_str().is_some_and(|p| {
-                        self.inventory.query_by_path(p).ok().flatten().is_some_and(|row| {
-                            row.conflict_state == Some(ConflictState::Override)
-                        })
-                    });
-                    self.enqueue_upload(
-                        TaskPayload::upload(path.clone()).with_force_override(force),
-                    )
-                    .await
-                }
+                TaskKind::Upload => self.enqueue_upload(TaskPayload::upload(path.clone())).await,
                 TaskKind::Download => self
                     .task_queue
                     .enqueue(TaskPayload::download(path.clone()))

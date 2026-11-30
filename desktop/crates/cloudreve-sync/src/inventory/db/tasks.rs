@@ -198,6 +198,34 @@ impl InventoryDb {
         }
     }
 
+    pub(crate) fn unresolved_failures(&self, drive_id: Option<&str>) -> Result<Vec<TaskRecord>> {
+        let mut conn = self.connection()?;
+        let rows = diesel::sql_query(
+            "SELECT t.* FROM task_queue t
+             WHERE t.status = 'failed' AND (?1 IS NULL OR t.drive_id = ?1)
+             AND NOT EXISTS (
+                 SELECT 1 FROM task_queue newer
+                 WHERE newer.local_path = t.local_path AND newer.drive_id = t.drive_id
+                   AND newer.task_type = t.task_type AND newer.rowid > t.rowid
+                   AND newer.status != 'cancelled'
+             )
+             ORDER BY t.updated_at DESC"
+        ).bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(drive_id)
+            .load::<TaskRow>(&mut conn)?;
+        rows.into_iter().map(TaskRecord::try_from).collect()
+    }
+
+    pub(crate) fn clear_upload_failures(&self, drive: &str, path: &str) -> Result<()> {
+        let mut conn = self.connection()?;
+        diesel::delete(task_queue_dsl::task_queue
+            .filter(task_queue_dsl::drive_id.eq(drive))
+            .filter(task_queue_dsl::local_path.eq(path))
+            .filter(task_queue_dsl::task_type.eq("upload"))
+            .filter(task_queue_dsl::status.eq(TaskStatus::Failed.as_str())))
+            .execute(&mut conn)?;
+        Ok(())
+    }
+
     /// Query recent tasks for status summary.
     /// Returns up to 25 pending/running tasks and up to 25 completed/failed/cancelled tasks,
     /// ordered by updated_at descending.
@@ -259,7 +287,8 @@ pub struct RecentTasks {
 // Row Types
 // =========================================================================
 
-#[derive(Queryable)]
+#[derive(Queryable, QueryableByName)]
+#[diesel(table_name = task_queue)]
 struct TaskRow {
     id: String,
     drive_id: String,
@@ -397,6 +426,20 @@ impl TaskChangeset {
 mod tests {
     use super::*;
     use crate::native;
+
+    #[test]
+    fn latest_success_clears_the_failure_for_that_transfer() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = InventoryDb::with_path(temp.path().join("test.db")).unwrap();
+        let failed = NewTaskRecord::new("failed", "drive", "upload", "/file");
+        db.insert_task_if_not_exist(&failed).unwrap();
+        db.change_task_status_if("failed", TaskStatus::Pending, TaskStatus::Failed).unwrap();
+        assert_eq!(db.unresolved_failures(Some("drive")).unwrap().len(), 1);
+        let retry = NewTaskRecord::new("retry", "drive", "upload", "/file");
+        db.insert_task_if_not_exist(&retry).unwrap();
+        db.change_task_status_if("retry", TaskStatus::Pending, TaskStatus::Completed).unwrap();
+        assert!(db.unresolved_failures(Some("drive")).unwrap().is_empty());
+    }
 
     #[test]
     fn status_changes_only_from_the_expected_status() {

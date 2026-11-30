@@ -363,6 +363,9 @@ impl Mount {
             .unwrap()
             .fresh_paths(DeletionSide::Server, paths, now);
         let uncounted = self.count_folders_on_server(&fresh).await;
+        if !self.sync_folder_available() {
+            return true;
+        }
         let (affected, total) = self.count_deletion(&fresh);
         let affected = affected + uncounted.iter().map(|(_, n)| n).sum::<i64>();
         // Decided and held under one lock, so a hold started meanwhile is seen.
@@ -736,6 +739,9 @@ impl Mount {
     pub(crate) async fn enqueue_upload(&self, payload: TaskPayload) -> Result<()> {
         if !crate::drive::commands::LOCAL_CHANGES_TO_SERVER {
             tracing::debug!(target: "drive::guard", id = %self.id, path = %payload.local_path.display(), "Upload skipped, local changes are not sent to the server on this platform yet");
+            return Ok(());
+        }
+        if crate::tasks::upload::permanently_failed(&payload.local_path) {
             return Ok(());
         }
         if self.is_read_only() {

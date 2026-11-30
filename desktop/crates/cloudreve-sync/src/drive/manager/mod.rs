@@ -20,6 +20,8 @@ use tokio::sync::{Mutex, RwLock, mpsc};
 pub struct DriveManager {
     pub(super) drives: Arc<RwLock<HashMap<String, Arc<Mount>>>>,
     config_dir: PathBuf,
+    unavailable: Mutex<HashMap<String, DriveConfig>>,
+    removal_lock: Mutex<()>,
     pub(super) inventory: Arc<InventoryDb>,
     pub(super) command_tx: mpsc::UnboundedSender<ManagerCommand>,
     pub(super) command_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<ManagerCommand>>>>,
@@ -46,6 +48,8 @@ impl DriveManager {
 
         Ok(Self {
             config_dir,
+            unavailable: Mutex::new(HashMap::new()),
+            removal_lock: Mutex::new(()),
             drives: Arc::new(RwLock::new(HashMap::new())),
             inventory,
             command_tx,
@@ -71,7 +75,7 @@ impl DriveManager {
     }
 
     /// Load drive configurations from disk
-    pub async fn load(&self) -> Result<()> {
+    pub async fn load(self: &Arc<Self>) -> Result<()> {
         let config_file = self.get_config_file();
 
         if !config_file.exists() {
@@ -88,40 +92,55 @@ impl DriveManager {
         let state: DriveState =
             serde_json::from_str(&content).context("Failed to parse drive config")?;
 
-        // Add drives to manager
-        let mut count = 0;
-        for config in state.drives.iter() {
-            match self.add_drive(config.clone()).await {
-                Ok(_) => {
-                    count += 1;
-                }
-                Err(e) => {
-                    tracing::error!(target: "drive", drive_id = %config.id, error = ?e, "Failed to add drive, skipping");
-                    // crate::utils::toast::send_warning_toast(
-                    //     &t!("driveLoadFailed"),
-                    //     &format!("{}: {}", config.name, e),
-                    // );
-                }
-            }
+        {
+            let mut waiting = self.unavailable.lock().await;
+            waiting.extend(state.drives.into_iter().map(|config| (config.id.clone(), config)));
         }
-
-        if count == 0 {
+        self.retry_unavailable(true).await;
+        if self.unavailable.lock().await.is_empty() && self.drives.read().await.is_empty() {
             self.event_broadcaster.no_drive();
         }
 
-        tracing::info!(target: "drive", count = count, "Loaded drive(s) from config");
-
+        let manager = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let Some(manager) = manager.upgrade() else { return };
+                manager.retry_unavailable(false).await;
+            }
+        });
         Ok(())
+    }
+
+    async fn retry_unavailable(&self, notify: bool) {
+        let mut waiting = self.unavailable.lock().await;
+        for config in waiting.values().cloned().collect::<Vec<_>>() {
+            match self.add_drive(config.clone()).await {
+                Ok(_) => {
+                    waiting.remove(&config.id);
+                }
+                Err(e) => {
+                    tracing::warn!(target: "drive", drive_id = %config.id, error = ?e, "Drive unavailable");
+                    if notify {
+                        crate::utils::toast::send_warning_toast(
+                            &t!("driveLoadFailed"),
+                            &t!("driveWillRetry", "name" => config.name),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// Persist drive configurations to disk
     pub async fn persist(&self) -> Result<()> {
         let config_file = self.get_config_file();
+        let waiting = self.unavailable.lock().await;
         let write_guard = self.drives.write().await;
 
         tracing::debug!(target: "drive", path = %config_file.display(), count = write_guard.len(), "Persisting drive configurations");
 
-        let mut new_state = DriveState::default();
+        let mut new_state = DriveState { drives: waiting.values().cloned().collect() };
 
         // Update drive states from underlying mounts
         for (_, mount) in write_guard.iter() {
@@ -159,6 +178,12 @@ impl DriveManager {
 
     /// Add a new drive
     pub async fn add_drive(&self, mut config: DriveConfig) -> Result<String> {
+        if config.mode == crate::DriveMode::Sync {
+            anyhow::ensure!(
+                std::fs::symlink_metadata(&config.sync_path).is_ok_and(|meta| meta.is_dir()),
+                "{}", t!("syncFolderUnavailable")
+            );
+        }
         // Fetch favicon if icon_path is not set or doesn't exist
         if config.icon_path.is_none()
             || !config
@@ -188,9 +213,14 @@ impl DriveManager {
         .await;
         if let Err(e) = mount.start().await {
             tracing::error!(target: "drive", error = ?e, "Failed to start drive");
+            mount.shutdown().await;
+            mount.task_queue.shutdown().await;
             return Err(e).context("Failed to start drive");
         }
 
+        if let Err(err) = mount.task_queue.resume_incomplete_tasks().await {
+            tracing::warn!(target: "drive", drive_id = %mount.id, error = %err, "Failed to resume pending tasks");
+        }
         let mount_arc = Arc::new(mount);
         mount_arc.spawn_command_processor(mount_arc.clone()).await;
         // Fylvo: a virtual drive follows server events itself (`vfs`).
@@ -259,6 +289,10 @@ impl DriveManager {
     ///
     /// Note: The caller is responsible for calling `persist()` after this to save the config.
     pub async fn remove_drive(&self, id: &str) -> Result<Option<DriveConfig>> {
+        let _removing = self.removal_lock.lock().await;
+        if let Some(config) = self.unavailable.lock().await.remove(id) {
+            return Ok(Some(config));
+        }
         // Fylvo: counted for the updater until the drive is cleaned up (activity.rs).
         let _busy = crate::activity::enter().await;
 
@@ -270,6 +304,7 @@ impl DriveManager {
                 let name = mount.get_config().await.name;
                 // While still mounted: complete changed files (fails offline, nothing removed).
                 vfs.prepare_removal().await?;
+                vfs.finish_uploads_for_removal().await?;
                 // Unmount (no write after this), let running uploads finish, then save the rest.
                 vfs.stop();
                 vfs.wait_idle().await;
@@ -305,22 +340,16 @@ impl DriveManager {
             }
         }
 
-        let mut write_guard = self.drives.write().await;
-
-        // Remove the mount from the map
-        let mount = match write_guard.remove(id) {
-            Some(m) => m,
-            None => return Ok(None),
+        let Some(mount) = self.get_drive(id).await else {
+            return Ok(None);
         };
-
-        // Get the config before deleting the mount
+        if !mount.is_virtual() {
+            anyhow::ensure!(mount.sync_folder_available(), "{}", t!("syncFolderUnavailable"));
+            mount.task_queue.finish_uploads_for_removal().await?;
+        }
         let config = mount.get_config().await;
-
-        // Drop the write guard before calling delete to avoid potential deadlocks
-        drop(write_guard);
-
-        // Delete the mount (unregister sync root, cleanup, etc.)
         mount.delete().await.context("Failed to delete mount")?;
+        self.drives.write().await.remove(id);
 
         // Broadcast no_drive event if no drives remain
         if self.drives.read().await.is_empty() {
@@ -337,6 +366,10 @@ impl DriveManager {
     pub async fn path_overlaps(&self, path: &Path) -> bool {
         // Also through a symlinked folder: the nearest existing folder is resolved.
         let resolved = resolve_existing(path);
+        let waiting = self.unavailable.lock().await;
+        if waiting.values().any(|other| paths_overlap(&resolved, &resolve_existing(&other.sync_path))) {
+            return true;
+        }
         let drives = self.drives.read().await;
         for mount in drives.values() {
             let other = mount.get_sync_path().await;
@@ -503,6 +536,17 @@ impl DriveManager {
         // Clear the credential expired flag since we got new credentials
         mount.set_credential_expired(false).await;
 
+        if !mount.is_virtual() {
+            use crate::drive::{commands::MountCommand, sync::SyncMode};
+            let root = mount.get_sync_path().await;
+            crate::tasks::upload::reset_upload_failures(&root);
+            let _ = mount.command_tx.send(MountCommand::Sync {
+                local_paths: vec![root],
+                mode: SyncMode::FullHierarchy,
+                user_initiated: false,
+            });
+        }
+
         tracing::info!(target: "drive::manager", drive_id = %id, "Drive credentials updated successfully");
 
         Ok(())
@@ -602,12 +646,8 @@ impl DriveManager {
     /// * `drive_id` - Optional drive ID to filter tasks. If None, returns tasks from all drives.
     ///                Note: drives list always returns all drives regardless of this filter.
     pub async fn get_status_summary(&self, drive_id: Option<&str>) -> Result<StatusSummary> {
-        // Get all drive configs (unfiltered)
+        let drives = self.get_drives_info().await?;
         let read_guard = self.drives.read().await;
-        let mut drives = Vec::with_capacity(read_guard.len());
-        for mount in read_guard.values() {
-            drives.push(mount.get_config().await);
-        }
 
         // Query recent tasks from inventory (filtered by drive_id if provided)
         let recent_tasks = self
@@ -645,10 +685,17 @@ impl DriveManager {
             })
             .collect();
 
+        let active_drives: std::collections::HashSet<&str> = drives.iter().map(|drive| drive.id.as_str()).collect();
+        let failed_task = self.inventory.unresolved_failures(drive_id)?.into_iter().find(|task| {
+            active_drives.contains(task.drive_id.as_str())
+                && (task.task_type != "upload" || Path::new(&task.local_path).exists())
+        });
+
         Ok(StatusSummary {
             drives,
             active_tasks,
             finished_tasks: recent_tasks.finished,
+            failed_task,
         })
     }
 
@@ -742,6 +789,7 @@ impl DriveManager {
 
     /// Get all drives with their status information for the settings UI.
     pub async fn get_drives_info(&self) -> Result<Vec<DriveInfo>> {
+        let waiting = self.unavailable.lock().await;
         let read_guard = self.drives.read().await;
         let mut drives_info = Vec::with_capacity(read_guard.len());
 
@@ -754,7 +802,9 @@ impl DriveManager {
             let drive_state = mount.get_status_flags().await;
 
             // Determine drive status
-            let status = if drive_state.is_credential_expired() {
+            let status = if !mount.is_virtual() && !mount.sync_folder_available() {
+                DriveInfoStatus::Unavailable
+            } else if drive_state.is_credential_expired() {
                 DriveInfoStatus::CredentialExpired
             } else {
                 // Fylvo: a virtual drive follows server events itself.
@@ -787,6 +837,28 @@ impl DriveManager {
                 #[cfg(target_os = "linux")]
                 vfs: mount.vfs.as_ref().map(|v| v.status()),
                 #[cfg(not(target_os = "linux"))]
+                vfs: None,
+            });
+        }
+
+        for config in waiting.values() {
+            drives_info.push(DriveInfo {
+                id: config.id.clone(),
+                name: config.name.clone(),
+                instance_url: config.instance_url.clone(),
+                sync_path: config.sync_path.to_string_lossy().to_string(),
+                icon_path: config.icon_path.clone(),
+                remote_path: config.remote_path.clone(),
+                raw_icon_path: config.raw_icon_path.clone(),
+                enabled: config.enabled,
+                user_id: config.user_id.clone(),
+                status: DriveInfoStatus::Unavailable,
+                capacity: None,
+                read_only: false,
+                held_deletions: Vec::new(),
+                drive_letter: config.drive_letter,
+                drive_letter_state: Default::default(),
+                mode: config.mode,
                 vfs: None,
             });
         }

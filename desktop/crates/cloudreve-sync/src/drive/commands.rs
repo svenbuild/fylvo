@@ -24,11 +24,9 @@ use crate::{
         case::report_name_case_taken,
         local::LocalFileInfo,
         mounts::Mount,
-        placeholder::CrPlaceholder,
         sync::{GroupedFsEvents, SyncMode},
         utils::{is_in_cloud_sync_root, local_path_to_cr_uri},
     },
-    inventory::ConflictState,
     tasks::{TaskPayload, uploaded_recently},
     utils::toast,
 };
@@ -51,7 +49,6 @@ use std::{
     path::{Path, PathBuf},
 };
 use tokio::sync::oneshot::Sender;
-use uuid::Uuid;
 #[cfg(windows)]
 use windows::Win32::UI::Shell::SHCNE_ATTRIBUTES;
 #[cfg(windows)]
@@ -60,44 +57,6 @@ const PAGE_SIZE: i32 = 1000;
 /// Fylvo: whether local changes go to the server. Was off on Linux while only the server side
 /// existed (stage 3 of `desktop/docs/linux-plan.md`); kept as a switch for tests.
 pub(crate) const LOCAL_CHANGES_TO_SERVER: bool = true;
-
-/// Generate a unique filename by appending a counter suffix before the extension.
-/// For example: "document.txt" -> "document (1).txt", "document (2).txt", etc.
-/// For files without extension: "README" -> "README (1)", "README (2)", etc.
-fn generate_unique_filename(original_path: &Path) -> PathBuf {
-    let parent = original_path.parent().unwrap_or(Path::new(""));
-    let stem = original_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("file");
-    let extension = original_path.extension().and_then(|e| e.to_str());
-
-    let mut counter = 1;
-    loop {
-        let new_name = match extension {
-            Some(ext) => format!("{} ({}).{}", stem, counter, ext),
-            None => format!("{} ({})", stem, counter),
-        };
-        let new_path = parent.join(&new_name);
-        if !new_path.exists() {
-            return new_path;
-        }
-        counter += 1;
-        // Safety limit to prevent infinite loop
-        if counter > 10000 {
-            // Fallback to timestamp-based name
-            let timestamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
-            let fallback_name = match extension {
-                Some(ext) => format!("{}_{}.{}", stem, timestamp, ext),
-                None => format!("{}_{}", stem, timestamp),
-            };
-            return parent.join(fallback_name);
-        }
-    }
-}
 
 #[derive(Debug, Clone)]
 #[cfg(windows)]
@@ -179,8 +138,7 @@ pub enum ManagerCommand {
         path: String,
         action: ConflictAction,
     },
-    /// Show conflict resolution toast for a file
-    ShowConflictToast {
+    CopyShareLink {
         path: PathBuf,
     },
     /// Get drive status UI by sync root ID
@@ -655,6 +613,9 @@ impl Mount {
             tracing::debug!(target: "drive::commands", "Local changes are not sent to the server on this platform yet");
             return Ok(());
         }
+        if !self.sync_folder_available() {
+            return Ok(());
+        }
         // Fylvo: deletions first. A file deleted and written again in one batch (saved by
         // replacement) must be seen as back before its upload marks it in sync; handled after
         // that upload, the stale deletion would send the new version to the server's trash.
@@ -769,145 +730,20 @@ impl Mount {
 
     pub async fn resolve_conflict(
         &self,
-        action: ConflictAction,
+        _action: ConflictAction,
         file_id: i64,
         path: String,
     ) -> Result<()> {
-        let (local_path, conflict_state) = match file_id {
-            0 => (path, None),
-            _ => {
-                let file_meta = self
-                    .inventory
-                    .query_by_id(file_id)
-                    .context("failed to query file by ID")?
-                    .ok_or_else(|| anyhow::anyhow!("file not found in inventory"))?;
-                (file_meta.local_path, file_meta.conflict_state)
-            }
+        let path = if file_id == 0 {
+            PathBuf::from(path)
+        } else {
+            let row = self.inventory.query_by_id(file_id)?.context("file not found")?;
+            anyhow::ensure!(row.conflict_state.is_some(), "file is not conflicted");
+            PathBuf::from(row.local_path)
         };
-
-        if file_id > 0 && conflict_state.is_none() {
-            return Err(anyhow::anyhow!("file is not conflicted"));
-        }
-
-        let (sync_root, drive_id) = {
-            let config = self.config.read().await;
-            (
-                config.sync_path.clone(),
-                Uuid::parse_str(&config.id).context("invalid drive ID")?,
-            )
-        };
-
-        match action {
-            ConflictAction::KeepRemote => {
-                // Delete local file and trigger sync on origin path
-                self.event_blocker.register_once(
-                    &EventKind::Remove(RemoveKind::Any),
-                    local_path.clone().into(),
-                );
-                let cr_placeholder =
-                    CrPlaceholder::new(local_path.clone(), sync_root.clone(), drive_id.clone());
-                if let Err(e) = cr_placeholder.delete_placeholder(self.inventory.clone()) {
-                    // Nothing was removed: a later deletion by the user must not be hidden.
-                    let path: PathBuf = local_path.clone().into();
-                    if path.exists() {
-                        self.event_blocker
-                            .unregister_once(&EventKind::Remove(RemoveKind::Any), &path);
-                    }
-                    return Err(e.context("failed to delete local placeholder"));
-                }
-                let command = MountCommand::Sync {
-                    local_paths: vec![local_path.clone().into()],
-                    mode: SyncMode::PathOnly,
-                    user_initiated: false,
-                };
-                if let Err(e) = self.command_tx.send(command) {
-                    tracing::error!(target: "drive::commands", error = %e, "Failed to send Sync command");
-                }
-            }
-            ConflictAction::OverwriteRemote => {
-                if file_id > 0 {
-                    // Update conflict state with overwrite and trigger upload
-                    self.inventory
-                        .mark_as_conflicted(&local_path, Some(ConflictState::Override))
-                        .context("failed to mark file as conflicted")?;
-                    if conflict_state.unwrap() != ConflictState::Pending {
-                        return Err(anyhow::anyhow!("file is not pending conflict resolution"));
-                    }
-                }
-
-                tracing::info!(
-                    target: "drive::sync",
-                    id = %self.id,
-                    path = %local_path,
-                    "Queueing upload task"
-                );
-
-                if let Err(err) = self
-                    .enqueue_upload(TaskPayload::upload(local_path.clone()).with_force_override(true))
-                    .await
-                {
-                    tracing::error!(
-                        target: "drive::sync",
-                        id = %self.id,
-                        path = %local_path,
-                        error = ?err,
-                        "Failed to enqueue upload task"
-                    );
-                    return Err(err);
-                }
-            }
-            ConflictAction::SaveAsNew => {
-                // Generate a unique new filename for the conflicted local file
-                let local_path_buf: PathBuf = local_path.clone().into();
-                let new_path = generate_unique_filename(&local_path_buf);
-
-                // Copy the local file to the new name
-                std::fs::copy(&local_path_buf, &new_path)
-                    .context("failed to copy file to new name")?;
-
-                tracing::info!(
-                    target: "drive::commands",
-                    original = %local_path,
-                    new = %new_path.display(),
-                    "Copied conflicted file to new name"
-                );
-
-                // Delete local file and trigger sync on origin path (same as KeepRemote)
-                self.event_blocker.register_once(
-                    &EventKind::Remove(RemoveKind::Any),
-                    local_path.clone().into(),
-                );
-                let cr_placeholder =
-                    CrPlaceholder::new(local_path.clone(), sync_root.clone(), drive_id.clone());
-                if let Err(e) = cr_placeholder.delete_placeholder(self.inventory.clone()) {
-                    // Nothing was removed: a later deletion by the user must not be hidden.
-                    let path: PathBuf = local_path.clone().into();
-                    if path.exists() {
-                        self.event_blocker
-                            .unregister_once(&EventKind::Remove(RemoveKind::Any), &path);
-                    }
-                    return Err(e.context("failed to delete local placeholder"));
-                }
-
-                // Trigger sync to restore the remote version at original path
-                let command = MountCommand::Sync {
-                    local_paths: vec![local_path.clone().into()],
-                    mode: SyncMode::PathOnly,
-                    user_initiated: false,
-                };
-                if let Err(e) = self.command_tx.send(command) {
-                    tracing::error!(target: "drive::commands", error = %e, "Failed to send Sync command");
-                }
-
-                toast::send_general_text_toast(
-                    &t!("conflictRenamed"),
-                    &t!("newName","name" => new_path.
-                file_name().unwrap_or_default().to_string_lossy().to_string()),
-                );
-            }
-        }
-
-        Ok(())
+        let root = self.get_sync_path().await;
+        local_path_to_cr_uri(path.clone(), root, self.get_config().await.remote_path)?;
+        self.sync_paths(vec![path], SyncMode::PathOnly).await
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -1187,6 +1023,10 @@ impl Mount {
             return Ok(());
         }
 
+        if !self.sync_folder_available() {
+            return Ok(());
+        }
+
         // Fylvo: many deletions at once (or within a short time) wait for the user's answer.
         // Once a deletion is held, the following ones wait too, so a large deletion cannot
         // pass in small parts.
@@ -1271,6 +1111,7 @@ impl Mount {
     /// Delete the given local paths on the server. They go to the server's trash. Returns the
     /// paths that were not deleted (for those the server refused, a re-sync is requested).
     pub(crate) async fn delete_on_server(&self, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
+        anyhow::ensure!(self.sync_folder_available(), "{}", t!("syncFolderUnavailable"));
         // Fylvo (Linux): a file another device replaced meanwhile is not deleted.
         #[cfg(target_os = "linux")]
         let paths = self.synced_paths_still_on_server(paths).await;
@@ -1313,6 +1154,7 @@ impl Mount {
             "Sending batch delete request to server"
         );
 
+        anyhow::ensure!(self.sync_folder_available(), "{}", t!("syncFolderUnavailable"));
         // Attempt to delete files on the remote server
         let delete_result = self
             .cr_client
