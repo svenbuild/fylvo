@@ -166,20 +166,19 @@ func (m *manager) ListArchiveFiles(ctx context.Context, uri *fs.URI, entity, zip
 }
 
 // PrepareArchiveDownload checks that the user may download these files and counts one download of
-// the link they belong to (Fylvo).
-func (m *manager) PrepareArchiveDownload(ctx context.Context, uris []*fs.URI) error {
+// the link they belong to (Fylvo). complete refuses what the ZIP would leave out, for a client that
+// can pack it itself.
+func (m *manager) PrepareArchiveDownload(ctx context.Context, uris []*fs.URI, complete bool) error {
 	var link fs.File
 	for _, uri := range uris {
 		file, err := m.Get(ctx, uri, dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityDownloadFile), dbfs.WithNotRoot())
 		if err != nil {
 			return fmt.Errorf("failed to get file %s: %w", uri, err)
 		}
+		if err := m.checkArchivable(ctx, file, complete); err != nil {
+			return err
+		}
 		if uri.FileSystem() != constants.FileSystemShare {
-			// Noticed here, the browser still can pack it: a folder beyond the limit of files
-			// or with links to shares, which the ZIP of the server leaves out.
-			if err := m.checkArchivable(ctx, file); err != nil {
-				return err
-			}
 			continue
 		}
 		// One link per ZIP: otherwise the last download of one is used up when the next refuses.
@@ -196,15 +195,19 @@ func (m *manager) PrepareArchiveDownload(ctx context.Context, uris []*fs.URI) er
 	return nil
 }
 
-func (m *manager) checkArchivable(ctx context.Context, file fs.File) error {
+func (m *manager) checkArchivable(ctx context.Context, file fs.File, complete bool) error {
 	check := func(f fs.File, _ int) error {
-		if f.IsSymbolic() {
-			return fs.ErrNotSupportedAction.WithError(fmt.Errorf("%s is a link to a share", f.Uri(false)))
+		if complete && f.IsSymbolic() {
+			return serializer.NewError(serializer.CodeArchiveIncomplete, "Links to shares cannot be packed", nil)
 		}
 		return nil
 	}
 	if file.Type() != types.FileTypeFolder {
 		return check(file, 0)
+	}
+	// Visitors of a link, see CreateArchive.
+	if file.Uri(false).FileSystem() == constants.FileSystemShare {
+		ctx = dbfs.WithBypassOwnerCheck(ctx)
 	}
 	return m.Walk(ctx, file.Uri(false), intsets.MaxInt, check)
 }
@@ -250,11 +253,12 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 		return nil
 	}
 
+	taken := make(map[string]bool)
 	included := make([]fs.File, 0, len(files))
 	for _, file := range files {
 		included = append(included, file)
 		if file.Type() == types.FileTypeFile {
-			if err := m.compressFileToArchive(ctx, "/", file, zipWriter, o.ArchiveCompression, o.DryRun); err != nil {
+			if err := m.compressFileToArchive(ctx, "/", file, zipWriter, o.ArchiveCompression, o.DryRun, taken); err != nil {
 				included = included[:len(included)-1]
 				if err := skip(file.DisplayName(), err); err != nil {
 					return failed, err
@@ -287,7 +291,7 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 					return nil
 				}
 				if err := m.compressFileToArchive(ctx, strings.TrimPrefix(f.Uri(false).Dir(),
-					file.Uri(false).Dir()), f, zipWriter, o.ArchiveCompression, o.DryRun); err != nil {
+					file.Uri(false).Dir()), f, zipWriter, o.ArchiveCompression, o.DryRun, taken); err != nil {
 					parent := strings.TrimPrefix(f.Uri(false).Dir(), file.Uri(false).Dir())
 					if err := skip(path.Join(parent, f.DisplayName()), err); err != nil {
 						return err
@@ -347,20 +351,28 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 	return failed, nil
 }
 
-// zipEntryName is relative: some programs refuse archives with absolute names.
-func zipEntryName(parent string, file fs.File) string {
-	return filepath.FromSlash(strings.TrimPrefix(path.Join(parent, file.DisplayName()), "/"))
+// zipEntryName is relative: some programs refuse archives with absolute names. A name that is taken
+// (the same one from two folders) gets a number, compared without regard to case as on Windows.
+func zipEntryName(parent string, file fs.File, taken map[string]bool) string {
+	name := strings.TrimPrefix(path.Join(parent, file.DisplayName()), "/")
+	ext := path.Ext(name)
+	res := name
+	for n := 2; taken[strings.ToLower(res)]; n++ {
+		res = fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), n, ext)
+	}
+	taken[strings.ToLower(res)] = true
+	return filepath.FromSlash(res)
 }
 
 func (m *manager) compressFileToArchive(ctx context.Context, parent string, file fs.File, zipWriter *zip.Writer,
-	compression bool, dryrun fs.CreateArchiveDryRunFunc) error {
+	compression bool, dryrun fs.CreateArchiveDryRunFunc, taken map[string]bool) error {
 	// Fylvo: an empty file may have no content on the server.
 	if file.Size() == 0 && dryrun == nil {
 		if file.Metadata()[dbfs.MetadataUploadNewFile] != "" {
 			return errors.New("the file is still being uploaded")
 		}
 		_, err := zipWriter.CreateHeader(&zip.FileHeader{
-			Name: zipEntryName(parent, file), Modified: file.UpdatedAt(),
+			Name: zipEntryName(parent, file, taken), Modified: file.UpdatedAt(),
 		})
 		if err != nil {
 			return fmt.Errorf("%w: header of %s: %w", errArchiveBroken, file.Uri(false), err)
@@ -374,7 +386,7 @@ func (m *manager) compressFileToArchive(ctx context.Context, parent string, file
 	}
 	defer es.Close()
 
-	zipName := zipEntryName(parent, file)
+	zipName := zipEntryName(parent, file, taken)
 	if dryrun != nil {
 		dryrun(zipName, es.Entity())
 		return nil

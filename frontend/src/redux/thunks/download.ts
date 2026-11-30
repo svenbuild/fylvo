@@ -1,4 +1,3 @@
-import dayjs from "dayjs";
 import i18next from "i18next";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import streamSaver from "streamsaver";
@@ -10,7 +9,6 @@ import { DefaultCloseAction } from "../../component/Common/Snackbar/snackbar.tsx
 import SessionManager from "../../session";
 import { getFileLinkedUri } from "../../util";
 import Boolset from "../../util/boolset.ts";
-import { formatLocalTime } from "../../util/datetime.ts";
 import "../../util/zip.js";
 import CrUri, { Filesystem } from "../../util/uri.ts";
 import { closeContextMenu } from "../fileManagerSlice.ts";
@@ -23,10 +21,9 @@ import {
   walkAll,
   WalkSkipped,
 } from "./file.ts";
-import { downloadFileName, exportFormats, getConnectedFileUrl, inConnectedStorage } from "../../api/connected.ts";
+import { downloadFileName, uniquePath, exportFormats, getConnectedFileUrl, inConnectedStorage } from "../../api/connected.ts";
 import {
   askAboveFiles,
-  errorMessage,
   fetchContent,
   newBusyState,
   ProviderGaveUp,
@@ -72,25 +69,19 @@ export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
   return async (dispatch, _getState) => {
     const uris = files.map((f) => new CrUri(getFileLinkedUri(f)));
     const shared = uris.every((u) => u.fs() == Filesystem.share && u.id() == uris[0].id());
-    // A link to a share stands for its root, which the server does not pack.
-    const links = uris.filter((u) => u.fs() == Filesystem.share);
-    const packable = links.every((u) => u.elements().length > 0 && u.id() == links[0].id());
-    const serverOnly = shared && !files.some((f) => f.metadata?.[Metadata.share_redirect]);
+    // Links to shares are packed here: the server would leave them out.
+    const noLinks = !files.some((f) => f.metadata?.[Metadata.share_redirect]);
+    const own = uris.every((u) => u.fs() == Filesystem.my);
 
     const groupPermission = new Boolset(SessionManager.currentUser()?.group?.permission);
-    const byServer =
-      serverOnly ||
-      (packable &&
-        groupPermission.enabled(GroupPermission.archive_download) &&
-        // The server builds no archives from a connected storage.
-        !files.some((f) => inConnectedStorage(f.path)));
+    const byServer = noLinks && (shared || (own && groupPermission.enabled(GroupPermission.archive_download)));
 
     if (byServer) {
       try {
-        await dispatch(backendBatchDownload(files, !serverOnly));
+        await dispatch(backendBatchDownload(files, own));
         return;
       } catch (e) {
-        if (serverOnly || !serverCannotPack(e)) {
+        if (shared || !serverCannotPack(e)) {
           throw e;
         }
       }
@@ -101,7 +92,7 @@ export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
 
 // Too many files for the server, or something it leaves out of a ZIP (links to shares).
 const serverCannotPack = (e: unknown) =>
-  e instanceof AppError && (e.code == Code.FileCountLimitedReached || e.code == Code.PermissionDenied);
+  e instanceof AppError && (e.code == Code.FileCountLimitedReached || e.code == Code.ArchiveIncomplete);
 
 export function backendBatchDownload(files: FileResponse[], hasFallback = false): AppThunk {
   return async (dispatch, _getState) => {
@@ -111,6 +102,7 @@ export function backendBatchDownload(files: FileResponse[], hasFallback = false)
           {
             uris: files.map((f) => getFileLinkedUri(f)),
             archive: true,
+            complete: hasFallback,
           },
           (e) => hasFallback && serverCannotPack(e),
         ),
@@ -203,6 +195,9 @@ export function streamSaverDownload(files: FileResponse[]): AppThunk {
       throw e;
     }
     const allFiles = allWalked.filter((f) => f.type == FileType.file);
+    // Files of one name from several folders (search results) all stay in the archive.
+    const paths = new Set<string>();
+    allFiles.forEach((f) => (f.relativePath = uniquePath(f.relativePath, paths)));
     // Fylvo: many files from a connected storage take a while; ask first.
     if (connected && allFiles.length >= askAboveFiles) {
       try {
@@ -212,7 +207,7 @@ export function streamSaverDownload(files: FileResponse[]): AppThunk {
       }
     }
 
-    const fileStream = createWriteStream(formatLocalTime(dayjs()) + ".zip");
+    const fileStream = createWriteStream((files.length == 1 ? files[0].name : "Download") + ".zip");
     const {
       siteConfig: {
         explorer: {

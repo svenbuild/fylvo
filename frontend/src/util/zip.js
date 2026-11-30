@@ -95,7 +95,6 @@ function createWriter(underlyingSource) {
         ctrl,
         directory: !!fileLike.directory,
         nameBuf,
-        comment: encoder.encode(fileLike.comment || ""),
         compressedLength: 0,
         uncompressedLength: 0,
         writeHeader() {

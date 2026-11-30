@@ -159,6 +159,7 @@ export const Code = {
   // Fylvo: the file list of an archive is encrypted / the password given for it is wrong
   ArchiveEncrypted: 40906,
   ArchiveWrongPassword: 40907,
+  ArchiveIncomplete: 40908,
 };
 
 export const CrHeaderPrefix = "X-Cr-";
