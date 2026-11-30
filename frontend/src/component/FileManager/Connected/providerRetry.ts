@@ -73,15 +73,6 @@ export const codeOf = (e: unknown): number | undefined => {
   return entries.length == 1 ? entries[0].code : e.code;
 };
 
-// A readable text for an error of one file, also when it came wrapped in a batch error.
-export const errorMessage = (e: unknown): string => {
-  if (e instanceof AppError) {
-    const entries = Object.values(e.aggregatedError ?? {});
-    return entries.length == 1 ? new AppError(entries[0]).message : e.message;
-  }
-  return e instanceof Error ? e.message : String(e);
-};
-
 // How long to wait when e says "later", undefined when it says something else. HTTP 429
 // and 503 come as a content answer (ContentBusy) or as a failed API request.
 const busyWait = (e: unknown): { ms?: number } | undefined => {

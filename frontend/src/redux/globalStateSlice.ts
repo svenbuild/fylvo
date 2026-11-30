@@ -13,16 +13,6 @@ import { AppRegistration, User } from "../api/user.ts";
 import { SelectType } from "../component/Uploader/core";
 import SessionManager, { UserSettings } from "../session";
 
-export interface BatchDownloadProgress {
-  filesCompleted: number;
-  totalFiles: number;
-  totalBytes: number;
-  totalExpectedBytes: number;
-  currentFile: string;
-  speed: number;
-  isDownloading: boolean;
-}
-
 export interface DndState {
   dragging?: boolean;
   draggingWithSelected?: boolean;
@@ -182,18 +172,6 @@ export interface GlobalStateSlice {
   selectOptionDialogOptions?: DialogSelectOption[];
   selectOptionPromiseId?: string;
   selectOptionTitle?: string;
-
-  // Batch download log dialog
-  batchDownloadLogDialogOpen?: boolean;
-  batchDownloadLogDialogId?: string;
-  batchDownloadLogDialogLogs?: {
-    [key: string]: string;
-  };
-
-  // Batch download progress tracking
-  batchDownloadProgress?: {
-    [key: string]: BatchDownloadProgress;
-  };
 
   // Create archive dialog
   createArchiveDialogOpen?: boolean;
@@ -428,7 +406,6 @@ export const globalStateSlice = createSlice({
       state.manageShareDialogOpen = state.manageShareDialogOpen ? false : undefined;
       state.createNewDialogOpen = state.createNewDialogOpen ? false : undefined;
       state.selectOptionDialogOpen = state.selectOptionDialogOpen ? false : undefined;
-      state.batchDownloadLogDialogOpen = state.batchDownloadLogDialogOpen ? false : undefined;
       state.createArchiveDialogOpen = state.createArchiveDialogOpen ? false : undefined;
       state.extractArchiveDialogOpen = state.extractArchiveDialogOpen ? false : undefined;
 
@@ -474,60 +451,6 @@ export const globalStateSlice = createSlice({
     },
     closeCreateArchiveDialog: (state) => {
       state.createArchiveDialogOpen = false;
-    },
-    setBatchDownloadLogDialog: (
-      state,
-      action: PayloadAction<{
-        open: boolean;
-        id: string;
-      }>,
-    ) => {
-      state.batchDownloadLogDialogOpen = action.payload.open;
-      state.batchDownloadLogDialogId = action.payload.id;
-    },
-    closeBatchDownloadLogDialog: (state) => {
-      state.batchDownloadLogDialogOpen = false;
-    },
-    setBatchDownloadLog: (
-      state,
-      action: PayloadAction<{
-        id: string;
-        logs: string;
-      }>,
-    ) => {
-      if (!state.batchDownloadLogDialogLogs) {
-        state.batchDownloadLogDialogLogs = {};
-      }
-      state.batchDownloadLogDialogLogs[action.payload.id] = action.payload.logs;
-    },
-    setBatchDownloadProgress: (
-      state,
-      action: PayloadAction<{
-        id: string;
-        progress: Partial<BatchDownloadProgress>;
-      }>,
-    ) => {
-      if (!state.batchDownloadProgress) {
-        state.batchDownloadProgress = {};
-      }
-      const existing: BatchDownloadProgress = state.batchDownloadProgress[action.payload.id] ?? {
-        filesCompleted: 0,
-        totalFiles: 0,
-        totalBytes: 0,
-        totalExpectedBytes: 0,
-        currentFile: "",
-        speed: 0,
-        isDownloading: false,
-      };
-      state.batchDownloadProgress[action.payload.id] = {
-        ...existing,
-        ...action.payload.progress,
-      };
-    },
-    clearBatchDownloadProgress: (state, action: PayloadAction<string>) => {
-      if (state.batchDownloadProgress) {
-        delete state.batchDownloadProgress[action.payload];
-      }
     },
     setSelectOptionDialog: (
       state,
@@ -884,11 +807,6 @@ export const {
   closeExtractArchiveDialog,
   setCreateArchiveDialog,
   closeCreateArchiveDialog,
-  setBatchDownloadLogDialog,
-  closeBatchDownloadLogDialog,
-  setBatchDownloadLog,
-  setBatchDownloadProgress,
-  clearBatchDownloadProgress,
   setSelectOptionDialog,
   closeSelectOptionDialog,
   setUploadFromClipboardDialog,

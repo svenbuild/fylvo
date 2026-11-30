@@ -27,12 +27,19 @@ export const downloadFileName = (file: FileResponse, name: string = file.name, t
   }
   const dot = name.lastIndexOf(".");
   const base = dot > name.lastIndexOf("/") ? name.slice(0, dot) : name;
-  let res = `${base}.${ext}`;
-  // Compared without regard to case: Windows and macOS keep only one of two such names.
-  for (let n = 2; taken?.has(res.toLowerCase()); n++) {
-    res = `${base} (${n}).${ext}`;
+  return uniquePath(`${base}.${ext}`, taken ?? new Set());
+};
+
+// The path with a number when it is taken; from then on it is taken.
+// Compared without regard to case: Windows and macOS keep only one of two such names.
+export const uniquePath = (path: string, taken: Set<string>) => {
+  const dot = path.lastIndexOf(".");
+  const end = dot > path.lastIndexOf("/") ? dot : path.length;
+  let res = path;
+  for (let n = 2; taken.has(res.toLowerCase()); n++) {
+    res = `${path.slice(0, end)} (${n})${path.slice(end)}`;
   }
-  taken?.add(res.toLowerCase());
+  taken.add(res.toLowerCase());
   return res;
 };
 

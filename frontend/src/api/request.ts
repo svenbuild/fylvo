@@ -150,6 +150,8 @@ export const Code = {
   AnonymouseAccessDenied: 40088,
   CodeLoginRequired: 401,
   PermissionDenied: 403,
+  TooManyUris: 40074,
+  FileCountLimitedReached: 40079,
   NodeFound: 404,
   // Fylvo: the account has to set a new password first; data is the ticket
   PasswordChangeRequired: 40901,
@@ -158,6 +160,7 @@ export const Code = {
   // Fylvo: the file list of an archive is encrypted / the password given for it is wrong
   ArchiveEncrypted: 40906,
   ArchiveWrongPassword: 40907,
+  ArchiveIncomplete: 40908,
 };
 
 export const CrHeaderPrefix = "X-Cr-";

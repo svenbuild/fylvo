@@ -434,7 +434,9 @@ type (
 		UsePrimarySiteURL bool     `json:"use_primary_site_url"`
 		SkipError         bool     `json:"skip_error"`
 		Archive           bool     `json:"archive"`
-		NoCache           bool     `json:"no_cache"`
+		// Complete refuses an archive that would leave something out (Fylvo), see PrepareArchiveDownload.
+		Complete bool `json:"complete"`
+		NoCache  bool `json:"no_cache"`
 		// Export is the format a document that exists only at the provider of a
 		// connected storage is read in (Fylvo): "docx", "xlsx", "pptx", "svg" or "pdf",
 		// as the kind of document allows. Empty reads it in its usual format.
@@ -482,7 +484,7 @@ func (s *FileURLService) GetArchiveDownloadSession(c *gin.Context) (*FileURLResp
 	// Refused here, the page can say why; the download itself checks again.
 	fm := manager.NewFileManager(dep, user)
 	defer fm.Recycle()
-	if err := fm.PrepareArchiveDownload(c, uris); err != nil {
+	if err := fm.PrepareArchiveDownload(c, uris, s.Complete); err != nil {
 		return nil, err
 	}
 

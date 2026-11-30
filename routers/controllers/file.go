@@ -12,7 +12,8 @@ func DownloadArchive(c *gin.Context) {
 	service := ParametersFromContext[*explorer.ArchiveService](c, explorer.ArchiveParamCtx{})
 	err := service.DownloadArchived(c)
 	if err != nil {
-		c.JSON(200, serializer.Err(c, err))
+		// Fylvo: not 200, or the browser saves the error as the archive.
+		c.JSON(500, serializer.Err(c, err))
 		c.Abort()
 		return
 	}

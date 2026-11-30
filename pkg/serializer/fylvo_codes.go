@@ -22,6 +22,8 @@ const (
 	CodeArchiveEncrypted = 40906
 	// CodeArchiveWrongPassword the password given for the file list of an archive is wrong
 	CodeArchiveWrongPassword = 40907
+	// CodeArchiveIncomplete the server would leave something out of the archive
+	CodeArchiveIncomplete = 40908
 
 	// 40920 to 40929: connected storages (pkg/connected).
 

@@ -9,7 +9,9 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
+	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -63,7 +65,7 @@ func TestArchiveDownloadIsCountedOnce(t *testing.T) {
 		uris = append(uris, e.uri(link+"/a.txt"), e.uri(link+"/b.txt"))
 	}
 	prepare := func(uris []*fs.URI) error {
-		return NewFileManager(e.dep, e.visitor).PrepareArchiveDownload(e.ctx, uris)
+		return NewFileManager(e.dep, e.visitor).PrepareArchiveDownload(e.ctx, uris, false)
 	}
 	require.Error(t, prepare(uris), "files of two links")
 	require.NoError(t, prepare(uris[:2]), "nothing was counted by the refused one")
@@ -92,4 +94,45 @@ func TestArchiveNoticesRunningUploads(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, failed)
 	}
+}
+
+// What the ZIP of the server would leave out is refused before it begins, so the browser packs it.
+func TestArchiveDownloadIsRefusedWhenIncomplete(t *testing.T) {
+	e := newStaleEnv(t)
+	for _, name := range []string{"a.txt", "deep/b.txt"} {
+		e.finish(e.beginFor(e.owner, e.uri("cloudreve://my/Full/"+name), 10, nil, time.Hour))
+	}
+	prepare := func(complete bool) error {
+		return NewFileManager(e.dep, e.owner).PrepareArchiveDownload(e.ctx, []*fs.URI{e.uri("cloudreve://my/Full")}, complete)
+	}
+	require.NoError(t, prepare(true))
+
+	limit := e.owner.Edges.Group.Settings.MaxWalkedFiles
+	e.owner.Edges.Group.Settings.MaxWalkedFiles = 2
+	require.ErrorIs(t, prepare(false), dbfs.ErrFileCountLimitedReached)
+	e.owner.Edges.Group.Settings.MaxWalkedFiles = limit
+
+	_, err := e.fs(e.owner).Create(e.ctx, e.uri("cloudreve://my/Full/deep/link"), types.FileTypeFolder, dbfs.WithSymbolicLink())
+	require.NoError(t, err)
+	var refused serializer.AppError
+	require.ErrorAs(t, prepare(true), &refused)
+	require.Equal(t, serializer.CodeArchiveIncomplete, refused.Code)
+	require.NoError(t, prepare(false), "other clients get the rest")
+}
+
+// Files of one name from several folders all stay in the ZIP.
+func TestArchiveKeepsFilesOfOneName(t *testing.T) {
+	e := newStaleEnv(t)
+	var uris []*fs.URI
+	for _, path := range []string{"a/report.pdf", "b/report.pdf", "c/Report.pdf", "a/docs/x", "b/docs/x"} {
+		e.finish(e.beginFor(e.owner, e.uri("cloudreve://my/"+path), 10, nil, time.Hour))
+	}
+	for _, path := range []string{"a/report.pdf", "b/report.pdf", "c/Report.pdf", "a/docs", "b/docs"} {
+		uris = append(uris, e.uri("cloudreve://my/"+path))
+	}
+	var names []string
+	_, err := NewFileManager(e.dep, e.owner).CreateArchive(e.ctx, uris, io.Discard,
+		fs.WithDryRun(func(name string, _ fs.Entity) { names = append(names, name) }))
+	require.NoError(t, err)
+	require.Equal(t, []string{"report.pdf", "report (2).pdf", "Report (3).pdf", "docs/x", "docs/x (2)"}, names)
 }

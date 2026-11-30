@@ -392,6 +392,8 @@ export interface FileURLService extends MultipleUriService {
   skip_error?: boolean;
   use_primary_site_url?: boolean;
   archive?: boolean;
+  // Fylvo: refuse an archive the server would leave something out of.
+  complete?: boolean;
   // Fylvo: the format a provider's document of a connected storage is downloaded in.
   export?: string;
 }
