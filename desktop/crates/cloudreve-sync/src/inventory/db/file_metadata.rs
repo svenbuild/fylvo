@@ -193,12 +193,14 @@ impl InventoryDb {
             .context("Failed to count inventory metadata of drive")
     }
 
-    /// Fylvo: the paths of up to `limit` entries of one drive.
-    pub fn some_paths(&self, drive_id: &str, limit: i64) -> Result<Vec<String>> {
+    /// Fylvo: the paths of up to `limit` entries of one drive, and whether they are folders
+    /// (files first).
+    pub fn some_paths(&self, drive_id: &str, limit: i64) -> Result<Vec<(String, bool)>> {
         let mut conn = self.connection()?;
         file_metadata_dsl::file_metadata
             .filter(file_metadata_dsl::drive_id.eq(drive_id))
-            .select(file_metadata_dsl::local_path)
+            .select((file_metadata_dsl::local_path, file_metadata_dsl::is_folder))
+            .order(file_metadata_dsl::is_folder)
             .limit(limit)
             .load(&mut conn)
             .context("Failed to query the paths of a drive")

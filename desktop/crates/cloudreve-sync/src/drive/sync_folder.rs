@@ -40,6 +40,14 @@ pub fn identity(path: &Path) -> Option<String> {
     })
 }
 
+/// Whether the folder at `path` may be the one `id` names after all, with another number of its
+/// file system: f2fs (and xfs without CRC) make it from the device number, which another start
+/// of the computer may change.
+pub fn is_renumbered(path: &Path, id: &str) -> bool {
+    let Some((inode, _)) = id.split_once(":fs") else { return false };
+    identity(path).is_some_and(|now| now != id && now.split(':').next() == Some(inode))
+}
+
 #[cfg(target_os = "linux")]
 fn file_system(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;

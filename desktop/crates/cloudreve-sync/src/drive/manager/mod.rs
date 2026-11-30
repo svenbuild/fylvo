@@ -119,8 +119,8 @@ impl DriveManager {
 
     /// Fylvo: start the drives that could not be started. A sync folder only if it is the one it
     /// was before: another one at its path (the disk is not mounted yet, a copy was put there) is
-    /// never synced by itself. Older versions did not note which one it is: then the one that
-    /// holds files the drive knows.
+    /// never synced by itself. Older versions did not note which one it is (see
+    /// `recognise_sync_folder`).
     async fn retry_unavailable(&self, at_start: bool) {
         let waiting: Vec<DriveConfig> = self.unavailable.lock().await.values().cloned().collect();
         let mut noted = false;
@@ -129,8 +129,8 @@ impl DriveManager {
             if !self.unavailable.lock().await.contains_key(&config.id) {
                 continue; // removed meanwhile
             }
-            if config.sync_folder_id().is_none() && self.holds_known_files(&config) {
-                remember_sync_folder(&mut config);
+            if let Some(known) = self.recognise_sync_folder(&config) {
+                config = known;
                 self.unavailable.lock().await.insert(config.id.clone(), config.clone());
                 noted = true;
             }
@@ -159,15 +159,49 @@ impl DriveManager {
         }
     }
 
-    /// Fylvo: whether a file or folder the drive synced is in its sync folder, the very one (not
-    /// a copy of it).
-    fn holds_known_files(&self, config: &DriveConfig) -> bool {
+    /// Fylvo: the configuration with the folder that is at the sync path noted, if what the drive
+    /// knows tells that it is its own. Only when none is noted, or just another file system
+    /// number. (In this order: another folder may come to the path meanwhile.)
+    fn recognise_sync_folder(&self, config: &DriveConfig) -> Option<DriveConfig> {
+        let renumbered = match config.sync_folder_id() {
+            Some(id) if !sync_folder::is_renumbered(&config.sync_path, id) => return None,
+            id => id.is_some(),
+        };
+        let mut known = config.clone();
+        known.extra.remove(SYNC_FOLDER_ID);
+        remember_sync_folder(&mut known);
+        // (None: no folder is there, or a virtual drive.)
+        known.sync_folder_id()?;
+        let own = match self.holds_known_files(config) {
+            Ok(Some(own)) => own,
+            // Nothing can count as deleted, and the server lets nothing be overwritten.
+            Ok(None) => !renumbered,
+            Err(_) => false,
+        };
+        (own && same_sync_folder(&known)).then_some(known)
+    }
+
+    /// Fylvo: whether the sync folder holds the very files the drive synced there (not copies of
+    /// them). On Linux most of those looked at still have the inode, size and write time they
+    /// were synced with: single inodes can be the same on two disks. (Folders have only an inode.
+    /// They count where the drive knows no file.) On Windows a copy is no placeholder.
+    /// `None`: the drive knows nothing.
+    fn holds_known_files(&self, config: &DriveConfig) -> Result<Option<bool>> {
         const LOOK_AT: i64 = 1000;
-        config.mode == crate::DriveMode::Sync
-            && self.inventory.some_paths(&config.id, LOOK_AT).unwrap_or_default().iter().any(|path| {
-                Path::new(path) != config.sync_path
-                    && LocalFileInfo::from_path(Path::new(path)).is_ok_and(|info| info.is_placeholder())
-            })
+        let mut rows = self.inventory.some_paths(&config.id, LOOK_AT)?;
+        rows.retain(|(path, _)| Path::new(path) != config.sync_path);
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        if cfg!(not(windows)) {
+            let only_folders = rows.iter().all(|(_, is_folder)| *is_folder);
+            rows.retain(|(_, is_folder)| *is_folder == only_folders);
+        }
+        let same = rows.iter().filter(|(path, _)| {
+            LocalFileInfo::from_path(Path::new(path))
+                .is_ok_and(|info| info.is_placeholder() && (cfg!(windows) || info.in_sync()))
+        });
+        Ok(Some(same.count() > if cfg!(windows) { 0 } else { rows.len() / 2 }))
     }
 
     /// Fylvo: the drives that could not be started. One that just started can be in both lists.
@@ -1357,6 +1391,162 @@ mod tests {
         manager.retry_unavailable(false).await;
         assert_eq!(saved_folder(dir.path()), sync_folder::identity(&root));
         assert_eq!(manager.get_drive(&config.id).await.is_some(), can_start(&root));
+        manager.remove_drive(&config.id, true).await.unwrap();
+    }
+
+    /// Note `path` as in sync. `other`: with this inode, but another write time.
+    fn note_in_sync(config: &DriveConfig, path: &Path, other: bool) {
+        use crate::drive::{case::FILE_ID_KEY, local_linux::{LOCAL_STATE_KEY, LocalStamp}};
+        let mut stamp = LocalStamp::of_path(path).unwrap();
+        if let Some((_, modified)) = stamp.content.as_mut().filter(|_| other) {
+            *modified += 1;
+        }
+        let id = uuid::Uuid::parse_str(&config.id).unwrap();
+        let mut row = MetadataEntry::new(id, path.to_str().unwrap(), path.is_dir());
+        row.metadata.insert(LOCAL_STATE_KEY.into(), stamp.encode());
+        row.metadata.insert(FILE_ID_KEY.into(), format!("id-{}", path.file_name().unwrap().to_str().unwrap()));
+        inventory().upsert(&row).unwrap();
+    }
+
+    /// Single files of another disk can have the inodes of those the drive knows.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_sync_folder_is_recognised_by_most_of_its_files() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        let server = FakeServer::start().await;
+        let root = dir.path().join("Fylvo");
+        let folders = [root.join("f1"), root.join("f2"), root.join("f3")];
+        folders.iter().for_each(|folder| std::fs::create_dir_all(folder).unwrap());
+        let files = [root.join("1.txt"), root.join("2.txt"), root.join("3.txt")];
+        files.iter().for_each(|file| std::fs::write(file, "x").unwrap());
+        let mut first = config(&server, &root);
+        first.extra.clear();
+        let own = |config: &DriveConfig| manager.recognise_sync_folder(config).is_some();
+
+        // It knows nothing yet, whatever is there.
+        assert!(own(&first));
+        note_in_sync(&first, &root, false);
+        assert!(own(&first));
+        note_in_sync(&first, &files[0], true);
+        assert!(!own(&first), "only the inode");
+        // Folders do not help: they have nothing but an inode.
+        folders.iter().for_each(|folder| note_in_sync(&first, folder, false));
+        assert!(!own(&first));
+        note_in_sync(&first, &files[1], false);
+        assert!(!own(&first), "one of two");
+        note_in_sync(&first, &files[2], false);
+        assert!(own(&first), "two of three");
+        let known = manager.recognise_sync_folder(&first).unwrap();
+        assert_eq!(known.sync_folder_id(), sync_folder::identity(&root).as_deref());
+        assert!(manager.recognise_sync_folder(&known).is_none(), "it is noted");
+        inventory().nuke_drive(&first.id).unwrap();
+
+        // Where there are only folders, they have to do.
+        let mut second = config(&server, &root);
+        second.extra.clear();
+        folders.iter().for_each(|folder| note_in_sync(&second, folder, false));
+        assert!(own(&second));
+        std::fs::remove_dir(&folders[0]).unwrap();
+        assert!(own(&second));
+        std::fs::rename(&folders[1], root.join("moved")).unwrap();
+        std::fs::create_dir(&folders[1]).unwrap();
+        assert!(!own(&second), "one of three");
+        inventory().nuke_drive(&second.id).unwrap();
+
+        let missing = DriveConfig { sync_path: dir.path().join("missing"), ..second.clone() };
+        assert!(!own(&missing));
+        let drive = DriveConfig { mode: crate::DriveMode::Drive, ..second };
+        assert!(!own(&drive));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_drive_that_knows_no_files_starts_after_the_update() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Fylvo");
+        std::fs::create_dir(&root).unwrap();
+        let mut config = config(&FakeServer::start().await, &root);
+        config.extra.clear();
+        save(dir.path(), &config);
+
+        // Not when that cannot be told.
+        let path = dir.path().join("broken.db");
+        let mut broken = Arc::into_inner(manager(dir.path())).unwrap();
+        broken.inventory = Arc::new(crate::inventory::InventoryDb::with_path(path.clone()).unwrap());
+        use diesel::{Connection, connection::SimpleConnection};
+        diesel::sqlite::SqliteConnection::establish(path.to_str().unwrap())
+            .unwrap()
+            .batch_execute("DROP TABLE file_metadata")
+            .unwrap();
+        assert!(broken.recognise_sync_folder(&config).is_none());
+
+        let manager = manager(dir.path());
+        manager.load().await.unwrap();
+        assert_eq!(saved_folder(dir.path()), sync_folder::identity(&root));
+        assert_eq!(manager.get_drive(&config.id).await.is_some(), can_start(&root));
+        manager.remove_drive(&config.id, true).await.unwrap();
+    }
+
+    /// f2fs (and xfs without CRC): the folder's disk got another device number.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn another_file_system_number_is_taken_with_the_files_the_drive_knows() {
+        use std::os::unix::fs::MetadataExt;
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        let root = dir.path().join("Fylvo");
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("a.txt");
+        std::fs::write(&file, "x").unwrap();
+        let inode = std::fs::metadata(&root).unwrap().ino();
+        let mut config = config(&FakeServer::start().await, &root);
+        let mut noted = |id: String| {
+            config.extra.insert(SYNC_FOLDER_ID.into(), id.into());
+            config.clone()
+        };
+        let renumbered = noted(format!("{inode}:fs1"));
+        let other_inode = noted(format!("{}:fs1", inode + 1));
+        let other_birth = noted(format!("{inode}:1"));
+
+        assert!(manager.recognise_sync_folder(&renumbered).is_none(), "it knows no files");
+        note_in_sync(&config, &file, true);
+        assert!(manager.recognise_sync_folder(&renumbered).is_none());
+        note_in_sync(&config, &file, false);
+        let known = manager.recognise_sync_folder(&renumbered).unwrap();
+        assert_eq!(known.sync_folder_id(), sync_folder::identity(&root).as_deref());
+        assert!(manager.recognise_sync_folder(&other_inode).is_none());
+        assert!(manager.recognise_sync_folder(&other_birth).is_none());
+        inventory().nuke_drive(&config.id).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_is_made_only_to_the_file_that_is_here() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        let root = dir.path().join("Fylvo");
+        std::fs::create_dir(&root).unwrap();
+        let server = FakeServer::start().await;
+        let config = config(&server, &root);
+        mount(&manager, &config).await;
+        let made = || server.lock().log.iter().filter(|line| line.starts_with("share")).count();
+        let (a, b) = (root.join("a.txt"), root.join("b.txt"));
+        for (file, name) in [(&a, "a.txt"), (&b, "b.txt")] {
+            std::fs::write(file, "mine").unwrap();
+            server.put(name, "mine", "v1");
+        }
+        note_in_sync(&config, &a, false);
+        assert_eq!(manager.share_link(a.clone()).await.unwrap(), "https://fylvo.test/s/a.txt");
+        assert_eq!(made(), 1);
+        // Never synced: the one on the server is another one.
+        assert!(manager.share_link(b).await.is_err());
+        // Replaced while the link is made, and before.
+        server.lock().replaced = true;
+        assert!(manager.share_link(a.clone()).await.is_err());
+        assert_eq!(made(), 2);
+        assert!(manager.share_link(a).await.is_err());
+        assert_eq!(made(), 2);
         manager.remove_drive(&config.id, true).await.unwrap();
     }
 
