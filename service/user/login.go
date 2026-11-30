@@ -12,7 +12,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
 	"github.com/cloudreve/Cloudreve/v4/pkg/attempts"
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster/routes"
 	"github.com/cloudreve/Cloudreve/v4/pkg/email"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
@@ -42,18 +41,19 @@ type (
 )
 
 // Reset resets the password
-func (service *UserResetService) Reset(c *gin.Context) (*User, error) {
+// Fylvo: the answer signs the person in, see fylvo_signed_in.go.
+func (service *UserResetService) Reset(c *gin.Context) (*SignedInUser, error) {
 	dep := dependency.FromContext(c)
 	userClient := dep.UserClient()
 	kv := dep.KV()
 	uid := hashid.FromContext(c)
 
+	u, err := userClient.GetActiveByID(c, uid)
+	// Fylvo: the secret is the one of the mail or that of an invitation.
 	resetSession, ok := kv.Get(fmt.Sprintf("user_reset_%d", uid))
-	if !ok || resetSession.(string) != service.Secret {
+	if !(ok && resetSession.(string) == service.Secret) && !(err == nil && validInvite(dep, u, service.Secret)) {
 		return nil, serializer.NewError(serializer.CodeTempLinkExpired, "Link is expired", nil)
 	}
-
-	u, err := userClient.GetActiveByID(c, uid)
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeUserNotFound, "User not found", err)
 	}
@@ -76,13 +76,12 @@ func (service *UserResetService) Reset(c *gin.Context) (*User, error) {
 	if err := kv.Delete(fmt.Sprintf("user_reset_%d", uid)); err != nil {
 		dep.Logger().Warning("Failed to delete reset session of user %d: %s", uid, err)
 	}
-	u, err = userClient.GetActiveByID(c, uid)
+	u, err = userClient.GetActiveByID(context.WithValue(c, inventory.LoadUserGroup{}, true), uid)
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeUserNotFound, "User not found", err)
 	}
 
-	userRes := BuildUser(u, dep.HashIDEncoder())
-	return &userRes, nil
+	return signIn(c, u), nil
 }
 
 type (
@@ -142,14 +141,7 @@ func (service *UserResetEmailService) sendReset(c context.Context) error {
 		return serializer.NewError(serializer.CodeInternalSetting, "Failed to create reset session", err)
 	}
 
-	base := dep.SettingProvider().SiteURL(c)
-	resetUrl := routes.MasterUserResetUrl(base)
-	queries := resetUrl.Query()
-	queries.Add("id", hashid.EncodeUserID(dep.HashIDEncoder(), u.ID))
-	queries.Add("secret", secret)
-	resetUrl.RawQuery = queries.Encode()
-
-	title, body, err := email.NewResetEmail(c, dep.SettingProvider(), u, resetUrl.String())
+	title, body, err := email.NewResetEmail(c, dep.SettingProvider(), u, resetURL(c, u, secret).String())
 	if err != nil {
 		return serializer.NewError(serializer.CodeFailedSendEmail, "Failed to send activation email", err)
 	}
@@ -215,13 +207,18 @@ func (service *UserLoginService) Login(c *gin.Context) (*ent.User, string, error
 	}
 
 	if expectedUser.TwoFactorSecret != "" {
-		twoFaSessionID := uuid.Must(uuid.NewV4())
-		// Fylvo: the ticket is bound to the password just checked, see fylvo_password_change.go.
-		dep.KV().Set(fmt.Sprintf("user_2fa_%s", twoFaSessionID), loginTicket(expectedUser), 600)
-		return expectedUser, twoFaSessionID.String(), nil
+		return expectedUser, startTwoFA(dep, expectedUser), nil
 	}
 
 	return expectedUser, "", nil
+}
+
+// startTwoFA returns the ID of a session that waits for the 2FA code of u.
+func startTwoFA(dep dependency.Dep, u *ent.User) string {
+	twoFaSessionID := uuid.Must(uuid.NewV4())
+	// Fylvo: the ticket is bound to the password just checked, see fylvo_password_change.go.
+	dep.KV().Set(fmt.Sprintf("user_2fa_%s", twoFaSessionID), loginTicket(u), 600)
+	return twoFaSessionID.String()
 }
 
 type (

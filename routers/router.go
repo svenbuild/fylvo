@@ -1016,6 +1016,13 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 					controllers.FromJSON[fylvosvc.FavoritesRemoveService](fylvosvc.FavoritesRemoveParamCtx{}),
 					controllers.FylvoRemoveFavorites)
 				fylvoPrefs.GET("tags", controllers.FylvoListTags)
+				// What is new for the account, people to share with, leaving a shared folder
+				fylvoPrefs.GET("inbox",
+					controllers.FromQuery[fylvosvc.InboxService](fylvosvc.InboxParamCtx{}),
+					controllers.FylvoInbox)
+				fylvoPrefs.GET("contacts", middleware.RequiredScopes(types.ScopeUserInfoRead), controllers.FylvoContacts)
+				fylvoPrefs.POST("shares/:id/leave", middleware.RequiredScopes(types.ScopeFilesWrite),
+					middleware.HashID(hashid.ShareID), controllers.FylvoLeaveShare)
 			}
 			// Fylvo: in-app updates of Fylvo Desktop, per platform, for signed-in users only.
 			fylvoDesktop := auth.Group("fylvo/desktop/:platform")
@@ -1036,6 +1043,12 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 				admin.GET("activity",
 					controllers.FromQuery[fylvosvc.AdminActivityService](fylvosvc.AdminActivityParamCtx{}),
 					controllers.FylvoAdminActivity,
+				)
+				// Fylvo: a link with which a person sets the own password
+				admin.POST("fylvo/invite",
+					middleware.RequiredScopes(types.ScopeAdminWrite),
+					controllers.FromJSON[adminsvc.InviteService](adminsvc.InviteParamCtx{}),
+					controllers.FylvoInvite,
 				)
 				// Fylvo: the OAuth clients of the installation for connected storages
 				admin.GET("fylvo/connected", controllers.FylvoConnectedAdmin)

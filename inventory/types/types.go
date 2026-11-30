@@ -285,6 +285,8 @@ type (
 		UserID int `json:"user_id"`
 		// CanEdit lets the member change the content of the shared folder.
 		CanEdit bool `json:"can_edit,omitempty"`
+		// AddedAt is when the user became a member; nil for members from before it was kept.
+		AddedAt *time.Time `json:"added_at,omitempty"`
 	}
 
 	OAuthClientProps struct {

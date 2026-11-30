@@ -47,7 +47,8 @@ func newPasswordChangeEnv(t *testing.T) *passwordChangeEnv {
 	return &passwordChangeEnv{
 		users: users,
 		kv:    kv,
-		dep:   dependency.NewDependency(dependency.WithUserClient(users), dependency.WithKV(kv), dependency.WithDbClient(client), dependency.WithHashIDEncoder(encoder)),
+		dep:   dependency.NewDependency(dependency.WithUserClient(users), dependency.WithKV(kv), dependency.WithDbClient(client), dependency.WithHashIDEncoder(encoder),
+			dependency.WithLogger(logging.NewConsoleLogger(logging.LevelError)), dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini"))),
 		held:  held,
 	}
 }

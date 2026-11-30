@@ -353,7 +353,7 @@ func (l *manager) CreateOrUpdateShare(ctx context.Context, path *fs.URI, args *C
 		}
 
 		props.MemberOnly = true
-		props.Members = members
+		props.Members = datedMembers(members, known)
 		// Members need no password. A download limit would end the share while it is in
 		// use, every opened file counts as a download.
 		password = ""

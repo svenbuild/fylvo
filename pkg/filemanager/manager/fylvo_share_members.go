@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
@@ -61,4 +62,17 @@ func (l *manager) validateShareMembers(ctx context.Context, members, known []typ
 	}
 
 	return nil
+}
+
+// datedMembers notes when each member joined: members the share has already (known) keep their
+// date, also when it is unknown.
+func datedMembers(members, known []types.ShareMember) []types.ShareMember {
+	now := time.Now()
+	return lo.Map(members, func(member types.ShareMember, _ int) types.ShareMember {
+		member.AddedAt = &now
+		if k, ok := lo.Find(known, func(k types.ShareMember) bool { return k.UserID == member.UserID }); ok {
+			member.AddedAt = k.AddedAt
+		}
+		return member
+	})
 }

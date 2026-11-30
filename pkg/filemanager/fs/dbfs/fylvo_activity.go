@@ -10,7 +10,7 @@ import (
 )
 
 // activityEntry fills the common fields of an activity log entry about target (Fylvo). The
-// actor is the current user; a guest of a share link is recorded with the share, taken from
+// actor is the current user; who comes in through a share is recorded with the share, taken from
 // via, the URI the request came in through. Callers record it after their commit, see
 // activity.Record.
 func (f *DBFS) activityEntry(typ activity.Type, target *File, via *fs.URI) activity.Entry {
@@ -27,7 +27,8 @@ func (f *DBFS) activityEntry(typ activity.Type, target *File, via *fs.URI) activ
 
 	if !inventory.IsAnonymousUser(f.user) {
 		e.UserID = f.user.ID
-	} else if via != nil && via.FileSystem() == constants.FileSystemShare {
+	}
+	if via != nil && via.FileSystem() == constants.FileSystemShare {
 		if id, err := f.hasher.Decode(via.ID(""), hashid.ShareID); err == nil {
 			e.ShareID = id
 		}

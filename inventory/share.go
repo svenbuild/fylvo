@@ -68,6 +68,11 @@ type (
 		ReserveUpload(ctx context.Context, shareID int, size int64) error
 		// ListForMember returns the valid member-only shares that list the given user.
 		ListForMember(ctx context.Context, uid int) ([]*ent.Share, error)
+		// ListMemberShares Fylvo: returns the member-only shares the given user owns.
+		ListMemberShares(ctx context.Context, ownerID int) ([]*ent.Share, error)
+		// RemoveMember Fylvo: takes a user off the member list of a member-only share and
+		// returns the share with its file. It fails with a not found error for anybody else.
+		RemoveMember(ctx context.Context, shareID, uid int) (*ent.Share, error)
 	}
 
 	CreateShareParams struct {
@@ -288,6 +293,29 @@ func (c *shareClient) ListForMember(ctx context.Context, uid int) ([]*ent.Share,
 	return lo.Filter(shares, func(s *ent.Share, _ int) bool {
 		return s.Props.Member(uid) != nil && IsValidShare(s) == nil
 	}), nil
+}
+
+func (c *shareClient) ListMemberShares(ctx context.Context, ownerID int) ([]*ent.Share, error) {
+	return c.client.Share.Query().Where(share.HasUserWith(user.ID(ownerID)), predicate.Share(func(s *sql.Selector) {
+		s.Where(memberOnlyShare())
+	})).All(ctx)
+}
+
+func (c *shareClient) RemoveMember(ctx context.Context, shareID, uid int) (*ent.Share, error) {
+	sharePropsMu.Lock()
+	defer sharePropsMu.Unlock()
+
+	s, err := c.client.Share.Query().Where(share.ID(shareID)).WithFile().First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.Props.Member(uid) == nil {
+		return nil, &ent.NotFoundError{}
+	}
+
+	props := *s.Props
+	props.Members = lo.Filter(props.Members, func(member types.ShareMember, _ int) bool { return member.UserID != uid })
+	return s, c.client.Share.UpdateOneID(shareID).SetProps(&props).Exec(ctx)
 }
 
 // sharePropsMu makes changes to the props of a share one at a time. Counting an upload

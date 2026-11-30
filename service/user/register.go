@@ -85,7 +85,13 @@ func (service *UserRegisterService) Register(c *gin.Context) serializer.Response
 		return serializer.Response{Code: serializer.CodeNotFullySuccess}
 	}
 
-	return serializer.Response{Data: BuildUser(expectedUser, dep.HashIDEncoder())}
+	// Fylvo: signed in right away, as stored: the first account became the admin meanwhile.
+	res := serializer.Response{Data: BuildUser(expectedUser, dep.HashIDEncoder())}
+	created, err := userClient.GetActiveByID(context.WithValue(c, inventory.LoadUserGroup{}, true), expectedUser.ID)
+	if err == nil {
+		res.Data = signIn(c, created)
+	}
+	return res
 }
 
 func sendActivationEmail(ctx context.Context, dep dependency.Dep, newUser *ent.User) error {
