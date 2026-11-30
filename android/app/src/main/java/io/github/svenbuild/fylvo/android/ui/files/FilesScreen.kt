@@ -888,6 +888,11 @@ fun FilesScreen(
                 offlineOpen = false
                 customizeOpen = false
                 page = null
+                // What lies over the folder would hide it (not the text editor: it may hold unsaved text).
+                preview = null
+                archiveView = null
+                movePick = null
+                extractPick = null
                 viewModel.openPlace(if (request.folder) request.uri else CrUri.parent(request.uri))
             }
             is io.github.svenbuild.fylvo.android.data.prefs.Incoming.ShareLink -> openShareLink(request.id, request.password)

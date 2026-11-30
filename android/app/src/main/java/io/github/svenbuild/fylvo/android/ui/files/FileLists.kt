@@ -322,10 +322,11 @@ internal fun Modifier.dragSelect(
                 return (if (top) files.firstOrNull() else files.lastOrNull())?.let { paths[it.key] }
             }
 
-            val anchor = fileAt(press.position) ?: return@awaitEachGesture
+            var anchor = fileAt(press.position) ?: return@awaitEachGesture
+            var rows = viewModel.state.value.shownFiles
             press.consume()
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            val before = viewModel.state.value.selected
+            var before = viewModel.state.value.selected
             val edge = AutoScrollEdge.toPx()
             var current = anchor
             var finger = press.position
@@ -369,6 +370,12 @@ internal fun Modifier.dragSelect(
                 // Over a gap or a header the last file stays the end of the range.
                 if (target != null) current = target
                 val s = viewModel.state.value
+                // Listed anew during the drag: the same files, never one that took a name.
+                if (s.shownFiles !== rows) {
+                    anchor = pathsNow(setOf(anchor), rows, s.shownFiles).firstOrNull().orEmpty()
+                    before = pathsNow(before, rows, s.shownFiles)
+                    rows = s.shownFiles
+                }
                 val next = dragSelection(displayOrder(s), before, anchor, current)
                 if (next == null) {
                     stopped = true

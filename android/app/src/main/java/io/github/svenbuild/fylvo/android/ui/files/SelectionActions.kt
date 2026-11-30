@@ -188,6 +188,12 @@ fun selectionActionEnabled(action: SelectionAction, count: Int, busy: Boolean, b
     else -> true
 }
 
+/** Fylvo: the addresses in [now] of the files that were at [paths] in [before], by their ids. */
+fun pathsNow(paths: Set<String>, before: List<FileObject>, now: List<FileObject>): Set<String> {
+    val ids = before.filter { it.path in paths && it.id.isNotEmpty() }.mapTo(HashSet()) { it.id }
+    return now.filter { it.id in ids }.mapTo(LinkedHashSet()) { it.path }
+}
+
 /**
  * Fylvo: the selection while a finger drags from [anchor] to [current]: what was selected
  * [before] the drag plus every file between the two in display [order]. Unfinished uploads in

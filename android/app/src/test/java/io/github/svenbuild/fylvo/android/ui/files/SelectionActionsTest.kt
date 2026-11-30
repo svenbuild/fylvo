@@ -160,6 +160,15 @@ class SelectionActionsTest {
         assertNull(dragSelection(order, emptySet(), anchor = "cloudreve://my/old", current = p("b").single()))
     }
 
+    @Test
+    fun listedAnewDuringADragOnlyTheSameFilesCount() {
+        fun file(id: String, name: String) = FileObject(id = id, name = name, path = "cloudreve://my/$name")
+        val before = listOf(file("1", "a"), file("2", "b"), file("", "c"))
+        // b was renamed and another file took its name.
+        val now = listOf(file("1", "a"), file("2", "old b"), file("3", "b"), file("", "c"))
+        assertEquals(setOf("cloudreve://my/a", "cloudreve://my/old b"), pathsNow(p("a", "b", "c"), before, now))
+    }
+
     // ---- info bar ------------------------------------------------------------
 
     @Test
