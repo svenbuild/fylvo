@@ -75,6 +75,8 @@ export interface DisplayOption {
   showOrganize?: boolean;
   showCopy?: boolean;
   showShare?: boolean;
+  // Fylvo: a link for uploads into this folder.
+  showRequestFiles?: boolean;
   showInfo?: boolean;
   showDirectLink?: boolean;
 
@@ -240,6 +242,7 @@ export const getActionOpt = (
     display.orCapability.enabled(NavigatorCapability.share) &&
     (!targets[0].metadata ||
       (!targets[0].metadata[Metadata.share_redirect] && !targets[0].metadata[Metadata.restore_uri]));
+  display.showRequestFiles = display.showShare && !display.hasFile;
   display.showMove = display.hasUpdatable && !!display.orCapability;
   display.showTags =
     display.hasUpdatable && display.orCapability && display.orCapability.enabled(NavigatorCapability.update_metadata);

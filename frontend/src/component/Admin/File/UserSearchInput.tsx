@@ -23,7 +23,11 @@ export interface UserSearchInputProps {
   excludeIds?: string[];
   // Fylvo: empty the field after a pick, so that the next person can be searched right away.
   clearOnSelect?: boolean;
+  // Fylvo: offered before anything is typed, and first while typing.
+  suggestions?: User[];
 }
+
+const noUsers: User[] = [];
 
 const UserSearchInput = (props: UserSearchInputProps) => {
   const theme = useTheme();
@@ -69,6 +73,12 @@ const UserSearchInput = (props: UserSearchInputProps) => {
     };
   }, [value, inputValue, fetch]);
 
+  const suggestions = props.suggestions ?? noUsers;
+  const allOptions = useMemo(
+    () => [...suggestions, ...options.filter((o) => !suggestions.some((s) => s.id == o.id))],
+    [suggestions, options],
+  );
+
   const filterOptions = useMemo(() => {
     const filter = createFilterOptions<User>({
       stringify: (option) => option.nickname + " " + (option.email ?? ""),
@@ -84,7 +94,8 @@ const UserSearchInput = (props: UserSearchInputProps) => {
     <UserAutocomplete
       value={value}
       filterOptions={filterOptions}
-      options={options}
+      options={allOptions}
+      openOnFocus={suggestions.length > 0}
       loading={loading}
       blurOnSelect
       inputValue={inputValue}

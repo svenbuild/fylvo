@@ -1,12 +1,14 @@
 import i18next from "i18next";
 import { closeSnackbar, enqueueSnackbar, SnackbarKey } from "notistack";
 import { getFileInfo, getFileList, getShareInfo, sendCreateShare, sendUpdateShare } from "../../api/api.ts";
-import { FileResponse, FileType, Share, ShareCreateService } from "../../api/explorer.ts";
-import { DefaultCloseAction, OpenReadMeAction } from "../../component/Common/Snackbar/snackbar.tsx";
+import { FileResponse, FileType, Metadata, Share, ShareCreateService } from "../../api/explorer.ts";
+import { sendLeaveShare } from "../../api/fylvo.ts";
+import { DefaultCloseAction, OpenReadMeAction, RunAction } from "../../component/Common/Snackbar/snackbar.tsx";
 import { ShareSetting } from "../../component/FileManager/Dialogs/Share/ShareSetting.tsx";
 import { getPaginationState } from "../../component/FileManager/Pagination/PaginationFooter.tsx";
-import CrUri from "../../util/uri.ts";
-import { fileUpdated } from "../fileManagerSlice.ts";
+import { copyToClipboard, writeClipboardLater } from "../../util";
+import CrUri, { Filesystem } from "../../util/uri.ts";
+import { closeContextMenu, fileUpdated, removeTreeCache } from "../fileManagerSlice.ts";
 import {
   addShareInfo,
   closeShareReadme,
@@ -15,7 +17,9 @@ import {
   setShareReadmeOpen,
 } from "../globalStateSlice.ts";
 import { AppThunk } from "../store.ts";
+import { confirmOperation } from "./dialog.ts";
 import { longRunningTaskWithSnackbar } from "./file.ts";
+import { refreshFileList } from "./filemanager.ts";
 
 // Fylvo: only a whole number above zero is a value; anything else means "no limit".
 const positive = (value: number) => (Number.isInteger(value) && value > 0 ? value : undefined);
@@ -82,6 +86,100 @@ export function createOrUpdateShareLink(
     }
 
     return res;
+  };
+}
+
+// Fylvo: the links and people shares of a file or folder of one's own.
+export function loadShares(file: FileResponse): AppThunk<Promise<Share[]>> {
+  return async (dispatch) =>
+    (await dispatch(getFileInfo({ uri: file.path, extended: true }))).extended_info?.shares ?? [];
+}
+
+const requestFilesLimit = 20 * 1024 * 1024 * 1024;
+
+// Fylvo: a link others upload into this folder with, without seeing what is in it. One that is there
+// already is used again.
+export function requestFiles(index: number, folder: FileResponse): AppThunk<Promise<void>> {
+  return async (dispatch) => {
+    dispatch(closeContextMenu({ index, value: undefined }));
+    const getLink = async () => {
+      const shares = folder.shared ? await dispatch(loadShares(folder)) : [];
+      const existing = shares.find(
+        (s) =>
+          s.allow_upload &&
+          s.hide_content &&
+          !s.expired &&
+          !s.is_private &&
+          (!s.upload_limit || (s.uploaded ?? 0) < s.upload_limit),
+      );
+      return (
+        existing?.url ??
+        (await dispatch(
+          createOrUpdateShareLink(index, folder, {
+            allow_upload: true,
+            hide_content: true,
+            upload_limit: true,
+            upload_limit_val: requestFilesLimit,
+            expires_val: 0,
+            downloads_val: 0,
+          }),
+        ))
+      );
+    };
+    const link = getLink();
+    try {
+      const copied = await writeClipboardLater(link);
+      const url = await link;
+      enqueueSnackbar({
+        message: i18next.t(`application:modals.${copied ? "requestFilesCopied" : "requestFilesCreated"}`),
+        variant: "success",
+        autoHideDuration: copied ? 8000 : null,
+        action: copied
+          ? DefaultCloseAction
+          : RunAction(i18next.t("common:copyToClipboard"), () => copyToClipboard(url)),
+      });
+    } catch (e) {
+      // Told by the request.
+    }
+  };
+}
+
+// Fylvo: a folder somebody shared with this account, in "Shared with me" (not a shortcut saved there).
+export const memberShareId = (file: FileResponse): string | undefined => {
+  const redirect = file.metadata?.[Metadata.share_redirect];
+  if (file.type != FileType.folder || file.owned || !redirect) {
+    return undefined;
+  }
+  try {
+    return new CrUri(file.path).fs() == Filesystem.shared_with_me ? new CrUri(redirect).id() : undefined;
+  } catch (e) {
+    return undefined;
+  }
+};
+
+export function leaveSharedFolder(index: number, folder: FileResponse): AppThunk<Promise<void>> {
+  return async (dispatch, getState) => {
+    dispatch(closeContextMenu({ index, value: undefined }));
+    const id = memberShareId(folder);
+    if (!id) {
+      return;
+    }
+    try {
+      await dispatch(confirmOperation(i18next.t("application:modals.leaveShareConfirm", { name: folder.name })));
+      await dispatch(sendLeaveShare(id));
+    } catch (e) {
+      // Not confirmed, or told by the request.
+      return;
+    }
+    enqueueSnackbar({
+      message: i18next.t("application:modals.shareLeft", { name: folder.name }),
+      variant: "success",
+      action: DefaultCloseAction,
+    });
+    dispatch(removeTreeCache({ index, value: [folder.path] }));
+    if (getState().fileManager[index].current_fs == Filesystem.shared_with_me) {
+      dispatch(refreshFileList(index));
+    }
   };
 }
 

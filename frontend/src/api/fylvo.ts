@@ -2,6 +2,7 @@
 // defaults and always answers with the effective values.
 import { FileResponse } from "./explorer.ts";
 import { defaultOpts, send, ThunkResponse } from "./request.ts";
+import { User } from "./user.ts";
 
 export type SidebarItemType =
   | "home"
@@ -100,4 +101,49 @@ export function sendRemoveFavorites(ids: string[]): ThunkResponse<FavoriteIds> {
 
 export function getTags(): ThunkResponse<TagInfo[]> {
   return async (dispatch) => dispatch(send("/fylvo/tags", { method: "GET" }, quiet()));
+}
+
+// People in shares with me or by me, most recent first. Older servers do not know it.
+export function getContacts(): ThunkResponse<User[]> {
+  return async (dispatch) => dispatch(send("/fylvo/contacts", { method: "GET" }, quiet()));
+}
+
+// What others shared with me, and what visitors uploaded through my links.
+export interface InboxItem {
+  kind: "share" | "upload";
+  id: string;
+  at: string;
+  who: string;
+  name: string;
+  uri: string;
+  count: number;
+}
+
+export interface InboxResponse {
+  now: string;
+  items: InboxItem[];
+}
+
+export function getInbox(since?: string): ThunkResponse<InboxResponse> {
+  return async (dispatch) => dispatch(send("/fylvo/inbox", { method: "GET", params: { since } }, quiet()));
+}
+
+// Takes only oneself out of a folder that was shared with people.
+export function sendLeaveShare(id: string): ThunkResponse<void> {
+  return async (dispatch) =>
+    dispatch(send(`/fylvo/shares/${encodeURIComponent(id)}/leave`, { method: "POST" }, defaultOpts));
+}
+
+export interface InviteResponse {
+  url: string;
+  expires: string;
+  // False: the account was there already, the link lets its owner set a new password.
+  created: boolean;
+}
+
+export function sendInvite(email: string, groupId?: number): ThunkResponse<InviteResponse> {
+  return async (dispatch) =>
+    dispatch(
+      send("/admin/fylvo/invite", { method: "POST", data: { email, group_id: groupId || undefined } }, defaultOpts),
+    );
 }

@@ -29,6 +29,7 @@ import {
   restoreFile,
 } from "../../../redux/thunks/file.ts";
 import { refreshFileList, uploadClicked, uploadFromClipboard } from "../../../redux/thunks/filemanager.ts";
+import { leaveSharedFolder, memberShareId, requestFiles } from "../../../redux/thunks/share.ts";
 import { openViewers, openWopiViewer } from "../../../redux/thunks/viewer.ts";
 import AppFolder from "../../Icons/AppFolder.tsx";
 import ArchiveArrow from "../../Icons/ArchiveArrow.tsx";
@@ -51,6 +52,7 @@ import LinkOutlined from "../../Icons/LinkOutlined.tsx";
 import Open from "../../Icons/Open.tsx";
 import RenameOutlined from "../../Icons/RenameOutlined.tsx";
 import ShareOutlined from "../../Icons/ShareOutlined.tsx";
+import SignOut from "../../Icons/SignOut.tsx";
 import Tag from "../../Icons/Tag.tsx";
 import Upload from "../../Icons/Upload.tsx";
 import WrenchSettings from "../../Icons/WrenchSettings.tsx";
@@ -130,6 +132,8 @@ const ContextMenu = ({ fmIndex = 0 }: ContextMenuProps) => {
     dispatch(closeContextMenu({ index: fmIndex, value: undefined }));
   }, [dispatch]);
 
+  const leavable = targets.length == 1 && !!memberShareId(targets[0]);
+
   const showOpenWithCascading = displayOpt.showOpenWithCascading && displayOpt.showOpenWithCascading();
   const showOpenWith = displayOpt.showOpenWith && displayOpt.showOpenWith();
   let part1 =
@@ -159,7 +163,7 @@ const ContextMenu = ({ fmIndex = 0 }: ContextMenuProps) => {
     displayOpt.showMore ||
     displayOpt.showNewFileFromTemplate;
   let part4 = displayOpt.showInfo || displayOpt.showGoToParent || displayOpt.showGoToSharedLink;
-  let part5 = displayOpt.showRestore || displayOpt.showDelete || displayOpt.showRefresh;
+  let part5 = displayOpt.showRestore || displayOpt.showDelete || leavable || displayOpt.showRefresh;
   const showDivider1 = part1 && part2;
   const showDivider2 = part2 && part3;
   const showDivider3 = part3 && part4;
@@ -314,6 +318,14 @@ const ContextMenu = ({ fmIndex = 0 }: ContextMenuProps) => {
           <ListItemText>{t("application:fileManager.share")}</ListItemText>
         </SquareMenuItem>
       )}
+      {displayOpt.showRequestFiles && (
+        <SquareMenuItem onClick={() => dispatch(requestFiles(fmIndex, targets[0]))}>
+          <ListItemIcon>
+            <FolderArrowUp fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>{t("application:fileManager.requestFiles")}</ListItemText>
+        </SquareMenuItem>
+      )}
       {displayOpt.showRename && (
         <SquareMenuItem onClick={() => dispatch(renameFile(fmIndex, targets[0]))}>
           <ListItemIcon>
@@ -453,6 +465,17 @@ const ContextMenu = ({ fmIndex = 0 }: ContextMenuProps) => {
             <DeleteOutlined fontSize="small" />
           </ListItemIcon>
           <ListItemText>{t("application:modals.skipSoftDelete")}</ListItemText>
+        </SquareMenuItem>
+      )}
+      {leavable && (
+        <SquareMenuItem
+          hoverColor={theme.palette.error.light}
+          onClick={() => dispatch(leaveSharedFolder(fmIndex, targets[0]))}
+        >
+          <ListItemIcon>
+            <SignOut fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>{t("application:fileManager.leaveShare")}</ListItemText>
         </SquareMenuItem>
       )}
       {displayOpt.showRefresh && (

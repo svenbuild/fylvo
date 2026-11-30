@@ -1,19 +1,20 @@
-import { Box, Checkbox, DialogContent, IconButton, Stack, Tooltip, useTheme } from "@mui/material";
+import { Box, Button, Checkbox, DialogContent, IconButton, Skeleton, Stack, Tooltip } from "@mui/material";
 import dayjs from "dayjs";
-import React, { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { enqueueSnackbar } from "notistack";
 import { Share as ShareModel } from "../../../../api/explorer.ts";
 import { closeShareLinkDialog } from "../../../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../../../redux/hooks.ts";
-import { createOrUpdateShareLink } from "../../../../redux/thunks/share.ts";
-import { copyToClipboard, sendLink } from "../../../../util";
+import { createOrUpdateShareLink, loadShares } from "../../../../redux/thunks/share.ts";
+import { copyToClipboard, sendLink, writeClipboardLater } from "../../../../util";
 import { DefaultCloseAction } from "../../../Common/Snackbar/snackbar.tsx";
 import { FilledTextField, SmallFormControlLabel } from "../../../Common/StyledComponents.tsx";
 import DraggableDialog from "../../../Dialogs/DraggableDialog.tsx";
 import CopyOutlined from "../../../Icons/CopyOutlined.tsx";
 import Share from "../../../Icons/Share.tsx";
 import { FileManagerIndex } from "../../FileManager.tsx";
+import ExistingShares from "./ExistingShares.tsx";
 import ShareSettingContent, {
   downloadOptions,
   expireOptions,
@@ -68,7 +69,6 @@ const shareToSetting = (share: ShareModel): ShareSetting => {
 const ShareDialog = () => {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const theme = useTheme();
 
   const [loading, setLoading] = useState(false);
   const [setting, setSetting] = useState<ShareSetting>(initialSetting);
@@ -86,18 +86,40 @@ const ShareDialog = () => {
 
   const open = useAppSelector((state) => state.globalState.shareLinkDialogOpen);
   const target = useAppSelector((state) => state.globalState.shareLinkDialogFile);
-  const editTarget = useAppSelector((state) => state.globalState.shareLinkDialogShare);
+  const openedShare = useAppSelector((state) => state.globalState.shareLinkDialogShare);
+
+  // Fylvo: how the file is shared already (undefined while it loads), shown first when it is. From there a
+  // share is edited, or a new one is made.
+  const [shares, setShares] = useState<ShareModel[] | undefined>([]);
+  const [editedShare, setEditedShare] = useState<ShareModel | undefined>(undefined);
+  const [creating, setCreating] = useState(false);
+  const loadId = useRef(0);
+  const editTarget = openedShare ?? editedShare;
+  const showShares = !editTarget && !creating && !shareLink && shares?.length != 0;
+
+  const startEdit = (share?: ShareModel) => {
+    setSetting(share ? shareToSetting(share) : initialSetting);
+    setEditedShare(share);
+    setCreating(!share);
+  };
 
   // A layout effect, so the dialog never shows the settings of the last share for a frame.
   useLayoutEffect(() => {
     if (open) {
-      if (editTarget) {
-        setSetting(shareToSetting(editTarget));
-      } else {
-        setSetting(initialSetting);
-      }
+      setSetting(openedShare ? shareToSetting(openedShare) : initialSetting);
+      setEditedShare(undefined);
+      setCreating(false);
       setShareLink("");
       setIncludePassword(true);
+      const id = ++loadId.current;
+      if (target?.shared && !openedShare) {
+        setShares(undefined);
+        dispatch(loadShares(target))
+          .catch(() => [])
+          .then((found) => id == loadId.current && setShares(found));
+      } else {
+        setShares([]);
+      }
     }
   }, [open]);
 
@@ -122,9 +144,10 @@ const ShareDialog = () => {
 
       setLoading(true);
       try {
-        const shareLink = await dispatch(
-          createOrUpdateShareLink(FileManagerIndex.main, target, setting, editTarget?.id),
-        );
+        const created = dispatch(createOrUpdateShareLink(FileManagerIndex.main, target, setting, editTarget?.id));
+        // Fylvo: a new link is copied right away.
+        const copied = !editTarget && !setting.member_only && (await writeClipboardLater(created));
+        const shareLink = await created;
         // Fylvo: a member share has no link to hand out, the people see it under "Shared with me".
         if (setting.member_only) {
           enqueueSnackbar({
@@ -136,6 +159,13 @@ const ShareDialog = () => {
           });
           dispatch(closeShareLinkDialog());
           return;
+        }
+        if (copied) {
+          enqueueSnackbar({
+            message: t("application:modals.linkCreatedCopied"),
+            variant: "success",
+            action: DefaultCloseAction,
+          });
         }
         setShareLink(shareLink);
       } catch (e) {
@@ -164,14 +194,16 @@ const ShareDialog = () => {
     <>
       <DraggableDialog
         title={t(
-          setting.member_only
-            ? "application:modals.shareWithPeople"
-            : `application:modals.${editTarget ? "edit" : "create"}ShareLink`,
+          showShares
+            ? "application:fileManager.share"
+            : setting.member_only
+              ? "application:modals.shareWithPeople"
+              : `application:modals.${editTarget ? "edit" : "create"}ShareLink`,
         )}
         showActions
         loading={loading}
         showCancel
-        hideOk={!!shareLink}
+        hideOk={!!shareLink || showShares}
         disabled={!editTarget && setting.member_only && !setting.members?.length}
         onAccept={onAccept}
         dialogProps={{
@@ -186,23 +218,33 @@ const ShareDialog = () => {
             "& .MuiDialog-paper": { mt: { xs: "12px", sm: "12vh" }, maxHeight: { sm: "calc(100% - 12vh - 32px)" } },
           },
         }}
-        cancelText={shareLink ? t("common:close") : undefined}
+        cancelText={shareLink || showShares ? t("common:close") : undefined}
         secondaryAction={
-          shareLink
-            ? // @ts-ignore
-              navigator.share && (
-                <Tooltip title={t("application:modals.sendLink")}>
-                  <IconButton onClick={() => sendLink(target?.name ?? "", finalShareLink)}>
-                    <Share />
-                  </IconButton>
-                </Tooltip>
-              )
-            : undefined
+          showShares && shares ? (
+            <Button onClick={() => startEdit()}>{t("application:modals.newShare")}</Button>
+          ) : shareLink ? (
+            // @ts-ignore
+            navigator.share && (
+              <Tooltip title={t("application:modals.sendLink")}>
+                <IconButton onClick={() => sendLink(target?.name ?? "", finalShareLink)}>
+                  <Share />
+                </IconButton>
+              </Tooltip>
+            )
+          ) : undefined
         }
       >
         <DialogContent sx={{ pb: "12px" }}>
           <Box>
-            {!shareLink && (
+            {showShares && !shares && <Skeleton variant="rounded" height={64} />}
+            {showShares && shares && (
+              <ExistingShares
+                shares={shares}
+                onEdit={startEdit}
+                onStopped={(stopped) => setShares(shares.filter((s) => s.id != stopped.id))}
+              />
+            )}
+            {!shareLink && !showShares && (
               <ShareSettingContent
                 editing={!!editTarget}
                 onSettingChange={setSetting}

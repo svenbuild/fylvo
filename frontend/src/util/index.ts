@@ -99,6 +99,20 @@ export const copyToClipboard = async (text: string) => {
   });
 };
 
+// Fylvo: a text that is still on its way (a link being created). The copy starts with the click, as Safari
+// asks for; a browser that cannot do that copies when the text is there. Without a message.
+export const writeClipboardLater = async (text: Promise<string>) => {
+  if (navigator.clipboard?.write && typeof ClipboardItem != "undefined" && window.isSecureContext) {
+    try {
+      const blob = text.then((t) => new Blob([t], { type: "text/plain" }));
+      blob.catch(() => undefined);
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+      return true;
+    } catch (e) {}
+  }
+  return writeClipboard(await text);
+};
+
 // Without a message.
 export const writeClipboard = async (text: string) => {
   let copied = false;

@@ -6,6 +6,7 @@ import { setDrawerOpen, setMobileDrawerOpen } from "../../../redux/globalStateSl
 import NewButton from "../../FileManager/NewButton.tsx";
 import UserAction from "./UserAction.tsx";
 import Setting from "../../Icons/Setting.tsx";
+import Inbox from "./Inbox.tsx";
 import DarkThemeSwitcher from "./DarkThemeSwitcher.tsx";
 import NavBarMainActions from "./NavBarMainActions.tsx";
 import MusicPlayer from "../../Viewers/MusicPlayer/MusicPlayer.tsx";
@@ -134,6 +135,7 @@ const TopAppBar = () => {
           }}
           spacing={0.5}
         >
+          {isLogin && <Inbox />}
           {!isMobile && <TaskListIconButton />}
           {musicPlayer && <MusicPlayer />}
           {!isMobile ? (

@@ -2,6 +2,7 @@ import { Box, IconButton, MenuItem, Skeleton, Stack, Tooltip, Typography } from 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Share, ShareMember } from "../../../../api/explorer.ts";
+import { getContacts } from "../../../../api/fylvo.ts";
 import { User } from "../../../../api/user.ts";
 import { useAppDispatch } from "../../../../redux/hooks.ts";
 import { setUserInfoCache } from "../../../../redux/globalStateSlice.ts";
@@ -98,6 +99,14 @@ const ShareMembers = ({ members, onChange }: ShareMembersProps) => {
     return ids;
   }, [members]);
 
+  // Who one shared with before, for picking without typing.
+  const [contacts, setContacts] = useState<User[]>([]);
+  useEffect(() => {
+    dispatch(getContacts())
+      .then((users) => setContacts(users ?? []))
+      .catch(() => setContacts([]));
+  }, [dispatch]);
+
   const addUser = (user: User) => {
     if (members.some((m) => m.user_id == user.id)) {
       return;
@@ -113,6 +122,7 @@ const ShareMembers = ({ members, onChange }: ShareMembersProps) => {
         label={t("application:modals.addMember")}
         excludeIds={excludeIds}
         clearOnSelect
+        suggestions={contacts}
         onUserSelected={addUser}
       />
       {members.length == 0 && (
