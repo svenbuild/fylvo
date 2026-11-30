@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
+	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cluster/routes"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver"
@@ -248,7 +250,11 @@ func (m *manager) GetEntityUrls(ctx context.Context, args []GetEntityUrlArgs, op
 		}
 
 		// Hooks for entity download
-		if err := m.fs.ExecuteNavigatorHooks(ctx, fs.HookTypeBeforeDownload, file); err != nil {
+		if err := m.fs.ExecuteNavigatorHooks(ctx, fs.HookTypeBeforeDownload, file); errors.Is(err, inventory.ErrShareLinkExpired) {
+			// Fylvo: another request took the last download of the link.
+			ae.Add(arg.URI.String(), dbfs.ErrShareNotFound.WithError(err))
+			continue
+		} else if err != nil {
 			m.l.Warning("Failed to execute navigator hooks: %s", err)
 		}
 		// Fylvo: a guest's download is logged once its link is there, see the end.

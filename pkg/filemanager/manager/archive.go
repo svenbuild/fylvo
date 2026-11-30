@@ -165,22 +165,27 @@ func (m *manager) ListArchiveFiles(ctx context.Context, uri *fs.URI, entity, zip
 	return fileList, nil
 }
 
-// PrepareArchiveDownload checks that the user may download these files and counts the download,
-// once per link, however many files of it are taken (Fylvo).
+// PrepareArchiveDownload checks that the user may download these files and counts one download of
+// the link they belong to (Fylvo).
 func (m *manager) PrepareArchiveDownload(ctx context.Context, uris []*fs.URI) error {
-	counted := make(map[string]fs.File)
+	var link fs.File
 	for _, uri := range uris {
 		file, err := m.Get(ctx, uri, dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityDownloadFile), dbfs.WithNotRoot())
 		if err != nil {
 			return fmt.Errorf("failed to get file %s: %w", uri, err)
 		}
-		if uri.FileSystem() == constants.FileSystemShare {
-			counted[uri.ID("")] = file
+		if uri.FileSystem() != constants.FileSystemShare {
+			continue
 		}
+		// One link per ZIP: otherwise the last download of one is used up when the next refuses.
+		if link != nil && link.Uri(false).ID("") != uri.ID("") {
+			return fs.ErrNotSupportedAction.WithError(errors.New("files of several links in one archive"))
+		}
+		link = file
 	}
-	for _, file := range counted {
-		if err := m.fs.ExecuteNavigatorHooks(ctx, fs.HookTypeBeforeDownload, file); err != nil {
-			return fmt.Errorf("failed to count the download: %w", err)
+	if link != nil {
+		if err := m.fs.ExecuteNavigatorHooks(ctx, fs.HookTypeBeforeDownload, link); err != nil {
+			return dbfs.ErrShareNotFound.WithError(err)
 		}
 	}
 	return nil
@@ -193,10 +198,8 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 	}
 
 	failed := 0
-	if o.ArchiveDownload {
-		// Fylvo: to tell a running upload from an empty file.
-		ctx = context.WithValue(ctx, inventory.LoadFileMetadata{}, true)
-	}
+	// Fylvo: to tell a running upload from an empty file.
+	ctx = context.WithValue(ctx, inventory.LoadFileMetadata{}, true)
 
 	// List all top level files
 	files := make([]fs.File, 0, len(uris))
@@ -298,7 +301,7 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 
 	if o.ArchiveDownload && len(missing) > 0 {
 		name := "_MISSING.txt"
-		for lo.ContainsBy(included, func(f fs.File) bool { return f.DisplayName() == name }) {
+		for lo.ContainsBy(included, func(f fs.File) bool { return strings.EqualFold(f.DisplayName(), name) }) {
 			name = "_" + name
 		}
 		w, err := zipWriter.Create(name)
@@ -335,7 +338,7 @@ func (m *manager) compressFileToArchive(ctx context.Context, parent string, file
 	compression bool, dryrun fs.CreateArchiveDryRunFunc) error {
 	// Fylvo: an empty file may have no content on the server.
 	if file.Size() == 0 && dryrun == nil {
-		if file.Metadata()[dbfs.MetadataUploadSessionID] != "" {
+		if file.Metadata()[dbfs.MetadataUploadNewFile] != "" {
 			return errors.New("the file is still being uploaded")
 		}
 		_, err := zipWriter.CreateHeader(&zip.FileHeader{
@@ -382,7 +385,7 @@ func (m *manager) compressFileToArchive(ctx context.Context, parent string, file
 	}
 
 	written, err := io.Copy(writer, content)
-	if err == nil && written != es.Entity().Size() {
+	if err == nil && written < es.Entity().Size() {
 		err = io.ErrUnexpectedEOF
 	}
 	if err != nil {

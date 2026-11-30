@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Visitors of a link may not walk its folders: the ZIP they get is built from the lists.
+// Visitors of a link may walk its folders for the ZIP they download, and for nothing else.
 func TestArchiveOfALinkHoldsSubfolders(t *testing.T) {
 	e := newStaleEnv(t)
 	for _, name := range []string{"a.txt", "deep/er/b.txt"} {
@@ -43,8 +43,8 @@ func TestArchiveOfALinkHoldsSubfolders(t *testing.T) {
 	require.ElementsMatch(t, []string{"sub/a.txt", "sub/deep/er/b.txt"}, names)
 }
 
-// One ZIP is one download of each link in it, and the last one is given away once.
-func TestArchiveDownloadIsCountedPerLink(t *testing.T) {
+// One ZIP is one download of its link, and the last one is given away once.
+func TestArchiveDownloadIsCountedOnce(t *testing.T) {
 	e := newStaleEnv(t)
 	var uris []*fs.URI
 	var ids []int
@@ -62,19 +62,34 @@ func TestArchiveDownloadIsCountedPerLink(t *testing.T) {
 		link := fs.NewShareUri(hashid.EncodeShareID(e.dep.HashIDEncoder(), share.ID), "")
 		uris = append(uris, e.uri(link+"/a.txt"), e.uri(link+"/b.txt"))
 	}
-	prepare := func() error { return NewFileManager(e.dep, e.visitor).PrepareArchiveDownload(e.ctx, uris) }
-	require.NoError(t, prepare())
-	for _, id := range ids {
-		share, err := e.dep.ShareClient().GetByID(e.ctx, id)
-		require.NoError(t, err)
-		require.Equal(t, 1, share.Downloads)
-		require.Zero(t, *share.RemainDownloads)
-		stale := 1
-		share.RemainDownloads = &stale
-		require.Error(t, e.dep.ShareClient().Downloaded(e.ctx, share), "another request took the last one")
+	prepare := func(uris []*fs.URI) error {
+		return NewFileManager(e.dep, e.visitor).PrepareArchiveDownload(e.ctx, uris)
 	}
-	require.Error(t, prepare())
-	_, err := NewFileManager(e.dep, e.visitor).CreateArchive(context.WithValue(e.ctx, inventory.ShareDownloadCounted{}, true),
-		uris, io.Discard, fs.WithArchiveDownload(), fs.WithDryRun(func(string, fs.Entity) {}))
+	require.Error(t, prepare(uris), "files of two links")
+	require.NoError(t, prepare(uris[:2]), "nothing was counted by the refused one")
+	share, err := e.dep.ShareClient().GetByID(e.ctx, ids[0])
+	require.NoError(t, err)
+	require.Equal(t, 1, share.Downloads)
+	require.Zero(t, *share.RemainDownloads)
+
+	stale := 1
+	share.RemainDownloads = &stale
+	require.ErrorIs(t, e.dep.ShareClient().Downloaded(e.ctx, share), inventory.ErrShareLinkExpired, "another request took the last one")
+	require.Error(t, prepare(uris[:2]))
+	_, err = NewFileManager(e.dep, e.visitor).CreateArchive(context.WithValue(e.ctx, inventory.ShareDownloadCounted{}, true),
+		uris[:2], io.Discard, fs.WithArchiveDownload(), fs.WithDryRun(func(string, fs.Entity) {}))
 	require.NoError(t, err, "the counted download itself still works")
+}
+
+// A running upload is no empty file, neither in a download nor in an archive task.
+func TestArchiveNoticesRunningUploads(t *testing.T) {
+	e := newStaleEnv(t)
+	e.beginFor(e.owner, e.uri("cloudreve://my/Busy/running.bin"), 10, nil, time.Hour)
+	_, err := e.fs(e.owner).Create(e.ctx, e.uri("cloudreve://my/Busy/empty.txt"), types.FileTypeFile)
+	require.NoError(t, err)
+	for _, opts := range [][]fs.Option{nil, {fs.WithArchiveDownload()}} {
+		failed, err := NewFileManager(e.dep, e.owner).CreateArchive(e.ctx, []*fs.URI{e.uri("cloudreve://my/Busy")}, io.Discard, opts...)
+		require.NoError(t, err)
+		require.Equal(t, 1, failed)
+	}
 }

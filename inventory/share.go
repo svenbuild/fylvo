@@ -263,6 +263,9 @@ func (c *shareClient) Downloaded(ctx context.Context, downloaded *ent.Share) err
 		stm.Where(share.RemainDownloadsGT(0)).AddRemainDownloads(-1)
 	}
 	_, err := stm.Save(ctx)
+	if ent.IsNotFound(err) {
+		return ErrShareLinkExpired
+	}
 	return err
 }
 

@@ -95,7 +95,8 @@ export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
   return async (dispatch, _getState) => {
     // Prepare download options
     // Fylvo: what is shared comes as a ZIP of the server: it needs no memory on the device.
-    const shared = files.every((f) => new CrUri(getFileLinkedUri(f)).fs() == Filesystem.share);
+    const uris = files.map((f) => new CrUri(getFileLinkedUri(f)));
+    const shared = uris.every((u) => u.fs() == Filesystem.share && u.id() == uris[0].id());
     // A link to a share stands for its root, which the server does not pack.
     const serverOnly = shared && !files.some((f) => f.metadata?.[Metadata.share_redirect]);
     const options: MultipleDownloadOption[] = [
