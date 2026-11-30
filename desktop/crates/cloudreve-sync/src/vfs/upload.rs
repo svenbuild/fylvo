@@ -2,7 +2,7 @@
 
 use super::drive::{unix, Change, Drive, Node, Remote, ROOT};
 use super::names;
-use crate::tasks::upload::{is_conflict_error, own_upload, same_content, sent_version, upload_is_current};
+use crate::tasks::upload::{is_conflict_error, is_same_file, own_upload, same_content, sent_version, upload_is_current};
 use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, UploadSession, Uploader, UploaderConfig};
 use cloudreve_api::api::ExplorerApi;
 use cloudreve_api::models::explorer::{FileResponse, GetFileInfoService};
@@ -249,14 +249,15 @@ async fn send(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path, size: u
         Err(e) if is_conflict_error(&e) => {
             let info = file_info(drive, &uri).await?;
             let previous = job.remote.as_ref().map_or("", |remote| remote.version.as_str());
-            let own = own_upload(&drive.inventory, &drive.info.id, &info, previous);
+            let own = own_upload(&drive.inventory, &drive.info.id, &uri, &info, previous);
             if own.as_ref().is_some_and(|session| session.content.as_ref() == Some(&content))
                 || same_content(&drive.client, &uri, &info, snapshot, size).await.unwrap_or(false)
             {
                 // A lost answer to our own upload, or the same bytes: no conflict.
                 return Ok(Outcome::Uploaded(info));
             }
-            if own.is_some() {
+            // Other content goes over that version only in the very file the change started from.
+            if own.is_some() && is_same_file(job.remote.as_ref().map(|remote| &remote.id), &info) {
                 return Ok(Outcome::Earlier(info));
             }
             conflict_copy(drive, job, snapshot, size).await
@@ -613,5 +614,42 @@ pub(super) mod tests {
         upload(&drive, ino).await;
         assert_eq!(server.finished().len(), 4);
         assert_eq!(server.content("c.txt"), Some(big("c")));
+    }
+
+    /// A copy made on the server has the very version this PC's upload made.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_copy_on_the_server_is_not_taken_for_an_upload_of_this_pc() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let server = FakeServer::start().await;
+        let drive = drive(&server.url, dir.path()).await;
+        let a = changed(&drive, "a.txt", None, &big("a"));
+        server.lock().down.insert("info");
+        upload(&drive, a).await;
+        server.lock().down.clear();
+        server.copy("a.txt", "b.txt");
+        let b = changed(&drive, "b.txt", None, &big("b"));
+        upload(&drive, b).await;
+        assert_eq!(server.content("b.txt"), Some(big("a")));
+        assert_eq!(server.finished().len(), 3, "a conflict copy");
+        upload(&drive, a).await;
+        assert!(drive.tree().nodes[&a].change.is_none());
+        assert_eq!(server.finished().len(), 3);
+
+        // Nor one that was put in the place of the file.
+        server.put("c.txt", "as it was", "v1");
+        let c = changed(&drive, "c.txt", Some("v1"), &big("a"));
+        server.lock().down.insert("info");
+        upload(&drive, c).await;
+        server.lock().down.clear();
+        server.copy("c.txt", "c.txt");
+        let cell = drive.tree().nodes[&c].change.as_ref().unwrap().cell.clone();
+        std::fs::write(drive.contents.path_of(&cell.key()), big("b")).unwrap();
+        cell.lock().writes += 1;
+        upload(&drive, c).await;
+        assert_eq!(server.content("c.txt"), Some(big("a")));
+        assert_eq!(server.finished().len(), 5, "a conflict copy");
+        let copies = server.lock().files.values().filter(|file| file.content == big("b")).count();
+        assert_eq!(copies, 2);
     }
 }

@@ -22,6 +22,7 @@ const NO_VERSION: &str = "v0";
 
 #[derive(Clone)]
 pub(crate) struct FakeFile {
+    pub id: String,
     pub content: String,
     pub version: String,
     /// The upload that is not finished.
@@ -33,7 +34,7 @@ pub(crate) struct FakeFile {
 pub(crate) struct Inner {
     /// By name.
     pub files: BTreeMap<String, FakeFile>,
-    /// What was asked for: `create a.txt`, `chunk s1`, `cancel s1`.
+    /// What was asked for: `create a.txt`, `chunk s1`, `cancel s1`, `share a.txt`.
     pub log: Vec<String>,
     /// Kinds of requests (as in the log) answered with 503.
     pub down: HashSet<&'static str>,
@@ -43,6 +44,8 @@ pub(crate) struct Inner {
     pub refuse: Option<i32>,
     /// A program writes to this file while it uploads.
     pub written: Option<std::path::PathBuf>,
+    /// Another device replaces a file while its link is made.
+    pub replaced: bool,
     count: usize,
 }
 
@@ -74,7 +77,7 @@ fn error(code: i32) -> Response {
 
 fn file_json(name: &str, file: &FakeFile) -> Value {
     json!({
-        "type": 0, "id": format!("id-{name}"), "name": name, "created_at": DATE,
+        "type": 0, "id": file.id, "name": name, "created_at": DATE,
         "updated_at": DATE, "size": file.content.len(), "path": format!("{ROOT}/{name}"),
         "primary_entity": file.version,
         "metadata": file.session.as_ref().map(|s| json!({ "sys:upload_session_id": s })),
@@ -97,6 +100,7 @@ impl FakeServer {
             .route("/api/v4/file/url", post(file_url))
             .route("/api/v4/file/upload", put(create).delete(cancel))
             .route("/api/v4/file/upload/:session/:index", post(chunk))
+            .route("/api/v4/share", put(share))
             .route("/raw/:name", get(raw))
             .with_state(server.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
@@ -108,13 +112,22 @@ impl FakeServer {
     }
 
     pub(crate) fn put(&self, name: &str, content: &str, version: &str) {
-        let file = FakeFile { content: content.into(), version: version.into(), session: None, size: 0 };
+        let id = format!("id-{name}");
+        let file = FakeFile { id, content: content.into(), version: version.into(), session: None, size: 0 };
         self.lock().files.insert(name.into(), file);
+    }
+
+    /// A copy made on the server is another file with the same version.
+    pub(crate) fn copy(&self, name: &str, to: &str) {
+        let mut inner = self.lock();
+        let file = FakeFile { id: format!("copy-{to}"), ..inner.files[name].clone() };
+        inner.files.insert(to.into(), file);
     }
 
     /// An upload of `name` that was started and is not finished.
     pub(crate) fn put_unfinished(&self, name: &str, session: &str, size: usize) {
         let file = FakeFile {
+            id: format!("id-{name}"),
             content: String::new(),
             version: NO_VERSION.into(),
             session: Some(session.into()),
@@ -202,6 +215,7 @@ async fn create(State(server): Shared, Json(request): Json<Value>) -> Response {
         }
         None => {
             let file = FakeFile {
+                id: format!("id-{name}"),
                 content: String::new(),
                 version: NO_VERSION.into(),
                 session: Some(session.clone()),
@@ -215,6 +229,18 @@ async fn create(State(server): Shared, Json(request): Json<Value>) -> Response {
         "callback_secret": "", "uri": request["uri"], "entity_id": format!("v-{session}"),
         "storage_policy": { "id": "p", "name": "p", "type": "local", "max_size": 0 },
     }))
+}
+
+async fn share(State(server): Shared, Json(request): Json<Value>) -> Response {
+    let name = name_of(request["uri"].as_str().unwrap());
+    if let Some(down) = server.note("share", &name) {
+        return down;
+    }
+    let mut inner = server.lock();
+    if inner.replaced {
+        inner.files.get_mut(&name).unwrap().id = "another".into();
+    }
+    ok(json!(format!("https://fylvo.test/s/{name}")))
 }
 
 async fn chunk(State(server): Shared, UrlPath((session, _)): UrlPath<(String, usize)>, body: Bytes) -> Response {

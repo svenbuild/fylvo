@@ -8,7 +8,7 @@ use std::{
 
 
 use crate::{
-    drive::{placeholder::CrPlaceholder, sync_folder::SyncFolder, utils::local_path_to_cr_uri},
+    drive::{case::FILE_ID_KEY, placeholder::CrPlaceholder, sync_folder::SyncFolder, utils::local_path_to_cr_uri},
     inventory::{FileMetadata, InventoryDb},
     tasks::queue::QueuedTask,
     uploader::{ProgressCallback, ProgressUpdate, UploadParams, UploadSession, Uploader, UploaderConfig},
@@ -275,10 +275,13 @@ impl<'a> UploadTask<'a> {
             .await?;
         let (size, _) = self.started.context("not a file")?;
         let previous = self.inventory_meta.as_ref().map_or("", |row| row.etag.as_str());
-        let own = own_upload(&self.inventory, self.drive_id, &file, previous);
+        let own = own_upload(&self.inventory, self.drive_id, &uri, &file, previous);
         let sent = own.as_ref().and_then(|session| session.content.clone());
         let same = (sent.is_some() && sent == self.content())
             || same_content(&self.cr_client, &uri, &file, path, size).await?;
+        // Other content goes over that version only in the very file this one was synced with.
+        let known = self.inventory_meta.as_ref().and_then(|row| row.metadata.get(FILE_ID_KEY));
+        let own = own.filter(|_| same || is_same_file(known, &file));
         Ok((file, own, same))
     }
 
@@ -700,16 +703,23 @@ pub(crate) fn upload_unfinished(file: &FileResponse) -> bool {
         && file.metadata.as_ref().is_some_and(|marks| marks.contains_key(UPLOAD_SESSION_ID))
 }
 
-/// Fylvo: the upload of this PC that made the version the server's file has now, if its answer
-/// got lost: the file here still has version `previous` ("" for none), as when that upload
-/// started.
+/// Fylvo: the upload of this PC that made the version the server's file at `uri` has now, if its
+/// answer got lost: it went there (a copy has the same version elsewhere), and the file here
+/// still has version `previous` ("" for none), as when that upload started.
 pub(crate) fn own_upload(
     inventory: &InventoryDb,
     drive: &str,
+    uri: &str,
     file: &FileResponse,
     previous: &str,
 ) -> Option<UploadSession> {
-    sent_version(inventory, drive, file).filter(|session| session.previous.as_deref() == Some(previous))
+    sent_version(inventory, drive, file)
+        .filter(|session| session.remote_uri == uri && session.previous.as_deref() == Some(previous))
+}
+
+/// Fylvo: whether the server's file is the one with the id `known`. Not when none is known.
+pub(crate) fn is_same_file(known: Option<&String>, file: &FileResponse) -> bool {
+    known.is_some_and(|id| !id.is_empty() && *id == file.id)
 }
 
 /// Fylvo: the session of the upload that made the version the server's file has now.

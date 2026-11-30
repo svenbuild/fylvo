@@ -3,8 +3,9 @@
 //! `fake_server.rs`.
 
 use super::fake_server::{FakeServer, ROOT, TOKEN};
-use super::upload::{note_failure, refused_as_conflict};
+use super::upload::{note_failure, own_upload, refused_as_conflict};
 use super::{TaskKind, TaskPayload};
+use crate::drive::case::FILE_ID_KEY;
 use crate::drive::local::LocalFileInfo;
 use crate::drive::local_linux::{LOCAL_STATE_KEY, LocalStamp};
 use crate::drive::mounts::{Credentials, DriveConfig, Mount};
@@ -12,6 +13,7 @@ use crate::drive::sync::SyncMode;
 use crate::drive::sync_folder::SYNC_FOLDER_ID;
 use crate::inventory::{InventoryDb, MetadataEntry, NewTaskRecord, TaskStatus, TaskUpdate};
 use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, Uploader, UploaderConfig};
+use cloudreve_api::models::explorer::FileResponse;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -93,6 +95,7 @@ impl Drive {
         let id = uuid::Uuid::parse_str(&self.mount.id).unwrap();
         let mut row = MetadataEntry::new(id, path.to_str().unwrap(), false).with_etag(version.to_string());
         row.metadata.insert(LOCAL_STATE_KEY.into(), stamp.encode());
+        row.metadata.insert(FILE_ID_KEY.into(), format!("id-{name}"));
         inventory().upsert(&row).unwrap();
         std::fs::write(&path, text).unwrap();
         path
@@ -530,6 +533,75 @@ async fn a_finished_upload_is_known_until_its_version_is_noted() {
     let copy = d.conflict_copy().unwrap();
     assert_eq!(d.server.content(&copy), Some(big("c")));
     assert_eq!(d.server.content("a.txt"), Some(big("d")));
+}
+
+impl Drive {
+    /// Upload `path`. It reaches the server, whose answer does not arrive.
+    async fn upload_unanswered(&self, path: &Path) {
+        self.server.lock().down.insert("info");
+        self.upload(path).await;
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let failed = ("upload".to_string(), name.to_string(), TaskStatus::Failed);
+        wait_for("the failure", || self.tasks().contains(&failed)).await;
+        assert!(self.server.finished().contains(&name.to_string()));
+        self.server.lock().down.clear();
+    }
+
+    /// Both the server's `name` and what is here are kept.
+    async fn both_are_kept(&self, name: &str, theirs: &str, mine: &str) {
+        let copy = || self.server.finished().into_iter().find(|n| n.starts_with("__conflict__"));
+        wait_for("the conflict copy on the server", || copy().is_some()).await;
+        assert_eq!(self.server.content(&copy().unwrap()).as_deref(), Some(mine));
+        wait_for("in sync", || LocalFileInfo::from_path(&self.path(name)).unwrap().in_sync()).await;
+        assert_eq!(std::fs::read_to_string(self.path(name)).unwrap(), theirs);
+        assert_eq!(self.server.content(name).as_deref(), Some(theirs));
+    }
+}
+
+/// A copy made on the server has the very version this PC's upload made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_on_the_server_is_not_taken_for_an_upload_of_this_pc() {
+    let d = Drive::start().await;
+    let a = d.write("a.txt", &big("a"));
+    d.upload_unanswered(&a).await;
+    d.server.copy("a.txt", "b.txt");
+    // (Not even with content that looks like it: on Windows only its size and time tell.)
+    let version = format!("v-{}", d.server.session(1));
+    let file = FileResponse { primary_entity: Some(version), ..Default::default() };
+    let own = |name| own_upload(&inventory(), &d.mount.id, &format!("{ROOT}/{name}"), &file, "");
+    assert!(own("a.txt").is_some() && own("b.txt").is_none());
+    // `b.txt` is new here as well.
+    let b = d.write("b.txt", &big("b"));
+    d.upload(&b).await;
+    d.both_are_kept("b.txt", &big("a"), &big("b")).await;
+    // The upload itself is still known for what it is.
+    d.upload(&a).await;
+    wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
+    assert_eq!(d.server.finished().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_in_the_place_of_the_file_is_not_taken_for_it() {
+    let d = Drive::start().await;
+    d.server.put("a.txt", "as it was in sync", "v1");
+    let a = d.write_changed("a.txt", "v1", &big("a"));
+    d.upload_unanswered(&a).await;
+    // The file was moved away on the server, and a copy of it put there.
+    d.server.copy("a.txt", "a.txt");
+    std::fs::write(&a, big("b")).unwrap();
+    d.upload(&a).await;
+    d.both_are_kept("a.txt", &big("a"), &big("b")).await;
+}
+
+/// Which file a new one became on the server is not known before its answer arrives.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_file_saved_again_before_the_answer_is_kept_apart() {
+    let d = Drive::start().await;
+    let a = d.write("a.txt", &big("a"));
+    d.upload_unanswered(&a).await;
+    std::fs::write(&a, big("b")).unwrap();
+    d.upload(&a).await;
+    d.both_are_kept("a.txt", &big("a"), &big("b")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
