@@ -645,7 +645,10 @@ export function sendCreateFile(req: CreateFileService): ThunkResponse<FileRespon
   };
 }
 
-export function getFileEntityUrl(req: FileURLService): ThunkResponse<FileURLResponse> {
+export function getFileEntityUrl(
+  req: FileURLService,
+  bypassSnackbar?: (e: Error) => boolean,
+): ThunkResponse<FileURLResponse> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
@@ -657,6 +660,7 @@ export function getFileEntityUrl(req: FileURLService): ThunkResponse<FileURLResp
         {
           ...defaultOpts,
           skipBatchError: req.uris.length == 1,
+          bypassSnackbar,
         },
       ),
     );

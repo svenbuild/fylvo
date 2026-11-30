@@ -1,4 +1,7 @@
 /* eslint-disable */
+const MAX16 = 0xffff;
+const MAX32 = 0xffffffff;
+
 class Crc32 {
   constructor() {
     this.crc = -1;
@@ -119,20 +122,28 @@ function createWriter(underlyingSource) {
           ctrl.enqueue(data.array);
         },
         writeFooter() {
-          const footer = getDataHelper(16);
+          // Fylvo: above 4 GB the sizes after the content have 8 bytes each (Zip64).
+          const zip64 = zipObject.uncompressedLength >= MAX32;
+          const footer = getDataHelper(zip64 ? 24 : 16);
           footer.view.setUint32(0, 0x504b0708);
 
           if (zipObject.crc) {
+            const size = Math.min(zipObject.uncompressedLength, MAX32);
             zipObject.header.view.setUint32(10, zipObject.crc.get(), true);
-            zipObject.header.view.setUint32(14, zipObject.compressedLength, true);
-            zipObject.header.view.setUint32(18, zipObject.uncompressedLength, true);
+            zipObject.header.view.setUint32(14, size, true);
+            zipObject.header.view.setUint32(18, size, true);
             footer.view.setUint32(4, zipObject.crc.get(), true);
-            footer.view.setUint32(8, zipObject.compressedLength, true);
-            footer.view.setUint32(12, zipObject.uncompressedLength, true);
+            if (zip64) {
+              footer.view.setBigUint64(8, BigInt(zipObject.uncompressedLength), true);
+              footer.view.setBigUint64(16, BigInt(zipObject.uncompressedLength), true);
+            } else {
+              footer.view.setUint32(8, size, true);
+              footer.view.setUint32(12, size, true);
+            }
           }
 
           ctrl.enqueue(footer.array);
-          offset += zipObject.compressedLength + 16;
+          offset += zipObject.compressedLength + footer.array.length;
           next();
         },
         fileLike,
@@ -154,30 +165,60 @@ function createWriter(underlyingSource) {
     let length = 0;
     let index = 0;
     let indexFilename, file;
+    // Fylvo: an entry above 4 GB, or that begins after 4 GB, names its sizes and place in a Zip64 field.
+    const needsZip64 = (file) => file.uncompressedLength >= MAX32 || file.offset >= MAX32;
     for (indexFilename = 0; indexFilename < filenames.length; indexFilename++) {
       file = files[filenames[indexFilename]];
-      length += 46 + file.nameBuf.length + file.comment.length;
+      length += 46 + file.nameBuf.length + (needsZip64(file) ? 28 : 0);
     }
-    const data = getDataHelper(length + 22);
+    const zip64 = length >= MAX32 || offset >= MAX32 || filenames.length >= MAX16;
+    const data = getDataHelper(length + (zip64 ? 76 : 0) + 22);
     for (indexFilename = 0; indexFilename < filenames.length; indexFilename++) {
       file = files[filenames[indexFilename]];
+      const extra = needsZip64(file);
       data.view.setUint32(index, 0x504b0102);
-      data.view.setUint16(index + 4, 0x1400);
+      data.view.setUint16(index + 4, extra ? 45 : 20, true);
       data.array.set(file.header.array, index + 6);
-      data.view.setUint16(index + 32, file.comment.length, true);
       if (file.directory) {
         data.view.setUint8(index + 38, 0x10);
       }
-      data.view.setUint32(index + 42, file.offset, true);
+      data.view.setUint32(index + 42, Math.min(file.offset, MAX32), true);
       data.array.set(file.nameBuf, index + 46);
-      data.array.set(file.comment, index + 46 + file.nameBuf.length);
-      index += 46 + file.nameBuf.length + file.comment.length;
+      const entry = index;
+      index += 46 + file.nameBuf.length;
+      if (extra) {
+        data.view.setUint16(entry + 6, 45, true);
+        data.view.setUint16(entry + 30, 28, true);
+        data.view.setUint32(entry + 20, MAX32, true);
+        data.view.setUint32(entry + 24, MAX32, true);
+        data.view.setUint32(entry + 42, MAX32, true);
+        data.view.setUint16(index, 1, true);
+        data.view.setUint16(index + 2, 24, true);
+        data.view.setBigUint64(index + 4, BigInt(file.uncompressedLength), true);
+        data.view.setBigUint64(index + 12, BigInt(file.compressedLength), true);
+        data.view.setBigUint64(index + 20, BigInt(file.offset), true);
+        index += 28;
+      }
+    }
+    if (zip64) {
+      data.view.setUint32(index, 0x504b0606);
+      data.view.setBigUint64(index + 4, 44n, true);
+      data.view.setUint16(index + 12, 45, true);
+      data.view.setUint16(index + 14, 45, true);
+      data.view.setBigUint64(index + 24, BigInt(filenames.length), true);
+      data.view.setBigUint64(index + 32, BigInt(filenames.length), true);
+      data.view.setBigUint64(index + 40, BigInt(length), true);
+      data.view.setBigUint64(index + 48, BigInt(offset), true);
+      data.view.setUint32(index + 56, 0x504b0607);
+      data.view.setBigUint64(index + 64, BigInt(offset + length), true);
+      data.view.setUint32(index + 72, 1, true);
+      index += 76;
     }
     data.view.setUint32(index, 0x504b0506);
-    data.view.setUint16(index + 8, filenames.length, true);
-    data.view.setUint16(index + 10, filenames.length, true);
-    data.view.setUint32(index + 12, length, true);
-    data.view.setUint32(index + 16, offset, true);
+    data.view.setUint16(index + 8, Math.min(filenames.length, MAX16), true);
+    data.view.setUint16(index + 10, Math.min(filenames.length, MAX16), true);
+    data.view.setUint32(index + 12, Math.min(length, MAX32), true);
+    data.view.setUint32(index + 16, Math.min(offset, MAX32), true);
     ctrl.enqueue(data.array);
     ctrl.close();
   }

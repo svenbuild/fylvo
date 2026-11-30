@@ -9,7 +9,9 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
+	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -92,4 +94,27 @@ func TestArchiveNoticesRunningUploads(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, failed)
 	}
+}
+
+// What the ZIP of the server would leave out is refused before it begins, so the browser packs it.
+func TestArchiveDownloadIsRefusedWhenIncomplete(t *testing.T) {
+	e := newStaleEnv(t)
+	for _, name := range []string{"a.txt", "deep/b.txt"} {
+		e.finish(e.beginFor(e.owner, e.uri("cloudreve://my/Full/"+name), 10, nil, time.Hour))
+	}
+	prepare := func() error {
+		return NewFileManager(e.dep, e.owner).PrepareArchiveDownload(e.ctx, []*fs.URI{e.uri("cloudreve://my/Full")})
+	}
+	require.NoError(t, prepare())
+
+	limit := e.owner.Edges.Group.Settings.MaxWalkedFiles
+	e.owner.Edges.Group.Settings.MaxWalkedFiles = 2
+	require.ErrorIs(t, prepare(), dbfs.ErrFileCountLimitedReached)
+	e.owner.Edges.Group.Settings.MaxWalkedFiles = limit
+
+	_, err := e.fs(e.owner).Create(e.ctx, e.uri("cloudreve://my/Full/deep/link"), types.FileTypeFolder, dbfs.WithSymbolicLink())
+	require.NoError(t, err)
+	var refused serializer.AppError
+	require.ErrorAs(t, prepare(), &refused)
+	require.Equal(t, serializer.CodeNoPermissionErr, refused.Code)
 }

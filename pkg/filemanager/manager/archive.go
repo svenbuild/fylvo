@@ -175,6 +175,11 @@ func (m *manager) PrepareArchiveDownload(ctx context.Context, uris []*fs.URI) er
 			return fmt.Errorf("failed to get file %s: %w", uri, err)
 		}
 		if uri.FileSystem() != constants.FileSystemShare {
+			// Noticed here, the browser still can pack it: a folder beyond the limit of files
+			// or with links to shares, which the ZIP of the server leaves out.
+			if err := m.checkArchivable(ctx, file); err != nil {
+				return err
+			}
 			continue
 		}
 		// One link per ZIP: otherwise the last download of one is used up when the next refuses.
@@ -189,6 +194,19 @@ func (m *manager) PrepareArchiveDownload(ctx context.Context, uris []*fs.URI) er
 		}
 	}
 	return nil
+}
+
+func (m *manager) checkArchivable(ctx context.Context, file fs.File) error {
+	check := func(f fs.File, _ int) error {
+		if f.IsSymbolic() {
+			return fs.ErrNotSupportedAction.WithError(fmt.Errorf("%s is a link to a share", f.Uri(false)))
+		}
+		return nil
+	}
+	if file.Type() != types.FileTypeFolder {
+		return check(file, 0)
+	}
+	return m.Walk(ctx, file.Uri(false), intsets.MaxInt, check)
 }
 
 func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.Writer, opts ...fs.Option) (int, error) {
