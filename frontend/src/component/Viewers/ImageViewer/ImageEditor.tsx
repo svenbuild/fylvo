@@ -1,14 +1,16 @@
 import { alpha, Backdrop, Box, Theme, useTheme } from "@mui/material";
 import i18next from "i18next";
 import { useSnackbar } from "notistack";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import FilerobotImageEditor from "react-filerobot-image-editor";
 import { useTranslation } from "react-i18next";
 import { getFileEntityUrl } from "../../../api/api.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
+import { confirmOperation } from "../../../redux/thunks/dialog.ts";
 import { saveImage, switchToImageViewer } from "../../../redux/thunks/viewer.ts";
 import { fileExtension, getFileLinkedUri } from "../../../util";
 import { hoverSurface, raisedHoverSurface, selectedSurface, shellSurface } from "../../../fylvoTheme.ts";
+import { useViewerBack } from "../viewerBack.ts";
 import "./editor.css";
 
 // The editor brings its own light colors. Map them to the Fylvo theme so it follows dark and light mode.
@@ -103,6 +105,21 @@ const ImageEditor = () => {
     [dispatch, editorState],
   );
 
+  // Fylvo: Back asks as the close button of the editor does.
+  const changed = useRef(false);
+  const asking = useRef(false);
+  useViewerBack(true, () => {
+    if (!changed.current) {
+      dispatch(switchToImageViewer());
+    } else if (!asking.current) {
+      asking.current = true;
+      dispatch(confirmOperation(t("application:modals.discardUnsavedConfirm")))
+        .then(() => dispatch(switchToImageViewer()))
+        .catch(() => undefined)
+        .finally(() => (asking.current = false));
+    }
+  });
+
   return (
     <>
       <Backdrop
@@ -124,6 +141,7 @@ const ImageEditor = () => {
               // @ts-ignore
               defaultSavedImageType={fileExtension(editorState.file.name) ?? "png"}
               onClose={() => dispatch(switchToImageViewer())}
+              onModify={() => (changed.current = true)}
               disableSaveIfNoChanges={true}
               previewPixelRatio={window.devicePixelRatio}
               theme={editorTheme(theme)}

@@ -36,6 +36,10 @@ export enum UserSettings {
   FolderClickAction = "folder_click_action",
   // Fylvo: the folders files were moved or copied to last, newest first.
   RecentTargets = "recent_targets",
+  // Fylvo: where long videos were stopped, by file, the latest last.
+  VideoPositions = "video_positions",
+  // Fylvo: until when the account has looked at what is new (the server's time).
+  InboxSeen = "inbox_seen",
 }
 
 // Fylvo: the default time zone is the one of the browser.

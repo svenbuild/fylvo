@@ -71,7 +71,7 @@ export interface UploadProgressTotal {
 
 export interface DialogSelectOption {
   name: string;
-  description: string;
+  description?: string;
   value: any;
 }
 

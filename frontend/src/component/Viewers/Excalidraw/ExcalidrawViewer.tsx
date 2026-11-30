@@ -11,6 +11,7 @@ import { saveExcalidraw } from "../../../redux/thunks/viewer.ts";
 import { SquareMenuItem } from "../../FileManager/ContextMenu/ContextMenu.tsx";
 import useActionDisplayOpt, { canUpdate } from "../../FileManager/ContextMenu/useActionDisplayOpt.ts";
 import CaretDown from "../../Icons/CaretDown.tsx";
+import { useUnsavedClose } from "../useUnsaved.ts";
 import ViewerDialog, { ViewerLoading } from "../ViewerDialog.tsx";
 
 const Excalidraw = lazy(() => import("./Excalidraw.tsx"));
@@ -23,6 +24,16 @@ const Transition = React.forwardRef(function Transition(
 ) {
   return <Fade ref={ref} {...props} />;
 });
+
+// Fylvo: what is drawn, without the view (selection, zoom, scroll position).
+const drawing = (content: string) => {
+  try {
+    const { elements, files } = JSON.parse(content);
+    return JSON.stringify([elements, files]);
+  } catch (e) {
+    return content;
+  }
+};
 
 const ExcalidrawViewer = () => {
   const { t } = useTranslation();
@@ -40,6 +51,8 @@ const ExcalidrawViewer = () => {
   // Fylvo: the content last reported, so a save only marks as saved what it sent (Excalidraw
   // reports every change of its state, also selection and zoom).
   const lastChange = useRef<string | undefined>(undefined);
+  // The state that is stored: as first reported after loading, or as saved.
+  const stored = useRef<string | undefined>(undefined);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const saveFunction = useRef(() => {});
 
@@ -67,6 +80,7 @@ const ExcalidrawViewer = () => {
     }
 
     setSaved(true);
+    stored.current = undefined;
     loadContent();
   }, [viewerState?.open]);
 
@@ -82,33 +96,47 @@ const ExcalidrawViewer = () => {
   );
 
   const onSave = useCallback(
-    (saveAs?: boolean) => {
+    async (saveAs?: boolean): Promise<boolean> => {
       if (!viewerState?.file) {
-        return;
+        return false;
       }
 
       setLoading(true);
       const sent = changedValue;
-      dispatch(saveExcalidraw(changedValue, viewerState.file, viewerState.version, saveAs))
-        .then((saved) => {
-          // Only a save that went through, and not edits made meanwhile; a refused one keeps
-          // the changes marked.
-          if (saved && (lastChange.current === undefined || lastChange.current == sent)) {
-            setSaved(true);
-          }
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      try {
+        const saved = await dispatch(saveExcalidraw(changedValue, viewerState.file, viewerState.version, saveAs));
+        if (saved) {
+          stored.current = sent;
+        }
+        // Only a save that went through, and not edits made meanwhile; a refused one keeps
+        // the changes marked.
+        if (saved && (lastChange.current === undefined || lastChange.current == sent)) {
+          setSaved(true);
+        }
+        return !!saved && !unsaved();
+      } catch (e) {
+        return false;
+      } finally {
+        setLoading(false);
+      }
     },
     [changedValue, viewerState],
   );
 
   const onChange = useCallback((v: string) => {
     lastChange.current = v;
+    stored.current ??= v;
     setChangedValue(v);
     setSaved(false);
   }, []);
+
+  const unsaved = () =>
+    supportUpdate &&
+    stored.current !== undefined &&
+    lastChange.current !== undefined &&
+    drawing(stored.current) != drawing(lastChange.current);
+
+  const handleDialogClose = useUnsavedClose(!!viewerState?.open, unsaved, onSave, () => undefined, onClose);
 
   const onSaveShortcut = useCallback(() => {
     if (!saved && supportUpdate) {
@@ -146,7 +174,7 @@ const ExcalidrawViewer = () => {
       fullScreenToggle
       dialogProps={{
         open: !!(viewerState && viewerState.open),
-        onClose: onClose,
+        onClose: handleDialogClose,
         fullWidth: true,
         maxWidth: "lg",
         TransitionComponent: Transition,

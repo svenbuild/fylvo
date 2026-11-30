@@ -17,12 +17,15 @@ import { getFileEntityUrl } from "../../../api/api.ts";
 import { FileResponse } from "../../../api/explorer.ts";
 import { closeVideoViewer } from "../../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
-import { findSubtitleOptions } from "../../../redux/thunks/viewer.ts";
+import { findSubtitleOptions, openSiblingVideo, siblingVideos } from "../../../redux/thunks/viewer.ts";
 import SessionManager, { UserSettings } from "../../../session";
+import { getVideoPosition, setVideoPosition } from "../../../session/utils.ts";
 import { fileExtension, fileNameNoExt, getFileLinkedUri } from "../../../util";
 import CrUri from "../../../util/uri.ts";
 import { DenseDivider, SquareMenuItem } from "../../FileManager/ContextMenu/ContextMenu.tsx";
+import { FileManagerIndex } from "../../FileManager/FileManager.tsx";
 import Checkmark from "../../Icons/Checkmark.tsx";
+import ChevronRight from "../../Icons/ChevronRight.tsx";
 import Subtitles from "../../Icons/Subtitles.tsx";
 import TextEditStyle from "../../Icons/TextEditStyle.tsx";
 import ViewerDialog, { ViewerLoading } from "../ViewerDialog.tsx";
@@ -38,6 +41,9 @@ export interface SubtitleStyle {
 }
 
 const srcRefreshMargin = 5 * 1000;
+// How often the place in a playing video is noted.
+const positionInterval = 5 * 1000;
+
 const VideoViewer = () => {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
@@ -53,6 +59,11 @@ const VideoViewer = () => {
   const [subtitleSelected, setSubtitleSelected] = useState<FileResponse | null>(null);
   const [subtitleStyleOpen, setSubtitleStyleOpen] = useState(false);
   const currentUrl = useRef<string | null>(null);
+
+  // Fylvo: the player that is shown (an answer for an earlier one is dropped).
+  const artRef = useRef<Artplayer | null>(null);
+  artRef.current = art;
+  const file = viewerState?.file;
 
   const subtitleStyle = useMemo(() => {
     return SessionManager.getWithFallback(UserSettings.SubtitleStyle) as SubtitleStyle;
@@ -111,12 +122,29 @@ const VideoViewer = () => {
     }
 
     const firstLoad = !currentExpire.current;
+    // Fylvo: go on where the video was stopped, and play on when it came by next or previous.
+    const start = () => {
+      if (!firstLoad) {
+        return;
+      }
+      const position = viewerState.version ? undefined : getVideoPosition(viewerState.file.id);
+      art.once("video:loadedmetadata", () => {
+        if (position && position < art.duration) {
+          art.currentTime = position;
+        }
+      });
+      if (playOn.current) {
+        playOn.current = false;
+        art.once("video:canplay", () => art.play());
+      }
+    };
     const isM3u8 = fileExtension(viewerState.file.name) === "m3u8";
     if (isM3u8) {
       // For m3u8, use masked url
       const crFileUrl = new CrUri(getFileLinkedUri(viewerState.file));
       const maskedUrl = `${CrMaskedPrefix}${crFileUrl.path()}`;
       art.switchUrl(maskedUrl);
+      start();
       loadSubtitles();
       return;
     }
@@ -128,6 +156,9 @@ const VideoViewer = () => {
       }),
     )
       .then((res) => {
+        if (artRef.current !== art) {
+          return;
+        }
         const current = art.currentTime;
         currentUrl.current = res.urls[0].url;
 
@@ -138,8 +169,11 @@ const VideoViewer = () => {
         currentExpire.current = setTimeout(refreshSrc, timeOut);
 
         art.switchUrl(res.urls[0].url).then(() => {
-          art.currentTime = current;
+          if (!firstLoad) {
+            art.currentTime = current;
+          }
         });
+        start();
 
         if (firstLoad) {
           const subs = dispatch(findSubtitleOptions());
@@ -151,9 +185,76 @@ const VideoViewer = () => {
       })
       .catch((e) => {
         console.error(e);
-        onClose();
+        if (artRef.current === art) {
+          onClose();
+        }
       });
   }, [viewerState?.file, art, loadSubtitles]);
+
+  // Fylvo: the place in the video is noted while it plays.
+  useEffect(() => {
+    if (!art || !file || viewerState?.version) {
+      return;
+    }
+    let noted = 0;
+    const note = () => {
+      noted = Date.now();
+      setVideoPosition(file.id, art.currentTime, art.duration);
+    };
+    art.on("video:pause", note);
+    art.on("video:seeked", note);
+    art.on("video:timeupdate", () => {
+      if (Date.now() - noted > positionInterval) {
+        note();
+      }
+    });
+  }, [art]);
+
+  // Fylvo: the videos next to this one in the folder.
+  const files = useAppSelector((state) => state.fileManager[FileManagerIndex.main].list?.files);
+  const morePages = useAppSelector((state) => !!state.fileManager[FileManagerIndex.main].list?.pagination.next_token);
+  const { videos, current } = useMemo(() => dispatch(siblingVideos()), [files, file, viewerState?.version]);
+  const hasPrevious = current > 0;
+  const hasNext = current >= 0 && (current < videos.length - 1 || morePages);
+  const playOn = useRef(false);
+  const wide = useRef(false);
+  const goTo = useCallback(
+    (direction: 1 | -1) => {
+      const was = artRef.current;
+      playOn.current = !!was;
+      wide.current = !!was && (was.fullscreen || was.fullscreenWeb);
+      dispatch(openSiblingVideo(direction))
+        .then((opened) => {
+          playOn.current = opened && playOn.current;
+        })
+        .catch(() => (playOn.current = false));
+    },
+    [dispatch],
+  );
+  // Another video in the same window: the old address and subtitles go.
+  useEffect(() => {
+    if (currentExpire.current) {
+      clearTimeout(currentExpire.current);
+      currentExpire.current = undefined;
+    }
+    setSubtitles([]);
+    setSubtitleSelected(null);
+  }, [file?.path]);
+
+  useEffect(() => {
+    if (!viewerState?.open) {
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      const direction = e.key == "ArrowRight" ? 1 : e.key == "ArrowLeft" ? -1 : undefined;
+      if (direction && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        goTo(direction);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [viewerState?.open, goTo]);
 
   const chapters = useMemo(() => {
     if (!viewerState || !viewerState.file?.metadata) {
@@ -209,6 +310,10 @@ const VideoViewer = () => {
       art.autoHeight();
       art.autoSize();
     });
+    if (wide.current) {
+      wide.current = false;
+      art.fullscreenWeb = true;
+    }
     art.query(".art-video").addEventListener(
       "leavepictureinpicture",
       () => {
@@ -351,6 +456,24 @@ const VideoViewer = () => {
       file={viewerState?.file}
       actions={
         <Box sx={{ display: "flex", gap: 1 }}>
+          {(hasPrevious || hasNext) && (
+            <Box sx={{ display: "flex" }}>
+              <Tooltip title={t("fileManager.previousVideo")}>
+                <span>
+                  <IconButton disabled={!hasPrevious} onClick={() => goTo(-1)}>
+                    <ChevronRight fontSize={"small"} sx={{ transform: "rotate(180deg)" }} />
+                  </IconButton>
+                </span>
+              </Tooltip>
+              <Tooltip title={t("fileManager.nextVideo")}>
+                <span>
+                  <IconButton disabled={!hasNext} onClick={() => goTo(1)}>
+                    <ChevronRight fontSize={"small"} />
+                  </IconButton>
+                </span>
+              </Tooltip>
+            </Box>
+          )}
           <Tooltip title={t("fileManager.subtitles")}>
             <IconButton onClick={openOption}>
               <Subtitles fontSize={"small"} />
@@ -449,7 +572,6 @@ const VideoViewer = () => {
             title: viewerState?.file?.name,
             theme: theme.palette.primary.main,
             id: viewerState?.file?.path,
-            autoPlayback: true,
             subtitleOffset: true,
             fastForward: true,
             flip: true,

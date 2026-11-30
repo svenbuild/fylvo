@@ -168,6 +168,7 @@ const DrawIOViewer = () => {
       loading={loading}
       readOnly={!supportUpdate.current}
       fullScreenToggle
+      askOnBack={supportUpdate.current}
       dialogProps={{
         open: !!(viewerState && viewerState.open),
         onClose: onClose,

@@ -60,6 +60,29 @@ export const addRecentTarget = (uri: string) =>
     [uri, ...getRecentTargets().filter((r) => r != uri)].slice(0, maxRecentTargets),
   );
 
+// Fylvo: where a video goes on. Only for longer videos, not from the very start, and from the start again
+// after the end was reached.
+const maxVideoPositions = 100;
+
+export const getVideoPosition = (id: string): number | undefined =>
+  SessionManager.get(UserSettings.VideoPositions)?.[id];
+
+export const setVideoPosition = (id: string, time: number, duration: number) => {
+  if (!(duration > 120)) {
+    return;
+  }
+  const { [id]: known, ...others } = (SessionManager.get(UserSettings.VideoPositions) ?? {}) as Record<string, number>;
+  const keep = time > 5 && time < duration * 0.95;
+  if (!keep && known === undefined) {
+    return;
+  }
+  const positions = Object.entries(others);
+  if (keep) {
+    positions.push([id, Math.floor(time)]);
+  }
+  SessionManager.set(UserSettings.VideoPositions, Object.fromEntries(positions.slice(-maxVideoPositions)));
+};
+
 export const GroupBS = (user?: User): Boolset => {
   return new Boolset(user?.group?.permission);
 };

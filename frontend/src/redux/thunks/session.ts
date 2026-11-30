@@ -5,6 +5,7 @@ import { LoginResponse, User } from "../../api/user.ts";
 import { DefaultCloseAction } from "../../component/Common/Snackbar/snackbar.tsx";
 import { router } from "../../router";
 import SessionManager, { UserSettings } from "../../session";
+import { clearDrafts } from "../../session/drafts.ts";
 import { refreshTimeZone } from "../../util/datetime.ts";
 import { clearSessionCache } from "../fileManagerSlice.ts";
 import {
@@ -80,6 +81,7 @@ export function signout(): AppThunk<void> {
     router.navigate("/session");
     dispatch(closeMusicPlayer());
     SessionManager.signOutCurrent();
+    clearDrafts(current.user.id);
     dispatch(clearAccountData());
   };
 }

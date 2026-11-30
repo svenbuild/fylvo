@@ -10,7 +10,15 @@ import {
   sendUploadChunk,
 } from "../../api/api.ts";
 import { newBusyState, ProviderGaveUp, retryBusy } from "../../component/FileManager/Connected/providerRetry.ts";
-import { FileResponse, Metadata, UploadCredential, Viewer, ViewerAction, ViewerType } from "../../api/explorer.ts";
+import {
+  FileResponse,
+  FileType,
+  Metadata,
+  UploadCredential,
+  Viewer,
+  ViewerAction,
+  ViewerType,
+} from "../../api/explorer.ts";
 import { AppError, Code } from "../../api/request.ts";
 import { DefaultCloseAction } from "../../component/Common/Snackbar/snackbar.tsx";
 import { canUpdate, getActionOpt } from "../../component/FileManager/ContextMenu/useActionDisplayOpt.ts";
@@ -48,7 +56,7 @@ import { Viewers, ViewersByID } from "../siteConfigSlice.ts";
 import { AppThunk } from "../store.ts";
 import { askSaveAs, askStaleVersionAction } from "./dialog.ts";
 import { longRunningTaskWithSnackbar, refreshSingleFileSymbolicLinks } from "./file.ts";
-import { refreshFileList, uploadRawFile } from "./filemanager.ts";
+import { navigateReconcile, refreshFileList, uploadRawFile } from "./filemanager.ts";
 
 export interface ExpandedViewerSetting {
   [key: string]: Viewer[];
@@ -171,7 +179,8 @@ export function openViewer(
         case builtInViewers.image: {
           // open image viewer
           const fm = getState().fileManager[FileManagerIndex.main];
-          const fileIndex = fm.list?.files?.findIndex((f) => f.id == originalFileId);
+          // Fylvo: alone when it is not in the shown folder (start page, search).
+          const fileIndex = fm.list?.files?.findIndex((f) => f.id == originalFileId) ?? -1;
           dispatch(setSearchPopup(false));
           dispatch(
             setImageViewer({
@@ -271,7 +280,8 @@ export function openViewer(
           const fm = getState().fileManager[FileManagerIndex.main];
           let fileIndex = -1;
           let files: FileResponse[] = [];
-          if (preferredVersion) {
+          const listed = fm.list?.files?.some((f) => f.id == originalFileId);
+          if (preferredVersion || !listed) {
             fileIndex = 0;
             files = [file];
           } else {
@@ -836,6 +846,59 @@ export function saveMarkdown(
       }
     }
     return savedFile;
+  };
+}
+
+// Fylvo: the videos of the shown folder and the place of the open one among them (-1: not there).
+export function siblingVideos(): AppThunk<{ videos: FileResponse[]; current: number }> {
+  return (_dispatch, getState) => {
+    const {
+      globalState: { videoViewer },
+      fileManager,
+    } = getState();
+    if (!videoViewer?.file || videoViewer.version) {
+      return { videos: [], current: -1 };
+    }
+    const exts = ViewersByID[builtInViewers.video]?.exts ?? [];
+    const videos = (fileManager[FileManagerIndex.main].list?.files ?? []).filter(
+      (f) => f.type == FileType.file && exts.includes(fileExtension(f.name) ?? ""),
+    );
+    // A shortcut to a shared file is open as the file it leads to.
+    const current = videos.findIndex(
+      (f) => f.path == videoViewer.file.path || getFileLinkedUri(f) == videoViewer.file.path,
+    );
+    return { videos, current };
+  };
+}
+
+// Fylvo: at the end of what is loaded, the next pages are loaded until a video is there.
+export function openSiblingVideo(direction: 1 | -1): AppThunk<Promise<boolean>> {
+  return async (dispatch, getState) => {
+    const sibling = () => {
+      const { videos, current } = dispatch(siblingVideos());
+      return current < 0 ? undefined : videos[current + direction];
+    };
+    if (dispatch(siblingVideos()).current < 0) {
+      return false;
+    }
+    let video = sibling();
+    const open = getState().globalState.videoViewer?.file.path;
+    const token = () => getState().fileManager[FileManagerIndex.main].list?.pagination.next_token;
+    while (!video && direction == 1 && token()) {
+      const before = token();
+      await dispatch(navigateReconcile(FileManagerIndex.main, { next_page: true }));
+      if (token() == before) {
+        break;
+      }
+      video = sibling();
+    }
+    // Closed or another one meanwhile.
+    const viewer = getState().globalState.videoViewer;
+    if (!video || !viewer?.open || viewer.file.path != open) {
+      return false;
+    }
+    await dispatch(openViewer(video, ViewersByID[builtInViewers.video], video.size, undefined, true));
+    return true;
   };
 }
 

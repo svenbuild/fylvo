@@ -5,7 +5,6 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import { closeCodeViewer } from "../../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
-import { confirmOperation } from "../../../redux/thunks/dialog.ts";
 import { getEntityContent } from "../../../redux/thunks/file.ts";
 import { saveCode } from "../../../redux/thunks/viewer.ts";
 import { fileExtension } from "../../../util";
@@ -15,6 +14,7 @@ import useActionDisplayOpt, { canUpdate } from "../../FileManager/ContextMenu/us
 import CaretDown from "../../Icons/CaretDown.tsx";
 import Checkmark from "../../Icons/Checkmark.tsx";
 import Setting from "../../Icons/Setting.tsx";
+import { useDraft, useUnsavedClose } from "../useUnsaved.ts";
 import ViewerDialog, { ViewerLoading } from "../ViewerDialog.tsx";
 
 const MonacoEditor = lazy(() => import("./MonacoEditor.tsx"));
@@ -116,25 +116,13 @@ const CodeViewer = () => {
     dispatch(closeCodeViewer());
   }, [dispatch]);
 
-  const handleDialogClose = useCallback(
-    (_: React.SyntheticEvent | object, _reason?: string) => {
-      if (!saved && supportUpdate) {
-        dispatch(confirmOperation(t("application:modals.discardUnsavedConfirm")))
-          .then(() => {
-            closeViewer();
-          })
-          .catch(() => {});
-
-        return;
-      }
-
-      closeViewer();
-    },
-    [closeViewer, saved, supportUpdate, t, dispatch],
-  );
+  const draft = useDraft(viewerState, supportUpdate, () => {
+    setSaved(true);
+    loadContent();
+  });
 
   const loadContent = useCallback(
-    (charset?: string) => {
+    (charset?: string, opened?: boolean) => {
       if (!viewerState || !viewerState.open) {
         return;
       }
@@ -143,7 +131,10 @@ const CodeViewer = () => {
       setOptionAnchorEl(null);
       dispatch(getEntityContent(viewerState.file, viewerState.version))
         .then((res) => {
-          setValue(new TextDecoder(charset).decode(res));
+          const content = new TextDecoder(charset).decode(res);
+          const kept = opened ? draft.open(content) : undefined;
+          setValue(kept ?? content);
+          setSaved((saved) => saved && kept === undefined);
           setLoaded(true);
         })
         .catch(() => {
@@ -161,7 +152,7 @@ const CodeViewer = () => {
     setLng(null);
     setSaved(true);
     setLng(codePreviewSuffix[fileExtension(viewerState.file.name) ?? ""] ?? "");
-    loadContent();
+    loadContent(undefined, true);
   }, [viewerState?.open]);
 
   const openMore = useCallback(
@@ -184,33 +175,52 @@ const CodeViewer = () => {
   }, []);
 
   const onSave = useCallback(
-    (saveAs?: boolean) => {
+    async (saveAs?: boolean): Promise<boolean> => {
       if (!viewerState?.file) {
-        return;
+        return false;
       }
 
+      setAnchorEl(null);
       setLoading(true);
       const sentAt = edits.current;
-      dispatch(saveCode(value, viewerState.file, viewerState.version, saveAs))
-        .then((saved) => {
-          // Only a save that went through, and not edits made meanwhile; a refused one keeps
-          // the changes marked.
-          if (saved && edits.current == sentAt) {
-            setSaved(true);
-          }
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      try {
+        const saved = await dispatch(saveCode(value, viewerState.file, draft.version(), saveAs));
+        if (saved) {
+          draft.saved();
+        }
+        // Only a save that went through, and not edits made meanwhile; a refused one keeps
+        // the changes marked.
+        if (saved && edits.current == sentAt) {
+          setSaved(true);
+          draft.done(viewerState.file);
+          return true;
+        }
+      } catch (e) {
+      } finally {
+        setLoading(false);
+      }
+      return false;
     },
     [value, viewerState],
   );
 
-  const onChange = useCallback((v: string) => {
-    edits.current++;
-    setValue(v);
-    setSaved(false);
-  }, []);
+  const onChange = useCallback(
+    (v: string) => {
+      edits.current++;
+      setValue(v);
+      setSaved(false);
+      draft.change(v);
+    },
+    [draft],
+  );
+
+  const handleDialogClose = useUnsavedClose(
+    !!viewerState?.open,
+    () => !saved && supportUpdate,
+    onSave,
+    draft.done,
+    closeViewer,
+  );
 
   useEffect(() => {
     saveFunction.current = () => {

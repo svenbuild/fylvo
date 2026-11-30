@@ -2,6 +2,7 @@ import { Backdrop, Box, ThemeProvider } from "@mui/material";
 import { useSnackbar } from "notistack";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { FileResponse } from "../../../api/explorer.ts";
 import { useGeneratedTheme } from "../../../App.tsx";
 import { setSelected } from "../../../redux/fileManagerSlice.ts";
 import { ImageViewerState } from "../../../redux/globalStateSlice.ts";
@@ -12,6 +13,7 @@ import { FileManagerIndex } from "../../FileManager/FileManager.tsx";
 import { usePaginationState } from "../../FileManager/Pagination/PaginationFooter.tsx";
 import Sidebar from "../../FileManager/Sidebar/Sidebar.tsx";
 import ImageOffOutlined from "../../Icons/ImageOffOutlined.tsx";
+import { useViewerBack } from "../viewerBack.ts";
 import { PhotoSlider } from "./react-photo-view";
 import type { DataType } from "./react-photo-view/types.ts";
 
@@ -19,6 +21,8 @@ export interface LightboxProps {
   viewer?: ImageViewerState;
   onClose: () => void;
 }
+
+const noFiles: FileResponse[] = [];
 
 const Lightbox = ({ viewer, onClose }: LightboxProps) => {
   const theme = useGeneratedTheme(true, true);
@@ -29,7 +33,8 @@ const Lightbox = ({ viewer, onClose }: LightboxProps) => {
   const [open, setOpen] = useState(true);
   const [current, setCurrent] = useState(viewer?.index ?? 0);
   const indexChanged = useRef(false);
-  const files = useAppSelector((state) => state.fileManager[FileManagerIndex.main].list?.files ?? []);
+  useViewerBack(open, () => setOpen(false));
+  const files = useAppSelector((state) => state.fileManager[FileManagerIndex.main].list?.files) ?? noFiles;
   const paginationState = usePaginationState(FileManagerIndex.main);
 
   const viewerFiles = useMemo(() => {
@@ -72,7 +77,8 @@ const Lightbox = ({ viewer, onClose }: LightboxProps) => {
       });
     }
 
-    if (paginationState.moreItems) {
+    // Fylvo: only where the folder is shown page by page, not for a single file from elsewhere.
+    if (paginationState.moreItems && !viewer.version && viewer.index != -1) {
       res.push({
         loadMorePlaceholder: true,
         key: `${paginationState.currentPage} - ${paginationState.nextToken}`,

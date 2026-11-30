@@ -187,6 +187,7 @@ const Photopea = () => {
           ) : undefined
         }
         fullScreenToggle
+        askOnBack={supportUpdate.current}
         dialogProps={{
           open: !!(viewerState && viewerState.open),
           onClose: onClose,

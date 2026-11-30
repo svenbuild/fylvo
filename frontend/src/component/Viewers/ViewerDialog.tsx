@@ -1,8 +1,10 @@
 import { Box, Chip, Dialog, DialogProps, Divider, IconButton, styled, useMediaQuery, useTheme } from "@mui/material";
 import { hoverSurface, shellSurface } from "../../fylvoTheme.ts";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileResponse } from "../../api/explorer.ts";
+import { useAppDispatch } from "../../redux/hooks.ts";
+import { confirmOperation } from "../../redux/thunks/dialog.ts";
 import FacebookCircularProgress from "../Common/CircularProgress.tsx";
 import { NoWrapTypography } from "../Common/StyledComponents.tsx";
 import { StyledDialogTitle } from "../Dialogs/DraggableDialog.tsx";
@@ -10,6 +12,7 @@ import FileIcon from "../FileManager/Explorer/FileIcon.tsx";
 import Dismiss from "../Icons/Dismiss.tsx";
 import FullScreenMaximize from "../Icons/FullScreenMaximize.tsx";
 import FullScreenMinimize from "../Icons/FullScreenMinimize.tsx";
+import { useViewerBack } from "./viewerBack.ts";
 
 const ViewerFrame = styled(Dialog)({
   "& .MuiDialog-paper": { boxShadow: "none" },
@@ -28,6 +31,8 @@ export interface ViewerDialogProps {
   loading?: boolean;
   children?: React.ReactNode;
   toggleFullScreen?: () => void;
+  // Fylvo: an editor that does not tell whether it has unsaved changes: Back asks before it closes.
+  askOnBack?: boolean;
 }
 
 export const ViewerLoading = ({ minHeight = "calc(100vh - 200px)" }: { minHeight?: string }) => (
@@ -54,6 +59,24 @@ const ViewerDialog = (props: ViewerDialogProps) => {
   const onClose = useCallback(() => {
     props.dialogProps.onClose && props.dialogProps.onClose({}, "closeButtonClick" as any);
   }, [props.dialogProps.onClose]);
+
+  const dispatch = useAppDispatch();
+  const asking = useRef(false);
+  useViewerBack(!!props.dialogProps.open, () => {
+    if (props.loading || asking.current) {
+      return;
+    }
+    if (!props.askOnBack) {
+      onClose();
+      return;
+    }
+    asking.current = true;
+    dispatch(confirmOperation(t("application:modals.discardUnsavedConfirm")))
+      .then(onClose)
+      .catch(() => undefined)
+      .finally(() => (asking.current = false));
+  });
+
   return (
     <ViewerFrame
       fullScreen={fullScreen}
