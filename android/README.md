@@ -67,6 +67,13 @@ Neither project is affiliated with or endorses Fylvo.
   screen, and a home screen widget (search, upload, up to four favourites). Sign-out empties the
   widget and switches pinned folders off; they only open for the account they were made for.
 
+- Only on this phone and removed at sign-out: unsaved text of the text editor (kept as a draft per
+  account, offered again after the app was closed or crashed; it stays after an expired sign-in),
+  where each video was left, and the folders files were moved to last. Addresses with a share
+  password are never among them.
+- Own files go to the trash without a question, with Undo; in shares and connected storages, and
+  when deleting for good, the app asks first.
+
 - 1.6 brings more of the web app's functions (see `design/android-parity-plan.md`), each offered
   only where the account's group and the file's rights allow it:
   - Shares: "Shared by me" (chip above "Shared with me" and under Account) with views and
