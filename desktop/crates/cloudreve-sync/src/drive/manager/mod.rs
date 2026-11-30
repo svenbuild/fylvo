@@ -5,6 +5,7 @@ mod types;
 pub use types::*;
 
 use crate::drive::commands::ManagerCommand;
+use crate::drive::local::LocalFileInfo;
 use crate::drive::mounts::{Credentials, DriveConfig, Mount, not_uploaded, unregister_folder};
 use crate::drive::sync_folder::{self, SYNC_FOLDER_ID};
 use crate::EventBroadcaster;
@@ -101,10 +102,6 @@ impl DriveManager {
         }
         let _ = self.inventory.delete_expired_upload_sessions();
         self.retry_unavailable(true).await;
-        // With the identities of the sync folders (see `retry_unavailable`).
-        if let Err(e) = self.persist().await {
-            tracing::warn!(target: "drive", error = ?e, "Failed to persist the drives");
-        }
         if self.unavailable.lock().await.is_empty() && self.drives.read().await.is_empty() {
             self.event_broadcaster.no_drive();
         }
@@ -120,24 +117,27 @@ impl DriveManager {
         Ok(())
     }
 
-    /// Fylvo: start the drives that could not be started. `at_start`: a sync folder is the one
-    /// that is there. Later only the one it was before: a folder that takes the place of a
-    /// missing one while the app runs is not synced.
+    /// Fylvo: start the drives that could not be started. A sync folder only if it is the one it
+    /// was before: another one at its path (the disk is not mounted yet, a copy was put there) is
+    /// never synced by itself. Older versions did not note which one it is: then the one that
+    /// holds files the drive knows.
     async fn retry_unavailable(&self, at_start: bool) {
         let waiting: Vec<DriveConfig> = self.unavailable.lock().await.values().cloned().collect();
+        let mut noted = false;
         for mut config in waiting {
             let _changing = self.changing.lock().await;
             if !self.unavailable.lock().await.contains_key(&config.id) {
                 continue; // removed meanwhile
             }
-            if at_start {
-                if remember_sync_folder(&mut config) {
-                    self.unavailable.lock().await.insert(config.id.clone(), config.clone());
-                }
-            } else if !same_sync_folder(&config) {
+            if config.sync_folder_id().is_none() && self.holds_known_files(&config) {
+                remember_sync_folder(&mut config);
+                self.unavailable.lock().await.insert(config.id.clone(), config.clone());
+                noted = true;
+            }
+            if !at_start && !same_sync_folder(&config) {
                 continue;
             }
-            match self.add_drive(config.clone()).await {
+            match self.start_drive(config.clone()).await {
                 Ok(_) => {
                     self.unavailable.lock().await.remove(&config.id);
                 }
@@ -152,6 +152,22 @@ impl DriveManager {
                 }
             }
         }
+        if noted {
+            if let Err(e) = self.persist().await {
+                tracing::warn!(target: "drive", error = ?e, "Failed to persist the drives");
+            }
+        }
+    }
+
+    /// Fylvo: whether a file or folder the drive synced is in its sync folder, the very one (not
+    /// a copy of it).
+    fn holds_known_files(&self, config: &DriveConfig) -> bool {
+        const LOOK_AT: i64 = 1000;
+        config.mode == crate::DriveMode::Sync
+            && self.inventory.some_paths(&config.id, LOOK_AT).unwrap_or_default().iter().any(|path| {
+                Path::new(path) != config.sync_path
+                    && LocalFileInfo::from_path(Path::new(path)).is_ok_and(|info| info.is_placeholder())
+            })
     }
 
     /// Fylvo: the drives that could not be started. One that just started can be in both lists.
@@ -208,11 +224,13 @@ impl DriveManager {
 
     /// Add a new drive
     pub async fn add_drive(&self, mut config: DriveConfig) -> Result<String> {
-        // Fylvo: a missing folder would count as everything deleted.
-        anyhow::ensure!(
-            remember_sync_folder(&mut config) || config.mode != crate::DriveMode::Sync,
-            "{}", t!("syncFolderUnavailable")
-        );
+        remember_sync_folder(&mut config);
+        self.start_drive(config).await
+    }
+
+    async fn start_drive(&self, mut config: DriveConfig) -> Result<String> {
+        // Fylvo: a missing folder would count as everything deleted, another one as changed.
+        anyhow::ensure!(same_sync_folder(&config), "{}", t!("syncFolderUnavailable"));
         // Fetch favicon if icon_path is not set or doesn't exist
         if config.icon_path.is_none()
             || !config
@@ -234,6 +252,8 @@ impl DriveManager {
         }
 
         let mut write_guard = self.drives.write().await;
+        // Again: the icon may have taken a while.
+        anyhow::ensure!(same_sync_folder(&config), "{}", t!("syncFolderUnavailable"));
         let mut mount = Mount::new(
             config.clone(),
             self.inventory.clone(),
@@ -323,14 +343,19 @@ impl DriveManager {
         // Fylvo: counted for the updater until the drive is cleaned up (activity.rs).
         let _busy = crate::activity::enter().await;
         // Not under the lock: the user may remove the drive without waiting any longer.
-        if let Some(mount) = self.get_drive(id).await.filter(|_| !force) {
-            let open = mount.finish_uploads().await?;
-            if !open.is_empty() && self.get_drive(id).await.is_some() {
+        let waited = match self.get_drive(id).await.filter(|_| !force) {
+            Some(mount) => mount.finish_uploads().await,
+            None => Ok(Vec::new()),
+        };
+
+        let _changing = self.changing.lock().await;
+        // Under it: while the drive is removed that way, there is nothing to ask about.
+        if self.get_drive(id).await.is_some() {
+            let open = waited?;
+            if !open.is_empty() {
                 return Ok(open);
             }
         }
-
-        let _changing = self.changing.lock().await;
         let not_started = self.not_started().await.into_iter().find(|config| config.id == id);
         if let Some(config) = not_started {
             let open = self.clean_up_unavailable(&config, force)?;
@@ -979,22 +1004,20 @@ impl DriveManager {
     }
 }
 
-/// Fylvo: note which folder the sync folder is. Returns whether there is one.
-fn remember_sync_folder(config: &mut DriveConfig) -> bool {
-    if config.mode != crate::DriveMode::Sync {
-        return false;
+/// Fylvo: note which folder the sync folder is, unless that is known.
+fn remember_sync_folder(config: &mut DriveConfig) {
+    if config.mode == crate::DriveMode::Sync && config.sync_folder_id().is_none() {
+        if let Some(id) = sync_folder::identity(&config.sync_path) {
+            config.extra.insert(SYNC_FOLDER_ID.to_string(), id.into());
+        }
     }
-    let id = sync_folder::identity(&config.sync_path);
-    id.map(|id| config.extra.insert(SYNC_FOLDER_ID.to_string(), id.into())).is_some()
 }
 
 /// Fylvo: whether the sync folder of a drive that is not started is the one it was before. (A
 /// virtual drive has none.)
 fn same_sync_folder(config: &DriveConfig) -> bool {
     config.mode != crate::DriveMode::Sync
-        || config.extra.get(SYNC_FOLDER_ID).and_then(|id| id.as_str()).is_some_and(|id| {
-            sync_folder::identity(&config.sync_path).as_deref() == Some(id)
-        })
+        || sync_folder::SyncFolder::new(&config.sync_path, config.sync_folder_id()).is_original()
 }
 
 /// Fylvo (Linux): where the changes of a virtual drive that never reached the server are saved
@@ -1216,7 +1239,6 @@ mod tests {
         let root = dir.path().join("Fylvo");
         std::fs::create_dir(&root).unwrap();
         let mut config = config(&FakeServer::start().await, &root);
-        assert!(remember_sync_folder(&mut config));
         let away = dir.path().join("away");
         std::fs::rename(&root, &away).unwrap();
         let state = DriveState { drives: vec![config.clone()] };
@@ -1241,6 +1263,155 @@ mod tests {
         // (Without a known folder nothing is sure.)
         config.extra.clear();
         assert!(!same_sync_folder(&config));
+    }
+
+    fn save(dir: &Path, config: &DriveConfig) {
+        let state = DriveState { drives: vec![config.clone()] };
+        std::fs::write(dir.join("drives.json"), serde_json::to_string(&state).unwrap()).unwrap();
+    }
+
+    fn saved_folder(dir: &Path) -> Option<String> {
+        let saved = std::fs::read_to_string(dir.join("drives.json")).unwrap();
+        let state: DriveState = serde_json::from_str(&saved).unwrap();
+        state.drives[0].sync_folder_id().map(str::to_string)
+    }
+
+    fn can_start(root: &Path) -> bool {
+        crate::drive::local_linux::check_file_system(root).is_ok()
+    }
+
+    /// The app starts before the disk is mounted: there is an empty folder.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn after_a_restart_only_the_known_folder_is_synced() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let server = FakeServer::start().await;
+        server.put("a.txt", "theirs", "v2");
+        let (root, away) = (dir.path().join("Fylvo"), dir.path().join("away"));
+        std::fs::create_dir(&root).unwrap();
+        let config = config(&server, &root);
+        let known = config.sync_folder_id().unwrap().to_string();
+        add_upload(&config, "a.txt", TaskStatus::Pending);
+        save(dir.path(), &config);
+        std::fs::rename(&root, &away).unwrap();
+        std::fs::create_dir(&root).unwrap();
+
+        let manager = manager(dir.path());
+        manager.load().await.unwrap();
+        manager.retry_unavailable(false).await;
+        assert!(manager.drives.read().await.is_empty());
+        // Nor with files in it, nor by any other way to start the drive.
+        std::fs::write(root.join("a.txt"), "a file of another folder").unwrap();
+        manager.retry_unavailable(false).await;
+        assert!(manager.add_drive(config.clone()).await.is_err());
+        assert!(manager.drives.read().await.is_empty());
+        manager.persist().await.unwrap();
+        assert_eq!(saved_folder(dir.path()).as_deref(), Some(known.as_str()));
+        let mount = Mount::new(config.clone(), inventory(), manager.command_tx.clone()).await;
+        assert!(!mount.sync_folder_available());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(server.lock().log.is_empty(), "{:?}", server.lock().log);
+
+        // The disk is there: no restart needed.
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::rename(&away, &root).unwrap();
+        manager.retry_unavailable(false).await;
+        if can_start(&root) {
+            assert!(manager.get_drive(&config.id).await.unwrap().sync_folder_available());
+            assert!(manager.unavailable.lock().await.is_empty());
+        }
+        manager.remove_drive(&config.id, true).await.unwrap();
+    }
+
+    /// Versions before this one did not note which folder it is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_first_start_takes_only_a_folder_with_files_the_drive_knows() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (root, away) = (dir.path().join("Fylvo"), dir.path().join("away"));
+        std::fs::create_dir(&root).unwrap();
+        let mut config = config(&FakeServer::start().await, &root);
+        config.extra.clear();
+        save(dir.path(), &config);
+        let file = root.join("a.txt");
+        std::fs::write(&file, "in sync").unwrap();
+        let stamp = crate::drive::local_linux::LocalStamp::of_path(&file).unwrap();
+        let id = uuid::Uuid::parse_str(&config.id).unwrap();
+        let mut row = MetadataEntry::new(id, file.to_str().unwrap(), false);
+        row.metadata.insert(crate::drive::local_linux::LOCAL_STATE_KEY.into(), stamp.encode());
+        inventory().insert(&row).unwrap();
+
+        // An empty folder, then a copy of the real one.
+        std::fs::rename(&root, &away).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let manager = manager(dir.path());
+        manager.load().await.unwrap();
+        std::fs::copy(away.join("a.txt"), &file).unwrap();
+        manager.retry_unavailable(false).await;
+        assert!(manager.unavailable.lock().await.contains_key(&config.id));
+        manager.persist().await.unwrap();
+        assert_eq!(saved_folder(dir.path()), None);
+
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::rename(&away, &root).unwrap();
+        manager.retry_unavailable(false).await;
+        assert_eq!(saved_folder(dir.path()), sync_folder::identity(&root));
+        assert_eq!(manager.get_drive(&config.id).await.is_some(), can_start(&root));
+        manager.remove_drive(&config.id, true).await.unwrap();
+    }
+
+    /// A folder that was moved or restored on purpose: the drive is removed and added again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_drive_whose_folder_was_replaced_can_be_removed_and_added_again() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (root, new) = (dir.path().join("Fylvo"), dir.path().join("New"));
+        std::fs::create_dir(&root).unwrap();
+        let server = FakeServer::start().await;
+        let config = config(&server, &root);
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("restored.txt"), "mine").unwrap();
+        save(dir.path(), &config);
+        let manager = manager(dir.path());
+        manager.load().await.unwrap();
+        assert!(manager.unavailable.lock().await.contains_key(&config.id));
+        assert!(manager.remove_drive(&config.id, false).await.unwrap().is_empty());
+        assert_eq!(std::fs::read(root.join("restored.txt")).unwrap(), b"mine");
+
+        std::fs::create_dir(&new).unwrap();
+        let mut again = crate::tasks::sync_tests_linux::config(&server, &new);
+        again.extra.clear();
+        if can_start(&new) {
+            let id = manager.add_drive(again).await.unwrap();
+            let mount = manager.get_drive(&id).await.unwrap();
+            assert!(mount.sync_folder_available());
+            assert_eq!(mount.get_config().await.sync_folder_id(), sync_folder::identity(&new).as_deref());
+            manager.remove_drive(&id, true).await.unwrap();
+        }
+        assert_eq!(std::fs::read(root.join("restored.txt")).unwrap(), b"mine");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn while_a_drive_is_removed_the_user_is_not_asked_again() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        let root = dir.path().join("Fylvo");
+        std::fs::create_dir(&root).unwrap();
+        let config = config(&FakeServer::start().await, &root);
+        mount(&manager, &config).await;
+        std::fs::write(add_upload(&config, "a.txt", TaskStatus::Failed), "mine").unwrap();
+        // The removal the user forced meanwhile has the lock; the drive is still in the list.
+        let removing = manager.changing.lock().await;
+        let (waiting, id) = (manager.clone(), config.id.clone());
+        let waiting = tokio::spawn(async move { waiting.remove_drive(&id, false).await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!waiting.is_finished());
+        let mount = manager.drives.write().await.remove(&config.id).unwrap();
+        mount.delete(true).await.unwrap();
+        drop(removing);
+        assert!(waiting.await.unwrap().unwrap().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]

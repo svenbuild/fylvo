@@ -1,4 +1,5 @@
 use crate::drive::guard::is_under_any_case;
+use crate::drive::ignore::IgnoreMatcher;
 use crate::drive::sync_folder::SyncFolder;
 use crate::inventory::{InventoryDb, NewTaskRecord, TaskRecord, TaskStatus, TaskUpdate};
 use crate::tasks::download::DownloadTask;
@@ -8,12 +9,13 @@ use anyhow::{Context, Result, anyhow};
 use cloudreve_api::Client;
 use dashmap::{DashMap, mapref::entry::Entry};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::{
-    Mutex, Notify, Semaphore,
+    Mutex, Notify, RwLock, Semaphore,
     mpsc::{self, UnboundedReceiver, UnboundedSender},
 };
 use tokio::task::JoinHandle;
@@ -42,6 +44,8 @@ pub struct TaskQueue {
     pub sync_path: PathBuf,
     pub remote_base: String,
     pub(crate) folder: Arc<SyncFolder>,
+    /// Fylvo: what the user excluded from the sync.
+    pub(crate) ignored: Arc<RwLock<IgnoreMatcher>>,
     mount_commands: UnboundedSender<crate::drive::commands::MountCommand>,
     config: TaskQueueConfig,
     semaphore: Arc<Semaphore>,
@@ -81,6 +85,7 @@ impl TaskQueue {
         sync_path: PathBuf,
         remote_base: String,
         folder: Arc<SyncFolder>,
+        ignored: Arc<RwLock<IgnoreMatcher>>,
         mount_commands: UnboundedSender<crate::drive::commands::MountCommand>,
     ) -> Arc<Self> {
         let drive_id = drive_id.into();
@@ -95,6 +100,7 @@ impl TaskQueue {
             sync_path,
             remote_base,
             folder,
+            ignored,
             mount_commands,
             config: sanitized_config,
             semaphore: Arc::new(Semaphore::new(max_concurrent)),
@@ -199,12 +205,17 @@ impl TaskQueue {
             || self.list_active_tasks()?.iter().any(|task| task.task_type == TaskKind::Upload.as_str()))
     }
 
-    /// Fylvo: before the drive is removed: the uploads that wait for a retry are tried now, then
-    /// all are waited for (as long as the sync folder is there and the drive runs).
-    pub(crate) async fn finish_uploads(&self) -> Result<()> {
-        let waiting: Vec<String> = self.later.iter().map(|entry| entry.key().clone()).collect();
-        for key in waiting {
-            if let Some((_, (path, _))) = self.later.remove(&key) {
+    /// Fylvo: before the drive is removed: the uploads that wait for a retry are tried now (each
+    /// once, see `tried`), then all are waited for (as long as the sync folder is there and the
+    /// drive runs). Returns the files that wait again: they failed, or are written all the time.
+    pub(crate) async fn finish_uploads(&self, tried: &mut HashSet<String>) -> Result<Vec<PathBuf>> {
+        let waiting: Vec<(String, PathBuf)> =
+            self.later.iter().map(|entry| (entry.key().clone(), entry.value().0.clone())).collect();
+        let mut again = Vec::new();
+        for (key, path) in waiting {
+            if !tried.insert(key.clone()) {
+                again.push(path);
+            } else if let Some((_, (path, _))) = self.later.remove(&key) {
                 self.enqueue(TaskPayload::upload(path)).await?;
             }
         }
@@ -214,7 +225,7 @@ impl TaskQueue {
         {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        Ok(())
+        Ok(again)
     }
 
     pub(crate) fn is_shut_down(&self) -> bool {
@@ -693,6 +704,11 @@ impl TaskQueue {
 
         match &task.payload.kind {
             TaskKind::Upload => {
+                // Fylvo: excluded since it was queued or failed.
+                if self.ignored.read().await.is_match(&task.payload.local_path) {
+                    info!(target: "tasks::queue", task_id = %task.task_id, path = %task.payload.local_path_display(), "Excluded from the sync, not uploaded");
+                    return Ok(TaskRunState::Completed);
+                }
                 // Fylvo: a task queued before the file or a folder above it got another
                 // upper/lower case spelling (see `drive/case.rs`) uploads under the spelling on
                 // disk, the one the server has.

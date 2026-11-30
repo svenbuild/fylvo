@@ -49,6 +49,18 @@ impl InventoryDb {
             .transpose()
     }
 
+    /// Fylvo: the upload sessions of a drive.
+    pub fn upload_sessions(&self, drive_id: &str) -> Result<Vec<crate::uploader::UploadSession>> {
+        let mut conn = self.connection()?;
+        upload_sessions_dsl::upload_sessions
+            .filter(upload_sessions_dsl::drive_id.eq(drive_id))
+            .load::<UploadSessionQueryRow>(&mut conn)
+            .context("Failed to query upload sessions")?
+            .into_iter()
+            .map(crate::uploader::UploadSession::try_from)
+            .collect()
+    }
+
     /// Delete upload session
     pub fn delete_upload_session(&self, session_id: &str) -> Result<()> {
         let mut conn = self.connection()?;
@@ -75,12 +87,13 @@ impl InventoryDb {
         Ok(affected > 0)
     }
 
-    /// Delete expired upload sessions
+    /// Delete expired upload sessions. Fylvo: a while later only. An upload that was finished
+    /// without an answer is recognised by its session (`own_upload`).
     pub fn delete_expired_upload_sessions(&self) -> Result<usize> {
         let mut conn = self.connection()?;
-        let now = Utc::now().timestamp();
+        let before = (Utc::now() - chrono::Duration::days(30)).timestamp();
         let deleted = diesel::delete(
-            upload_sessions_dsl::upload_sessions.filter(upload_sessions_dsl::expires_at.lt(now)),
+            upload_sessions_dsl::upload_sessions.filter(upload_sessions_dsl::expires_at.lt(before)),
         )
         .execute(&mut conn)
         .context("Failed to delete expired upload sessions")?;
@@ -111,6 +124,8 @@ pub(crate) struct UploadSessionQueryRow {
     pub expires_at: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    pub previous: Option<String>,
+    pub content: Option<String>,
 }
 
 #[derive(Insertable)]
@@ -130,6 +145,8 @@ struct UploadSessionRow {
     expires_at: i64,
     created_at: i64,
     updated_at: i64,
+    previous: Option<String>,
+    content: Option<String>,
 }
 
 impl UploadSessionRow {
@@ -160,6 +177,8 @@ impl UploadSessionRow {
             expires_at: session.expires_at,
             created_at: session.created_at,
             updated_at: session.updated_at,
+            previous: session.previous.clone(),
+            content: session.content.clone(),
         })
     }
 }
@@ -196,6 +215,8 @@ impl TryFrom<UploadSessionQueryRow> for crate::uploader::UploadSession {
         session.encrypt_metadata = encrypt_metadata;
         session.created_at = row.created_at;
         session.updated_at = row.updated_at;
+        session.previous = row.previous;
+        session.content = row.content;
 
         Ok(session)
     }

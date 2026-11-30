@@ -15,7 +15,7 @@ use crate::drive::local::LocalFileInfo;
 #[cfg(not(target_os = "linux"))]
 use crate::drive::sync::group_fs_events;
 use crate::drive::sync::SyncMode;
-use crate::drive::sync_folder::SyncFolder;
+use crate::drive::sync_folder::{SYNC_FOLDER_ID, SyncFolder};
 #[cfg(windows)]
 use crate::drive::utils::recycle_bin_url;
 use crate::inventory::{DrivePropsUpdate, InventoryDb, TaskRecord, TaskStatus};
@@ -35,7 +35,7 @@ use notify_debouncer_full::{DebounceEventResult, new_debouncer};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -89,6 +89,13 @@ pub struct DriveConfig {
 
     #[serde(flatten)]
     pub extra: HashMap<String, serde_json::Value>,
+}
+
+impl DriveConfig {
+    /// Fylvo: which folder the sync folder is, as noted when the drive was added.
+    pub(crate) fn sync_folder_id(&self) -> Option<&str> {
+        self.extra.get(SYNC_FOLDER_ID).and_then(|id| id.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -180,7 +187,7 @@ pub struct Mount {
     pub id: String,
     pub event_blocker: EventBlocker,
     /// Compiled glob matcher for ignore patterns
-    pub ignore_matcher: RwLock<IgnoreMatcher>,
+    pub ignore_matcher: Arc<RwLock<IgnoreMatcher>>,
     /// Status flags for the mount (credential expired, event push subscribed, etc.)
     status_flags: Mutex<MountStatusFlags>,
     /// Fylvo: held mass deletions, see `guard.rs`.
@@ -265,34 +272,19 @@ impl Mount {
         let cr_client_arc = Arc::new(cr_client);
         let id = config.id.clone();
         let mode = config.mode;
-        let folder = match mode {
-            DriveMode::Sync => SyncFolder::open(&config.sync_path),
-            DriveMode::Drive => SyncFolder::none(),
-        };
+        let folder = SyncFolder::new(&config.sync_path, config.sync_folder_id());
         let queue_config = resolve_task_queue_config(&config);
         // Fylvo (Linux): leftovers of a crash are put right before the queue can start a
         // persisted download (which would open a new temp file of the same kind). A walk of the
         // whole folder: not on an async worker.
         #[cfg(target_os = "linux")]
-        if mode == DriveMode::Sync && crate::drive::local_linux::check_file_system(&config.sync_path).is_ok() {
+        if folder.is_original() && crate::drive::local_linux::check_file_system(&config.sync_path).is_ok() {
             let folder = config.sync_path.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 crate::tasks::download::linux::clean_leftovers(&folder)
             })
             .await;
         }
-        let task_queue = TaskQueue::new(
-            id.clone(),
-            cr_client_arc.clone(),
-            inventory.clone(),
-            queue_config,
-            config.sync_path.clone(),
-            config.remote_path.clone(),
-            Arc::new(folder),
-            command_tx.clone(),
-        )
-        .await;
-
         // Parse ignore patterns from config
         let sync_path = config.sync_path.clone();
         let ignore_matcher = match IgnoreMatcher::new(&config.ignore_patterns, sync_path.clone()) {
@@ -317,6 +309,20 @@ impl Mount {
                 IgnoreMatcher::empty(sync_path)
             }
         };
+        let ignore_matcher = Arc::new(RwLock::new(ignore_matcher));
+
+        let task_queue = TaskQueue::new(
+            id.clone(),
+            cr_client_arc.clone(),
+            inventory.clone(),
+            queue_config,
+            config.sync_path.clone(),
+            config.remote_path.clone(),
+            Arc::new(folder),
+            ignore_matcher.clone(),
+            command_tx.clone(),
+        )
+        .await;
 
         Self {
             config: Arc::new(RwLock::new(config)),
@@ -335,7 +341,7 @@ impl Mount {
             fs_watcher: Mutex::new(None),
             sync_lock: Mutex::new(()),
             event_blocker: EventBlocker::new(),
-            ignore_matcher: RwLock::new(ignore_matcher),
+            ignore_matcher,
             status_flags: Mutex::new(MountStatusFlags::new()),
             deletion_guard: std::sync::Mutex::new(DeletionGuardState::default()),
             read_only: AtomicBool::new(false),
@@ -382,17 +388,21 @@ impl Mount {
         Ok(())
     }
 
-    /// Fylvo: the transfers of this drive that failed and still matter. An upload does not once
-    /// its file is gone or in sync (the server's version was taken, or it was uploaded since).
+    /// Fylvo: the transfers of this drive that failed and still matter. One does not once its
+    /// file is excluded from the sync, an upload does not once its file is gone or in sync (the
+    /// server's version was taken, or it was uploaded since).
     pub(crate) fn unresolved_failures(&self) -> Result<Vec<TaskRecord>> {
         let failed = self.inventory.unresolved_failures(&self.id)?;
-        if !self.sync_folder_available() {
-            return Ok(failed);
-        }
+        let available = self.sync_folder_available();
+        let ignored = self.ignore_matcher.try_read();
         let (open, done): (Vec<_>, Vec<_>) = failed.into_iter().partition(|task| {
+            let path = Path::new(&task.local_path);
+            if ignored.as_ref().is_ok_and(|ignored| ignored.is_match(path)) {
+                return false;
+            }
             task.task_type != TaskKind::Upload.as_str()
-                || LocalFileInfo::from_path(Path::new(&task.local_path))
-                    .map_or(true, |info| info.exists && !info.in_sync())
+                || !available
+                || LocalFileInfo::from_path(path).map_or(true, |info| info.exists && !info.in_sync())
         });
         for task in done {
             self.inventory.delete_task(&task.id)?;
@@ -415,17 +425,21 @@ impl Mount {
         if let Some(vfs) = &self.vfs {
             return vfs.finish_uploads().await;
         }
+        let mut tried = HashSet::new();
         loop {
             if !self.sync_folder_available() {
                 return not_uploaded(&self.inventory, &self.id);
             }
-            self.task_queue.finish_uploads().await?;
+            let again = self.task_queue.finish_uploads(&mut tried).await?;
             if self.task_queue.is_shut_down() {
                 return Ok(Vec::new());
             }
-            let failed = upload_paths(self.unresolved_failures()?);
-            if !failed.is_empty() || self.task_queue.close_to_uploads()? {
-                return Ok(failed);
+            let mut open = upload_paths(self.unresolved_failures()?);
+            open.extend(again.iter().map(|path| path.to_string_lossy().to_string()));
+            open.sort();
+            open.dedup();
+            if !open.is_empty() || self.task_queue.close_to_uploads()? {
+                return Ok(open);
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }

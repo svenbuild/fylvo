@@ -70,6 +70,8 @@ pub struct UploadParams {
     pub overwrite: bool,
     /// Previous version ETag (optional)
     pub previous_version: String,
+    /// Fylvo: what tells the content that is sent from any other content of the file.
+    pub content: Option<String>,
     /// Task ID for linking with task queue
     pub task_id: String,
     /// Drive ID
@@ -127,12 +129,14 @@ impl Uploader {
     /// - Persisting state for resumability
     /// - Completing the upload
     ///
-    /// Returns the version (entity) the upload created, if the server names it.
+    /// Returns the session, which names the version (entity) the upload created, if the server
+    /// does. Fylvo: the caller deletes it once it has noted that version. If that fails, the
+    /// upload is still known for what it is (`own_upload`).
     pub async fn upload<P: ProgressCallback + 'static>(
         &self,
         params: UploadParams,
         progress: P,
-    ) -> Result<Option<String>> {
+    ) -> Result<UploadSession> {
         info!(
             target: "uploader",
             local_path = %params.local_path.display(),
@@ -141,25 +145,28 @@ impl Uploader {
             "Starting upload"
         );
 
-        // Try to resume existing session or create new one
-        let mut session = match self.get_or_create_session(&params).await? {
-            Some(session) => {
+        if let Some(session) = self.existing_session(&params) {
+            // Fylvo: one that was finished stays: the server refuses the next one, and that this
+            // is no conflict shows this session (`own_upload`).
+            if self.is_finished(&session).await? {
+                info!(target: "uploader", session_id = %session.session_id(), "The upload before this one reached the server");
+            } else if session.is_expired() {
+                info!(
+                    target: "uploader",
+                    task_id = %params.task_id,
+                    "Existing session expired, will create new one"
+                );
+                self.cleanup_session(&session).await?;
+            } else {
                 info!(
                     target: "uploader",
                     session_id = %session.session_id(),
                     "Found existing upload session, removing it"
                 );
                 self.remove_session(&session).await?;
-                self.create_session(&params).await?
             }
-            None => {
-                debug!(
-                    target: "uploader",
-                    "No existing session found, creating new one"
-                );
-                self.create_session(&params).await?
-            }
-        };
+        }
+        let mut session = self.create_session(&params).await?;
 
         // Create chunk uploader based on policy type
         let chunk_uploader = self.create_chunk_uploader(&session)?;
@@ -177,26 +184,32 @@ impl Uploader {
             )
             .await;
 
-        match result {
-            Ok(()) => {
-                // Complete the upload
-                self.complete_upload(&session).await?;
-                // Clean up session from database
-                self.cleanup_session(&session).await?;
-                info!(
-                    target: "uploader",
-                    local_path = %params.local_path.display(),
-                    "Upload completed successfully"
-                );
-                Ok(session.credential().entity_id.clone())
-            }
-            Err(e) => {
-                error!(
-                    target: "uploader",
-                    local_path = %params.local_path.display(),
-                    error = %e,
-                    "Upload failed"
-                );
+        // Complete the upload
+        let sent = result.is_ok();
+        let result = match result {
+            Ok(()) => self.complete_upload(&session).await,
+            failed => failed,
+        };
+
+        let Err(e) = result else {
+            info!(
+                target: "uploader",
+                local_path = %params.local_path.display(),
+                "Upload completed successfully"
+            );
+            return Ok(session);
+        };
+        error!(
+            target: "uploader",
+            local_path = %params.local_path.display(),
+            error = %e,
+            "Upload failed"
+        );
+        // Fylvo: maybe only its answer got lost. Without an answer now the session stays, and
+        // the next upload of the file asks again.
+        match self.is_finished(&session).await {
+            Ok(true) if !self.cancel_token.is_cancelled() => return Ok(session),
+            Ok(false) if !sent => {
                 if let Err(e) = self.remove_session(&session).await {
                     warn!(
                         target: "uploader",
@@ -205,9 +218,10 @@ impl Uploader {
                         "Failed to delete remote upload session"
                     );
                 }
-                Err(e)
             }
+            _ => {}
         }
+        Err(e)
     }
 
     /// Cancel the current upload
@@ -222,32 +236,13 @@ impl Uploader {
         self.cancel_token.is_cancelled()
     }
 
-    /// Get or create an upload session
-    async fn get_or_create_session(
-        &self,
-        params: &UploadParams,
-    ) -> UploadResult<Option<UploadSession>> {
-        // Try to load existing session from database
+    /// The upload session an earlier upload of the file left.
+    fn existing_session(&self, params: &UploadParams) -> Option<UploadSession> {
         match self
             .inventory
             .get_upload_session_by_path(&params.local_path.to_string_lossy().to_string())
         {
-            Ok(Some(session)) => {
-                // Check if session is still valid
-                if session.is_expired() {
-                    info!(
-                        target: "uploader",
-                        task_id = %params.task_id,
-                        "Existing session expired, will create new one"
-                    );
-                    // Delete expired session
-                    let _ = self.inventory.delete_upload_session(&session.id);
-                    Ok(None)
-                } else {
-                    Ok(Some(session))
-                }
-            }
-            Ok(None) => Ok(None),
+            Ok(session) => session,
             Err(e) => {
                 warn!(
                     target: "uploader",
@@ -255,8 +250,30 @@ impl Uploader {
                     error = %e,
                     "Failed to load existing session, will create new one"
                 );
-                Ok(None)
+                None
             }
+        }
+    }
+
+    /// Fylvo: whether the server finished this upload: the file's version is the one it makes.
+    /// An error if the server cannot be asked now.
+    async fn is_finished(&self, session: &UploadSession) -> Result<bool> {
+        let Some(entity) = session.credential().entity_id.as_deref() else {
+            return Ok(false);
+        };
+        let request = cloudreve_api::models::explorer::GetFileInfoService {
+            uri: Some(session.remote_uri.clone()),
+            id: None,
+            extended: None,
+            folder_summary: None,
+        };
+        match self.cr_client.get_file_info(&request).await.map_err(anyhow::Error::from) {
+            Ok(file) => Ok(file.primary_entity.as_deref() == Some(entity)
+                && !crate::tasks::upload::upload_unfinished(&file)),
+            Err(e) if crate::tasks::upload::is_temporary(&e) => {
+                Err(e.context("failed to look whether the last upload arrived"))
+            }
+            Err(_) => Ok(false),
         }
     }
 
@@ -300,7 +317,7 @@ impl Uploader {
         );
 
         // Create session object
-        let session = UploadSession::new(
+        let mut session = UploadSession::new(
             params.task_id.clone(),
             params.drive_id.clone(),
             params.local_path.to_string_lossy().to_string(),
@@ -308,6 +325,8 @@ impl Uploader {
             params.file_size,
             credential,
         );
+        session.previous = Some(params.previous_version.clone());
+        session.content = params.content.clone();
 
         // Persist session to database
         self.inventory

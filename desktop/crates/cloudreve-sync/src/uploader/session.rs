@@ -39,6 +39,9 @@ pub struct UploadSession {
     pub created_at: i64,
     /// Last update timestamp
     pub updated_at: i64,
+    /// Fylvo: see `UploadParams`. `None`: started by an older version of the app.
+    pub previous: Option<String>,
+    pub content: Option<String>,
 }
 
 impl UploadSession {
@@ -80,6 +83,8 @@ impl UploadSession {
             updated_at: now,
             credential,
             relay,
+            previous: None,
+            content: None,
         }
     }
 

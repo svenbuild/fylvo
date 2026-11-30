@@ -9,6 +9,7 @@ use crate::drive::local::LocalFileInfo;
 use crate::drive::local_linux::{LOCAL_STATE_KEY, LocalStamp};
 use crate::drive::mounts::{Credentials, DriveConfig, Mount};
 use crate::drive::sync::SyncMode;
+use crate::drive::sync_folder::SYNC_FOLDER_ID;
 use crate::inventory::{InventoryDb, MetadataEntry, NewTaskRecord, TaskStatus, TaskUpdate};
 use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, Uploader, UploaderConfig};
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ pub(crate) fn inventory() -> Arc<InventoryDb> {
 
 pub(crate) fn config(server: &FakeServer, root: &Path) -> DriveConfig {
     let far = "2099-01-01T00:00:00Z".to_string();
+    let folder = crate::drive::sync_folder::identity(root).map(|id| (SYNC_FOLDER_ID.to_string(), id.into()));
     DriveConfig {
         id: uuid::Uuid::new_v4().to_string(),
         name: "test".into(),
@@ -41,6 +43,9 @@ pub(crate) fn config(server: &FakeServer, root: &Path) -> DriveConfig {
             access_expires: Some(far),
         },
         sync_path: root.to_path_buf(),
+        // There is one, so none is fetched.
+        icon_path: Some(root.to_string_lossy().to_string()),
+        extra: folder.into_iter().collect(),
         ..Default::default()
     }
 }
@@ -213,16 +218,17 @@ async fn an_upload_of_this_pc_that_was_never_finished_is_taken_up_again() {
         mime_type: None,
         last_modified: None,
         overwrite: false,
+        content: None,
         previous_version: String::new(),
         task_id: "t".into(),
         drive_id: d.mount.id.clone(),
     };
     assert!(uploader.upload(params.clone(), NoProgress).await.is_err());
     let session = || inventory().get_upload_session_by_path(a.to_str().unwrap()).unwrap();
-    assert_eq!(session().unwrap().session_id(), "s1");
+    assert_eq!(session().unwrap().session_id(), d.server.session(1));
     // Still no answer to the cancel: no second session either.
     assert!(uploader.upload(params, NoProgress).await.is_err());
-    assert_eq!(session().unwrap().session_id(), "s1");
+    assert_eq!(session().unwrap().session_id(), d.server.session(1));
     assert_eq!(d.server.lock().log.iter().filter(|l| l.starts_with("create")).count(), 1);
 
     // The network is back: the sync removes what is left and uploads the file, no copy.
@@ -322,6 +328,7 @@ async fn nothing_is_uploaded_from_a_folder_that_took_the_place_of_the_sync_folde
         mime_type: None,
         last_modified: None,
         overwrite: true,
+        content: None,
         previous_version: "v1".into(),
         task_id: "t".into(),
         drive_id: d.mount.id.clone(),
@@ -430,4 +437,131 @@ async fn failures_that_are_settled_are_forgotten() {
     d.server.put("synced.txt", "x", "v1");
     d.sync().await.unwrap();
     assert_eq!(open(), ["changed.txt"]);
+}
+
+impl Drive {
+    fn requests(&self, kind: &str) -> usize {
+        self.server.lock().log.iter().filter(|line| line.starts_with(kind)).count()
+    }
+
+    fn version(&self, path: &Path) -> Option<String> {
+        inventory().query_by_path(path.to_str().unwrap()).unwrap().map(|row| row.etag)
+    }
+
+    fn params(&self, path: &Path) -> UploadParams {
+        UploadParams {
+            local_path: path.to_path_buf(),
+            remote_uri: format!("{ROOT}/{}", path.file_name().unwrap().to_str().unwrap()),
+            file_size: std::fs::metadata(path).unwrap().len(),
+            mime_type: None,
+            last_modified: None,
+            overwrite: false,
+            content: LocalStamp::of_path(path).map(|stamp| stamp.encode()),
+            previous_version: String::new(),
+            task_id: "t".into(),
+            drive_id: self.mount.id.clone(),
+        }
+    }
+}
+
+/// More than is compared byte by byte.
+fn big(letter: &str) -> String {
+    letter.repeat(70 * 1024)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_upload_whose_answer_got_lost_is_asked_for() {
+    let d = Drive::start().await;
+    let a = d.write("a.txt", &big("a"));
+    d.server.lock().lost.insert("chunk");
+    let config = UploaderConfig { max_retries: 0, ..Default::default() };
+    let uploader = Uploader::new(d.mount.cr_client.clone(), inventory(), config);
+    let session = uploader.upload(d.params(&a), NoProgress).await.unwrap();
+    assert_eq!(session.credential().entity_id, Some(format!("v-{}", d.server.session(1))));
+    assert_eq!(d.requests("cancel"), 0);
+    // Not while the server cannot be asked: the session stays until it can.
+    let b = d.write("b.txt", &big("b"));
+    d.server.lock().down.insert("info");
+    assert!(uploader.upload(d.params(&b), NoProgress).await.is_err());
+    assert!(uploader.upload(d.params(&b), NoProgress).await.is_err());
+    assert_eq!(d.requests("create b.txt"), 1);
+    assert_eq!(d.requests("cancel"), 0);
+    // Found at the next upload: in sync, without sending it again.
+    d.server.lock().down.clear();
+    d.upload(&b).await;
+    wait_for("in sync", || LocalFileInfo::from_path(&b).unwrap().in_sync()).await;
+    assert_eq!(d.version(&b), Some(format!("v-{}", d.server.session(2))));
+    assert_eq!(d.requests("chunk"), 2);
+    assert_eq!(d.names(), ["a.txt", "b.txt"]);
+    assert!(inventory().get_upload_session_by_path(b.to_str().unwrap()).unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_upload_is_known_until_its_version_is_noted() {
+    let d = Drive::start().await;
+    d.server.put("a.txt", "as it was in sync", "v1");
+    let a = d.write_changed("a.txt", "v1", &big("a"));
+    // The upload is finished, then the connection goes.
+    d.server.lock().down.insert("info");
+    d.upload(&a).await;
+    let failed = [("upload".to_string(), "a.txt".to_string(), TaskStatus::Failed)];
+    wait_for("the failure", || d.tasks() == failed).await;
+    assert_eq!(d.version(&a).as_deref(), Some("v1"));
+    d.server.lock().down.clear();
+    // Saved again meanwhile: the new content follows as the next version, no copy.
+    std::fs::write(&a, big("b")).unwrap();
+    d.upload(&a).await;
+    wait_for("the new content", || d.server.content("a.txt") == Some(big("b"))).await;
+    wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
+    assert_eq!(d.version(&a), d.server.lock().files.get("a.txt").map(|file| file.version.clone()));
+    assert_eq!(d.names(), ["a.txt"]);
+    assert_eq!(d.server.finished(), ["a.txt"]);
+    assert!(!refused_as_conflict(&a));
+
+    // What another device saved since is a conflict as ever.
+    d.server.lock().down.insert("info");
+    std::fs::write(&a, big("c")).unwrap();
+    d.upload(&a).await;
+    wait_for("the failure", || d.tasks().iter().any(|task| *task == failed[0]) && d.requests("chunk") == 3).await;
+    d.server.put("a.txt", &big("d"), "v9");
+    d.server.lock().down.clear();
+    d.upload(&a).await;
+    wait_for("both versions on the server", || d.server.finished().len() == 2).await;
+    let copy = d.conflict_copy().unwrap();
+    assert_eq!(d.server.content(&copy), Some(big("c")));
+    assert_eq!(d.server.content("a.txt"), Some(big("d")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_excluded_after_it_failed_is_not_uploaded() {
+    let d = Drive::start().await;
+    let a = d.write("a.txt", "mine");
+    d.server.lock().refuse = Some(40051);
+    d.upload(&a).await;
+    wait_for("the refusal", || d.tasks() == [("upload".into(), "a.txt".into(), TaskStatus::Failed)]).await;
+    d.mount.update_ignore_patterns(vec!["a.txt".into()]).await.unwrap();
+    d.server.lock().refuse = None;
+    assert!(d.mount.unresolved_failures().unwrap().is_empty(), "nothing to tell the user");
+    // Neither the retry nor a task that waited.
+    assert!(d.mount.finish_uploads().await.unwrap().is_empty());
+    assert_eq!(d.requests("create"), 1);
+    assert!(d.server.finished().is_empty());
+    assert_eq!(std::fs::read(&a).unwrap(), b"mine");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_tries_a_file_that_is_written_all_the_time_once() {
+    let d = Drive::start().await;
+    let log = d.write("busy.log", "x");
+    d.server.lock().written = Some(log.clone());
+    d.upload(&log).await;
+    wait_for("the brake", || d.requests("chunk") == 4).await;
+    a_moment().await;
+    let open = tokio::time::timeout(Duration::from_secs(20), d.mount.finish_uploads()).await;
+    assert_eq!(open.expect("no versions without end").unwrap(), [log.to_str().unwrap()]);
+    assert_eq!(d.requests("chunk"), 5);
+    // Closed there: the user disconnects again and it goes up.
+    d.server.lock().written = None;
+    assert!(d.mount.finish_uploads().await.unwrap().is_empty());
+    assert_eq!(d.server.content("busy.log"), Some(std::fs::read_to_string(&log).unwrap()));
 }

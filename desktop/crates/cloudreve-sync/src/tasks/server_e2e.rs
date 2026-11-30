@@ -167,6 +167,7 @@ impl Server {
             mime_type: None,
             last_modified: None,
             overwrite: previous.is_some(),
+            content: None,
             previous_version: previous.unwrap_or_default().to_string(),
             task_id: uuid::Uuid::new_v4().to_string(),
             drive_id: uuid::Uuid::nil().to_string(),
@@ -176,7 +177,8 @@ impl Server {
             self.inventory.clone(),
             UploaderConfig::default(),
         );
-        uploader.upload(params, NoProgress).await
+        let session = uploader.upload(params, NoProgress).await?;
+        Ok(session.credential().entity_id.clone())
     }
 
     pub(crate) async fn info(&self, relative: &str) -> FileResponse {

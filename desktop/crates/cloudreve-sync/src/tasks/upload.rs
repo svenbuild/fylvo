@@ -9,9 +9,9 @@ use std::{
 
 use crate::{
     drive::{placeholder::CrPlaceholder, sync_folder::SyncFolder, utils::local_path_to_cr_uri},
-    inventory::{ConflictState, FileMetadata, InventoryDb},
+    inventory::{FileMetadata, InventoryDb},
     tasks::queue::QueuedTask,
-    uploader::{ProgressCallback, ProgressUpdate, UploadParams, Uploader, UploaderConfig},
+    uploader::{ProgressCallback, ProgressUpdate, UploadParams, UploadSession, Uploader, UploaderConfig},
 };
 use anyhow::{Context, Result};
 use bytes::Bytes;
@@ -209,24 +209,58 @@ impl<'a> UploadTask<'a> {
             (false, false, _) => self.upload_file_with_uploader().await,
         };
 
-        // Fylvo: the answer to an upload that reached the server got lost, or both sides have the
-        // same bytes: no conflict.
         let upload_res = match upload_res {
-            Err(e) if !is_directory && is_conflict_error(&e) => match self.same_on_server().await {
-                Ok(Some(file)) => self.file_uploaded(&file),
-                Ok(None) => Err(e),
-                // No answer now: whether it is one shows the next try.
-                Err(unknown) if is_temporary(&unknown) => Err(unknown),
-                Err(_) => Err(e),
-            },
+            Err(e) if !is_directory && is_conflict_error(&e) => self.refused(e).await,
             result => result,
         };
 
         self.handle_error(upload_res).await
     }
 
-    /// Fylvo: the server's file, if it has the content that is here.
-    async fn same_on_server(&self) -> Result<Option<FileResponse>> {
+    /// Fylvo: the server refused the upload as a conflict. It is none if the answer to an earlier
+    /// upload of the file got lost, or both sides have the same bytes.
+    async fn refused(&mut self, refusal: anyhow::Error) -> Result<()> {
+        let (file, own, same) = match self.compare_with_server().await {
+            Ok(compared) => compared,
+            // No answer now: whether it is one shows the next try.
+            Err(unknown) if is_temporary(&unknown) => return Err(unknown),
+            Err(_) => return Err(refusal),
+        };
+        if own.is_none() && !same {
+            return Err(refusal);
+        }
+        self.file_uploaded(&file, same)?;
+        if let Some(session) = own {
+            self.forget_session(&session);
+        }
+        Ok(())
+    }
+
+    /// Fylvo: the version an upload made is noted: its session has done its work.
+    fn forget_session(&self, session: &UploadSession) {
+        let forgotten = self
+            .inventory
+            .delete_upload_session(&session.id)
+            .and_then(|()| self.inventory.batch_delete_upload_session_by_path(&[&session.local_path]));
+        if let Err(e) = forgotten {
+            warn!(target: "tasks::upload", task_id = %self.task.task_id, error = ?e, "Failed to delete the upload session");
+        }
+    }
+
+    /// Fylvo: what tells the content that is uploaded from any other content of the file.
+    fn content(&self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        return self.started_stamp.map(|stamp| stamp.encode());
+        #[cfg(not(target_os = "linux"))]
+        self.started.and_then(|(size, modified)| {
+            let modified = modified.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+            Some(format!("{size}:{}", modified.as_nanos()))
+        })
+    }
+
+    /// Fylvo: the server's file, the upload of this PC that made it (if it is one), and whether
+    /// it has the content that is here.
+    async fn compare_with_server(&self) -> Result<(FileResponse, Option<UploadSession>, bool)> {
         let path = &self.task.payload.local_path;
         let uri = local_path_to_cr_uri(path.clone(), self.sync_path.clone(), self.remote_base.clone())?
             .to_string();
@@ -240,8 +274,12 @@ impl<'a> UploadTask<'a> {
             })
             .await?;
         let (size, _) = self.started.context("not a file")?;
-        let same = same_content(&self.cr_client, &uri, &file, path, size).await?;
-        Ok(same.then_some(file))
+        let previous = self.inventory_meta.as_ref().map_or("", |row| row.etag.as_str());
+        let own = own_upload(&self.inventory, self.drive_id, &file, previous);
+        let sent = own.as_ref().and_then(|session| session.content.clone());
+        let same = (sent.is_some() && sent == self.content())
+            || same_content(&self.cr_client, &uri, &file, path, size).await?;
+        Ok((file, own, same))
     }
 
     async fn handle_error(&mut self, r: Result<()>) -> Result<()> {
@@ -266,21 +304,6 @@ impl<'a> UploadTask<'a> {
                         local_path = %self.task.payload.local_path_display(),
                         "Conflict detected, server has newer version or object exists"
                     );
-
-                    // Mark the file as conflicted in the inventory
-                    let path_str = self.task.payload.local_path.to_str().unwrap_or_default();
-                    if let Err(mark_err) = self
-                        .inventory
-                        .mark_as_conflicted(path_str, Some(ConflictState::Pending))
-                    {
-                        warn!(
-                            target: "tasks::upload",
-                            task_id = %self.task.task_id,
-                            local_path = %self.task.payload.local_path_display(),
-                            error = ?mark_err,
-                            "Failed to mark file as conflicted"
-                        );
-                    }
                 }
 
                 // Fylvo: the server has the name in other upper/lower case. Tried again only
@@ -329,7 +352,7 @@ impl<'a> UploadTask<'a> {
             .await;
 
         match res {
-            Ok(file) => self.file_uploaded(&file),
+            Ok(file) => self.file_uploaded(&file, true),
             Err(e) => Err(e.into()),
         }
     }
@@ -372,6 +395,7 @@ impl<'a> UploadTask<'a> {
                 .map(|t| t.as_millis() as i64),
             overwrite: !previous_version.is_empty(),
             previous_version,
+            content: self.content(),
             task_id: self.task.task_id.clone(),
             drive_id: self.drive_id.to_string(),
         };
@@ -393,13 +417,14 @@ impl<'a> UploadTask<'a> {
         );
 
         // Execute upload
-        let created = uploader
+        let session = uploader
             .upload(params, progress)
             .await
             .context("failed to upload file")?;
 
         // Update local file placeholder status after successful upload
-        self.finalize_upload(created).await?;
+        self.finalize_upload(session.credential().entity_id.clone()).await?;
+        self.forget_session(&session);
 
         Ok(())
     }
@@ -440,7 +465,7 @@ impl<'a> UploadTask<'a> {
             }));
         }
 
-        self.file_uploaded(&file_info)
+        self.file_uploaded(&file_info, true)
             .context("failed to commit uploaded file")?;
         Ok(())
     }
@@ -478,12 +503,14 @@ impl<'a> UploadTask<'a> {
             })
             .await;
         match res {
-            Ok(folder) => self.file_uploaded(&folder),
+            Ok(folder) => self.file_uploaded(&folder, true),
             Err(e) => Err(e.into()),
         }
     }
 
-    fn file_uploaded(&mut self, file: &FileResponse) -> Result<()> {
+    /// The server has `file` from this PC. `same`: with the content the upload started with, not
+    /// with an earlier one.
+    fn file_uploaded(&mut self, file: &FileResponse, same: bool) -> Result<()> {
         info!(
             target: "tasks::upload",
             task_id = %self.task.task_id,
@@ -512,7 +539,7 @@ impl<'a> UploadTask<'a> {
             && crate::drive::local_linux::LocalStamp::of_path(path) != self.started_stamp;
         #[cfg(not(target_os = "linux"))]
         let replaced = false;
-        let replaced = replaced || !self.folder.is_original();
+        let replaced = replaced || !same || !self.folder.is_original();
         if self.started.is_some() && (content_state(path) != self.started || replaced) {
             self.local_file
                 .as_ref()
@@ -673,6 +700,31 @@ pub(crate) fn upload_unfinished(file: &FileResponse) -> bool {
         && file.metadata.as_ref().is_some_and(|marks| marks.contains_key(UPLOAD_SESSION_ID))
 }
 
+/// Fylvo: the upload of this PC that made the version the server's file has now, if its answer
+/// got lost: the file here still has version `previous` ("" for none), as when that upload
+/// started.
+pub(crate) fn own_upload(
+    inventory: &InventoryDb,
+    drive: &str,
+    file: &FileResponse,
+    previous: &str,
+) -> Option<UploadSession> {
+    sent_version(inventory, drive, file).filter(|session| session.previous.as_deref() == Some(previous))
+}
+
+/// Fylvo: the session of the upload that made the version the server's file has now.
+pub(crate) fn sent_version(inventory: &InventoryDb, drive: &str, file: &FileResponse) -> Option<UploadSession> {
+    let version = file.primary_entity.as_deref().filter(|_| !upload_unfinished(file))?;
+    let sessions = inventory.upload_sessions(drive).unwrap_or_else(|e| {
+        warn!(target: "tasks::upload", error = ?e, "Failed to read the upload sessions");
+        Vec::new()
+    });
+    sessions.into_iter().find(|session| session.credential().entity_id.as_deref() == Some(version))
+}
+
+/// Up to this size the bytes of both sides are compared.
+const COMPARE_UP_TO: u64 = if cfg!(test) { 64 * 1024 } else { 64 * 1024 * 1024 };
+
 /// Whether the server's file has exactly the bytes of `local`, `size` long.
 pub(crate) async fn same_content(
     client: &Client,
@@ -682,7 +734,7 @@ pub(crate) async fn same_content(
     size: u64,
 ) -> Result<bool> {
     let is_file = file.file_type == file_type::FILE && !upload_unfinished(file);
-    if !is_file || file.size.max(0) as u64 != size || size > 64 * 1024 * 1024 {
+    if !is_file || file.size.max(0) as u64 != size || size > COMPARE_UP_TO {
         return Ok(false);
     }
     if size == 0 {

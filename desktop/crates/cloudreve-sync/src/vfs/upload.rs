@@ -2,8 +2,8 @@
 
 use super::drive::{unix, Change, Drive, Node, Remote, ROOT};
 use super::names;
-use crate::tasks::upload::{is_conflict_error, same_content, upload_is_current};
-use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, Uploader, UploaderConfig};
+use crate::tasks::upload::{is_conflict_error, own_upload, same_content, sent_version, upload_is_current};
+use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, UploadSession, Uploader, UploaderConfig};
 use cloudreve_api::api::ExplorerApi;
 use cloudreve_api::models::explorer::{FileResponse, GetFileInfoService};
 use fuser::Errno;
@@ -24,6 +24,8 @@ impl ProgressCallback for NoProgress {
 enum Outcome {
     /// The server holds this content now (as the file itself).
     Uploaded(FileResponse),
+    /// An upload before this one reached the server without an answer, the file was written since.
+    Earlier(FileResponse),
     /// Someone else's version is current; ours went to a conflict copy.
     ConflictCopy(FileResponse, String),
     /// Try again later.
@@ -104,8 +106,9 @@ async fn upload(drive: &Arc<Drive>, ino: u64) {
     let finished = match outcome {
         Ok((Outcome::Uploaded(info), writes)) => {
             tracing::info!(target: "vfs", path = %path, "Uploaded");
-            committed(drive, ino, &info, writes)
+            committed(drive, ino, &info, Some(writes))
         }
+        Ok((Outcome::Earlier(info), _)) => committed(drive, ino, &info, None),
         Ok((Outcome::ConflictCopy(info, copy), writes)) => {
             tracing::info!(target: "vfs", path = %path, copy = %copy, "Saved as a conflict copy");
             if !copy.is_empty() {
@@ -188,7 +191,10 @@ async fn attempt(drive: &Arc<Drive>, ino: u64) -> Result<(Outcome, u64), String>
     let snapshot = staging.join(uuid::Uuid::new_v4().simple().to_string());
     let (size, writes) = take_snapshot(drive, &job.cell, &snapshot).await?;
     tracing::debug!(target: "vfs", path = %job.path, size, writes, key = %job.cell.key(), file_len = job.cell.len(), "Snapshot taken");
-    let result = send(drive, &job, &snapshot, size).await;
+    // Tells this content from any other of the file. Counts of writes start again with the app.
+    static RUN: std::sync::OnceLock<uuid::Uuid> = std::sync::OnceLock::new();
+    let content = format!("{}:{}:{writes}", RUN.get_or_init(uuid::Uuid::new_v4), job.cell.key());
+    let result = send(drive, &job, &snapshot, size, content).await;
     let _ = std::fs::remove_file(&snapshot);
     Ok((result?, writes))
 }
@@ -222,28 +228,36 @@ fn copy_file(source: &std::path::Path, target: &std::path::Path) -> std::io::Res
     std::fs::copy(source, target)
 }
 
-async fn send(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path, size: u64) -> Result<Outcome, String> {
+async fn send(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path, size: u64, content: String) -> Result<Outcome, String> {
     let uri = drive.uri_of(&job.path).map_err(|e| format!("{e:?}"))?;
     if job.recovered && job.remote.is_some() {
         // Changed and open when the app ended: maybe half written, never over the server file.
         return conflict_copy(drive, job, snapshot, size).await;
     }
-    let result = upload_to(drive, &uri, snapshot, size, job.mtime, job.remote.as_ref()).await;
+    let result = upload_to(drive, &uri, snapshot, size, job.mtime, job.remote.as_ref(), Some(&content)).await;
     match result {
-        Ok(created) => {
+        Ok(session) => {
             let info = file_info(drive, &uri).await?;
-            if upload_is_current(created.as_deref(), &info) {
+            if upload_is_current(session.credential().entity_id.as_deref(), &info) {
                 Ok(Outcome::Uploaded(info))
             } else {
                 // Another device saved right after: ours is an older version on the server.
+                forget_session(drive, &session);
                 Ok(Outcome::ConflictCopy(info, String::new()))
             }
         }
         Err(e) if is_conflict_error(&e) => {
             let info = file_info(drive, &uri).await?;
-            if same_content(&drive.client, &uri, &info, snapshot, size).await.unwrap_or(false) {
+            let previous = job.remote.as_ref().map_or("", |remote| remote.version.as_str());
+            let own = own_upload(&drive.inventory, &drive.info.id, &info, previous);
+            if own.as_ref().is_some_and(|session| session.content.as_ref() == Some(&content))
+                || same_content(&drive.client, &uri, &info, snapshot, size).await.unwrap_or(false)
+            {
                 // A lost answer to our own upload, or the same bytes: no conflict.
                 return Ok(Outcome::Uploaded(info));
+            }
+            if own.is_some() {
+                return Ok(Outcome::Earlier(info));
             }
             conflict_copy(drive, job, snapshot, size).await
         }
@@ -263,7 +277,8 @@ async fn upload_to(
     size: u64,
     mtime: i64,
     base: Option<&Remote>,
-) -> anyhow::Result<Option<String>> {
+    content: Option<&str>,
+) -> anyhow::Result<UploadSession> {
     let uploader = Uploader::new(drive.client.clone(), drive.inventory.clone(), UploaderConfig::default());
     let params = UploadParams {
         local_path: snapshot.to_path_buf(),
@@ -273,10 +288,17 @@ async fn upload_to(
         last_modified: Some(mtime * 1000),
         overwrite: base.is_some(),
         previous_version: base.map(|b| b.version.clone()).unwrap_or_default(),
+        content: content.map(str::to_string),
         task_id: format!("vfs-{}", uuid::Uuid::new_v4().simple()),
         drive_id: drive.info.id.clone(),
     };
     uploader.upload(params, NoProgress).await
+}
+
+fn forget_session(drive: &Drive, session: &UploadSession) {
+    if let Err(e) = drive.inventory.delete_upload_session(&session.id) {
+        tracing::warn!(target: "vfs", error = %e, "Failed to delete an upload session");
+    }
 }
 
 async fn file_info(drive: &Arc<Drive>, uri: &str) -> Result<FileResponse, String> {
@@ -294,8 +316,9 @@ async fn conflict_copy(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path
     let name = job.path.rsplit('/').next().unwrap_or(&job.path);
     let copy = names::join(names::parent_of(&job.path), &names::conflict_name(name));
     let copy_uri = drive.uri_of(&copy).map_err(|e| format!("{e:?}"))?;
-    match upload_to(drive, &copy_uri, snapshot, size, job.mtime, None).await {
-        Ok(_) => {
+    match upload_to(drive, &copy_uri, snapshot, size, job.mtime, None, None).await {
+        Ok(session) => {
+            forget_session(drive, &session);
             let uri = drive.uri_of(&job.path).map_err(|e| format!("{e:?}"))?;
             let info = file_info(drive, &uri).await?;
             Ok(Outcome::ConflictCopy(info, copy))
@@ -305,9 +328,18 @@ async fn conflict_copy(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path
 }
 
 /// The upload is the server's current version: the local copy becomes its cached copy, unless
-/// it was written after the snapshot (then it stays a change, continuing from the uploaded
-/// version). Returns whether the change is done.
-fn committed(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: u64) -> bool {
+/// it was written after the snapshot (`writes`, `None`: it was). Then it stays a change,
+/// continuing from the uploaded version. Returns whether the change is done.
+fn committed(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: Option<u64>) -> bool {
+    let done = commit(drive, ino, info, writes);
+    // The version is noted: its session has done its work.
+    if let Some(session) = sent_version(&drive.inventory, &drive.info.id, info) {
+        forget_session(drive, &session);
+    }
+    done
+}
+
+fn commit(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: Option<u64>) -> bool {
     let version = info.primary_entity.clone().unwrap_or_default();
     let remote = Remote { id: info.id.clone(), version: version.clone() };
     let (path, old_key, cell) = {
@@ -316,7 +348,11 @@ fn committed(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: u64) -> 
         let Some(node) = tree.nodes.get_mut(&ino) else { return true };
         let Some(cell) = node.change.as_ref().map(|c| c.cell.clone()) else { return true };
         // Under the tree lock: a write starting a new change waits for this.
-        match drive.contents.make_clean(&cell, &info.id, &version, writes) {
+        let cleaned = match writes {
+            Some(writes) => drive.contents.make_clean(&cell, &info.id, &version, writes),
+            None => Ok(None),
+        };
+        match cleaned {
             Ok(Some(old_key)) => {
                 node.change = None;
                 node.remote = Some(remote);
@@ -400,10 +436,9 @@ fn reverted(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: u64) -> b
 /// ended is marked "recovered" (uploaded as a conflict copy). Leftover snapshots are removed.
 pub(crate) fn restore(drive: &Arc<Drive>) {
     let staging = drive.info.data_dir.join("staging");
+    // (Their sessions stay: one may have reached the server, see `own_upload`.)
     if let Ok(entries) = std::fs::read_dir(&staging) {
         for entry in entries.flatten() {
-            let path = entry.path().to_string_lossy().to_string();
-            let _ = drive.inventory.batch_delete_upload_session_by_path(&[path.as_str()]);
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -482,4 +517,101 @@ fn ensure_folder(drive: &Arc<Drive>, path: &str) -> Option<u64> {
         }
     }
     Some(ino)
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::super::{content::Contents, drive::DriveInfo, store::Store};
+    use super::*;
+    use crate::tasks::fake_server::{FakeServer, ROOT as REMOTE, TOKEN};
+    use crate::tasks::sync_tests_linux::inventory;
+
+    /// A drive that is not mounted.
+    pub(in crate::vfs) async fn drive(url: &str, dir: &std::path::Path) -> Arc<Drive> {
+        let client = cloudreve_api::Client::new(cloudreve_api::ClientConfig::new(url));
+        let far = "2099-01-01T00:00:00Z".to_string();
+        let token = cloudreve_api::models::user::Token {
+            access_token: TOKEN.into(),
+            refresh_token: "r".into(),
+            access_expires: far.clone(),
+            refresh_expires: far,
+        };
+        client.set_tokens_with_expiry(&token).await.unwrap();
+        let store = Store::open(&dir.join("index.db")).unwrap();
+        let (contents, _) = Contents::load(dir.join("content"), store.load_contents().unwrap()).unwrap();
+        let info = DriveInfo {
+            id: uuid::Uuid::new_v4().to_string(),
+            mount_point: dir.join("mount"),
+            remote_base: REMOTE.into(),
+            instance_url: url.into(),
+            data_dir: dir.to_path_buf(),
+        };
+        Arc::new(Drive::new(info, Arc::new(client), inventory(), store, contents, tokio::runtime::Handle::current()))
+    }
+
+    /// A local change of `name` at the top of the drive.
+    pub(in crate::vfs) fn changed(drive: &Drive, name: &str, base: Option<&str>, text: &str) -> u64 {
+        let cell = drive.contents.new_local(name).unwrap();
+        std::fs::write(drive.contents.path_of(&cell.key()), text).unwrap();
+        let mut node = Node::new(ROOT, name, false);
+        node.remote = base.map(|version| Remote { id: format!("id-{name}"), version: version.into() });
+        node.change = Some(Change { cell, local_only: false, due: None, failed: None, attempts: 0, recovered: false, copied: None });
+        drive.tree().add(ROOT, node)
+    }
+
+    fn big(letter: &str) -> String {
+        letter.repeat(70 * 1024)
+    }
+
+    fn chunks(server: &FakeServer) -> usize {
+        server.lock().log.iter().filter(|line| line.starts_with("chunk")).count()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_finished_upload_whose_answer_got_lost_is_no_conflict() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let server = FakeServer::start().await;
+        server.put("a.txt", "as it was", "v1");
+        let drive = drive(&server.url, dir.path()).await;
+        let ino = changed(&drive, "a.txt", Some("v1"), &big("a"));
+        server.lock().down.insert("info");
+        upload(&drive, ino).await;
+        assert_eq!(server.content("a.txt"), Some(big("a")));
+        assert!(drive.tree().nodes[&ino].change.as_ref().unwrap().failed.is_some());
+        // The same content: done, without sending it again.
+        server.lock().down.clear();
+        upload(&drive, ino).await;
+        {
+            let tree = drive.tree();
+            assert!(tree.nodes[&ino].change.is_none());
+            assert_eq!(tree.nodes[&ino].remote.as_ref().unwrap().version, format!("v-{}", server.session(1)));
+        }
+        assert_eq!(chunks(&server), 1);
+        assert!(inventory().upload_sessions(&drive.info.id).unwrap().is_empty());
+
+        // Written again before the next try: it goes on from the version that arrived.
+        server.put("b.txt", "as it was", "v1");
+        let ino = changed(&drive, "b.txt", Some("v1"), &big("a"));
+        server.lock().down.insert("info");
+        upload(&drive, ino).await;
+        server.lock().down.clear();
+        let cell = drive.tree().nodes[&ino].change.as_ref().unwrap().cell.clone();
+        std::fs::write(drive.contents.path_of(&cell.key()), big("b")).unwrap();
+        cell.lock().writes += 1;
+        upload(&drive, ino).await;
+        assert!(drive.tree().nodes[&ino].change.as_ref().is_some_and(|change| change.failed.is_none()));
+        upload(&drive, ino).await;
+        assert!(drive.tree().nodes[&ino].change.is_none());
+        assert_eq!(server.content("b.txt"), Some(big("b")));
+        assert_eq!(server.finished(), ["a.txt", "b.txt"], "no conflict copy");
+        assert!(inventory().upload_sessions(&drive.info.id).unwrap().is_empty());
+
+        // What another device saved is kept apart.
+        server.put("c.txt", &big("c"), "v2");
+        let ino = changed(&drive, "c.txt", Some("v1"), &big("d"));
+        upload(&drive, ino).await;
+        assert_eq!(server.finished().len(), 4);
+        assert_eq!(server.content("c.txt"), Some(big("c")));
+    }
 }

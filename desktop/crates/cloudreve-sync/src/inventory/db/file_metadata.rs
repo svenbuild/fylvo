@@ -193,6 +193,17 @@ impl InventoryDb {
             .context("Failed to count inventory metadata of drive")
     }
 
+    /// Fylvo: the paths of up to `limit` entries of one drive.
+    pub fn some_paths(&self, drive_id: &str, limit: i64) -> Result<Vec<String>> {
+        let mut conn = self.connection()?;
+        file_metadata_dsl::file_metadata
+            .filter(file_metadata_dsl::drive_id.eq(drive_id))
+            .select(file_metadata_dsl::local_path)
+            .limit(limit)
+            .load(&mut conn)
+            .context("Failed to query the paths of a drive")
+    }
+
     /// Fylvo: number of distinct entries of one drive at or under any of the paths. A path
     /// without an entry counts as one, so a deletion is never counted as zero.
     pub fn count_under_paths(&self, drive_id: &str, paths: &[&str]) -> Result<i64> {
@@ -297,22 +308,6 @@ impl InventoryDb {
             .context("Failed to rename metadata path")?;
 
         Ok(total)
-    }
-
-    /// Mark a file as conflicted by setting its conflict_state.
-    /// Pass `None` to clear the conflict state.
-    ///
-    /// Returns true if a row was updated.
-    pub fn mark_as_conflicted(&self, path: &str, state: Option<ConflictState>) -> Result<bool> {
-        let mut conn = self.connection()?;
-        let state_str = state.map(|s| s.as_str().to_string());
-        let rows_affected = diesel::update(
-            file_metadata_dsl::file_metadata.filter(file_metadata_dsl::local_path.eq(path)),
-        )
-        .set(file_metadata_dsl::conflict_state.eq(state_str))
-        .execute(&mut conn)
-        .context("Failed to update conflict state")?;
-        Ok(rows_affected > 0)
     }
 }
 

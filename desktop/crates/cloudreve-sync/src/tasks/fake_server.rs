@@ -37,8 +37,12 @@ pub(crate) struct Inner {
     pub log: Vec<String>,
     /// Kinds of requests (as in the log) answered with 503.
     pub down: HashSet<&'static str>,
+    /// Kinds of requests that are carried out, but answered with 503 (`chunk` only).
+    pub lost: HashSet<&'static str>,
     /// Uploads are refused with this code.
     pub refuse: Option<i32>,
+    /// A program writes to this file while it uploads.
+    pub written: Option<std::path::PathBuf>,
     count: usize,
 }
 
@@ -128,6 +132,11 @@ impl FakeServer {
         self.lock().files.iter().filter(|(_, f)| f.session.is_none()).map(|(n, _)| n.clone()).collect()
     }
 
+    /// The id of the `n`th upload session (no other server has it: the tests share an inventory).
+    pub(crate) fn session(&self, n: usize) -> String {
+        format!("s{n}-{}", self.url.rsplit(':').next().unwrap())
+    }
+
     /// Note a request; `Some`: it is not answered.
     fn note(&self, kind: &'static str, what: &str) -> Option<Response> {
         let mut inner = self.lock();
@@ -181,7 +190,7 @@ async fn create(State(server): Shared, Json(request): Json<Value>) -> Response {
         return error(code);
     }
     inner.count += 1;
-    let session = format!("s{}", inner.count);
+    let session = server.session(inner.count);
     let size = request["size"].as_u64().unwrap() as usize;
     match inner.files.get_mut(&name) {
         Some(_) if request["entity_type"].is_null() => return error(40004),
@@ -220,6 +229,13 @@ async fn chunk(State(server): Shared, UrlPath((session, _)): UrlPath<(String, us
     file.content = String::from_utf8(body.to_vec()).unwrap();
     file.version = format!("v-{session}");
     file.session = None;
+    if let Some(path) = &inner.written {
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        std::io::Write::write_all(&mut file, b"x").unwrap();
+    }
+    if inner.lost.contains("chunk") {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     ok(Value::Null)
 }
 
