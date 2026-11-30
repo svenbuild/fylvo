@@ -172,7 +172,13 @@ func (n *shareNavigator) Root(ctx context.Context, path *fs.URI) (*File, error) 
 		return nil, ErrShareNotFound.WithError(err)
 	}
 
-	if err := inventory.IsValidShare(share); err != nil {
+	valid := share
+	if counted, _ := ctx.Value(inventory.ShareDownloadCounted{}).(bool); counted {
+		unlimited := *share
+		unlimited.RemainDownloads = nil
+		valid = &unlimited
+	}
+	if err := inventory.IsValidShare(valid); err != nil {
 		return nil, ErrShareNotFound.WithError(err)
 	}
 

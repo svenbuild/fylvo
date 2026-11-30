@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/gob"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
+	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
@@ -23,6 +25,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-gonic/gin"
 	"github.com/gofrs/uuid"
+	"github.com/juju/ratelimit"
 	"github.com/samber/lo"
 )
 
@@ -73,15 +76,35 @@ func (service *ArchiveService) DownloadArchived(c *gin.Context) error {
 	}
 
 	util.WithValue(c, inventory.UserCtx{}, requester)
+	// Fylvo: counted with the session, so the last download of a link is not refused here.
+	util.WithValue(c, inventory.ShareDownloadCounted{}, true)
 
 	fm := manager.NewFileManager(dep, requester)
 	defer fm.Recycle()
 
 	// start archiving
-	c.Header("Content-Disposition", "attachment;")
+	name := "Download"
+	if len(archiveSession.Uris) == 1 {
+		name = archiveSession.Uris[0].Name()
+	}
+	c.Header("Content-Disposition", util.AttachmentHeader(name+".zip"))
 	c.Header("Content-Type", "application/zip")
 
-	if _, err := fm.CreateArchive(c, archiveSession.Uris, c.Writer, fs.WithArchiveDownload()); err != nil {
+	// Fylvo: the speed limit of the group, as for single files.
+	var writer io.Writer = c.Writer
+	if limit := int64(requester.Edges.Group.SpeedLimit); limit > 0 {
+		writer = ratelimit.Writer(writer, ratelimit.NewBucketWithRate(float64(limit), limit))
+	}
+
+	if _, err := fm.CreateArchive(c, archiveSession.Uris, writer, fs.WithArchiveDownload()); err != nil {
+		if c.Writer.Written() {
+			// Fylvo: the answer is under way. Cut the connection, so the browser reports a
+			// failed download instead of keeping half a ZIP.
+			dep.Logger().Warning("Archive download broke off: %s", err)
+			panic(http.ErrAbortHandler)
+		}
+		c.Writer.Header().Del("Content-Disposition")
+		c.Writer.Header().Del("Content-Type")
 		return serializer.NewError(serializer.CodeIOFailed, "Failed to create archive", err)
 	}
 
@@ -448,8 +471,19 @@ func (s *FileURLService) GetArchiveDownloadSession(c *gin.Context) (*FileURLResp
 		return nil, serializer.NewError(serializer.CodeParamErr, "unknown uri", err)
 	}
 
-	if !user.Edges.Group.Permissions.Enabled(int(types.GroupPermissionArchiveDownload)) {
+	// Fylvo: what is shared is always sent as a ZIP of the server. The browser of a visitor may
+	// not be able to build one (it would have to hold all of it in memory, for example on a phone).
+	shared := len(uris) > 0 && lo.EveryBy(uris, func(uri *fs.URI) bool {
+		return uri.FileSystem() == constants.FileSystemShare
+	})
+	if !shared && !user.Edges.Group.Permissions.Enabled(int(types.GroupPermissionArchiveDownload)) {
 		return nil, serializer.NewError(serializer.CodeGroupNotAllowed, "", nil)
+	}
+	// Refused here, the page can say why; the download itself checks again.
+	fm := manager.NewFileManager(dep, user)
+	defer fm.Recycle()
+	if err := fm.PrepareArchiveDownload(c, uris); err != nil {
+		return nil, err
 	}
 
 	// Create archive download session

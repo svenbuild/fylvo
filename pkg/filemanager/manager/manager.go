@@ -92,6 +92,8 @@ type (
 	Archiver interface {
 		// CreateArchive creates an archive
 		CreateArchive(ctx context.Context, uris []*fs.URI, writer io.Writer, opts ...fs.Option) (int, error)
+		// PrepareArchiveDownload checks and counts the download of an archive, see archive.go (Fylvo).
+		PrepareArchiveDownload(ctx context.Context, uris []*fs.URI) error
 		// ListArchiveFiles lists files in an archive
 		ListArchiveFiles(ctx context.Context, uri *fs.URI, entity, zipEncoding, password string) ([]ArchivedFile, error)
 	}

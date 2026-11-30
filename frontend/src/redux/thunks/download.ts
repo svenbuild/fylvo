@@ -22,6 +22,7 @@ import {
   verifyFileSystemRWPermission,
 } from "../../util/filesystem.ts";
 import "../../util/zip.js";
+import CrUri, { Filesystem } from "../../util/uri.ts";
 import { closeContextMenu } from "../fileManagerSlice.ts";
 import { DialogSelectOption, setBatchDownloadLog, setBatchDownloadProgress } from "../globalStateSlice.ts";
 import { AppThunk } from "../store.ts";
@@ -43,6 +44,28 @@ import {
   ProviderGaveUp,
   retryBusy,
 } from "../../component/FileManager/Connected/providerRetry.ts";
+
+// Fylvo: the helper page of StreamSaver from this server, not from its author's site (vite.config.ts).
+streamSaver.mitm = "/static/streamsaver/mitm.html?version=2.0.0";
+
+// Fylvo: StreamSaver needs a service worker, which a page over plain http has not. There the
+// content is collected in memory, as in Safari.
+const createWriteStream = (name: string): WritableStream<Uint8Array> => {
+  if (window.isSecureContext) {
+    return streamSaver.createWriteStream(name);
+  }
+  const chunks: Uint8Array[] = [];
+  return new WritableStream({
+    write: (chunk) => void chunks.push(chunk),
+    close: () => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob(chunks));
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    },
+  });
+};
 
 enum MultipleDownloadOption {
   Browser,
@@ -71,7 +94,16 @@ export function downloadFiles(index: number, files: FileResponse[]): AppThunk {
 export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
   return async (dispatch, _getState) => {
     // Prepare download options
-    const options: MultipleDownloadOption[] = [MultipleDownloadOption.StreamSaver];
+    // Fylvo: what is shared comes as a ZIP of the server: it needs no memory on the device.
+    const uris = files.map((f) => new CrUri(getFileLinkedUri(f)));
+    const shared = uris.every((u) => u.fs() == Filesystem.share && u.id() == uris[0].id());
+    // A link to a share stands for its root, which the server does not pack.
+    const links = uris.filter((u) => u.fs() == Filesystem.share);
+    const packable = links.every((u) => u.elements().length > 0 && u.id() == links[0].id());
+    const serverOnly = shared && !files.some((f) => f.metadata?.[Metadata.share_redirect]);
+    const options: MultipleDownloadOption[] = [
+      serverOnly ? MultipleDownloadOption.Backend : MultipleDownloadOption.StreamSaver,
+    ];
     // @ts-ignore
     if (window.isSecureContext && window.showDirectoryPicker) {
       options.push(MultipleDownloadOption.Browser);
@@ -79,6 +111,8 @@ export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
 
     const groupPermission = new Boolset(SessionManager.currentUser()?.group?.permission);
     if (
+      !serverOnly &&
+      packable &&
       groupPermission.enabled(GroupPermission.archive_download) &&
       (files.length > 1 || !files[0].metadata?.[Metadata.share_redirect]) &&
       // Fylvo: the server builds no archives from a connected storage.
@@ -672,7 +706,7 @@ export function streamSaverDownload(files: FileResponse[]): AppThunk {
       }
     }
 
-    const fileStream = streamSaver.createWriteStream(formatLocalTime(dayjs()) + ".zip");
+    const fileStream = createWriteStream(formatLocalTime(dayjs()) + ".zip");
     const {
       siteConfig: {
         explorer: {
@@ -887,7 +921,7 @@ export function downloadSingleFile(file: FileResponse, preferredEntity?: string,
     const streamSaverName = urlRes.urls[0].stream_saver_display_name;
     if (streamSaverName) {
       // remove streamSaverParam from query
-      const fileStream = streamSaver.createWriteStream(streamSaverName);
+      const fileStream = createWriteStream(streamSaverName);
       const res = await fetch(urlRes.urls[0].url);
       const readableStream = res.body;
       if (!readableStream) {
