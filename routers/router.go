@@ -1021,7 +1021,7 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 					controllers.FromQuery[fylvosvc.InboxService](fylvosvc.InboxParamCtx{}),
 					controllers.FylvoInbox)
 				fylvoPrefs.GET("contacts", middleware.RequiredScopes(types.ScopeUserInfoRead), controllers.FylvoContacts)
-				fylvoPrefs.POST("shares/:id/leave", middleware.RequiredScopes(types.ScopeFilesWrite),
+				fylvoPrefs.POST("shares/:id/leave", middleware.RequiredScopes(types.ScopeSharesRead, types.ScopeSharesWrite),
 					middleware.HashID(hashid.ShareID), controllers.FylvoLeaveShare)
 			}
 			// Fylvo: in-app updates of Fylvo Desktop, per platform, for signed-in users only.
