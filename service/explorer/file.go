@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/gob"
 	"fmt"
-	"github.com/cloudreve/Cloudreve/v4/application/constants"
-	"github.com/juju/ratelimit"
 	"io"
 	"net/http"
 	"time"
 
+	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
@@ -26,6 +25,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-gonic/gin"
 	"github.com/gofrs/uuid"
+	"github.com/juju/ratelimit"
 	"github.com/samber/lo"
 )
 
@@ -76,6 +76,8 @@ func (service *ArchiveService) DownloadArchived(c *gin.Context) error {
 	}
 
 	util.WithValue(c, inventory.UserCtx{}, requester)
+	// Fylvo: counted with the session, so the last download of a link is not refused here.
+	util.WithValue(c, inventory.ShareDownloadCounted{}, true)
 
 	fm := manager.NewFileManager(dep, requester)
 	defer fm.Recycle()
@@ -99,8 +101,7 @@ func (service *ArchiveService) DownloadArchived(c *gin.Context) error {
 			// Fylvo: the answer is under way. Cut the connection, so the browser reports a
 			// failed download instead of keeping half a ZIP.
 			dep.Logger().Warning("Archive download broke off: %s", err)
-			_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(-time.Second))
-			return nil
+			panic(http.ErrAbortHandler)
 		}
 		c.Writer.Header().Del("Content-Disposition")
 		c.Writer.Header().Del("Content-Type")
@@ -478,15 +479,11 @@ func (s *FileURLService) GetArchiveDownloadSession(c *gin.Context) (*FileURLResp
 	if !shared && !user.Edges.Group.Permissions.Enabled(int(types.GroupPermissionArchiveDownload)) {
 		return nil, serializer.NewError(serializer.CodeGroupNotAllowed, "", nil)
 	}
-	if shared {
-		// Refused here, the page can say why; the download itself checks again.
-		fm := manager.NewFileManager(dep, user)
-		defer fm.Recycle()
-		for _, uri := range uris {
-			if _, err := fm.Get(c, uri, dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityDownloadFile), dbfs.WithNotRoot()); err != nil {
-				return nil, fmt.Errorf("failed to get file: %w", err)
-			}
-		}
+	// Refused here, the page can say why; the download itself checks again.
+	fm := manager.NewFileManager(dep, user)
+	defer fm.Recycle()
+	if err := fm.PrepareArchiveDownload(c, uris); err != nil {
+		return nil, err
 	}
 
 	// Create archive download session

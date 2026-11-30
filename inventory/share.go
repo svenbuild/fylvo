@@ -254,12 +254,13 @@ func (c *shareClient) Viewed(ctx context.Context, share *ent.Share) error {
 }
 
 // Downloaded increments the download count of the share.
-func (c *shareClient) Downloaded(ctx context.Context, share *ent.Share) error {
+func (c *shareClient) Downloaded(ctx context.Context, downloaded *ent.Share) error {
 	stm := c.client.Share.
-		UpdateOneID(share.ID).
+		UpdateOneID(downloaded.ID).
 		AddDownloads(1)
-	if share.RemainDownloads != nil && *share.RemainDownloads >= 0 {
-		stm.AddRemainDownloads(-1)
+	// Fylvo: the last download goes to one of several requests at the same moment.
+	if downloaded.RemainDownloads != nil && *downloaded.RemainDownloads >= 0 {
+		stm.Where(share.RemainDownloadsGT(0)).AddRemainDownloads(-1)
 	}
 	_, err := stm.Save(ctx)
 	return err
@@ -313,6 +314,10 @@ func (c *shareClient) ReserveUpload(ctx context.Context, shareID int, size int64
 	props.Uploaded += min(size, math.MaxInt64-props.Uploaded)
 	return c.client.Share.UpdateOneID(shareID).SetProps(&props).Exec(ctx)
 }
+
+// ShareDownloadCounted is set in the context of a download that was already counted: the download
+// limit of the link is not checked again (Fylvo).
+type ShareDownloadCounted struct{}
 
 func IsValidShare(share *ent.Share) error {
 	// Check if share is expired

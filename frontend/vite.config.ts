@@ -68,7 +68,13 @@ export default defineConfig({
           src: ["node_modules/streamsaver/mitm.html", "node_modules/streamsaver/sw.js"],
           dest: "static/streamsaver",
           // Under this address getRegistration() finds the service worker of the web app.
-          transform: (content) => content.replace("return swReg || navigator", "return navigator"),
+          transform: (content, path) => {
+            const patched = content.replace("return swReg || navigator", "return navigator");
+            if (path.endsWith("mitm.html") && patched == content) {
+              throw new Error("streamsaver/mitm.html has changed, see above");
+            }
+            return patched;
+          },
         },
       ],
     }),

@@ -48,6 +48,25 @@ import {
 // Fylvo: the helper page of StreamSaver from this server, not from its author's site (vite.config.ts).
 streamSaver.mitm = "/static/streamsaver/mitm.html?version=2.0.0";
 
+// Fylvo: StreamSaver needs a service worker, which a page over plain http has not. There the
+// content is collected in memory, as in Safari.
+const createWriteStream = (name: string): WritableStream<Uint8Array> => {
+  if (window.isSecureContext) {
+    return streamSaver.createWriteStream(name);
+  }
+  const chunks: Uint8Array[] = [];
+  return new WritableStream({
+    write: (chunk) => void chunks.push(chunk),
+    close: () => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob(chunks));
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    },
+  });
+};
+
 enum MultipleDownloadOption {
   Browser,
   StreamSaver,
@@ -77,8 +96,8 @@ export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
     // Prepare download options
     // Fylvo: what is shared comes as a ZIP of the server: it needs no memory on the device.
     const shared = files.every((f) => new CrUri(getFileLinkedUri(f)).fs() == Filesystem.share);
-    const sharedRoot = files.length == 1 && !!files[0].metadata?.[Metadata.share_redirect];
-    const serverOnly = shared && !sharedRoot;
+    // A link to a share stands for its root, which the server does not pack.
+    const serverOnly = shared && !files.some((f) => f.metadata?.[Metadata.share_redirect]);
     const options: MultipleDownloadOption[] = [
       serverOnly ? MultipleDownloadOption.Backend : MultipleDownloadOption.StreamSaver,
     ];
@@ -683,7 +702,7 @@ export function streamSaverDownload(files: FileResponse[]): AppThunk {
       }
     }
 
-    const fileStream = streamSaver.createWriteStream(formatLocalTime(dayjs()) + ".zip");
+    const fileStream = createWriteStream(formatLocalTime(dayjs()) + ".zip");
     const {
       siteConfig: {
         explorer: {
@@ -898,7 +917,7 @@ export function downloadSingleFile(file: FileResponse, preferredEntity?: string,
     const streamSaverName = urlRes.urls[0].stream_saver_display_name;
     if (streamSaverName) {
       // remove streamSaverParam from query
-      const fileStream = streamSaver.createWriteStream(streamSaverName);
+      const fileStream = createWriteStream(streamSaverName);
       const res = await fetch(urlRes.urls[0].url);
       const readableStream = res.body;
       if (!readableStream) {
