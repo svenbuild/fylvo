@@ -75,6 +75,9 @@ class FylvoApp : Application(), ImageLoaderFactory {
     /** Fylvo 1.6: text files edited in the app. */
     lateinit var texts: io.github.svenbuild.fylvo.android.data.TextRepository
         private set
+    /** Fylvo: unsaved text of the editor, and where videos were left. */
+    val drafts by lazy { io.github.svenbuild.fylvo.android.data.DraftStore(filesDir.resolve("drafts")) }
+    val playback by lazy { io.github.svenbuild.fylvo.android.data.PlaybackPositions(this) }
     /** Fylvo 1.6: the account's own shares. */
     lateinit var shares: io.github.svenbuild.fylvo.android.data.ShareRepository
         private set
@@ -217,6 +220,8 @@ class FylvoApp : Application(), ImageLoaderFactory {
             // hidden until the same account signs in again.
             step { if (expired) offlineManager.forget() else offlineManager.deleteAll() }
             step { offlineEdits.forget() }
+            // Fylvo: unsaved text stays for the same account after an expired session.
+            if (!expired) step { drafts.clear(); playback.clear() }
             step { syncFolderSettings.clear() }
             step { taskNotifySettings.clear() }
             step {

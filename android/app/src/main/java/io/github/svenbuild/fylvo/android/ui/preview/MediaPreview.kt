@@ -22,7 +22,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import io.github.svenbuild.fylvo.android.FylvoApp
 import io.github.svenbuild.fylvo.android.api.FileObject
+import io.github.svenbuild.fylvo.android.ui.files.FileKind
 import io.github.svenbuild.fylvo.android.ui.files.FilesViewModel
 import io.github.svenbuild.fylvo.android.util.asString
 import io.github.svenbuild.fylvo.android.util.userError
@@ -63,9 +65,18 @@ private fun ActiveMediaPreview(
     var playerError by remember(file.id) { mutableStateOf<String?>(null) }
     // Fylvo: what a refused content address means inside a connected storage.
     var contentError by remember(file.id) { mutableStateOf<io.github.svenbuild.fylvo.android.util.UiText?>(null) }
+    // Fylvo: a video starts where it was left, and the screen stays on while it plays.
+    val video = FileKind.of(file) == FileKind.VIDEO
+    val positions = remember { (context.applicationContext as FylvoApp).playback }
+    var keepOn by remember(file.id) { mutableStateOf(false) }
     val player = remember(file.id) {
         ExoPlayer.Builder(context).build().also { p ->
             p.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) {
+                    keepOn = video && player.playWhenReady &&
+                        (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+                }
+
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     val status = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
                     if (status != null) scope.launch { contentError = viewModel.contentFailed(file, status) }
@@ -75,7 +86,19 @@ private fun ActiveMediaPreview(
         }
     }
 
-    DisposableEffect(player) { onDispose { player.stop(); player.release() } }
+    fun rememberPosition() {
+        // Nothing to remember before the video is loaded.
+        if (video && player.duration > 0) positions.set(file.id, player.currentPosition, player.duration)
+    }
+    DisposableEffect(player) { onDispose { rememberPosition(); player.stop(); player.release() } }
+    // Also on the way: the app may be closed in the background.
+    LaunchedEffect(player, keepOn) {
+        rememberPosition()
+        while (keepOn) {
+            kotlinx.coroutines.delay(5_000)
+            rememberPosition()
+        }
+    }
 
     LaunchedEffect(url) {
         val u = url?.getOrNull() ?: return@LaunchedEffect
@@ -83,7 +106,8 @@ private fun ActiveMediaPreview(
             MediaItem.Builder()
                 .setUri(u)
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(file.name).build())
-                .build()
+                .build(),
+            if (video) positions.get(file.id) else 0L,
         )
         player.prepare()
         player.playWhenReady = true
@@ -106,6 +130,7 @@ private fun ActiveMediaPreview(
                         if (chromeVisible) showController() else hideController()
                     }
                 },
+                update = { it.keepScreenOn = keepOn },
                 modifier = Modifier.fillMaxSize(),
             )
         }

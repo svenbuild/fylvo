@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -35,6 +34,28 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,7 +68,8 @@ import java.io.File
  * Renders the PDF with the platform [PdfRenderer] after downloading it to
  * cache: one bitmap per page, rendered lazily at screen width as the user
  * scrolls. Good enough for payslips and tickets; heavy documents still
- * have "Open with another app".
+ * have "Open with another app". Fylvo: pinch or double tap zooms in; the
+ * pages on screen are then drawn again sharper.
  */
 @Composable
 fun PdfPreview(file: FileObject, viewModel: FilesViewModel, onTap: () -> Unit) {
@@ -61,25 +83,99 @@ fun PdfPreview(file: FileObject, viewModel: FilesViewModel, onTap: () -> Unit) {
 
 @Composable
 private fun PdfPages(local: File, onTap: () -> Unit) {
-    val document = remember(local) { PdfDocument.open(local) }
-    DisposableEffect(document) { onDispose { document?.close() } }
+    val opened by produceState<Result<PdfDocument>?>(initialValue = null, local) {
+        val document = withContext(Dispatchers.IO) { PdfDocument.open(local) }
+        value = document
+        awaitDispose { document.getOrNull()?.close() }
+    }
+    val result = opened
+    if (result == null) {
+        LoadingOverlay(null)
+        return
+    }
+    val document = result.getOrNull()
     if (document == null) {
         FullWidthError(stringResource(R.string.pdf_read_failed))
         return
     }
     val widthPx = with(LocalDensity.current) { (LocalConfiguration.current.screenWidthDp.dp - 24.dp).roundToPx() }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var zoom by remember(document) { mutableStateOf(ZoomState()) }
+    // Sharper in steps, so a pinch does not draw the pages at every move.
+    val sharpness by remember(document) { derivedStateOf { if (zoom.scale < 1.3f) 1 else if (zoom.scale < 2.5f) 2 else 3 } }
+    val fling = remember(document) { arrayOfNulls<Job>(1) }
+
+    fun move(pan: Offset, viewport: Size) {
+        val (next, rest) = zoom.movedBy(pan, viewport)
+        zoom = next
+        // What the zoomed picture cannot move any further scrolls the pages.
+        if (rest != 0f) list.dispatchRawDelta(-rest / zoom.scale)
+    }
 
     LazyColumn(
         Modifier
             .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) },
+            .pointerInput(document) {
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onDoubleTap = { at -> zoom = if (zoom.scale > 1f) ZoomState() else zoom.zoomedBy(2.5f, at, size.toSize()) },
+                )
+            }
+            // Before the list and the pager: two fingers zoom, and one finger moves the zoomed page.
+            // Unzoomed, one finger scrolls the list and swipes to the next file as before.
+            .pointerInput(document) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    fling[0]?.cancel()
+                    val velocity = VelocityTracker()
+                    val viewport = size.toSize()
+                    var moved = Offset.Zero
+                    var active = false
+                    var pinched = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val fingers = event.changes.count { it.pressed }
+                        if (fingers == 0) break
+                        moved += event.calculatePan()
+                        if (fingers > 1) pinched = true
+                        if (pinched || (zoom.scale > 1f && moved.getDistance() > viewConfiguration.touchSlop)) active = true
+                        if (!active) continue
+                        val centroid = event.calculateCentroid(useCurrent = false)
+                        if (fingers > 1 && centroid != Offset.Unspecified) zoom = zoom.zoomedBy(event.calculateZoom(), centroid, viewport)
+                        move(event.calculatePan(), viewport)
+                        event.changes.firstOrNull { it.pressed }?.let { velocity.addPosition(it.uptimeMillis, it.position) }
+                        event.changes.forEach { it.consume() }
+                    }
+                    if (active && !pinched) {
+                        val speed = velocity.calculateVelocity()
+                        fling[0] = scope.launch {
+                            var last = 0f
+                            AnimationState(initialValue = 0f, initialVelocity = speed.y).animateDecay(exponentialDecay()) {
+                                move(Offset(0f, value - last), viewport)
+                                last = value
+                            }
+                        }
+                    }
+                }
+            }
+            .clipToBounds()
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = zoom.scale
+                scaleY = zoom.scale
+                translationX = zoom.offset.x
+                translationY = zoom.offset.y
+            },
+        state = list,
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = chromeTopPadding(), bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(document.pageCount) { index ->
             val ratio = document.aspectRatio(index)
-            val bitmap by produceState<Bitmap?>(initialValue = null, index, widthPx) {
-                value = document.render(index, widthPx)
+            // The picture so far stays until the sharper one is drawn.
+            val bitmap by produceState<Bitmap?>(initialValue = null, index, widthPx, sharpness) {
+                document.render(index, sharpWidth(widthPx, ratio, sharpness))?.let { value = it }
             }
             Box(
                 Modifier
@@ -96,21 +192,30 @@ private fun PdfPages(local: File, onTap: () -> Unit) {
     }
 }
 
-/** Serialises access to PdfRenderer, which is not thread-safe. */
+/** The width a page is drawn at: [sharpness] times [widthPx], but at most [MAX_PAGE_PIXELS] in all. */
+internal fun sharpWidth(widthPx: Int, ratio: Float, sharpness: Int): Int =
+    if (sharpness == 1) widthPx
+    else minOf(widthPx * sharpness, kotlin.math.sqrt(MAX_PAGE_PIXELS * ratio).toInt()).coerceAtLeast(widthPx)
+
+private const val MAX_PAGE_PIXELS = 9_000_000f
+
+/** Serialises access to PdfRenderer, which is not thread-safe and has one page open at a time. */
 private class PdfDocument private constructor(
     private val fd: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
+    private val ratios: FloatArray,
 ) {
     private val lock = Mutex()
-    val pageCount: Int get() = renderer.pageCount
-    private val ratios = HashMap<Int, Float>()
+    private var closed = false
+    val pageCount: Int get() = ratios.size
 
-    fun aspectRatio(index: Int): Float = ratios.getOrPut(index) {
-        renderer.openPage(index).use { it.width.toFloat() / it.height }
-    }
+    fun aspectRatio(index: Int): Float = ratios[index]
 
-    suspend fun render(index: Int, widthPx: Int): Bitmap = withContext(Dispatchers.IO) {
+    /** Null once the document is closed. */
+    suspend fun render(index: Int, widthPx: Int): Bitmap? = withContext(Dispatchers.IO) {
         lock.withLock {
+            if (closed) return@withLock null
+            ensureActive()
             renderer.openPage(index).use { page ->
                 val height = (widthPx.toFloat() * page.height / page.width).toInt().coerceAtLeast(1)
                 createBitmap(widthPx, height).also {
@@ -121,15 +226,25 @@ private class PdfDocument private constructor(
         }
     }
 
+    /** After a page that is being drawn. */
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     fun close() {
-        renderer.close()
-        fd.close()
+        kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+            lock.withLock {
+                closed = true
+                renderer.close()
+                fd.close()
+            }
+        }
     }
 
     companion object {
-        fun open(file: File): PdfDocument? = runCatching {
+        /** Reads the size of every page too: later a page may be open for drawing. Off the main thread. */
+        fun open(file: File): Result<PdfDocument> = runCatching {
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            PdfDocument(fd, PdfRenderer(fd))
-        }.getOrNull()
+            val renderer = PdfRenderer(fd)
+            val ratios = FloatArray(renderer.pageCount) { i -> renderer.openPage(i).use { it.width.toFloat() / it.height } }
+            PdfDocument(fd, renderer, ratios)
+        }
     }
 }
