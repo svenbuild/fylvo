@@ -87,6 +87,14 @@ export interface TreeFileProps extends TreeItemProps {
   canDrop?: boolean;
 }
 
+const ItemIcon = styled("div")(({ theme }) => ({
+  width: 16,
+  marginRight: theme.spacing(1),
+  flexShrink: 0,
+  display: "flex",
+  color: theme.palette.text.secondary,
+}));
+
 const SmallIconButton = styled(IconButton)(() => ({
   fontSize: "0.8rem",
 }));
@@ -276,9 +284,9 @@ const CustomContent = React.memo(
           {icon && !loading && <CaretDownIcon expanded={expanded} />}
           {icon && loading && <FacebookCircularProgress size={12} />}
         </div>
-        <Box sx={{ width: 16, mr: 1, flexShrink: 0, display: "flex", color: "text.secondary" }}>{FileItemIcon}</Box>
+        <ItemIcon>{FileItemIcon}</ItemIcon>
         {fileName}
-        <UnpinButton show={showDelete} uri={uri} />
+        {props.pinned && <UnpinButton show={showDelete} uri={uri} />}
       </CustomContentRoot>
     );
   }),

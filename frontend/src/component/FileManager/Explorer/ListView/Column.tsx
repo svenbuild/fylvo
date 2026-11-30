@@ -239,8 +239,11 @@ export const getColumnTypeDefaults = (
   };
 };
 
+export const listColumnFlex = (column: ListViewColumn) =>
+  `${column.width === undefined && column.type === ColumType.name ? 1 : 0} 0 ${column.width ?? column.defaults.width}px`;
+
 export const listColumnStyle = (column: ListViewColumn) => ({
-  flex: `${column.width === undefined && column.type === ColumType.name ? 1 : 0} 0 ${column.width ?? column.defaults.width}px`,
+  flex: listColumnFlex(column),
   minWidth: 0,
   px: { xs: 1, sm: 1.5 },
 });

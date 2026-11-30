@@ -51,6 +51,8 @@ const ListBody = ({ columns }: ListBodyProps) => {
       style={{
         height: "100%",
       }}
+      // About a row; otherwise the first frame holds one row only, to measure it.
+      defaultItemHeight={33}
       increaseViewportBy={180}
       data={list}
       itemContent={(index, file) => (

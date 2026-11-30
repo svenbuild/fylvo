@@ -9,6 +9,8 @@ import { router } from "../router";
 import SessionManager from "../session";
 import { ErrNames } from "../session/errors.ts";
 import { sendRefreshToken } from "./api.ts";
+import { addEarly, dropEarly, takeEarly } from "./early.ts";
+import { dropListCache } from "../redux/listCache.ts";
 
 export interface requestOpts {
   errorSnackbarMsg: (e: Error) => string;
@@ -194,12 +196,33 @@ function getAccessToken(): AppThunk<Promise<string | undefined>> {
   };
 }
 
+// Requests that start together share one refresh.
+const refreshing: { [refreshToken: string]: Promise<string> | undefined } = {};
+
 function refreshToken(): AppThunk<Promise<string>> {
-  return async (dispatch, _getState) => {
+  return (dispatch, _getState) => {
     const user = SessionManager.currentLogin();
-    const token = await dispatch(sendRefreshToken({ refresh_token: user.token.refresh_token }));
-    SessionManager.refreshToken(user.user.id, token);
-    return token.access_token;
+    const key = user.token.refresh_token;
+    return (refreshing[key] ??= dispatch(sendRefreshToken({ refresh_token: key }))
+      .then((token) => {
+        SessionManager.refreshToken(user.user.id, token);
+        return token.access_token;
+      })
+      .finally(() => delete refreshing[key]));
+  };
+}
+
+// Sends a GET request ahead of its use, see early.ts.
+export function sendEarly(url: string, params: object): AppThunk {
+  return async () => {
+    const token = await SessionManager.getAccessToken().then(
+      (t) => `Bearer ${t}`,
+      () => undefined,
+    );
+    if (token) {
+      const answer = instance.get(url, { params, headers: { Authorization: token } }).then((resp) => resp.data);
+      addEarly(url, params, token, answer);
+    }
   };
 }
 
@@ -227,7 +250,29 @@ export function send<T = any>(
         }
       }
 
-      const resp = await instance.request<Response<T>>(axiosConf);
+      const isRead = !config?.method || config.method == "GET";
+      // Asking for download addresses changes nothing either.
+      const changes = !isRead && url != "/file/url";
+      const early = isRead
+        ? await takeEarly(url, axiosConf.params, axiosConf.headers?.["Authorization"] as string | undefined)
+        : undefined;
+      if (changes) {
+        dropEarly();
+        dropListCache();
+      }
+      let resp: { data: Response<T> };
+      if (early?.code === Code.Success) {
+        resp = { data: early };
+      } else {
+        try {
+          resp = await instance.request<Response<T>>(axiosConf);
+        } finally {
+          if (changes) {
+            dropEarly();
+            dropListCache();
+          }
+        }
+      }
 
       if (resp.data.code !== undefined && resp.data.code !== Code.Success) {
         switch (resp.data.code) {

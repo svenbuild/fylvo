@@ -33,7 +33,7 @@ STAGE="$(mktemp -d)"
 mkdir -p "$STAGE/assets"
 cp -r frontend/build "$STAGE/assets/build"
 if command -v zip >/dev/null 2>&1; then
-  (cd "$STAGE" && zip -q -r assets.zip assets)
+  (cd "$STAGE" && zip -q -r -n .br assets.zip assets)
 else
   (cd "$STAGE" && python -m zipfile -c assets.zip assets)
 fi

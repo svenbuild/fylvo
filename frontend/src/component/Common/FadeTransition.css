@@ -10,8 +10,11 @@
 .fade-exit-active {
   opacity: 0;
 }
-.fade-enter-active,
+/* The old content leaves at once, the new one need not wait for it. */
 .fade-exit-active {
+  transition: opacity 1ms;
+}
+.fade-enter-active {
   transition: opacity 150ms;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }

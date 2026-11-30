@@ -4,8 +4,8 @@ import Artplayer from "artplayer";
 import artplayerPluginChapter from "artplayer-plugin-chapter";
 import artplayerPluginHlsControl from "artplayer-plugin-hls-control";
 import { CrMaskedPrefix } from "./VideoViewer";
-import Hls, { HlsConfig } from "hls.js";
-import mpegts from "mpegts.js";
+import type { default as HlsType, HlsConfig } from "hls.js";
+import type MpegtsType from "mpegts.js";
 import i18next from "i18next";
 import { useEffect, useRef } from "react";
 import "./artplayer.css";
@@ -20,6 +20,7 @@ export interface PlayerProps extends BoxProps {
 
 const playM3u8 =
   (
+    Hls: typeof HlsType,
     urlTransform?: (url: string, isPlaylist?: boolean) => Promise<string>,
     getEntityUrl?: (url: string) => Promise<string>,
   ) =>
@@ -90,7 +91,7 @@ const playM3u8 =
     }
   };
 
-const playFlv = (video: HTMLVideoElement, url: string, art: Artplayer) => {
+const playFlv = (mpegts: typeof MpegtsType) => (video: HTMLVideoElement, url: string, art: Artplayer) => {
   if (mpegts.isSupported()) {
     if (art.flv) art.flv.destroy();
     const flv = mpegts.createPlayer(
@@ -124,61 +125,70 @@ export default function Player({
   const ext = fileExtension(option.title);
 
   useEffect(() => {
-    const opts = {
-      ...option,
-      plugins: [...option.plugins],
-      container: artRef.current,
-      customType: {
-        ...option.customType,
-        m3u8: playM3u8(m3u8UrlTransform, getEntityUrl),
-        flv: playFlv,
-      },
-      type: ext,
+    let art: Artplayer | undefined;
+    let closed = false;
+    const start = async () => {
+      const Hls = ext === "m3u8" ? (await import("hls.js")).default : undefined;
+      const mpegts = ext === "flv" ? (await import("mpegts.js")).default : undefined;
+      if (closed) {
+        return;
+      }
+      const opts = {
+        ...option,
+        plugins: [...option.plugins],
+        container: artRef.current,
+        customType: {
+          ...option.customType,
+          ...(Hls && { m3u8: playM3u8(Hls, m3u8UrlTransform, getEntityUrl) }),
+          ...(mpegts && { flv: playFlv(mpegts) }),
+        },
+        type: ext,
+      };
+
+      if (chapters) {
+        opts.plugins.push(artplayerPluginChapter({ chapters }));
+      }
+
+      if (ext === "m3u8") {
+        opts.plugins.push(
+          artplayerPluginHlsControl({
+            quality: {
+              // Show qualitys in control
+              control: true,
+              // Show qualitys in setting
+              setting: true,
+              // Get the quality name from level
+              getName: (level) => (level.height ? level.height + "P" : i18next.t("application:fileManager.default")),
+              // I18n
+              title: i18next.t("application:fileManager.quality"),
+              auto: i18next.t("application:fileManager.auto"),
+            },
+            audio: {
+              // Show audios in control
+              control: true,
+              // Show audios in setting
+              setting: true,
+              // Get the audio name from track
+              getName: (track) => track.name,
+              // I18n
+              title: i18next.t("application:fileManager.audioTrack"),
+              auto: i18next.t("application:fileManager.auto"),
+            },
+          }),
+        );
+      }
+
+      art = new Artplayer(opts);
+
+      if (getInstance && typeof getInstance === "function") {
+        getInstance(art);
+      }
     };
-
-    if (chapters) {
-      opts.plugins.push(artplayerPluginChapter({ chapters }));
-    }
-
-    if (ext === "m3u8") {
-      opts.plugins.push(
-        artplayerPluginHlsControl({
-          quality: {
-            // Show qualitys in control
-            control: true,
-            // Show qualitys in setting
-            setting: true,
-            // Get the quality name from level
-            getName: (level) => (level.height ? level.height + "P" : i18next.t("application:fileManager.default")),
-            // I18n
-            title: i18next.t("application:fileManager.quality"),
-            auto: i18next.t("application:fileManager.auto"),
-          },
-          audio: {
-            // Show audios in control
-            control: true,
-            // Show audios in setting
-            setting: true,
-            // Get the audio name from track
-            getName: (track) => track.name,
-            // I18n
-            title: i18next.t("application:fileManager.audioTrack"),
-            auto: i18next.t("application:fileManager.auto"),
-          },
-        }),
-      );
-    }
-
-    const art = new Artplayer(opts);
-
-    if (getInstance && typeof getInstance === "function") {
-      getInstance(art);
-    }
+    start();
 
     return () => {
-      if (art && art.destroy) {
-        art.destroy(false);
-      }
+      closed = true;
+      art?.destroy(false);
     };
   }, []);
 

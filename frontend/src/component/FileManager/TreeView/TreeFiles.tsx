@@ -1,6 +1,6 @@
 import { Box } from "@mui/material";
 import path from "path-browserify";
-import React, { useContext, useMemo } from "react";
+import React, { useContext, useDeferredValue, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppSelector } from "../../../redux/hooks.ts";
 import CrUri, { Filesystem } from "../../../util/uri.ts";
@@ -31,7 +31,7 @@ const TreeFiles = React.memo(
     ) => {
       const { t } = useTranslation();
       const fmIndex = useContext(FmIndexContext);
-      const parentsCache = useAppSelector((state) => state.fileManager[fmIndex].tree[p]);
+      const parentsCache = useDeferredValue(useAppSelector((state) => state.fileManager[fmIndex].tree[p]));
       const [limit, setLimit] = React.useState(50);
       const uri = useMemo(() => new CrUri(p), [p]);
       const nodeId = useMemo(() => {

@@ -70,6 +70,9 @@ export interface PhotoBoxProps {
   expose: (state: ExposedProperties) => void;
   // whether an operation is in progress
   isActive: boolean;
+  mayLoad: boolean;
+  // The active image is there (or cannot be shown).
+  onShown: () => void;
 }
 
 const initialState = {
@@ -153,6 +156,8 @@ export default function PhotoBox({
   onReachUp,
   onPhotoResize,
   isActive,
+  mayLoad,
+  onShown,
   expose,
 }: PhotoBoxProps) {
   const [state, updateState] = useSetState(initialState);
@@ -378,6 +383,9 @@ export default function PhotoBox({
   }, [isActive]);
 
   function handlePhotoLoad(params: IPhotoLoadedParams) {
+    if (isActive) {
+      onShown();
+    }
     updateState({
       ...params,
       ...(params.loaded &&
@@ -492,6 +500,7 @@ export default function PhotoBox({
             broken={broken}
             {...attrs}
             onPhotoLoad={handlePhotoLoad}
+            mayLoad={mayLoad}
             loadingElement={loadingElement}
             brokenElement={brokenElement}
           />

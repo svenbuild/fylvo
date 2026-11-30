@@ -1,12 +1,11 @@
 import { Box, styled, useMediaQuery, useTheme } from "@mui/material";
 import { useContext, useEffect, useMemo, useState } from "react";
 import { Navigate, Outlet, useNavigation } from "react-router-dom";
-import { CSSTransition, SwitchTransition } from "react-transition-group";
 import { GroupPermission } from "../../../api/user.ts";
 import { useAppSelector } from "../../../redux/hooks.ts";
 import SessionManager from "../../../session";
 import { GroupBS } from "../../../session/utils.ts";
-import FacebookCircularProgress from "../../Common/CircularProgress.tsx";
+import FacebookCircularProgress, { lateSpinner } from "../../Common/CircularProgress.tsx";
 import { PageVariant, PageVariantContext } from "../NavBarFrame.tsx";
 import { DrawerHeaderContainer } from "./DrawerHeader.tsx";
 
@@ -21,7 +20,7 @@ const StyledLoadingContainer = styled(Box)(() => ({
 export const PageLoading = () => {
   return (
     <StyledLoadingContainer>
-      <FacebookCircularProgress />
+      <FacebookCircularProgress sx={lateSpinner} />
     </StyledLoadingContainer>
   );
 };
@@ -75,21 +74,13 @@ const AppMain = () => {
       component={"main"}
     >
       <DrawerHeaderContainer />
-      <SwitchTransition>
-        <CSSTransition
-          addEndListener={(node, done) => node.addEventListener("transitionend", done, false)}
-          classNames="fade"
-          key={navigation.state !== "idle" ? "loading" : "idle"}
-        >
-          {navigation.state !== "idle" ? (
-            <PageLoading />
-          ) : isDashboard && !isAdmin ? (
-            <Navigate to={"/home"} />
-          ) : (
-            <Outlet />
-          )}
-        </CSSTransition>
-      </SwitchTransition>
+      {navigation.state !== "idle" ? (
+        <PageLoading />
+      ) : isDashboard && !isAdmin ? (
+        <Navigate to={"/home"} />
+      ) : (
+        <Outlet />
+      )}
     </Box>
   );
 };

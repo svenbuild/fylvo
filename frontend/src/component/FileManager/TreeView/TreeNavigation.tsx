@@ -2,7 +2,8 @@ import { Box, Collapse, Fade } from "@mui/material";
 
 import { ChevronRight, ExpandMore } from "@mui/icons-material";
 import { TreeView } from "@mui/x-tree-view";
-import React, { useEffect } from "react";
+import React, { useDeferredValue, useEffect } from "react";
+import { shallowEqual } from "react-redux";
 import { TransitionGroup } from "react-transition-group";
 import { defaultPath, defaultSharedWithMePath, defaultTrashPath } from "../../../hooks/useNavigation.tsx";
 import { useAppSelector } from "../../../redux/hooks.ts";
@@ -28,10 +29,17 @@ export interface TreeNavigationProps {
 
 const TreeNavigation = React.memo(
   ({ index = 0, scrollRef, hideWithDrawer, disableSharedWithMe, disableTrash, showConnected }: TreeNavigationProps) => {
-    const base = useAppSelector((s) => s.fileManager[index].path_root);
-    const path = useAppSelector((s) => s.fileManager[index].pure_path_with_category);
-    const currentFs = useAppSelector((s) => s.fileManager[index].current_fs);
-    const elements = useAppSelector((s) => s.fileManager[index].path_elements);
+    const props = useAppSelector(
+      (s) => ({
+        base: s.fileManager[index].path_root,
+        path: s.fileManager[index].pure_path_with_category,
+        currentFs: s.fileManager[index].current_fs,
+        elements: s.fileManager[index].path_elements,
+      }),
+      shallowEqual,
+    );
+    // The file list is drawn first, the tree (many items, all of them redrawn) right after it.
+    const { base, path, currentFs, elements } = useDeferredValue(props);
     const drawerOpen = useAppSelector((s) => s.globalState.drawerOpen);
     const [expanded, setExpanded] = React.useState<string[]>([]);
 

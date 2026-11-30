@@ -1,12 +1,13 @@
 import { grey } from "@mui/material/colors";
-import { heicTo, isHeic } from "heic-to";
-import * as LivePhotosKit from "livephotoskit";
+import type * as LivePhotosKit from "livephotoskit";
 import React, { useEffect } from "react";
 import { getFileEntityUrl, getFileInfo } from "../../../../api/api.ts";
 import { EntityType, FileResponse, Metadata } from "../../../../api/explorer.ts";
 import { useAppDispatch } from "../../../../redux/hooks.ts";
 import { getFileLinkedUri } from "../../../../util";
+import { cachedFileThumb } from "../../../../redux/thunks/file.ts";
 import { LRUCache } from "../../../../util/lru.ts";
+import { FileManagerIndex } from "../../../FileManager/FileManager.tsx";
 import FacebookCircularProgress from "../../../Common/CircularProgress.tsx";
 import useMountedRef from "./hooks/useMountedRef";
 import "./Photo.less";
@@ -25,6 +26,8 @@ export interface IPhotoProps extends React.HTMLAttributes<HTMLElement> {
   loaded: boolean;
   broken: boolean;
   onPhotoLoad: (params: IPhotoLoadedParams) => void;
+  // The image may be loaded now (see PhotoSlider).
+  mayLoad: boolean;
   loadingElement?: JSX.Element;
   brokenElement?: JSX.Element | ((photoProps: BrokenElementParams) => JSX.Element);
 }
@@ -39,6 +42,7 @@ export default function Photo({
   broken,
   className,
   onPhotoLoad,
+  mayLoad,
   loadingElement,
   brokenElement,
   ...restProps
@@ -69,6 +73,8 @@ export default function Photo({
 
       // Convert blob to File object for isHeic check
       const file = new File([blob], "image", { type: blob.type });
+
+      const { heicTo, isHeic } = await import("heic-to");
 
       // Check if it's actually a HEIC file
       const isHeicBlob = await isHeic(file);
@@ -171,7 +177,8 @@ export default function Photo({
 
       const imgElement = document.getElementById(file.id);
       if (imgElement) {
-        const player = LivePhotosKit.Player(imgElement as HTMLElement);
+        const { Player } = await import("livephotoskit");
+        const player = Player(imgElement as HTMLElement);
         playerRef.current = player;
         player.photoSrc = imgUrl;
         player.videoSrc = livePhotoEntityUrl.urls[0].url;
@@ -212,6 +219,17 @@ export default function Photo({
     };
   }, [imageSrc]);
 
+  // Once started, a load is not stopped.
+  const started = React.useRef(false);
+  started.current ||= mayLoad;
+
+  // The thumbnail is there until the image is. Not for small files: their image may be smaller than
+  // the screen, the thumbnail fills it.
+  const thumb = React.useMemo(
+    () => (file && !version && file.size > 500000 ? dispatch(cachedFileThumb(FileManagerIndex.main, file)) : undefined),
+    [file, version],
+  );
+
   const { onMouseDown, onTouchStart, style, ...rest } = restProps;
 
   // Extract width and height from style if available
@@ -229,7 +247,8 @@ export default function Photo({
   if (file && !broken) {
     return (
       <>
-        {imageSrc && (
+        {!loaded && thumb && <img className="PhotoView__Preview" src={thumb} alt="" draggable={false} />}
+        {imageSrc && started.current && (
           <div onMouseDown={onMouseDown} onTouchStart={onTouchStart} style={{ width, height }}>
             <img
               id={file?.id ?? "photobox-img"}

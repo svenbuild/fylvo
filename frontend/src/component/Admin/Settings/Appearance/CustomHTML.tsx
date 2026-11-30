@@ -11,7 +11,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import { Suspense, useContext } from "react";
+import { lazy, Suspense, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { OutlineIconTextField } from "../../../Common/Form/OutlineIconTextField";
 import Logo from "../../../Common/Logo";
@@ -27,9 +27,10 @@ import MailOutlined from "../../../Icons/MailOutlined";
 import PhoneLaptop from "../../../Icons/PhoneLaptop";
 import PhoneLaptopOutlined from "../../../Icons/PhoneLaptopOutlined";
 import SettingForm from "../../../Pages/Setting/SettingForm";
-import MonacoEditor from "../../../Viewers/CodeViewer/MonacoEditor";
 import { SettingContext } from "../SettingWrapper";
 import { NoMarginHelperText } from "../Settings";
+
+const MonacoEditor = lazy(() => import("../../../Viewers/CodeViewer/MonacoEditor"));
 
 export interface CustomHTMLProps {}
 

@@ -23,6 +23,7 @@ import { useAppDispatch, useAppSelector } from "../../../../redux/hooks.ts";
 import {
   cachedFileThumb,
   fileClicked,
+  filePressed,
   fileDoubleClicked,
   loadFileThumb,
   openFileContextMenu,
@@ -190,6 +191,16 @@ export const useFileBlockState = (props: FileBlockProps) => {
     [file, dispatch, fmIndex, isLoadingIndicator],
   );
 
+  const onMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      e.stopPropagation();
+      if (!isLoadingIndicator && !isTouch) {
+        dispatch(filePressed(fmIndex, file, e));
+      }
+    },
+    [file, dispatch, fmIndex, isLoadingIndicator, isTouch],
+  );
+
   const onDoubleClicked = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
       e.stopPropagation();
@@ -255,6 +266,7 @@ export const useFileBlockState = (props: FileBlockProps) => {
     ref,
     inView,
     fileTag,
+    onMouseDown,
     onDoubleClicked,
     hoverStateOff,
     hoverStateOn,
@@ -282,6 +294,7 @@ const GridFile = memo((props: FileBlockProps) => {
     inView,
     fileTag,
     onClick,
+    onMouseDown,
     onDoubleClicked,
     hoverStateOff,
     hoverStateOn,
@@ -358,10 +371,6 @@ const GridFile = memo((props: FileBlockProps) => {
   const hoverProps = bindDelayedHover(popupState, 800);
   const { open: thumbPopoverOpen, ...rest } = bindPopover(popupState);
 
-  const stopPop = useCallback((e: React.MouseEvent<HTMLElement>) => {
-    e.stopPropagation();
-  }, []);
-
   return (
     <>
       <StyledButtonBase
@@ -374,7 +383,7 @@ const GridFile = memo((props: FileBlockProps) => {
         disabled={disabled}
         onClick={onClick}
         ref={setRefFunc}
-        onMouseDown={stopPop}
+        onMouseDown={onMouseDown}
         onMouseEnter={hoverStateOn}
         onMouseLeave={hoverStateOff}
       >

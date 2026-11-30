@@ -136,7 +136,7 @@ export default abstract class Chunk extends Base {
 
           // Start next chunk immediately if available and no error occurred
           if (!hasError && chunkIndex < chunksToUpload.length) {
-            startUpload(chunksToUpload[chunkIndex++]);
+            return startUpload(chunksToUpload[chunkIndex++]);
           }
         })
         .catch((error) => {
@@ -162,11 +162,6 @@ export default abstract class Chunk extends Base {
 
     // Wait for all uploads to complete or fail
     await Promise.allSettled(initialPromises);
-
-    // Wait for any remaining uploads started by callbacks to finish
-    while (activeCount > 0) {
-      await new Promise((resolve) => setTimeout(resolve, 100)); // Small delay to check active count
-    }
 
     // Throw error immediately if any chunk failed
     if (firstError) {
