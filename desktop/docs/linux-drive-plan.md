@@ -236,8 +236,10 @@ Deviations and additions, decided while building and testing:
   asked for before a local change of that folder is dropped (it would undo the change).
 - **Rename over a file that is still uploading** waits for that upload (gedit saving twice).
 - **Vim:** no identity transfer (`*~` is not a local-only name); documented.
-- **Removal:** while still mounted, changed files are completed from the server (offline:
-  refused, nothing removed); then unmount, wait for running uploads, and copy unsent changes to
+- **Removal:** uploads are waited for; what does not reach the server is named, and the user
+  can remove the drive anyway. While still mounted, changed files are completed from the server
+  (offline: refused, or on the user's word saved as far as they are here, as
+  `<name>.incomplete`); then unmount, wait for running uploads, and copy unsent changes to
   a new folder `~/Fylvo not uploaded/<drive name> <date time>`. The drive stays registered
   until that worked.
 - **From the code reviews (rounds 1 to 3):**

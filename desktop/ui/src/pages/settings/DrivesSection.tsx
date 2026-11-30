@@ -151,15 +151,41 @@ export default function DrivesSection() {
 
     if (!confirmed) return;
 
+    await removeDrive(driveId, driveName, false);
+  };
+
+  // Fylvo: files that did not reach the server are named first. The drive can always go.
+  const removeDrive = async (driveId: string, driveName: string, force: boolean) => {
     setRemoving(driveId);
+    let problem = "";
     try {
-      await invoke("remove_drive", { driveId });
+      const open = await invoke<string[]>("remove_drive", { driveId, force });
+      if (open.length > 0) {
+        const more = open.length > 10 ? `\n${t("settings.moreFiles", { n: open.length - 10 })}` : "";
+        problem = t("settings.filesNotUploaded", { files: open.slice(0, 10).join("\n") + more });
+      }
     } catch (error) {
-      await message(String(error), { kind: "error" });
+      problem = String(error);
     } finally {
       setRemoving(null);
       await fetchDrives();
     }
+    if (!problem) return;
+    if (force) {
+      await message(problem, { kind: "error" });
+    } else {
+      await askToRemove(driveId, driveName, problem);
+    }
+  };
+
+  const askToRemove = async (driveId: string, driveName: string, problem: string) => {
+    const anyway = await ask(`${problem}\n\n${t("settings.disconnectAnywayConfirm", { name: driveName })}`, {
+      title: t("settings.deleteDrive"),
+      kind: "warning",
+      okLabel: t("settings.disconnectAnyway"),
+      cancelLabel: t("settings.cancel"),
+    });
+    if (anyway) await removeDrive(driveId, driveName, true);
   };
 
   const handleReauthorize = async (drive: DriveInfo) => {
@@ -529,8 +555,12 @@ export default function DrivesSection() {
                     color="error"
                     sx={{ ml: "auto" }}
                     startIcon={<DeleteOutlineRounded />}
-                    disabled={removing !== null}
-                    onClick={() => handleDelete(drive.id, drive.name)}
+                    disabled={removing !== null && removing !== drive.id}
+                    onClick={() =>
+                      removing === drive.id
+                        ? askToRemove(drive.id, drive.name, t("settings.finishingUploads"))
+                        : handleDelete(drive.id, drive.name)
+                    }
                   >
                     {removing === drive.id ? t("settings.finishingUploads") : t("settings.deleteDrive")}
                   </SecondaryErrorButton>
