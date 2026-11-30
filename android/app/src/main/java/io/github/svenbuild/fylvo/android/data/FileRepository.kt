@@ -351,16 +351,17 @@ class FileRepository(private val api: ApiClient) {
 
     /**
      * Moves (or copies) [uris] into the folder [dst]. Fylvo: [ids] as for [rename]. [onConflict] says
-     * what happens to taken names, [reportConflicts] asks for them ([ApiException.nameClash]).
+     * what happens to taken names, [reportConflicts] asks for them ([ApiException.nameClash]),
+     * [replaceNames] are the only ones that may be replaced.
      */
     suspend fun move(
         uris: List<String>, dst: String, copy: Boolean, ids: Map<String, String>? = null,
-        onConflict: String? = null, reportConflicts: Boolean = false,
+        onConflict: String? = null, reportConflicts: Boolean = false, replaceNames: List<String>? = null,
     ) {
         writeService(dst).moveFiles(
             MoveFileRequest(
                 uris = uris, dst = dst, copy = copy, ids = ids?.takeIf { it.isNotEmpty() },
-                onConflict = onConflict, reportConflicts = reportConflicts,
+                onConflict = onConflict, reportConflicts = reportConflicts, replaceNames = replaceNames,
             ),
         ).unwrapEmpty()
     }

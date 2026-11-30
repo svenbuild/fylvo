@@ -19,7 +19,7 @@ data class ApiResponse<T>(
     @Transient val nameClash: NameClash? = null,
 )
 
-/** Fylvo: names a move or copy would meet in its target: the first ones ([names]) and how many. */
+/** Fylvo: names a move or copy would meet in its target ([names]; an older server sends only the first 20) and how many. */
 @Serializable
 data class NameClash(val names: List<String> = emptyList(), val total: Int = 0)
 
@@ -215,6 +215,8 @@ data class MoveFileRequest(
     @SerialName("on_conflict") val onConflict: String? = null,
     /** Fylvo: taken names are answered with 40909 and nothing is moved. */
     @SerialName("report_conflicts") val reportConflicts: Boolean = false,
+    /** Fylvo: with "replace" the names the user was asked about; any other taken one is answered with 40909. */
+    @SerialName("replace_names") val replaceNames: List<String>? = null,
 )
 
 /** Fylvo: the answers of [MoveFileRequest.onConflict]. */

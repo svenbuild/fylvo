@@ -27,6 +27,7 @@ import io.github.svenbuild.fylvo.android.R
 import io.github.svenbuild.fylvo.android.api.ConnectedListing
 import io.github.svenbuild.fylvo.android.api.FileObject
 import io.github.svenbuild.fylvo.android.api.NameClash
+import io.github.svenbuild.fylvo.android.data.offline.isNameTaken
 import io.github.svenbuild.fylvo.android.api.ON_CONFLICT_KEEP_BOTH
 import io.github.svenbuild.fylvo.android.api.ON_CONFLICT_REPLACE
 import io.github.svenbuild.fylvo.android.api.ON_CONFLICT_SKIP
@@ -117,10 +118,16 @@ data class EditPrompt(
 /** Fylvo: switching root [rootId] off while [entries] hold changes the server does not have. */
 data class RootEditPrompt(val rootId: String, val name: String, val entries: List<EditEntry>, val busy: Boolean = false)
 
-/** Fylvo: names of a move or copy that are taken in [dst]; nothing was moved yet, the user is asked. */
-data class MoveConflict(val paths: List<String>, val dst: String, val copy: Boolean, val clash: NameClash, val alsoDone: Int) {
-    /** Replacing goes through the trash, which only the own files have. */
-    val canReplace: Boolean get() = CrUri.root(dst) == CrUri.MY_PREFIX
+/**
+ * Fylvo: names of a move or copy that are taken in [dst]; nothing was moved yet, the user is asked.
+ * [here]: what a copy finds in [dst] itself, copied under a free name after the others.
+ */
+data class MoveConflict(
+    val paths: List<String>, val dst: String, val copy: Boolean,
+    val clash: NameClash = NameClash(), val here: List<String> = emptyList(),
+) {
+    /** Replacing goes through the trash, which only the own files have, and takes only names that were asked about. */
+    val canReplace: Boolean get() = CrUri.root(dst) == CrUri.MY_PREFIX && clash.total <= clash.names.size
 }
 
 /** Fylvo: how far [FilesViewModel.sendFiles] is: file [index] of [total], [fraction] of it (null: size unknown). */
@@ -382,7 +389,8 @@ class FilesViewModel(
     /** Fylvo: after a change: the folder again, and the rows of a search or of Home over it. */
     fun reload() {
         if (_state.value.home) loadRecent()
-        if (_state.value.searchQuery != null) runSearch()
+        val s = _state.value
+        if (s.searchQuery != null) runSearch(rows = if (s.selected.isEmpty()) 0 else s.searchResults.size)
         refresh()
     }
 
@@ -415,7 +423,16 @@ class FilesViewModel(
         )
         viewModelScope.launch {
             try {
-                val res = list(uri, pageSize = if (Connected.isConnected(uri)) PAGE_SIZE else (listedRows[uri] ?: 0).coerceIn(PAGE_SIZE, MAX_PAGE_SIZE))
+                val shown = listedRows[uri] ?: 0
+                var res = list(uri, pageSize = if (Connected.isConnected(uri)) PAGE_SIZE else shown.coerceIn(PAGE_SIZE, MAX_PAGE_SIZE))
+                // Fylvo: more rows than one answer brings: all of them, so nothing selected gets lost.
+                while (
+                    !Connected.isConnected(uri) && _state.value.selected.isNotEmpty() && res.files.size < shown &&
+                    !res.pagination.nextToken.isNullOrEmpty() && _state.value.currentUri == uri && generation == refreshGeneration
+                ) {
+                    val page = list(uri, res.pagination.nextToken, MAX_PAGE_SIZE)
+                    res = res.copy(files = res.files + page.files, pagination = page.pagination)
+                }
                 // The user may have moved on while this was in flight, or a newer refresh started.
                 if (_state.value.currentUri != uri || generation != refreshGeneration) return@launch
                 rememberShareNames(uri, res)
@@ -1254,7 +1271,9 @@ class FilesViewModel(
         select()
         val start = _state.value
         if (start.selected.isEmpty() || start.selectingAll) return
-        val search = start.searchQuery != null
+        // A kind chip in a folder filters its rows: the folder is what has more pages.
+        val local = start.localSearch
+        val search = start.searchQuery != null && !local
         if (if (search) start.searchNextToken == null else start.nextToken == null || start.inConnected) return
         _state.update { it.copy(selectingAll = true) }
         viewModelScope.launch {
@@ -1263,12 +1282,13 @@ class FilesViewModel(
                 var before: Any? = null
                 while (true) {
                     val s = _state.first { if (search) !it.searchLoading && !it.searchLoadingMore else !it.loading && !it.revalidating && !it.loadingMore }
-                    if (s.selected.isEmpty() || (s.searchQuery != null) != search || if (search) round != searchRound else s.currentUri != start.currentUri) break
+                    if (s.selected.isEmpty() || s.localSearch != local || (s.searchQuery != null) != (search || local) || if (search) round != searchRound else s.currentUri != start.currentUri) break
                     val token = (if (search) s.searchNextToken else s.nextToken)
+                    if (local) runSearch()
                     select()
                     if (token == null) break
                     // Nothing new came: the page failed. Never a part that looks like everything.
-                    val now = token to s.shownFiles.size
+                    val now = token to (if (search) s.searchResults else s.files).size
                     if (now == before) {
                         _state.update { it.copy(snackbar = UiMessage(UiText.Plural(R.plurals.select_all_partly, it.selected.size, it.selected.size), long = true)) }
                         break
@@ -1371,9 +1391,7 @@ class FilesViewModel(
             return
         }
         viewModelScope.launch {
-            val copied = if (copy) here else emptyList()
-            if (copied.isNotEmpty() && !transfer(copied, dst, copy = true, ON_CONFLICT_KEEP_BOTH, count = copied.size, undo = false)) return@launch
-            if (others.isNotEmpty()) send(MoveConflict(others, dst, copy, NameClash(), alsoDone = copied.size), onConflict = null)
+            send(MoveConflict(others, dst, copy, here = if (copy) here else emptyList()), onConflict = null)
         }
     }
 
@@ -1385,24 +1403,32 @@ class FilesViewModel(
     }
 
     private suspend fun send(m: MoveConflict, onConflict: String?) {
-        val skipped = if (onConflict == ON_CONFLICT_SKIP) m.clash.total else 0
-        // Undo of a replacing move would leave the replaced file in the trash.
-        transfer(m.paths, m.dst, m.copy, onConflict, m.paths.size - skipped + m.alsoDone, undo = !m.copy && onConflict != ON_CONFLICT_REPLACE, m.alsoDone)
+        val done = m.paths.size - if (onConflict == ON_CONFLICT_SKIP) m.clash.total else 0
+        // What may have to be asked about goes first: a cancelled copy has copied nothing.
+        if (m.paths.isNotEmpty() && !transfer(m, onConflict, done)) return
+        if (m.here.isNotEmpty()) transfer(MoveConflict(m.here, m.dst, copy = true), ON_CONFLICT_KEEP_BOTH, done + m.here.size)
     }
 
     /**
-     * Fylvo: moves or copies [paths] into [dst], outside connected storages. Without [onConflict] taken
-     * names are asked about (an older server answers with its error instead). True when it is done.
+     * Fylvo: moves or copies what [m] names, outside connected storages. Without [onConflict] taken names
+     * are asked about (an older server answers with its error instead), as are those that were taken after
+     * the user chose to replace the others. True when it is done.
      */
-    private suspend fun transfer(paths: List<String>, dst: String, copy: Boolean, onConflict: String?, count: Int, undo: Boolean, alsoDone: Int = 0): Boolean {
+    private suspend fun transfer(m: MoveConflict, onConflict: String?, count: Int): Boolean {
+        val (paths, dst, copy) = m
+        // Undo of a replacing move would leave the replaced file in the trash.
+        val undo = !copy && onConflict != ON_CONFLICT_REPLACE
         val rows = if (undo && (paths + dst).all { CrUri.root(it) == CrUri.MY_PREFIX }) rowIds(paths) else null
         try {
-            repo.move(paths, dst, copy, onConflict = onConflict, reportConflicts = onConflict == null)
+            repo.move(
+                paths, dst, copy, onConflict = onConflict, reportConflicts = onConflict == null,
+                replaceNames = m.clash.names.takeIf { onConflict == ON_CONFLICT_REPLACE },
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             val clash = (e as? ApiException)?.nameClash
-            if (clash != null) _state.update { it.copy(moveConflict = MoveConflict(paths, dst, copy, clash, alsoDone)) }
+            if (clash != null) _state.update { it.copy(moveConflict = m.copy(clash = clash)) }
             else reportFailure(e, paths)
             return false
         }
@@ -1422,7 +1448,8 @@ class FilesViewModel(
 
     /**
      * Fylvo: moves back what a move of [rows] (id to old address) put into [dst]: only the files with
-     * the same ids that are still there. A name taken meanwhile is the server's error, nothing is replaced.
+     * the same ids that are still there. One whose name is taken there comes back under a free one, nothing
+     * is replaced.
      */
     private fun undoMove(rows: Map<String, String>, dst: String, count: Int) {
         viewModelScope.launch {
@@ -1435,12 +1462,18 @@ class FilesViewModel(
                     token = page.pagination.nextToken
                 } while (found.size < rows.size && !token.isNullOrEmpty())
                 found.groupBy { CrUri.parent(rows.getValue(it.id)) }.forEach { (parent, files) ->
-                    repo.move(files.map { it.path }, parent, copy = false)
+                    repo.move(files.map { it.path }, parent, copy = false, onConflict = ON_CONFLICT_KEEP_BOTH)
                     listingCache.remove(parent)
-                    // "Keep both" had given it another name.
+                    // "Keep both" had given it another name, or just now gave it one.
                     files.forEach { f ->
                         val name = CrUri.fileName(rows.getValue(f.id))
-                        if (f.name != name) repo.rename(CrUri.join(parent, f.name), name)
+                        if (f.name == name) return@forEach
+                        val back = repo.fileById(f.id) ?: return@forEach
+                        try {
+                            repo.rename(back.path, name)
+                        } catch (e: ApiException) {
+                            if (!isNameTaken(e.code)) throw e
+                        }
                     }
                 }
                 _state.update {
@@ -1614,7 +1647,8 @@ class FilesViewModel(
         else -> setOf(FileKind.DOCUMENT, FileKind.PDF, FileKind.SPREADSHEET, FileKind.PRESENTATION, FileKind.CODE)
     }
 
-    private fun runSearch(debounceMs: Long = 0) {
+    /** [rows]: the same search again: at least so many results, so nothing selected gets lost. */
+    private fun runSearch(debounceMs: Long = 0, rows: Int = 0) {
         searchJob?.cancel()
         searchRound++
         // A kind chip inside a folder only filters the rows of that folder; nothing is searched.
@@ -1639,7 +1673,14 @@ class FilesViewModel(
             if (debounceMs > 0) kotlinx.coroutines.delay(debounceMs)
             try {
                 if (uri.startsWith("fulltext:")) {
-                    val (files, snippets, total) = fullTextPage(uri.removePrefix("fulltext:"), 0)
+                    var (files, snippets, total) = fullTextPage(uri.removePrefix("fulltext:"), 0)
+                    while (files.size < minOf(rows.toLong(), total)) {
+                        val page = fullTextPage(uri.removePrefix("fulltext:"), files.size)
+                        val more = page.first.filter { f -> files.none { it.path == f.path } }
+                        if (more.isEmpty()) break
+                        files = files + more
+                        snippets = snippets + page.second
+                    }
                     _state.value = _state.value.copy(
                         searchLoading = false, searchResults = files, searchSnippets = snippets, searchFullTextTotal = total, selected = selectedIn(files),
                         searchNextToken = if (files.size < total) "more" else null,
@@ -1647,16 +1688,20 @@ class FilesViewModel(
                     prefetchThumbs(files)
                     return@launch
                 }
-                val res = repo.list(uri, orderBy = "updated_at", orderDirection = "desc")
+                var res = repo.list(uri, orderBy = "updated_at", orderDirection = "desc")
                 autoPages = 0
-                val found = matchSearch(res.files)
+                var found = matchSearch(res.files)
+                while (found.size < rows && !res.pagination.nextToken.isNullOrEmpty()) {
+                    res = repo.list(uri, pageToken = res.pagination.nextToken, orderBy = "updated_at", orderDirection = "desc", pageSize = MAX_PAGE_SIZE)
+                    found = found + matchSearch(res.files)
+                }
                 _state.value = _state.value.copy(
                     searchLoading = false,
                     searchResults = found,
                     selected = selectedIn(found),
                     searchNextToken = res.pagination.nextToken,
                 )
-                prefetchThumbs(res.files)
+                prefetchThumbs(found)
                 fillShortPage()
             } catch (_: CancellationException) {
             } catch (e: Exception) {
