@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { DialogContent, List, ListItemButton, ListItemText } from "@mui/material";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks.ts";
-import React, { useCallback } from "react";
-import DraggableDialog from "./DraggableDialog.tsx";
+import { useCallback, useEffect } from "react";
+import DraggableDialog, { StyledDialogContentText } from "./DraggableDialog.tsx";
 import { selectOptionDialogPromisePool } from "../../redux/thunks/dialog.ts";
 import { closeSelectOptionDialog } from "../../redux/globalStateSlice.ts";
 
@@ -12,8 +12,16 @@ const SelectOption = () => {
 
   const open = useAppSelector((state) => state.globalState.selectOptionDialogOpen);
   const title = useAppSelector((state) => state.globalState.selectOptionTitle);
+  const message = useAppSelector((state) => state.globalState.selectOptionMessage);
   const promiseId = useAppSelector((state) => state.globalState.selectOptionPromiseId);
   const options = useAppSelector((state) => state.globalState.selectOptionDialogOptions);
+
+  // Fylvo: whoever waits for the answer also learns that the dialog went away without one (another
+  // page, another question).
+  useEffect(
+    () => (open && promiseId ? () => selectOptionDialogPromisePool[promiseId]?.reject("cancel") : undefined),
+    [open, promiseId],
+  );
 
   const onClose = useCallback(() => {
     dispatch(closeSelectOptionDialog());
@@ -24,10 +32,10 @@ const SelectOption = () => {
 
   const onAccept = useCallback(
     (v: any) => {
-      dispatch(closeSelectOptionDialog());
       if (promiseId) {
         selectOptionDialogPromisePool[promiseId]?.resolve(v);
       }
+      dispatch(closeSelectOptionDialog());
     },
     [promiseId],
   );
@@ -42,6 +50,7 @@ const SelectOption = () => {
       }}
     >
       <DialogContent>
+        {message && <StyledDialogContentText>{message}</StyledDialogContentText>}
         <List component="nav">
           {options?.map((o) => (
             <ListItemButton key={o.value} onClick={() => onAccept(o.value)}>

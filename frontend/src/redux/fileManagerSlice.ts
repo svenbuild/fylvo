@@ -63,6 +63,8 @@ export interface SingleManager {
   deleteFileModalSelected?: FileResponse[];
   deleteFileModalPromiseId?: string;
   deleteFileModalLoading?: boolean;
+  // Fylvo: opened to delete permanently (Shift+Delete, "Permanently delete" in the menu).
+  deleteFileModalPermanent?: boolean;
 
   // Rename file dialog
   renameFileModalOpen?: boolean;
@@ -379,14 +381,17 @@ export const fileManagerSlice = createSlice({
     },
     setFileDeleteModal: (
       state,
-      action: PayloadAction<FileManagerArgsBase<[boolean, FileResponse[] | undefined, string | undefined, boolean]>>,
+      action: PayloadAction<
+        FileManagerArgsBase<[boolean, FileResponse[] | undefined, string | undefined, boolean, boolean?]>
+      >,
     ) => {
       const index = action.payload.index;
-      const [open, selected, promiseId, loading] = action.payload.value;
+      const [open, selected, promiseId, loading, permanent] = action.payload.value;
       state[index].deleteFileModalOpen = open;
       state[index].deleteFileModalSelected = selected;
       state[index].deleteFileModalPromiseId = promiseId;
       state[index].deleteFileModalLoading = loading;
+      state[index].deleteFileModalPermanent = permanent;
     },
     setFileDeleteModalLoading: (state, action: PayloadAction<FileManagerArgsBase<boolean>>) => {
       const index = action.payload.index;

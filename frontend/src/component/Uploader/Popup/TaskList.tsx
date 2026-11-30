@@ -18,6 +18,7 @@ import {
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import UploadTask from "./UploadTask.tsx";
+import { uploadListClass } from "./uploadListClass.ts";
 import MoreActions from "./MoreActions.js";
 import { Virtuoso } from "react-virtuoso";
 import Base, { Status } from "../core/uploader/base";
@@ -89,7 +90,7 @@ const filters: {
   [key: string]: (u: Base) => boolean;
 } = {
   default: (_u) => true,
-  ongoing: (u) => u.status < Status.finished,
+  ongoing: (u) => u.status < Status.finished || u.waiting,
 };
 
 export interface TaskListProps {
@@ -241,6 +242,7 @@ export default function TaskList({
         cleanFinished={() => setUploaders((u) => u.filter(filters["ongoing"]))}
       />
       <StyledDialog
+        className={uploadListClass}
         fullScreen={fullScreen}
         open={open}
         onClose={close}

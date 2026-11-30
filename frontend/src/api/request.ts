@@ -161,6 +161,10 @@ export const Code = {
   ArchiveEncrypted: 40906,
   ArchiveWrongPassword: 40907,
   ArchiveIncomplete: 40908,
+  // Fylvo: a name is already there / is there in other upper and lower case
+  ObjectExists: 40004,
+  NameCaseTaken: 40905,
+  NameTakenBatch: 40909,
 };
 
 export const CrHeaderPrefix = "X-Cr-";

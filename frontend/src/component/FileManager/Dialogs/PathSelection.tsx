@@ -1,17 +1,22 @@
-import { DialogContent, Typography, useMediaQuery, useTheme } from "@mui/material";
+import { Button, DialogContent, Stack, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { useCallback, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { FileResponse, FileType, NavigatorCapability } from "../../../api/explorer.ts";
 import { inConnectedStorage } from "../../../api/connected.ts";
 import Boolset from "../../../util/boolset.ts";
 import { FileManagerIndex } from "../FileManager.tsx";
-import { closePathSelectionDialog } from "../../../redux/globalStateSlice.ts";
+import { ContextMenuTypes } from "../../../redux/fileManagerSlice.ts";
+import { closePathSelectionDialog, CreateNewDialogType } from "../../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
-import { pathSelectionDialogPromisePool } from "../../../redux/thunks/dialog.ts";
+import { pathSelectionDialogPromisePool, requestCreateNew } from "../../../redux/thunks/dialog.ts";
+import { navigateToPath } from "../../../redux/thunks/filemanager.ts";
 import CrUri, { Filesystem } from "../../../util/uri.ts";
 import DraggableDialog from "../../Dialogs/DraggableDialog.tsx";
+import FolderAdd from "../../Icons/FolderAdd.tsx";
+import useActionDisplayOpt from "../ContextMenu/useActionDisplayOpt.ts";
 import FileBadge from "../FileBadge.tsx";
 import FolderPicker, { useFolderSelector } from "../FolderPicker.tsx";
+import RecentTargets from "./RecentTargets.tsx";
 
 export const PathSelectionVariantOptions = {
   copy: "copy",
@@ -146,6 +151,27 @@ const PathSelection = () => {
   const sourcePath = useAppSelector((state) => state.fileManager[FileManagerIndex.main].path);
   // The folder open in the picker, the destination when no row is selected.
   const openFolder = useAppSelector((state) => state.fileManager[FileManagerIndex.selector].list?.parent);
+  // Fylvo: a new folder in the folder that is open here (on phones there is no other way to make one).
+  const isMobile = useMediaQuery(useTheme().breakpoints.down("sm"));
+  const canCreateFolder = useActionDisplayOpt(
+    [],
+    ContextMenuTypes.empty,
+    openFolder,
+    FileManagerIndex.selector,
+  ).showCreateFolder;
+  const onNewFolder = useCallback(() => {
+    dispatch(
+      requestCreateNew(
+        FileManagerIndex.selector,
+        CreateNewDialogType.folder,
+        t("application:fileManager.newlyCreatedFolder"),
+      ),
+    ).then(
+      // The phone shows only the tree, so the new folder is opened there.
+      (folder) => isMobile && dispatch(navigateToPath(FileManagerIndex.selector, folder.path)),
+      () => undefined,
+    );
+  }, [dispatch, t, isMobile]);
   // Its rights count only once its listing is there (not those of the folder before).
   const destinationRow =
     selectedFile ??
@@ -219,7 +245,18 @@ const PathSelection = () => {
       loading={loading}
       disabled={disabled}
       secondaryAction={
-        <SelectedFolderIndicator variant={variantProps} selectedFile={selectedFile} selectedPath={selectedPath} />
+        <Stack direction={"row"} spacing={1} sx={{ alignItems: "center", minWidth: 0 }}>
+          <Button
+            color="inherit"
+            startIcon={<FolderAdd />}
+            disabled={!canCreateFolder}
+            onClick={onNewFolder}
+            sx={{ flexShrink: 0 }}
+          >
+            {t("application:fileManager.newFolder")}
+          </Button>
+          <SelectedFolderIndicator variant={variantProps} selectedFile={selectedFile} selectedPath={selectedPath} />
+        </Stack>
       }
       onAccept={onAccept}
       dialogProps={{
@@ -238,7 +275,9 @@ const PathSelection = () => {
       <DialogContent
         sx={{
           display: "flex",
+          flexDirection: "column",
           pb: 0,
+          "& > .MuiBox-root:has(> .MuiGrid2-container)": { flexGrow: 1, minHeight: 0 },
           "& > .MuiBox-root > .MuiGrid2-container": { m: 0 },
           "& > .MuiBox-root > .MuiGrid2-container > .MuiGrid2-root:first-of-type": {
             width: { xs: "100%", md: 170 },
@@ -253,6 +292,9 @@ const PathSelection = () => {
           },
         }}
       >
+        {(variant == PathSelectionVariantOptions.copy || variant == PathSelectionVariantOptions.move) && (
+          <RecentTargets sourcePath={sourcePath} isCopy={variant == PathSelectionVariantOptions.copy} />
+        )}
         <FolderPicker
           disableSharedWithMe={variantProps.disableSharedWithMe}
           disableTrash={variantProps.disableTrash}

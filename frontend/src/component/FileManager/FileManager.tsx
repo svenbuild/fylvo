@@ -14,9 +14,11 @@ import {
   goUp,
   openSelected,
   pasteClipboard,
+  pasteFiles,
   renameSelected,
   undoLast,
 } from "../../redux/thunks/shortcuts.ts";
+import { uploadListClass } from "../Uploader/Popup/uploadListClass.ts";
 import ImageViewer from "../Viewers/ImageViewer/ImageViewer.tsx";
 import Explorer from "./Explorer/Explorer.tsx";
 import { FmIndexContext } from "./FmIndexContext.tsx";
@@ -30,6 +32,10 @@ export const FileManagerIndex = {
   main: 0,
   selector: 1,
 };
+
+// Fylvo: what keeps the keys from the file view. The upload list does not keep a paste from it.
+const openModals = ".MuiModal-root:not(.MuiModal-hidden)";
+const openViewer = ".PhotoView-Portal";
 
 export interface FileManagerProps {
   index?: number;
@@ -66,6 +72,7 @@ export const FileManager = ({ index = 0, initialPath, skipRender }: FileManagerP
 
   // Fylvo: the keys of a file manager, while the file view (view) has the focus, or nothing has
   // it (see below). Keys typed into a field are left alone.
+  const pasteTimer = useRef<ReturnType<typeof setTimeout>>();
   const handleKey = useCallback(
     (e: KeyboardEvent, view: HTMLElement) => {
       const target = e.target as HTMLElement;
@@ -96,7 +103,13 @@ export const FileManager = ({ index = 0, initialPath, skipRender }: FileManagerP
             }
             break;
           case "v":
-            action = () => dispatch(pasteClipboard(index));
+            // Fylvo: the paste event that follows tells what is in the clipboard (onPaste). A browser
+            // that sends none here pastes the remembered files.
+            clearTimeout(pasteTimer.current);
+            pasteTimer.current = setTimeout(() => {
+              pasteTimer.current = undefined;
+              dispatch(pasteClipboard(index));
+            }, 200);
             break;
           case "z":
             action = () => dispatch(undoLast(index));
@@ -107,6 +120,13 @@ export const FileManager = ({ index = 0, initialPath, skipRender }: FileManagerP
             }
             break;
         }
+      } else if (
+        e.shiftKey &&
+        !e.altKey &&
+        !otherMod &&
+        (isMacbook ? mod && key == "Backspace" : !mod && key == "Delete")
+      ) {
+        action = () => dispatch(deleteSelected(index, true));
       } else if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
         switch (key) {
           case "Delete":
@@ -155,6 +175,38 @@ export const FileManager = ({ index = 0, initialPath, skipRender }: FileManagerP
     [dispatch, index],
   );
 
+  // Fylvo: Ctrl+V in the file view, on the page itself or in the upload list, but not in a field or
+  // while a dialog, menu or viewer is open.
+  useEffect(() => {
+    if (index != FileManagerIndex.main) {
+      return;
+    }
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement;
+      const here =
+        !!viewRef.current?.contains(target) || target == document.body || !!target.closest?.(`.${uploadListClass}`);
+      if (
+        !here ||
+        target.isContentEditable ||
+        target.closest?.("input, textarea, select") ||
+        document.querySelector(`${openModals}:not(.${uploadListClass}), ${openViewer}`)
+      ) {
+        return;
+      }
+      const asked = pasteTimer.current !== undefined;
+      clearTimeout(pasteTimer.current);
+      pasteTimer.current = undefined;
+      if (e.clipboardData?.files.length) {
+        e.preventDefault();
+        dispatch(pasteFiles(index, e.clipboardData));
+      } else if (asked) {
+        dispatch(pasteClipboard(index));
+      }
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [dispatch, index]);
+
   // Keys in a menu or dialog opened from here (they are portals) are left alone.
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLElement>) => {
@@ -172,11 +224,7 @@ export const FileManager = ({ index = 0, initialPath, skipRender }: FileManagerP
       return;
     }
     const onPageKey = (e: KeyboardEvent) => {
-      if (
-        e.target == document.body &&
-        viewRef.current &&
-        !document.querySelector(".MuiModal-root:not(.MuiModal-hidden), .PhotoView-Portal")
-      ) {
+      if (e.target == document.body && viewRef.current && !document.querySelector(`${openModals}, ${openViewer}`)) {
         handleKey(e, viewRef.current);
       }
     };

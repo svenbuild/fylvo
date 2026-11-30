@@ -33,6 +33,15 @@ const DeleteConfirmation = () => {
   const targets = useAppSelector((state) => state.fileManager[0].deleteFileModalSelected);
   const promiseId = useAppSelector((state) => state.fileManager[0].deleteFileModalPromiseId);
   const loading = useAppSelector((state) => state.fileManager[0].deleteFileModalLoading);
+  const permanent = useAppSelector((state) => state.fileManager[0].deleteFileModalPermanent);
+
+  // Fylvo: every question starts without the choices made in the one before.
+  const [askedId, setAskedId] = useState(promiseId);
+  if (promiseId && promiseId != askedId) {
+    setAskedId(promiseId);
+    setUnlink(false);
+    setSkipSoftDelete(!!permanent);
+  }
 
   const hasTrashFiles = useMemo(() => {
     if (targets) {

@@ -21,6 +21,7 @@ import {
   sendUpdateFile,
 } from "../../api/api.ts";
 import {
+  ConflictChoice,
   ConflictDetail,
   DirectLink,
   FileResponse,
@@ -29,12 +30,24 @@ import {
   ListResponse,
   Metadata,
   MetadataPatch,
+  MoveConflict,
+  MoveFileService,
   NewFileTemplate,
+  StoragePolicy,
   Viewer,
 } from "../../api/explorer.ts";
 import { AppError, Code, Response } from "../../api/request.ts";
-import { DefaultCloseAction, ViewDstAction, ViewTaskAction } from "../../component/Common/Snackbar/snackbar.tsx";
-import { canShowInfo, getActionOpt } from "../../component/FileManager/ContextMenu/useActionDisplayOpt.ts";
+import {
+  DefaultCloseAction,
+  UndoAction,
+  ViewDstAction,
+  ViewTaskAction,
+} from "../../component/Common/Snackbar/snackbar.tsx";
+import {
+  canShowInfo,
+  DisplayOption,
+  getActionOpt,
+} from "../../component/FileManager/ContextMenu/useActionDisplayOpt.ts";
 import { DeleteOption } from "../../component/FileManager/Dialogs/DeleteConfirmation.tsx";
 import { PathSelectionVariantOptions } from "../../component/FileManager/Dialogs/PathSelection.tsx";
 import { Tag } from "../../component/FileManager/Dialogs/Tags.tsx";
@@ -44,11 +57,11 @@ import { MinPageSize } from "../../component/FileManager/TopBar/ViewOptionPopove
 import { loadingDebounceMs } from "../../constants";
 import { defaultPath } from "../../hooks/useNavigation.tsx";
 import SessionManager, { UserSettings } from "../../session";
-import { addRecentUsedColor, addUsedTags } from "../../session/utils.ts";
+import { addRecentTarget, addRecentUsedColor, addUsedTags } from "../../session/utils.ts";
 import { fileExtension, getFileLinkedUri } from "../../util";
 import Boolset from "../../util/boolset.ts";
 import { canCopyMoveTo } from "../../util/permission.ts";
-import { rememberUndo } from "./undo.ts";
+import { rememberUndo, UndoEntry } from "./undo.ts";
 import CrUri, { Filesystem } from "../../util/uri.ts";
 import {
   addSelected,
@@ -82,7 +95,14 @@ import {
 } from "../globalStateSlice.ts";
 import { ConfigLoadState, Viewers } from "../siteConfigSlice.ts";
 import { AppThunk } from "../store.ts";
-import { confirmOperation, deleteConfirmation, renameForm, requestCreateNew, selectPath } from "./dialog.ts";
+import {
+  askConflict,
+  confirmOperation,
+  deleteConfirmation,
+  renameForm,
+  requestCreateNew,
+  selectPath,
+} from "./dialog.ts";
 import { downloadSingleFile } from "./download.ts";
 import { navigateReconcile, navigateToPath, refreshFileList, updateUserCapacity } from "./filemanager.ts";
 import { queueLoadShareInfo } from "./share.ts";
@@ -735,20 +755,39 @@ export function validateFileName(
   };
 }
 
-export function deleteFile(index: number, files: FileResponse[]): AppThunk<Promise<void>> {
+// Fylvo: own files that a delete only moves to the trash, so it can be taken back. Not for the files
+// of another account (as an administrator), and not when the trash keeps nothing.
+export const goesToOwnTrash = (files: FileResponse[]) => {
+  const user = SessionManager.currentLoginOrNull()?.user;
+  return (
+    files.length > 0 &&
+    !!user &&
+    (user.group?.trash_retention ?? 0) > 0 &&
+    files.every((f) => {
+      const uri = new CrUri(f.path);
+      return uri.fs() == Filesystem.my && (!uri.id() || uri.id() == user.id) && !f.metadata?.[Metadata.restore_uri];
+    })
+  );
+};
+
+// permanent: the question starts with "permanently" ticked (only where that can be chosen).
+export function deleteFile(index: number, files: FileResponse[], permanent?: boolean): AppThunk<Promise<void>> {
   return async (dispatch, _getState) => {
     dispatch(closeContextMenu({ index, value: undefined }));
 
-    // Ask for confirmation and advanced delete options
-    let opt: DeleteOption;
-    try {
-      opt = await dispatch(deleteConfirmation(index, files));
-    } catch (e) {
-      // operation canceled
-      return;
+    // Fylvo: no question for own files that only go to the trash; the message has an "Undo".
+    const ownTrash = goesToOwnTrash(files);
+    let opt: DeleteOption = {};
+    if (!ownTrash || permanent) {
+      // Ask for confirmation and advanced delete options
+      try {
+        opt = await dispatch(deleteConfirmation(index, files, permanent && ownTrash));
+      } catch (e) {
+        // operation canceled
+        return;
+      }
+      dispatch(setFileDeleteModalLoading({ index, value: true }));
     }
-
-    dispatch(setFileDeleteModalLoading({ index, value: true }));
 
     let deleted = files;
     // Fylvo: a connected storage takes at most 100 entries per request, each with its row id.
@@ -757,7 +796,7 @@ export function deleteFile(index: number, files: FileResponse[]): AppThunk<Promi
     let failed = false;
     for (const [i, group] of groups.entries()) {
       try {
-        await dispatch(
+        const request = dispatch(
           sendDeleteFiles({
             uris: group.map((f) => f.path),
             unlink: opt.unlink,
@@ -765,6 +804,9 @@ export function deleteFile(index: number, files: FileResponse[]): AppThunk<Promi
             ids: connectedIds(group),
           }),
         );
+        await (ownTrash && !permanent
+          ? longRunningTaskWithSnackbar(request, "application:modals.processingDeletion")
+          : request);
       } catch (e) {
         failed = true;
         const partialSuccess = e instanceof AppError && e.aggregatedError;
@@ -795,7 +837,16 @@ export function deleteFile(index: number, files: FileResponse[]): AppThunk<Promi
       !opt.unlink &&
       !opt.skip_soft_delete &&
       deleted.every((f) => new CrUri(f.path).fs() == Filesystem.my && !f.metadata?.[Metadata.restore_uri]);
-    rememberUndo(toTrash && deleted.length > 0 ? { kind: "trash", files: deleted } : { kind: "none" });
+    const undo: UndoEntry = toTrash && deleted.length > 0 ? { kind: "trash", files: deleted } : { kind: "none" };
+    rememberUndo(undo);
+    if (ownTrash && undo.kind == "trash") {
+      enqueueSnackbar({
+        message: i18next.t("application:modals.movedToTrash", { num: deleted.length }),
+        variant: "success",
+        autoHideDuration: 10000,
+        action: UndoAction(undo),
+      });
+    }
 
     await dispatch(processFileListDiff(FileManagerIndex.main, deleted));
     await dispatch(processFileListDiff(FileManagerIndex.selector, deleted, false));
@@ -892,6 +943,7 @@ export function processDnd(index: number, src: DragItem, dst: DropResult): AppTh
 
 // ignore if exist src file that is equal to dst file, or the parent of dst file
 // TODO: validate bypass by share
+// Fylvo: files that are in the destination already are handled by moveFiles.
 function checkMovePrecondition(srcFiles: FileResponse[], dst: string) {
   return srcFiles.some((src) => {
     if (src.path === dst || getFileLinkedUri(src) == dst) return true;
@@ -903,11 +955,34 @@ function checkMovePrecondition(srcFiles: FileResponse[], dst: string) {
       });
       return true;
     }
-    const srcUri = new CrUri(src.path);
-    if (srcUri.parent().toString() == dst) {
-      return true;
-    }
   });
+}
+
+const liesIn = (file: FileResponse, folder: string) => new CrUri(file.path).parent().toString() == folder;
+
+// Fylvo: moves or copies in one request. When names are there already at the destination, nothing
+// has happened yet: the user is asked once for all of them. Gives what was chosen and for how many
+// files, or nothing when there was no question. Rejects with "cancel" when the question was closed.
+function sendMove(req: MoveFileService): AppThunk<Promise<{ choice: ConflictChoice; total: number } | undefined>> {
+  return async (dispatch) => {
+    const run = (r: MoveFileService) =>
+      longRunningTaskWithSnackbar(
+        dispatch(sendMoveFile(r)),
+        r.copy ? "application:modals.processingCopying" : "application:modals.processingMoving",
+      );
+    try {
+      await run({ ...req, report_conflicts: !req.on_conflict });
+      return undefined;
+    } catch (e) {
+      if (!(e instanceof AppError && e.code == Code.NameTakenBatch)) {
+        throw e;
+      }
+      const { names, total } = e.response.data as MoveConflict;
+      const choice = await dispatch(askConflict(names, total, true));
+      await run({ ...req, on_conflict: choice });
+      return { choice, total };
+    }
+  };
 }
 
 // Fylvo: the row of a folder the file manager has listed (the open folder or one in its tree),
@@ -947,6 +1022,7 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
       rememberUndo({ kind: "none" });
       try {
         await dispatch(sendConnectedCopy({ src: src.map((f) => f.path), dst }));
+        addRecentTarget(dst);
         enqueueSnackbar({
           message: i18next.t("application:modals.connectedCopyStarted"),
           variant: "success",
@@ -971,43 +1047,77 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
       return;
     }
 
+    const connected = inConnectedStorage(dst);
+    // Fylvo: what is in the destination already stays there when moved, and gets another name when
+    // copied ("Letter (2).docx").
+    const there = src.filter((f) => liesIn(f, dst));
+    if (!isCopy) {
+      src = src.filter((f) => !there.includes(f));
+      if (src.length == 0) {
+        enqueueSnackbar({
+          message: i18next.t("application:modals.alreadyThere"),
+          variant: "info",
+          preventDuplicate: true,
+          action: DefaultCloseAction,
+        });
+        return;
+      }
+    }
+
     let success = true;
+    let conflict: { choice: ConflictChoice; total: number } | undefined;
     // Fylvo: a connected storage takes at most 100 entries per request, each with its row id,
     // and the destination's id when the list knows it.
-    const connected = inConnectedStorage(dst);
     const groups = connected ? inGroups(src, connectedBatchSize) : [src];
     const dstFile = connected ? listedFolder(getState().fileManager[index], dst) : undefined;
+    const uris = (files: FileResponse[]) => files.map((f) => f.path);
     try {
-      await longRunningTaskWithSnackbar(
-        (async () => {
-          // A partial failure of one group (shown by the request) does not stop the next ones.
-          let partial: unknown;
-          for (const group of groups) {
-            try {
-              await dispatch(
-                sendMoveFile({ uris: group.map((f) => f.path), dst, copy: isCopy, ids: connectedIds(group, dstFile) }),
-              );
-            } catch (e) {
-              if (!(connected && e instanceof AppError && e.aggregatedError)) {
-                throw e;
+      if (!connected) {
+        const others = src.filter((f) => !there.includes(f));
+        if (others.length > 0) {
+          conflict = await dispatch(sendMove({ uris: uris(others), dst, copy: isCopy }));
+        }
+        if (isCopy && there.length > 0) {
+          await dispatch(sendMove({ uris: uris(there), dst, copy: true, on_conflict: "keep_both" }));
+        }
+      } else {
+        await longRunningTaskWithSnackbar(
+          (async () => {
+            // A partial failure of one group (shown by the request) does not stop the next ones.
+            let partial: unknown;
+            for (const group of groups) {
+              try {
+                await dispatch(
+                  sendMoveFile({ uris: uris(group), dst, copy: isCopy, ids: connectedIds(group, dstFile) }),
+                );
+              } catch (e) {
+                if (!(e instanceof AppError && e.aggregatedError)) {
+                  throw e;
+                }
+                partial ??= e;
               }
-              partial ??= e;
             }
-          }
-          if (partial) {
-            throw partial;
-          }
-        })(),
-        isCopy ? "application:modals.processingCopying" : "application:modals.processingMoving",
-      );
+            if (partial) {
+              throw partial;
+            }
+          })(),
+          "application:modals.processingMoving",
+        );
+      }
     } catch (e) {
+      // Fylvo: the question was closed: nothing has happened.
+      if (e == "cancel") {
+        return;
+      }
       success = false;
     }
 
     // Fylvo: a move of own or shared files can be undone with Ctrl+Z; a copy, a restore from the
-    // trash, a failed move or one in a connected storage cannot.
+    // trash, a failed move or one in a connected storage cannot, nor one where names were taken (the
+    // files may have another name now, or replaced others).
     const undoable =
       success &&
+      !conflict &&
       !isCopy &&
       !connected &&
       !src.some((f) => f.metadata?.[Metadata.restore_uri] || inConnectedStorage(f.path));
@@ -1023,8 +1133,13 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
         : { kind: "none" },
     );
 
+    const { path, pure_path } = getState().fileManager[index];
     if (isCopy) {
-      if (dst == getState().fileManager[index].path) dispatch(refreshFileList(index));
+      if (dst == path || dst == pure_path) dispatch(refreshFileList(index));
+    } else if (success && conflict?.choice == "skip") {
+      // Some stayed where they were.
+      dispatch(removeTreeCache({ index, value: uris(src) }));
+      dispatch(refreshFileList(index));
     } else if (success) {
       dispatch(processFileListDiff(index, src));
     } else if (connected) {
@@ -1033,9 +1148,14 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
     }
 
     if (success) {
+      addRecentTarget(dst);
+    }
+
+    const done = src.length - (conflict?.choice == "skip" ? conflict.total : 0);
+    if (success && done > 0) {
       enqueueSnackbar({
         message: i18next.t(isCopy ? "application:modals.copySuccess" : "application:modals.moveSuccess", {
-          num: src.length,
+          num: done,
         }),
         variant: "success",
         action: ViewDstAction(dst),
@@ -1504,15 +1624,46 @@ export function submitCreateNew(index: number, name: string, type: number): AppT
       return newFile;
     }
 
-    const newList = fm.list?.files ? [...fm.list.files, newFile] : [newFile];
-    if (newList) {
-      dispatch(setFileList({ index: FileManagerIndex.main, value: newList }));
-      dispatch(setFileList({ index: FileManagerIndex.selector, value: newList }));
-    }
+    // Fylvo: only the lists that show this folder (a folder picker can be in another one).
+    Object.values(FileManagerIndex).forEach((i) => {
+      const { pure_path, list } = getState().fileManager[i];
+      if (pure_path == uri) {
+        dispatch(setFileList({ index: i, value: [...(list?.files ?? []), newFile] }));
+      }
+    });
     dispatch(appendTreeCache({ index: FileManagerIndex.main, value: [[newFile], uri] }));
     dispatch(appendTreeCache({ index: FileManagerIndex.selector, value: [[newFile], uri] }));
     dispatch(setSelected({ index, value: [newFile] }));
     return newFile;
+  };
+}
+
+// Fylvo: a folder that may not be open, with what may be added to it and its storage policy.
+export function loadFolder(
+  uri: string,
+): AppThunk<Promise<{ parent?: FileResponse; policy?: StoragePolicy; opt: DisplayOption }>> {
+  return async (dispatch) => {
+    const { parent, storage_policy } = await dispatch(getFileList({ uri, page_size: MinPageSize }, true));
+    const opt = getActionOpt([], undefined, ContextMenuTypes.empty, parent, FileManagerIndex.main);
+    return { parent, policy: storage_policy, opt };
+  };
+}
+
+// Fylvo: creates a folder of this name; when the name is taken, with a number behind it.
+export function createNumberedFolder(parent: string, name: string): AppThunk<Promise<FileResponse>> {
+  return async (dispatch) => {
+    for (let n = 1; ; n++) {
+      const taken = (e: Error) =>
+        e instanceof AppError && [Code.ObjectExists, Code.NameCaseTaken].includes(e.code) && n < 100;
+      const uri = new CrUri(parent).join(n == 1 ? name : `${name} (${n - 1})`).toString();
+      try {
+        return await dispatch(sendCreateFile({ type: "folder", uri, err_on_conflict: true }, taken));
+      } catch (e) {
+        if (!(e instanceof Error && taken(e))) {
+          throw e;
+        }
+      }
+    }
   };
 }
 

@@ -16,6 +16,7 @@ const shortcuts = (del: string): [string[][], string][] => [
   [[[modKey(), "Z"]], "keyUndo"],
   [[[modKey(), "A"]], "keySelectAll"],
   [isMacbook ? [[del], ["⌘", "⌫"]] : [[del]], "keyDelete"],
+  [isMacbook ? [["⇧", "⌘", "⌫"]] : [["⇧", del]], "modals.skipSoftDelete"],
   [[["F2"]], "keyRename"],
   [[["Enter"]], "keyOpen"],
   [[["⌫"], [isMacbook ? "⌥" : "Alt", "↑"]], "keyUp"],
@@ -56,7 +57,9 @@ const ShortcutsDialog = () => {
                     </span>
                   ))}
                 </TableCell>
-                <TableCell sx={{ pr: 0 }}>{t(`application:shortcuts.${label}`)}</TableCell>
+                <TableCell sx={{ pr: 0 }}>
+                  {t(`application:${label.includes(".") ? label : "shortcuts." + label}`)}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>

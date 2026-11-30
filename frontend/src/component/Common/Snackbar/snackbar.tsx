@@ -1,4 +1,5 @@
 import { Button } from "@mui/material";
+import i18next from "i18next";
 import { closeSnackbar, SnackbarKey } from "notistack";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,8 +8,11 @@ import { FileResponse } from "../../../api/explorer.ts";
 import { Response } from "../../../api/request.ts";
 import { setShareReadmeOpen } from "../../../redux/globalStateSlice.ts";
 import { useAppDispatch } from "../../../redux/hooks.ts";
+import { AppDispatch } from "../../../redux/store.ts";
 import { showAggregatedErrorDialog } from "../../../redux/thunks/dialog.ts";
 import { navigateToPath } from "../../../redux/thunks/filemanager.ts";
+import { undoFromMessage } from "../../../redux/thunks/shortcuts.ts";
+import { currentUser, UndoEntry } from "../../../redux/thunks/undo.ts";
 import { FileManagerIndex } from "../../FileManager/FileManager.tsx";
 
 export const DefaultCloseAction = (snackbarId: SnackbarKey | undefined) => {
@@ -84,6 +88,38 @@ export const ViewDstAction = (dst: string) => (snackbarId: SnackbarKey | undefin
       {Close}
     </>
   );
+};
+
+// Fylvo: a button of a message that runs something once, and the message goes.
+export const RunAction =
+  (label: string, run: (dispatch: AppDispatch) => void) => (snackbarId: SnackbarKey | undefined) => {
+    const dispatch = useAppDispatch();
+    const Close = DefaultCloseAction(snackbarId);
+    return (
+      <>
+        <Button
+          onClick={() => {
+            closeSnackbar(snackbarId);
+            run(dispatch);
+          }}
+          color="inherit"
+          size="small"
+        >
+          {label}
+        </Button>
+        {Close}
+      </>
+    );
+  };
+
+// Fylvo: takes back what the message tells, only for the account that did it.
+export const UndoAction = (entry: UndoEntry) => {
+  const user = currentUser();
+  return RunAction(i18next.t("application:modals.undo"), (dispatch) => {
+    if (user == currentUser()) {
+      dispatch(undoFromMessage(entry));
+    }
+  });
 };
 
 export const ViewTaskAction =

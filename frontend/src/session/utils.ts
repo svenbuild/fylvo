@@ -43,6 +43,23 @@ export const addUsedTags = (tags: Tag[]) => {
   SessionManager.set(UserSettings.UsedTags, existing);
 };
 
+// Fylvo: the folders files were moved or copied to last, newest first.
+const maxRecentTargets = 10;
+
+export const getRecentTargets = (): string[] => SessionManager.get(UserSettings.RecentTargets) ?? [];
+
+export const removeRecentTarget = (uri: string) =>
+  SessionManager.set(
+    UserSettings.RecentTargets,
+    getRecentTargets().filter((r) => r != uri),
+  );
+
+export const addRecentTarget = (uri: string) =>
+  SessionManager.set(
+    UserSettings.RecentTargets,
+    [uri, ...getRecentTargets().filter((r) => r != uri)].slice(0, maxRecentTargets),
+  );
+
 export const GroupBS = (user?: User): Boolset => {
   return new Boolset(user?.group?.permission);
 };

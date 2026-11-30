@@ -18,6 +18,7 @@ import {
   dialogBasedMoveCopy,
   enterFolder,
   extractArchive,
+  goesToOwnTrash,
   goToParent,
   goToSharedLink,
   newRemoteDownload,
@@ -441,6 +442,17 @@ const ContextMenu = ({ fmIndex = 0 }: ContextMenuProps) => {
             <DeleteOutlined fontSize="small" />
           </ListItemIcon>
           <ListItemText>{t(deleteLabel(targets))}</ListItemText>
+        </SquareMenuItem>
+      )}
+      {displayOpt.showDelete && goesToOwnTrash(targets) && (
+        <SquareMenuItem
+          hoverColor={theme.palette.error.light}
+          onClick={() => dispatch(deleteFile(fmIndex, targets, true))}
+        >
+          <ListItemIcon>
+            <DeleteOutlined fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>{t("application:modals.skipSoftDelete")}</ListItemText>
         </SquareMenuItem>
       )}
       {displayOpt.showRefresh && (

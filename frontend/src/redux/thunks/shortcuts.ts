@@ -1,14 +1,17 @@
 import i18next from "i18next";
 import { enqueueSnackbar } from "notistack";
 import { getFileInfo, getFileList } from "../../api/api.ts";
-import { inConnectedStorage } from "../../api/connected.ts";
-import { FileResponse, Metadata } from "../../api/explorer.ts";
+import { FileResponse, ListResponse, Metadata } from "../../api/explorer.ts";
 import { DefaultCloseAction } from "../../component/Common/Snackbar/snackbar.tsx";
 import { getActionOpt } from "../../component/FileManager/ContextMenu/useActionDisplayOpt.ts";
+import { FileManagerIndex } from "../../component/FileManager/FileManager.tsx";
 import { inlineRenameDrawn } from "../../component/FileManager/Explorer/useInlineRename.ts";
+import { getPaginationState } from "../../component/FileManager/Pagination/PaginationFooter.tsx";
 import CrUri, { CrUriPrefix, Filesystem } from "../../util/uri.ts";
-import { ContextMenuTypes, Layouts } from "../fileManagerSlice.ts";
-import { setFileClipboard } from "../globalStateSlice.ts";
+import { getAllFileEntries } from "../../component/Uploader/core/utils";
+import { writeClipboard } from "../../util";
+import { ContextMenuTypes, Layouts, SingleManager } from "../fileManagerSlice.ts";
+import { setFileClipboard, setUploadRawFiles } from "../globalStateSlice.ts";
 import { Viewers } from "../siteConfigSlice.ts";
 import { AppThunk } from "../store.ts";
 import {
@@ -21,7 +24,7 @@ import {
   submitRenameFile,
 } from "./file.ts";
 import { navigateToPath, refreshFileList } from "./filemanager.ts";
-import { takeUndo, withoutRecording } from "./undo.ts";
+import { forgetUndo, takeUndo, UndoEntry, withoutRecording } from "./undo.ts";
 
 // Fylvo: the keyboard shortcuts of the file manager (see useFileShortcuts). They use the same
 // actions and the same rules as the menus: what the menu does not offer, a key does not do either.
@@ -53,7 +56,31 @@ export function clipSelection(index: number, cut: boolean): AppThunk {
       return;
     }
     dispatch(setFileClipboard({ files, cut }));
+    // The names go to the clipboard of the system, so a screenshot or file copied there before does
+    // not win over these files (see pasteFiles).
+    writeClipboard(files.map((f) => f.name).join("\n"));
     hint(cut ? "cut" : "copied", "info");
+  };
+}
+
+const openFolderTakes = (fm: SingleManager, index: number, what: "showCreateFolder" | "showUpload") =>
+  !!fm.pure_path &&
+  !!fm.path &&
+  !new CrUri(fm.path).is_search() &&
+  !!getActionOpt([], undefined, ContextMenuTypes.empty, fm.list?.parent, index)[what];
+
+// Ctrl+V with a screenshot or files of the system in the clipboard: upload them into the open folder.
+// They were copied after the remembered files (see clipSelection), which are forgotten.
+export function pasteFiles(index: number, data: DataTransfer): AppThunk {
+  return async (dispatch, getState) => {
+    // Read at once: the data is only there during the event.
+    const reading = getAllFileEntries(data.items);
+    dispatch(setFileClipboard(undefined));
+    if (!openFolderTakes(getState().fileManager[index], index, "showUpload")) {
+      hint("cannotPaste");
+      return;
+    }
+    dispatch(setUploadRawFiles({ files: await reading, promiseId: [] }));
   };
 }
 
@@ -66,24 +93,9 @@ export function pasteClipboard(index: number): AppThunk {
       return;
     }
     const fm = getState().fileManager[index];
-    const parent = fm.list?.parent;
     const dst = fm.pure_path;
-    const canAdd =
-      !!dst &&
-      !!fm.path &&
-      !new CrUri(fm.path).is_search() &&
-      getActionOpt([], undefined, ContextMenuTypes.empty, parent, index).showCreateFolder;
-    if (!canAdd) {
+    if (!dst || !openFolderTakes(fm, index, "showCreateFolder")) {
       hint("cannotPaste");
-      return;
-    }
-    // In a connected storage a copy into the same folder is allowed (the server names it "name (2)").
-    if (
-      !clipboard.cut &&
-      !inConnectedStorage(dst) &&
-      clipboard.files.every((f) => new CrUri(f.path).parent().toString() == dst)
-    ) {
-      hint("sameFolder");
       return;
     }
     if (!clipboard.cut) {
@@ -107,8 +119,8 @@ export function cancelCut(): AppThunk {
   };
 }
 
-// Delete (or Cmd+Backspace on a Mac): to the trash, with the usual question.
-export function deleteSelected(index: number): AppThunk {
+// Delete (or Cmd+Backspace on a Mac): to the trash. With Shift: permanently, with its question.
+export function deleteSelected(index: number, permanent?: boolean): AppThunk {
   return async (dispatch, getState) => {
     const files = selectedFiles(getState(), index);
     if (files.length == 0) {
@@ -118,7 +130,7 @@ export function deleteSelected(index: number): AppThunk {
       hint("cannotDelete");
       return;
     }
-    dispatch(deleteFile(index, files));
+    dispatch(deleteFile(index, files, permanent));
   };
 }
 
@@ -185,6 +197,20 @@ export function undoLast(index: number): AppThunk {
       hint("cannotUndo", "info");
       return;
     }
+    await dispatch(undoEntry(index, entry));
+  };
+}
+
+// The "Undo" button of a message.
+export function undoFromMessage(entry: UndoEntry): AppThunk {
+  return async (dispatch) => {
+    forgetUndo(entry);
+    await dispatch(undoEntry(FileManagerIndex.main, entry));
+  };
+}
+
+function undoEntry(index: number, entry: UndoEntry): AppThunk<Promise<void>> {
+  return async (dispatch) => {
     const files = entry.kind == "rename" ? [entry.file] : entry.kind == "move" ? entry.files.map((f) => f.file) : [];
     for (const file of files) {
       if (!(await dispatch(stillThere(file)))) {
@@ -238,28 +264,35 @@ const samePlace = (a: string, b: string) => {
 // it came from, or nothing is restored.
 function restoreFromTrash(index: number, files: FileResponse[]): AppThunk<Promise<void>> {
   return async (dispatch) => {
-    let trashed: FileResponse[];
+    const trashed: { [id: string]: FileResponse } = {};
+    const inTrash = (f: FileResponse) => {
+      const from = trashed[f.id]?.metadata?.[Metadata.restore_uri];
+      return from && samePlace(from, f.path) ? trashed[f.id] : undefined;
+    };
     try {
-      const res = await dispatch(
-        getFileList({
-          uri: CrUriPrefix + Filesystem.trash,
-          page: 0,
-          page_size: 1000,
-          order_by: "updated_at",
-          order_direction: "desc",
-        }),
-      );
-      trashed = res.files;
+      // Page by page: more files than one page holds can go to the trash at once.
+      for (let page = 0, next: string | undefined = undefined; ; page++) {
+        const res: ListResponse = await dispatch(
+          getFileList({
+            uri: CrUriPrefix + Filesystem.trash,
+            page,
+            next_page_token: next,
+            page_size: 1000,
+            order_by: "updated_at",
+            order_direction: "desc",
+          }),
+        );
+        res.files.forEach((f) => (trashed[f.id] = f));
+        next = res.pagination.next_token;
+        if (!getPaginationState(res.pagination).moreItems || files.every(inTrash)) {
+          break;
+        }
+      }
     } catch (e) {
       hint("notInTrash");
       return;
     }
-    const found = files.map((f) =>
-      trashed.find((t) => {
-        const from = t.metadata?.[Metadata.restore_uri];
-        return t.id == f.id && !!from && samePlace(from, f.path);
-      }),
-    );
+    const found = files.map(inTrash);
     if (found.some((f) => !f)) {
       hint("notInTrash");
       return;

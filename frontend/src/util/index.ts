@@ -90,6 +90,17 @@ const copyWithTextarea = (text: string) => {
 };
 
 export const copyToClipboard = async (text: string) => {
+  const copied = await writeClipboard(text);
+  // The same message is shown only once, also when the button is pressed several times.
+  enqueueSnackbar(i18next.t(copied ? "setting.copied" : "setting.pleaseManuallyCopy"), {
+    variant: copied ? "default" : "warning",
+    preventDuplicate: true,
+    action: DefaultCloseAction,
+  });
+};
+
+// Without a message.
+export const writeClipboard = async (text: string) => {
   let copied = false;
   if (navigator.clipboard && window.isSecureContext) {
     copied = await navigator.clipboard.writeText(text).then(
@@ -100,12 +111,7 @@ export const copyToClipboard = async (text: string) => {
   if (!copied) {
     copied = copyWithTextarea(text);
   }
-  // The same message is shown only once, also when the button is pressed several times.
-  enqueueSnackbar(i18next.t(copied ? "setting.copied" : "setting.pleaseManuallyCopy"), {
-    variant: copied ? "default" : "warning",
-    preventDuplicate: true,
-    action: DefaultCloseAction,
-  });
+  return copied;
 };
 
 export const sendLink = (name: string, url: string) => {

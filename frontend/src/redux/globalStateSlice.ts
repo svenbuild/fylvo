@@ -172,6 +172,7 @@ export interface GlobalStateSlice {
   selectOptionDialogOptions?: DialogSelectOption[];
   selectOptionPromiseId?: string;
   selectOptionTitle?: string;
+  selectOptionMessage?: string;
 
   // Create archive dialog
   createArchiveDialogOpen?: boolean;
@@ -459,12 +460,14 @@ export const globalStateSlice = createSlice({
         options?: DialogSelectOption[];
         promiseId: string;
         title?: string;
+        message?: string;
       }>,
     ) => {
       state.selectOptionDialogOpen = action.payload.open;
       state.selectOptionDialogOptions = action.payload.options;
       state.selectOptionPromiseId = action.payload.promiseId;
       state.selectOptionTitle = action.payload.title;
+      state.selectOptionMessage = action.payload.message;
     },
     closeSelectOptionDialog: (state) => {
       state.selectOptionDialogOpen = false;

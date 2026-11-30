@@ -34,6 +34,8 @@ export enum UserSettings {
   TimeZone = "time_zone",
   TreeViewAutoExpand = "tree_view_auto_expand",
   FolderClickAction = "folder_click_action",
+  // Fylvo: the folders files were moved or copied to last, newest first.
+  RecentTargets = "recent_targets",
 }
 
 // Fylvo: the default time zone is the one of the browser.

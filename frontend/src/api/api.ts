@@ -484,6 +484,7 @@ export function sendMoveFile(req: MoveFileService): ThunkResponse<void> {
         {
           ...defaultOpts,
           skipBatchError: req.uris.length == 1,
+          bypassSnackbar: (e) => e instanceof AppError && e.code == Code.NameTakenBatch,
         },
       ),
     );
@@ -628,7 +629,10 @@ export function getShareInfo(
   };
 }
 
-export function sendCreateFile(req: CreateFileService): ThunkResponse<FileResponse> {
+export function sendCreateFile(
+  req: CreateFileService,
+  bypassSnackbar?: (e: Error) => boolean,
+): ThunkResponse<FileResponse> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
@@ -639,6 +643,7 @@ export function sendCreateFile(req: CreateFileService): ThunkResponse<FileRespon
         },
         {
           ...defaultOpts,
+          bypassSnackbar,
         },
       ),
     );

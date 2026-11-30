@@ -345,9 +345,21 @@ export interface PinFileService {
 export interface MoveFileService extends MultipleUriService {
   dst: string;
   copy?: boolean;
+  // Fylvo: what happens when a name is there already at the destination.
+  on_conflict?: ConflictChoice;
+  // Fylvo: a name that is there already is answered with 40909 and the names (MoveConflict), and
+  // nothing has happened.
+  report_conflicts?: boolean;
   // Fylvo: in a connected storage, the id of each listed row by the address sent for it
   // (rename, move and delete act on exactly the row the user saw).
   ids?: { [uri: string]: string };
+}
+
+export type ConflictChoice = "keep_both" | "skip" | "replace";
+
+export interface MoveConflict {
+  names: string[];
+  total: number;
 }
 
 export interface MetadataPatch {

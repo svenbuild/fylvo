@@ -1,8 +1,11 @@
 import dayjs from "dayjs";
+import i18next from "i18next";
+import { enqueueSnackbar } from "notistack";
 import { getFileInfo, getFileList, getUserCapacity, sendPatchViewSync } from "../../api/api.ts";
 import { ExplorerView, FileResponse, FileType, ListResponse, Metadata } from "../../api/explorer.ts";
 import { ConnectedCode, inConnectedStorage } from "../../api/connected.ts";
 import { AppError } from "../../api/request.ts";
+import { RunAction } from "../../component/Common/Snackbar/snackbar.tsx";
 import { ListViewColumnSetting } from "../../component/FileManager/Explorer/ListView/Column.tsx";
 import { FileManagerIndex } from "../../component/FileManager/FileManager.tsx";
 import { getPaginationState } from "../../component/FileManager/Pagination/PaginationFooter.tsx";
@@ -57,7 +60,7 @@ import {
 import { ViewersByID } from "../siteConfigSlice.ts";
 import { AppThunk } from "../store.ts";
 import { promiseId } from "./dialog.ts";
-import { openFile, openFileContextMenu } from "./file.ts";
+import { longRunningTaskWithSnackbar, openFile, openFileContextMenu } from "./file.ts";
 import { queueLoadShareInfo } from "./share.ts";
 import { openViewer } from "./viewer.ts";
 
@@ -747,11 +750,101 @@ export function clearSearch(index: number): AppThunk {
 export function selectAll(index: number): AppThunk {
   return async (dispatch, getState) => {
     const fm = getState().fileManager[index];
-    const files = fm.list?.files;
-    if (!files) {
+    const { list, path } = fm;
+    if (!list) {
       return;
     }
-    dispatch(setSelected({ index, value: files }));
+    // Fylvo: also the pages not loaded yet. Not in a connected storage (each page is asked from the
+    // provider).
+    const pages = getPaginationState(list.pagination);
+    const onlyLoaded = index != FileManagerIndex.main || !path || inConnectedStorage(path);
+    if (onlyLoaded || pages.usePagination || !pages.moreItems) {
+      dispatch(setSelected({ index, value: list.files }));
+      if (!onlyLoaded && pages.usePagination) {
+        dispatch(offerAllPages(index));
+      }
+      return;
+    }
+    await longRunningTaskWithSnackbar(dispatch(loadAllPages(index)), "application:fileManager.selectingAll");
+    const now = getState().fileManager[index];
+    if (now.path == path && now.list && !now.list.pagination.next_token) {
+      dispatch(setSelected({ index, value: now.list.files }));
+    }
+  };
+}
+
+// Fylvo: loads the rest of an endless list. Ends when the folder changes or a page does not come.
+function loadAllPages(index: number): AppThunk<Promise<void>> {
+  return async (dispatch, getState) => {
+    const path = getState().fileManager[index].path;
+    // The list itself may load the same page as it scrolls: that one counts, so wait for it a while.
+    for (let waits = 0; waits < 50; ) {
+      const token = getState().fileManager[index].list?.pagination.next_token;
+      if (!token) {
+        return;
+      }
+      await dispatch(navigateReconcile(index, { next_page: true }));
+      const now = getState().fileManager[index];
+      if (now.path != path || now.showError) {
+        return;
+      }
+      if (now.list?.pagination.next_token == token) {
+        waits++;
+        await sleep(200);
+      } else {
+        waits = 0;
+      }
+    }
+  };
+}
+
+// Fylvo: in a folder with numbered pages "select all" takes the shown page, and this message offers
+// all of them.
+function offerAllPages(index: number): AppThunk {
+  return async (dispatch, getState) => {
+    const { list, path } = getState().fileManager[index];
+    const total = list?.pagination.total_items ?? 0;
+    if (!list || !path || total <= list.files.length) {
+      return;
+    }
+    enqueueSnackbar({
+      message: i18next.t("application:fileManager.pageSelected", { num: list.files.length, total }),
+      variant: "info",
+      preventDuplicate: true,
+      autoHideDuration: 10000,
+      action: RunAction(i18next.t("application:fileManager.selectAllPages", { total }), () =>
+        dispatch(selectAllPages(index, path)),
+      ),
+    });
+  };
+}
+
+function selectAllPages(index: number, path: string): AppThunk {
+  return async (dispatch, getState) => {
+    const { sortBy, sortDirection, list } = getState().fileManager[index];
+    const load = async () => {
+      const files: { [path: string]: FileResponse } = {};
+      for (let page = 0; getState().fileManager[index].path == path; page++) {
+        const res = await dispatch(
+          getFileList({
+            uri: path,
+            page,
+            page_size: list?.props.max_page_size ?? list?.pagination.page_size ?? MinPageSize,
+            order_by: sortBy,
+            order_direction: sortDirection,
+          }),
+        );
+        res.files.forEach((f) => (files[f.path] = f));
+        if (!getPaginationState(res.pagination).moreItems) {
+          return Object.values(files);
+        }
+      }
+      return undefined;
+    };
+    const files = await longRunningTaskWithSnackbar(load(), "application:fileManager.selectingAll");
+    if (files && getState().fileManager[index].path == path) {
+      dispatch(setSelected({ index, value: files }));
+    }
   };
 }
 

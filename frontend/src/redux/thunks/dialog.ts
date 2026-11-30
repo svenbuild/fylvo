@@ -1,4 +1,5 @@
-import { ConflictDetail, FileResponse } from "../../api/explorer.ts";
+import i18next from "i18next";
+import { ConflictChoice, ConflictDetail, FileResponse } from "../../api/explorer.ts";
 import { Response } from "../../api/request.ts";
 import { DeleteOption } from "../../component/FileManager/Dialogs/DeleteConfirmation.tsx";
 import { setFileDeleteModal, setRenameFileModal } from "../fileManagerSlice.ts";
@@ -13,6 +14,7 @@ import {
   setSelectOptionDialog,
   setStaleVersionDialog,
 } from "../globalStateSlice.ts";
+import { sleep } from "../../util";
 import { AppThunk } from "../store.ts";
 
 export const promiseId = () => new Date().getTime().toString();
@@ -82,12 +84,16 @@ export const saveAsDialogPromisePool: {
   };
 } = {};
 
-export function deleteConfirmation(index: number, files: FileResponse[]): AppThunk<Promise<DeleteOption>> {
+export function deleteConfirmation(
+  index: number,
+  files: FileResponse[],
+  permanent?: boolean,
+): AppThunk<Promise<DeleteOption>> {
   return async (dispatch, _getState) => {
     const id = promiseId();
     return new Promise<DeleteOption>((resolve, reject) => {
       deleteDialogPromisePool[id] = { resolve, reject };
-      dispatch(setFileDeleteModal({ index, value: [true, files, id, false] }));
+      dispatch(setFileDeleteModal({ index, value: [true, files, id, false, permanent] }));
     });
   };
 }
@@ -249,7 +255,37 @@ export function requestCreateNew(fmIndex: number, type: string, defaultName?: st
   };
 }
 
-export function selectOption(options: DialogSelectOption[], title: string): AppThunk<Promise<any> | Promise<void>> {
+// Fylvo: one question for all files whose name is there already at the destination.
+export function askConflict(names: string[], total: number, canReplace: boolean): AppThunk<Promise<ConflictChoice>> {
+  return async (dispatch, getState) => {
+    // Another question is open: it is answered first.
+    while (getState().globalState.selectOptionDialogOpen) {
+      await sleep(300);
+    }
+    const option = (key: string, value: ConflictChoice) => ({
+      name: i18next.t(`application:modals.${key}`),
+      description: i18next.t(`application:modals.${key}Des`),
+      value,
+    });
+    return await dispatch(
+      selectOption(
+        [
+          option("keepBoth", "keep_both"),
+          option("skipTaken", "skip"),
+          ...(canReplace ? [option("replace", "replace")] : []),
+        ],
+        "application:modals.conflictTitle",
+        names.slice(0, 5).join(", ") + (total > 5 ? ` (+${total - 5})` : ""),
+      ),
+    );
+  };
+}
+
+export function selectOption(
+  options: DialogSelectOption[],
+  title: string,
+  message?: string,
+): AppThunk<Promise<any> | Promise<void>> {
   return async (dispatch) => {
     const id = promiseId();
     return new Promise<any>((resolve, reject) => {
@@ -258,6 +294,7 @@ export function selectOption(options: DialogSelectOption[], title: string): AppT
         setSelectOptionDialog({
           open: true,
           title,
+          message,
           options,
           promiseId: id,
         }),

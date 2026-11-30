@@ -18,7 +18,7 @@ let last: { entry: UndoEntry; user?: string } | undefined;
 // While an undo runs, the actions it uses do not record themselves.
 let undoing = 0;
 
-const currentUser = () => SessionManager.currentLoginOrNull()?.user.id;
+export const currentUser = () => SessionManager.currentLoginOrNull()?.user.id;
 
 export function rememberUndo(entry: UndoEntry) {
   if (undoing == 0) {
@@ -31,6 +31,13 @@ export function takeUndo(): UndoEntry | undefined {
   const taken = last;
   last = undefined;
   return taken && taken.user == currentUser() ? taken.entry : undefined;
+}
+
+// An entry that is undone by the button of its message is no longer there for Ctrl+Z.
+export function forgetUndo(entry: UndoEntry) {
+  if (last?.entry == entry) {
+    last = undefined;
+  }
 }
 
 export async function withoutRecording(run: () => Promise<unknown>) {
