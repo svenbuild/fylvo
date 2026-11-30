@@ -89,6 +89,11 @@ class SyncFolderSettings(private val context: Context) {
 
     suspend fun snapshotNow(): Snapshot = snapshot.first()
 
+    /** Fylvo: the backup is still the one of [cfg] (switched on, the same folders). */
+    suspend fun isStill(cfg: Snapshot): Boolean = snapshotNow().let {
+        it.enabled && it.treeUri == cfg.treeUri && it.remoteFolder == cfg.remoteFolder
+    }
+
     suspend fun setEnabled(enabled: Boolean) {
         context.syncFolderStore.edit { it[Keys.enabled] = enabled }
     }

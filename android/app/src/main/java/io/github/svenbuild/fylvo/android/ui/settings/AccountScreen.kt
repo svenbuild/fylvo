@@ -499,7 +499,11 @@ fun AccountScreen(
             folderId = viewModel::pickerFolderId,
             onPick = { dst ->
                 pickTarget = false
-                scope.launch { sync.setRemoteFolder(dst) }
+                scope.launch {
+                    val before = sync.snapshotNow()
+                    sync.setRemoteFolder(dst)
+                    if (before.enabled && !sync.isStill(before)) SyncFolderWorker.restart(context, before.wifiOnly)
+                }
             },
             onDismiss = { pickTarget = false },
         )

@@ -54,6 +54,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.toSize
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -84,9 +85,15 @@ fun PdfPreview(file: FileObject, viewModel: FilesViewModel, onTap: () -> Unit) {
 @Composable
 private fun PdfPages(local: File, onTap: () -> Unit) {
     val opened by produceState<Result<PdfDocument>?>(initialValue = null, local) {
-        val document = withContext(Dispatchers.IO) { PdfDocument.open(local) }
-        value = document
-        awaitDispose { document.getOrNull()?.close() }
+        // Closed also when the preview goes while it is being opened (its result is dropped then).
+        var document: Result<PdfDocument>? = null
+        try {
+            withContext(Dispatchers.IO) { document = PdfDocument.open(local) }
+            value = document
+            awaitCancellation()
+        } finally {
+            document?.getOrNull()?.close()
+        }
     }
     val result = opened
     if (result == null) {
@@ -242,9 +249,16 @@ private class PdfDocument private constructor(
         /** Reads the size of every page too: later a page may be open for drawing. Off the main thread. */
         fun open(file: File): Result<PdfDocument> = runCatching {
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            val renderer = PdfRenderer(fd)
-            val ratios = FloatArray(renderer.pageCount) { i -> renderer.openPage(i).use { it.width.toFloat() / it.height } }
-            PdfDocument(fd, renderer, ratios)
+            var renderer: PdfRenderer? = null
+            try {
+                val opened = PdfRenderer(fd).also { renderer = it }
+                val ratios = FloatArray(opened.pageCount) { i -> opened.openPage(i).use { it.width.toFloat() / it.height } }
+                PdfDocument(fd, opened, ratios)
+            } catch (e: Throwable) {
+                runCatching { renderer?.close() }
+                runCatching { fd.close() }
+                throw e
+            }
         }
     }
 }

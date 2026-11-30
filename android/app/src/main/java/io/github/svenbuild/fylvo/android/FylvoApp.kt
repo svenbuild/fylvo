@@ -236,7 +236,7 @@ class FylvoApp : Application(), ImageLoaderFactory {
             step { if (expired) offlineManager.forget() else offlineManager.deleteAll() }
             step { offlineEdits.forget() }
             // Fylvo: unsaved text stays for the same account after an expired session.
-            if (!expired) step { drafts.clear() }
+            if (!expired) step { drafts.clear(accountPrefs.accountHash()) }
             if (!keep) clearKept()
             // Grants other apps got to our documents (system Files app) end with the session.
             step {

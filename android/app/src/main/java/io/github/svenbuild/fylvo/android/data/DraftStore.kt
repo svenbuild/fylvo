@@ -29,7 +29,8 @@ data class Draft(
 
 /**
  * Fylvo: drafts of the text editor, one file each in [dir]/<account>, so a closed or crashed app
- * loses no text. Bound to the account: they stay after an expired sign-in and go at sign-out.
+ * loses no text. Bound to the account: they stay after an expired sign-in and go when that account
+ * signs out.
  * Every step runs one after the other, in the order it was asked for.
  */
 class DraftStore(private val dir: File) {
@@ -67,5 +68,7 @@ class DraftStore(private val dir: File) {
     suspend fun ofFile(account: String, fileId: String): Draft? =
         if (fileId.isEmpty()) null else list(account).firstOrNull { it.fileId == fileId }
 
-    suspend fun clear() = withContext(turn) { dir.deleteRecursively() }
+    suspend fun clear(account: String) {
+        if (account.isNotEmpty()) withContext(turn) { File(dir, account).deleteRecursively() }
+    }
 }

@@ -217,9 +217,26 @@ class ExpiredSignInTest {
         assertEquals(0, exported)
     }
 
+    @Test fun signingOutLeavesTheUnsavedTextOfAnotherAccount() = runBlocking {
+        val draft = io.github.svenbuild.fylvo.android.data.Draft("a.txt", "cloudreve://my/a.txt", "f1", "v1", text = "text")
+        app.drafts.put(app.accountPrefs.accountHash(), draft)
+        expire()
+        signIn(id = "u2", email = "b@example.com")
+        app.settleKept()
+        val other = app.accountPrefs.accountHash()
+        app.drafts.put(other, draft)
+        app.endSession()
+        assertEquals(0, app.drafts.list(other).size)
+        signIn()
+        assertEquals("text", app.drafts.ofFile(app.accountPrefs.accountHash(), "f1")?.text)
+    }
+
     @Test fun anotherBackupFolderStartsAfresh() = runBlocking {
         leaveWork()
+        val before = app.syncFolderSettings.snapshotNow()
+        assertTrue(app.syncFolderSettings.isStill(before))
         app.syncFolderSettings.setRemoteFolder("cloudreve://my/B")
+        assertFalse(app.syncFolderSettings.isStill(before))
         assertEquals("", records("cloudreve://my/B")["content://x"].signature)
         assertEquals("s", records()["content://x"].signature)
         app.endSession()

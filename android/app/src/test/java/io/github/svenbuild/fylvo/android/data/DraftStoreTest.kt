@@ -43,7 +43,11 @@ class DraftStoreTest {
         store.remove("acc", d.key)
         assertNull(store.ofFile("acc", "f1"))
         store.put("acc", d)
-        store.clear()
+        store.put("other", d)
+        store.clear("acc")
+        store.clear("")
         assertEquals(emptyList<Draft>(), store.list("acc"))
+        // Another account of this phone keeps its text.
+        assertEquals(1, store.list("other").size)
     }
 }

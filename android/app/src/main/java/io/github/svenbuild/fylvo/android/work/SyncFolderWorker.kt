@@ -62,12 +62,15 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
         // Signed out: scanning and staging would only fail on 401s.
         if (app.sessionManager.refreshTokenNow().isEmpty()) return Result.success()
 
+        suspend fun stillWanted() = app.sessionManager.isCurrent(tag) && settings.isStill(cfg)
+
         createChannel()
         val files = try {
             walk(treeUri)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            if (!stillWanted()) return Result.success()
             settings.saveRun(finished = false, unreadable = true, failed = cfg.failedFiles)
             if (!cfg.unreadable) notifyProblem(applicationContext.localized().getString(R.string.backup_unreadable))
             return Result.success()
@@ -79,7 +82,7 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
             remoteFolder = cfg.remoteFolder,
             uploadedBefore = settings.syncedNow(),
             stage = ::stageToCache,
-            stillSignedIn = { app.sessionManager.isCurrent(tag) && app.sessionManager.refreshTokenNow().isNotEmpty() },
+            stillWanted = { stillWanted() && app.sessionManager.refreshTokenNow().isNotEmpty() },
         )
         // Resolve the pending set first so progress can say "x of y".
         val pending = backup.pending(files, all = inputData.getBoolean(KEY_ALL, false))
@@ -94,7 +97,7 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
                 runCatching { setForeground(progressInfo(file.name, i, pending.size)) }
             }
         }
-        if (!app.sessionManager.isCurrent(tag)) return Result.success()
+        if (!stillWanted()) return Result.success()
         val failed = backup.failed(files).map { (file, code) -> SyncFolderSettings.Failed(file.name, code) }
         settings.saveRun(finished, unreadable = false, failed = failed)
         if (failed.size > cfg.failed) {
@@ -216,6 +219,12 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
                     .setConstraints(constraints(wifiOnly))
                     .build(),
             )
+        }
+
+        /** Fylvo: after another target was picked: a run into the old one ends. */
+        fun restart(context: Context, wifiOnly: Boolean) {
+            cancel(context)
+            apply(context, wifiOnly)
         }
 
         fun cancel(context: Context) {

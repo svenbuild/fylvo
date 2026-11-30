@@ -63,7 +63,8 @@ class FolderBackupTest {
     private val phone = LinkedHashMap<String, Pair<String, Long>>()
     private var now = 1_000_000_000L
     private var old = emptySet<String>()
-    private var signedIn = true
+    private var wanted = true
+    private var onStage = {}
 
     @Before fun setUp() { recordsFile = File(tmp.root, "sub/records.jsonl") }
 
@@ -74,8 +75,8 @@ class FolderBackupTest {
     /** A new backup each time, as after a restart of the app. */
     private fun backup() = FolderBackup(
         server, BackupRecords(recordsFile), "cloudreve://my/Sync", old,
-        stage = { f -> File.createTempFile("stage", null, tmp.root).apply { writeText(phone.getValue(f.uri.removePrefix("content://")).first) } },
-        stillSignedIn = { signedIn }, clock = { now },
+        stage = { f -> onStage(); File.createTempFile("stage", null, tmp.root).apply { writeText(phone.getValue(f.uri.removePrefix("content://")).first) } },
+        stillWanted = { wanted }, clock = { now },
     )
 
     private fun run(all: Boolean = false, max: Int = 100): Boolean = runBlocking { backup().let { it.run(it.pending(files(), all), max) } }
@@ -219,9 +220,18 @@ class FolderBackupTest {
 
     @Test fun nothingIsSentAfterTheSessionEnded() {
         phone["a.txt"] = "A" to 1L
-        signedIn = false
+        wanted = false
         assertFalse(run())
         assertEquals(emptyList<String>(), paths())
+    }
+
+    @Test fun aRunEndsWhenAnotherTargetIsPicked() {
+        phone["a.txt"] = "A" to 1L; phone["b.txt"] = "B" to 1L; phone["c.txt"] = "C" to 1L
+        var staged = 0
+        onStage = { if (++staged == 2) wanted = false }
+        assertFalse(run())
+        assertEquals(listOf("a.txt=A"), paths())
+        assertEquals(2, staged)
     }
 
     @Test fun aLineCutOffLosesOnlyItself() {

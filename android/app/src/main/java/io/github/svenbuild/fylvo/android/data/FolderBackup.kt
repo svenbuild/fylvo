@@ -127,7 +127,8 @@ internal class FolderBackup(
     private val uploadedBefore: Set<String>,
     /** A copy of the phone's file that cannot change while it is sent; fails when it cannot be read. */
     private val stage: suspend (PhoneFile) -> File,
-    private val stillSignedIn: suspend () -> Boolean,
+    /** Signed in as before, and the backup is still set up as it was when the run began. */
+    private val stillWanted: suspend () -> Boolean,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val madeFolders = HashSet<String>()
@@ -158,7 +159,7 @@ internal class FolderBackup(
         var uploaded = 0
         pending.forEachIndexed { i, file ->
             if (uploaded >= max) return true
-            if (!stillSignedIn()) return false
+            if (!stillWanted()) return false
             onFile(i, file)
             try {
                 if (file.size >= tooLarge) throw ApiException(CODE_QUOTA, "no room")
@@ -269,7 +270,7 @@ internal class FolderBackup(
     }
 
     private suspend fun send(file: PhoneFile, tmp: File, folder: String, name: String, previous: String) {
-        if (!stillSignedIn()) throw IOException("Session ended")
+        if (!stillWanted()) throw IOException("Session ended or another backup")
         server.upload(tmp, folder, name, file.modified, previous) { session, uri, entity ->
             records.put(records[file.uri].copy(session = session, sessionUri = uri, sessionEntity = entity, sessionSignature = file.signature))
         }
