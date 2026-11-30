@@ -3,6 +3,7 @@ import { defaultColors, maxRecentColors, maxRecentTags } from "../constants";
 import { Tag } from "../component/FileManager/Dialogs/Tags.tsx";
 import Boolset from "../util/boolset.ts";
 import { User } from "../api/user.ts";
+import { getNoted, Noted, setNoted } from "./noted.ts";
 
 export const addRecentUsedColor = (color: string | undefined, setting: string) => {
   if (!color || defaultColors.includes(color)) return;
@@ -46,32 +47,29 @@ export const addUsedTags = (tags: Tag[]) => {
 // Fylvo: the folders files were moved or copied to last, newest first.
 const maxRecentTargets = 10;
 
-export const getRecentTargets = (): string[] => SessionManager.get(UserSettings.RecentTargets) ?? [];
+export const getRecentTargets = (): string[] => getNoted(Noted.RecentTargets) ?? [];
 
 export const removeRecentTarget = (uri: string) =>
-  SessionManager.set(
-    UserSettings.RecentTargets,
+  setNoted(
+    Noted.RecentTargets,
     getRecentTargets().filter((r) => r != uri),
   );
 
 export const addRecentTarget = (uri: string) =>
-  SessionManager.set(
-    UserSettings.RecentTargets,
-    [uri, ...getRecentTargets().filter((r) => r != uri)].slice(0, maxRecentTargets),
-  );
+  setNoted(Noted.RecentTargets, [uri, ...getRecentTargets().filter((r) => r != uri)].slice(0, maxRecentTargets));
 
 // Fylvo: where a video goes on. Only for longer videos, not from the very start, and from the start again
 // after the end was reached.
 const maxVideoPositions = 100;
 
 export const getVideoPosition = (id: string): number | undefined =>
-  SessionManager.get(UserSettings.VideoPositions)?.[id];
+  getNoted<Record<string, number>>(Noted.VideoPositions)?.[id];
 
 export const setVideoPosition = (id: string, time: number, duration: number) => {
   if (!(duration > 120)) {
     return;
   }
-  const { [id]: known, ...others } = (SessionManager.get(UserSettings.VideoPositions) ?? {}) as Record<string, number>;
+  const { [id]: known, ...others } = getNoted<Record<string, number>>(Noted.VideoPositions) ?? {};
   const keep = time > 5 && time < duration * 0.95;
   if (!keep && known === undefined) {
     return;
@@ -80,7 +78,7 @@ export const setVideoPosition = (id: string, time: number, duration: number) => 
   if (keep) {
     positions.push([id, Math.floor(time)]);
   }
-  SessionManager.set(UserSettings.VideoPositions, Object.fromEntries(positions.slice(-maxVideoPositions)));
+  setNoted(Noted.VideoPositions, Object.fromEntries(positions.slice(-maxVideoPositions)));
 };
 
 export const GroupBS = (user?: User): Boolset => {

@@ -5,6 +5,7 @@ import { ConnectedCode, getConnectedUploadState, inConnectedStorage } from "../.
 import { firstWait, longestWait, maxBusyInARow } from "../../../FileManager/Connected/providerRetry.ts";
 import { store } from "../../../../redux/store.ts";
 import { LocalChunkUploadError } from "../errors";
+import { ErrSessionChanged } from "../../../../session/errors.ts";
 
 export interface ChunkProgress {
   loaded: number;
@@ -62,7 +63,7 @@ export default abstract class Chunk extends Base {
     const code = (e as { response?: { code?: number } })?.response?.code;
     const session = this.task.session?.session_id;
     // The pool cancels the token after any failure, so only the user's cancel counts here.
-    if (code !== undefined || !session || this.canceledByUser) {
+    if (code !== undefined || !session || this.canceledByUser || e instanceof ErrSessionChanged) {
       return false;
     }
     let failedCode: number | undefined;

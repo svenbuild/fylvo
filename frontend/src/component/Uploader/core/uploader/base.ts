@@ -3,7 +3,7 @@ import axios, { CanceledError, CancelTokenSource } from "axios";
 import { ConflictChoice, EncryptionCipher, PolicyType } from "../../../../api/explorer.ts";
 import CrUri from "../../../../util/uri.ts";
 import { createUploadSession, deleteUploadSession } from "../api";
-import { isNetworkError, UploaderError } from "../errors";
+import { isCaseConflict, isNetworkError, UploaderError } from "../errors";
 import UploadManager from "../index";
 import Logger from "../logger";
 import { Task } from "../types";
@@ -12,6 +12,8 @@ import { CancelToken } from "../utils/request";
 import { validate } from "../utils/validator";
 import { EncryptedBlob } from "./encrypt/blob.ts";
 import { inConnectedStorage, limiter } from "../../../../api/connected.ts";
+import SessionManager from "../../../../session";
+import { ErrSessionChanged } from "../../../../session/errors.ts";
 
 export enum Status {
   added,
@@ -121,8 +123,22 @@ export default abstract class Base {
     this.subscriber = handlers;
   };
 
+  // Fylvo: another account is signed in than the one that queued this upload, or none.
+  public get foreign(): boolean {
+    return this.task.account !== SessionManager.accountId();
+  }
+
+  // Fylvo: whether the file whose name is taken can be replaced.
+  public get replaceable(): boolean {
+    return !this.task.overwrite && !isCaseConflict(this.error) && this.task.batch?.canReplace !== false;
+  }
+
   public start = async () => {
     this.logger.info("Activate uploading task");
+    if (this.foreign) {
+      this.setError(new ErrSessionChanged());
+      return;
+    }
     this.transit(Status.initialized);
     this.lastTime = this.startTime = Date.now();
 
@@ -157,6 +173,9 @@ export default abstract class Base {
   };
 
   private runTask = async () => {
+    if (this.foreign) {
+      throw new ErrSessionChanged();
+    }
     this.logger.info("Start upload task, create upload session...");
     this.transit(Status.preparing);
     const cachedInfo = utils.getResumeCtx(this.task, this.logger);
@@ -175,6 +194,7 @@ export default abstract class Base {
             this.task.policy.encryption && "crypto" in window ? [EncryptionCipher.aes256ctr] : undefined,
         },
         this.cancelToken.token,
+        this.task.account,
       );
       this.logger.info("Upload session created:", this.task.session);
     } else {
@@ -240,7 +260,7 @@ export default abstract class Base {
   public resolveConflict = (choice: ConflictChoice): boolean => {
     switch (choice) {
       case "replace":
-        if (this.task.overwrite) {
+        if (!this.replaceable) {
           return false;
         }
         this.retry({ overwrite: true });
@@ -252,6 +272,8 @@ export default abstract class Base {
         }
         const name = (this.task.originalName ??= this.task.name);
         this.task.nameNumber = number;
+        // A numbered name that is there is taken as well, not replaced.
+        this.task.overwrite = false;
         const dot = name.lastIndexOf(".");
         const end = dot > 0 ? dot : name.length;
         this.retry({ new_name: `${name.slice(0, end)} (${number})${name.slice(end)}` });
@@ -288,6 +310,15 @@ export default abstract class Base {
       return;
     }
 
+    // Fylvo: nothing more is sent, its session and what is kept to resume it belong to the other account.
+    if (e instanceof ErrSessionChanged) {
+      this.status = Status.error;
+      this.error = e;
+      this.waiting = false;
+      this.subscriber.onError(e);
+      return;
+    }
+
     const network = isNetworkError(e);
     const resumable =
       resumePolicy.includes(this.task.policy.type) && (network || (e instanceof UploaderError && e.Retryable()));
@@ -313,7 +344,7 @@ export default abstract class Base {
       utils.removeResumeCtx(this.task, this.logger);
       if (this.task.session) {
         setTimeout(() => {
-          deleteUploadSession(this.task.session!?.session_id, this.task.session!?.uri)
+          deleteUploadSession(this.task.session!?.session_id, this.task.session!?.uri, this.task.account)
             .catch((e) => {
               this.logger.warn("Failed to cancel upload session: ", e);
             })

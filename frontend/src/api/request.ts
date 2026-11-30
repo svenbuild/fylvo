@@ -7,7 +7,7 @@ import { AppThunk } from "../redux/store.ts";
 import { openLockConflictDialog } from "../redux/thunks/dialog.ts";
 import { router } from "../router";
 import SessionManager from "../session";
-import { ErrNames } from "../session/errors.ts";
+import { ErrNames, ErrSessionChanged } from "../session/errors.ts";
 import { sendRefreshToken } from "./api.ts";
 
 export interface requestOpts {
@@ -18,6 +18,8 @@ export interface requestOpts {
   skipLockConflict?: boolean;
   withHost?: boolean;
   acceptBatchPartialSuccess?: boolean;
+  // Fylvo: sent only as this account (SessionManager.accountId), never as one signed in since.
+  account?: string;
 }
 
 export const defaultOpts: requestOpts = {
@@ -150,6 +152,9 @@ export const Code = {
   AnonymouseAccessDenied: 40088,
   CodeLoginRequired: 401,
   PermissionDenied: 403,
+  ParamErr: 40001,
+  ParentNotExist: 40016,
+  OwnerOnly: 40082,
   TooManyUris: 40074,
   FileCountLimitedReached: 40079,
   NodeFound: 404,
@@ -224,8 +229,22 @@ export function send<T = any>(
         url,
       };
 
+      const accountChanged = () => opts.account !== undefined && opts.account != SessionManager.accountId();
+      if (accountChanged()) {
+        throw new ErrSessionChanged();
+      }
+
       if (!opts.noCredential) {
         const token = await dispatch(getAccessToken());
+        if (accountChanged()) {
+          // Fylvo: the sign-in has just expired, as below.
+          if (!SessionManager.accountId() && !window.location.pathname.startsWith("/session")) {
+            router.navigate(
+              "/session?redirect=" + encodeURIComponent(window.location.pathname + window.location.search),
+            );
+          }
+          throw new ErrSessionChanged();
+        }
         if (token && axiosConf.headers) {
           axiosConf.headers["Authorization"] = token;
         }
@@ -277,7 +296,7 @@ export function send<T = any>(
           }
         }
 
-        if (opts.bypassSnackbar && opts.bypassSnackbar(e)) {
+        if (e instanceof ErrSessionChanged || (opts.bypassSnackbar && opts.bypassSnackbar(e))) {
           throw e;
         }
 

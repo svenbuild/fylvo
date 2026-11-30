@@ -980,24 +980,38 @@ const liesIn = (file: FileResponse, folder: string) => new CrUri(file.path).pare
 // Fylvo: moves or copies in one request. When names are there already at the destination, nothing
 // has happened yet: the user is asked once for all of them. Gives what was chosen and for how many
 // files, or nothing when there was no question. Rejects with "cancel" when the question was closed.
-function sendMove(req: MoveFileService): AppThunk<Promise<{ choice: ConflictChoice; total: number } | undefined>> {
+// own: how many are copied into the folder they are in; those need no question, they get a number.
+function sendMove(
+  req: MoveFileService,
+  account: string,
+  own: number,
+): AppThunk<Promise<{ choice: ConflictChoice; total: number } | undefined>> {
   return async (dispatch) => {
     const run = (r: MoveFileService) =>
       longRunningTaskWithSnackbar(
-        dispatch(sendMoveFile(r)),
+        dispatch(sendMoveFile(r, account)),
         r.copy ? "application:modals.processingCopying" : "application:modals.processingMoving",
       );
-    try {
-      await run({ ...req, report_conflicts: !req.on_conflict });
-      return undefined;
-    } catch (e) {
-      if (!(e instanceof AppError && e.code == Code.NameTakenBatch)) {
-        throw e;
+    let conflict: { choice: ConflictChoice; total: number } | undefined;
+    const numbered: MoveFileService = { ...req, on_conflict: "keep_both" };
+    for (let next = own == req.uris.length ? numbered : { ...req, report_conflicts: true }; ; ) {
+      try {
+        await run(next);
+        return conflict;
+      } catch (e) {
+        if (!(e instanceof AppError && e.code == Code.NameTakenBatch)) {
+          throw e;
+        }
+        const { names, total } = e.response.data as MoveConflict;
+        if (total == own) {
+          next = numbered;
+          continue;
+        }
+        // Replaced is only what was asked about; a name taken since then is asked about again.
+        const choice = await dispatch(askConflict(names, total, total <= names.length));
+        conflict = { choice, total };
+        next = { ...req, on_conflict: choice, replace_names: choice == "replace" ? names : undefined };
       }
-      const { names, total } = e.response.data as MoveConflict;
-      const choice = await dispatch(askConflict(names, total, true));
-      await run({ ...req, on_conflict: choice });
-      return { choice, total };
     }
   };
 }
@@ -1012,8 +1026,15 @@ const listedFolder = (fm: SingleManager, path: string): FileResponse | undefined
   return fm.tree[path]?.file;
 };
 
-export function moveFiles(index: number, src: FileResponse[], dst: string, isCopy: boolean): AppThunk {
+// Fylvo: answers whether anything was sent.
+export function moveFiles(
+  index: number,
+  src: FileResponse[],
+  dst: string,
+  isCopy: boolean,
+): AppThunk<Promise<boolean>> {
   return async (dispatch, getState) => {
+    const account = SessionManager.accountId();
     const dstUri = new CrUri(dst);
     if (
       !src.find((f) => f.metadata && f.metadata[Metadata.restore_uri]) &&
@@ -1021,7 +1042,8 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
       dstUri.fs() == Filesystem.trash &&
       dstUri.elements().length == 0
     ) {
-      return dispatch(deleteFile(index, src));
+      await dispatch(deleteFile(index, src));
+      return true;
     }
 
     // Fylvo: a copy from or into a connected storage is a task on the server, which checks
@@ -1033,7 +1055,7 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
           variant: "warning",
           action: DefaultCloseAction,
         });
-        return;
+        return false;
       }
       // Fylvo: a copy cannot be undone with Ctrl+Z.
       rememberUndo({ kind: "none" });
@@ -1048,11 +1070,11 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
       } catch (e) {
         // Shown by the request.
       }
-      return;
+      return true;
     }
 
     if (checkMovePrecondition(src, dst)) {
-      return;
+      return false;
     }
 
     if (!canCopyMoveTo(src, dst, isCopy)) {
@@ -1061,7 +1083,7 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
         variant: "warning",
         action: DefaultCloseAction,
       });
-      return;
+      return false;
     }
 
     const connected = inConnectedStorage(dst);
@@ -1077,7 +1099,7 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
           preventDuplicate: true,
           action: DefaultCloseAction,
         });
-        return;
+        return false;
       }
     }
 
@@ -1090,13 +1112,8 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
     const uris = (files: FileResponse[]) => files.map((f) => f.path);
     try {
       if (!connected) {
-        const others = src.filter((f) => !there.includes(f));
-        if (others.length > 0) {
-          conflict = await dispatch(sendMove({ uris: uris(others), dst, copy: isCopy }));
-        }
-        if (isCopy && there.length > 0) {
-          await dispatch(sendMove({ uris: uris(there), dst, copy: true, on_conflict: "keep_both" }));
-        }
+        // All in one request, so none of them replaces another one.
+        conflict = await dispatch(sendMove({ uris: uris(src), dst, copy: isCopy }, account, isCopy ? there.length : 0));
       } else {
         await longRunningTaskWithSnackbar(
           (async () => {
@@ -1105,7 +1122,7 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
             for (const group of groups) {
               try {
                 await dispatch(
-                  sendMoveFile({ uris: uris(group), dst, copy: isCopy, ids: connectedIds(group, dstFile) }),
+                  sendMoveFile({ uris: uris(group), dst, copy: isCopy, ids: connectedIds(group, dstFile) }, account),
                 );
               } catch (e) {
                 if (!(e instanceof AppError && e.aggregatedError)) {
@@ -1124,7 +1141,7 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
     } catch (e) {
       // Fylvo: the question was closed: nothing has happened.
       if (e == "cancel") {
-        return;
+        return false;
       }
       success = false;
     }
@@ -1178,6 +1195,7 @@ export function moveFiles(index: number, src: FileResponse[], dst: string, isCop
         action: ViewDstAction(dst),
       });
     }
+    return true;
   };
 }
 

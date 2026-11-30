@@ -50,6 +50,7 @@ const Uploader = () => {
   const selectFolderSignal = useAppSelector((state) => state.globalState.uploadFolderSignal);
   const uploadRawPromiseId = useAppSelector((state) => state.globalState.uploadRawPromiseId);
   const uploadRawFiles = useAppSelector((state) => state.globalState.uploadRawFiles);
+  const uploadRawTarget = useAppSelector((state) => state.globalState.uploadRawTarget);
 
   const displayOpt = useActionDisplayOpt([], ContextMenuTypes.empty, parent, FileManagerIndex.main);
   const exclidrawOpen = useAppSelector((state) => state.globalState.excalidrawViewer?.open);
@@ -116,7 +117,12 @@ const Uploader = () => {
         try {
           const { parent, policy, opt } = await dispatch(loadFolder(uri));
           if (opt.showUpload && policy) {
-            return { path: uri, policy, canReplace: !!parent && canModifyFile(parent) };
+            return {
+              path: uri,
+              policy,
+              canReplace: !!parent && canModifyFile(parent),
+              account: SessionManager.accountId(),
+            };
           }
         } catch (e) {
           // Not there any more, or not allowed.
@@ -212,9 +218,11 @@ const Uploader = () => {
 
   useEffect(() => {
     if (uploadRawFiles && uploadRawFiles.length > 0) {
-      uploadManager.addRawFiles(uploadRawFiles, getClipboardFileName, uploadRawPromiseId).catch((e) => {
-        handleUploaderError(e);
-      });
+      uploadManager
+        .addRawFiles(uploadRawFiles, getClipboardFileName, uploadRawPromiseId, uploadRawTarget)
+        .catch((e) => {
+          handleUploaderError(e);
+        });
       dispatch(setUploadRawFiles({ files: [], promiseId: [] }));
     }
   }, [uploadRawFiles, uploadRawPromiseId, handleUploaderError, uploadManager]);

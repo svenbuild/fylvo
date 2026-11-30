@@ -19,7 +19,7 @@ import Play from "../../Icons/Play.tsx";
 import RenameFilled from "../../Icons/RenameFilled.tsx";
 import { useUpload } from "../UseUpload.js";
 import { SelectType } from "../core";
-import { isConflict as isConflictError, UploaderError } from "../core/errors";
+import { isCaseConflict, isConflict as isConflictError, UploaderError } from "../core/errors";
 import Base, { Status } from "../core/uploader/base";
 import TaskDetail from "./TaskDetail.js";
 
@@ -145,7 +145,7 @@ export default function UploadTask({
           >
             {uploader.waiting
               ? t("waitingForNetwork")
-              : isConflictError(error)
+              : isConflictError(error) && !isCaseConflict(error)
                 ? tAll("modals.nameTaken")
                 : getErrMsg(error)}
             <br />
@@ -290,7 +290,7 @@ export default function UploadTask({
         loading: false,
       },
       {
-        show: status === Status.error && isConflict,
+        show: status === Status.error && isConflict && uploader.replaceable,
         title: tAll("modals.replace"),
         click: () => uploader.resolveConflict("replace"),
         icon: <DocumentArrowDownFilled fontSize="small" />,

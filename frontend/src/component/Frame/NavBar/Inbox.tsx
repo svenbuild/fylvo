@@ -7,7 +7,8 @@ import { getInbox, InboxItem } from "../../../api/fylvo.ts";
 import { AppError, Code } from "../../../api/request.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
 import { navigateToPath, refreshFileList } from "../../../redux/thunks/filemanager.ts";
-import SessionManager, { UserSettings } from "../../../session";
+import SessionManager from "../../../session";
+import { getNoted, Noted, setNoted } from "../../../session/noted.ts";
 import TimeBadge from "../../Common/TimeBadge.tsx";
 import { SquareMenuItem } from "../../FileManager/ContextMenu/ContextMenu.tsx";
 import { FileManagerIndex } from "../../FileManager/FileManager.tsx";
@@ -38,10 +39,10 @@ const Inbox = () => {
       return true;
     }
     try {
-      const res = await dispatch(getInbox(SessionManager.get(UserSettings.InboxSeen)));
+      const res = await dispatch(getInbox(getNoted<string>(Noted.InboxSeen)));
       if (uid == currentUid()) {
-        if (!SessionManager.get(UserSettings.InboxSeen)) {
-          SessionManager.set(UserSettings.InboxSeen, res.now);
+        if (!getNoted(Noted.InboxSeen)) {
+          setNoted(Noted.InboxSeen, res.now);
         }
         answeredAt.current = res.now;
         setFresh((res.items ?? []).filter((item) => !seenKeys.current.has(itemKey(item))));
@@ -82,7 +83,7 @@ const Inbox = () => {
     setSeen([...fresh, ...seen]);
     setFresh([]);
     if (answeredAt.current) {
-      SessionManager.set(UserSettings.InboxSeen, answeredAt.current);
+      setNoted(Noted.InboxSeen, answeredAt.current);
     }
   };
 

@@ -34,12 +34,6 @@ export enum UserSettings {
   TimeZone = "time_zone",
   TreeViewAutoExpand = "tree_view_auto_expand",
   FolderClickAction = "folder_click_action",
-  // Fylvo: the folders files were moved or copied to last, newest first.
-  RecentTargets = "recent_targets",
-  // Fylvo: where long videos were stopped, by file, the latest last.
-  VideoPositions = "video_positions",
-  // Fylvo: until when the account has looked at what is new (the server's time).
-  InboxSeen = "inbox_seen",
 }
 
 // Fylvo: the default time zone is the one of the browser.
@@ -189,6 +183,19 @@ export class Manager {
       return this.currentLogin();
     } catch (e) {
       return null;
+    }
+  };
+
+  // Fylvo: the account of this tab ("" for a guest), to tell whether it is still the one something began with.
+  public accountId = (): string => this.currentLoginOrNull()?.user.id ?? "";
+
+  // Fylvo: whether the account was signed out, also by another tab.
+  public isSignedOut = (uid: string): boolean => {
+    try {
+      const stored: SessionState | null = JSON.parse(localStorage.getItem(SESSION_KEY) ?? "null");
+      return !stored?.sessions[uid] || !!stored.sessions[uid].signedOut;
+    } catch (e) {
+      return true;
     }
   };
 

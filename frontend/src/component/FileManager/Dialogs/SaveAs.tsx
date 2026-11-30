@@ -24,6 +24,12 @@ const SaveAs = () => {
     }
   }, [open]);
 
+  // Fylvo: whoever waits for the answer also learns that the dialog went away without one.
+  useEffect(
+    () => (open && promiseId ? () => saveAsDialogPromisePool[promiseId]?.reject("cancel") : undefined),
+    [open, promiseId],
+  );
+
   const onClose = useCallback(() => {
     dispatch(closeSaveAsDialog());
     if (promiseId) {

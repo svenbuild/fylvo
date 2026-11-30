@@ -1,6 +1,6 @@
 import axios from "axios";
 import { StoragePolicy } from "../../../../api/explorer.ts";
-import { AppError, Response } from "../../../../api/request.ts";
+import { AppError, Code, Response } from "../../../../api/request.ts";
 import i18next from "../../../../i18n";
 import { sizeToString } from "../../../../util";
 import { OneDriveError, QiniuError, UpyunError } from "../types";
@@ -45,7 +45,6 @@ const RETRY_ERROR_LIST = [
 ];
 
 const RETRY_CODE_LIST = [-1];
-const CONFLICT_ERROR_CODE = 40004;
 
 export class UploaderError implements Error {
   public stack: string | undefined;
@@ -65,6 +64,8 @@ export class UploaderError implements Error {
   }
 }
 
+export const isUnreachable = (status?: number): boolean => !!status && [502, 503, 504].includes(status);
+
 // Fylvo: the server could not be reached (it may well be there again in a while).
 export const isNetworkError = (e: unknown): boolean => {
   const err = e instanceof HTTPError ? e.axiosErr : e;
@@ -72,12 +73,14 @@ export const isNetworkError = (e: unknown): boolean => {
     return false;
   }
   return err.response
-    ? [502, 503, 504].includes(err.response.status)
+    ? isUnreachable(err.response.status)
     : ["ERR_NETWORK", "ECONNABORTED", "ETIMEDOUT"].includes(err.code ?? "");
 };
 
 // Fylvo: a name that is there already at the destination.
 export const isConflict = (e: unknown): boolean => e instanceof CreateUploadSessionError && e.IsConflictError();
+
+export const isCaseConflict = (e: unknown): boolean => e instanceof CreateUploadSessionError && e.IsCaseConflictError();
 
 // file failed storage policy validation
 export class FileValidateError extends UploaderError {
@@ -154,7 +157,12 @@ export class APIError extends UploaderError {
   }
 
   public IsConflictError(): boolean {
-    return this.response.code == CONFLICT_ERROR_CODE;
+    return this.response.code == Code.ObjectExists || this.IsCaseConflictError();
+  }
+
+  // Fylvo: the name is there in other upper and lower case. That one cannot be replaced.
+  public IsCaseConflictError(): boolean {
+    return this.response.code == Code.NameCaseTaken;
   }
 }
 

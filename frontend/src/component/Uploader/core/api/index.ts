@@ -13,6 +13,7 @@ import {
   CreateUploadSessionError,
   DeleteUploadSessionError,
   HTTPError,
+  isNetworkError,
   LocalChunkUploadError,
   ObsFinishUploadError,
   OneDriveChunkError,
@@ -31,9 +32,13 @@ import { ChunkInfo, ChunkProgress } from "../uploader/chunk";
 import { EncryptedBlob } from "../uploader/encrypt/blob.ts";
 import { OBJtoXML, request } from "../utils";
 
-export async function createUploadSession(req: UploadSessionRequest, _cancel: CancelToken): Promise<UploadCredential> {
+export async function createUploadSession(
+  req: UploadSessionRequest,
+  _cancel: CancelToken,
+  account: string,
+): Promise<UploadCredential> {
   try {
-    return await store.dispatch(sendCreateUploadSession(req));
+    return await store.dispatch(sendCreateUploadSession(req, account));
   } catch (e) {
     if (e instanceof AppError) {
       throw new CreateUploadSessionError(e.response);
@@ -43,9 +48,9 @@ export async function createUploadSession(req: UploadSessionRequest, _cancel: Ca
   }
 }
 
-export async function deleteUploadSession(id: string, uri: string): Promise<any> {
+export async function deleteUploadSession(id: string, uri: string, account: string): Promise<any> {
   try {
-    return await store.dispatch(sendDeleteUploadSession({ id, uri }));
+    return await store.dispatch(sendDeleteUploadSession({ id, uri }, account));
   } catch (e) {
     if (e instanceof AppError) {
       throw new DeleteUploadSessionError(e.response);
@@ -60,15 +65,23 @@ export async function localUploadChunk(
   chunk: ChunkInfo,
   onProgress: (p: Progress) => void,
   cancel: CancelToken,
+  account: string,
 ): Promise<any> {
   try {
     return await store.dispatch(
-      sendUploadChunk(sessionID, chunk.chunk, chunk.index, cancel, (progressEvent) => {
-        onProgress({
-          loaded: progressEvent.loaded,
-          total: progressEvent.total,
-        });
-      }),
+      sendUploadChunk(
+        sessionID,
+        chunk.chunk,
+        chunk.index,
+        cancel,
+        (progressEvent) => {
+          onProgress({
+            loaded: progressEvent.loaded,
+            total: progressEvent.total,
+          });
+        },
+        account,
+      ),
     );
   } catch (e) {
     if (e instanceof AppError) {
@@ -137,7 +150,7 @@ export async function oneDriveUploadChunk(
     },
     cancelToken: cancel,
   }).catch((e) => {
-    if (e instanceof HTTPError && e.response) {
+    if (e instanceof HTTPError && e.response && !isNetworkError(e)) {
       throw new OneDriveChunkError(e.response.data);
     }
 
@@ -183,7 +196,7 @@ export async function s3LikeUploadChunk(
     responseType: "document",
     transformResponse: undefined,
   }).catch((e) => {
-    if (e instanceof HTTPError && e.response) {
+    if (e instanceof HTTPError && e.response && !isNetworkError(e)) {
       throw new S3LikeChunkError(e.response.data);
     }
 
@@ -250,7 +263,7 @@ export async function s3LikeFinishUpload(
       return status == 200;
     },
   }).catch((e) => {
-    if (e instanceof HTTPError && e.response) {
+    if (e instanceof HTTPError && e.response && !isNetworkError(e)) {
       throw new S3LikeFinishUploadError(e.response.data);
     }
 
@@ -284,7 +297,7 @@ export async function qiniuDriveUploadChunk(
     },
     cancelToken: cancel,
   }).catch((e) => {
-    if (e instanceof HTTPError && e.response) {
+    if (e instanceof HTTPError && e.response && !isNetworkError(e)) {
       throw new QiniuChunkError(e.response.data);
     }
 
@@ -320,7 +333,7 @@ export async function qiniuFinishUpload(
     data: content,
     cancelToken: cancel,
   }).catch((e) => {
-    if (e instanceof HTTPError && e.response) {
+    if (e instanceof HTTPError && e.response && !isNetworkError(e)) {
       throw new QiniuFinishUploadError(e.response.data);
     }
 
@@ -362,7 +375,7 @@ export async function upyunFormUploadChunk(
     },
     cancelToken: cancel,
   }).catch((e) => {
-    if (e instanceof HTTPError && e.response) {
+    if (e instanceof HTTPError && e.response && !isNetworkError(e)) {
       throw new UpyunUploadError(e.response.data);
     }
 

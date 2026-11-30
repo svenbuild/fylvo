@@ -1,7 +1,10 @@
 import { ConflictChoice, PolicyType, StoragePolicy } from "../../../api/explorer.ts";
 import { defaultPath } from "../../../hooks/useNavigation.tsx";
 import { uploadTargetOf } from "../../FileManager/Dnd/uploadTargets.ts";
-import { isConflict, UnknownPolicyError, UploaderError, UploaderErrorName } from "./errors";
+import { getFileInfo } from "../../../api/api.ts";
+import { store } from "../../../redux/store.ts";
+import SessionManager from "../../../session";
+import { isCaseConflict, isConflict, UnknownPolicyError, UploaderError, UploaderErrorName } from "./errors";
 import Logger, { LogLevel } from "./logger";
 import { Task, TaskType, UploadBatch } from "./types";
 import Base, { MessageColor, Status } from "./uploader/base";
@@ -54,6 +57,8 @@ export interface UploadTarget {
   path: string;
   policy?: StoragePolicy;
   canReplace: boolean;
+  // The account that chose it (SessionManager.accountId).
+  account: string;
 }
 
 // Fylvo: no "dragover" for this long means the pointer has left the window.
@@ -85,6 +90,7 @@ export default class UploadManager {
   private failedTimer?: ReturnType<typeof setTimeout>;
   private conflicts = new Map<UploadBatch, Base[]>();
   private asking = Promise.resolve();
+  private destroyed = false;
   private fileInput: HTMLInputElement;
   private directoryInput: HTMLInputElement;
   private id = ++UploadManager.id;
@@ -117,7 +123,24 @@ export default class UploadManager {
       this.options.dropZone.removeEventListener("dragover", this.dragOver);
       this.options.dropZone.removeEventListener("drop", this.onFileDroppedIn);
     }
+    // Fylvo: nothing is tried again, asked or told by itself any more. What is running goes on.
+    this.destroyed = true;
+    window.removeEventListener("online", this.online);
+    clearTimeout(this.networkTimer);
+    clearTimeout(this.failedTimer);
+    clearTimeout(this.dragTimer);
+    this.waiting.clear();
+    this.failed = [];
+    this.conflicts.clear();
   }
+
+  // Fylvo: the open folder, as it is now.
+  private target = (dst = this.currentPath ?? defaultPath): UploadTarget => ({
+    path: dst,
+    policy: this.policy,
+    canReplace: this.canReplace,
+    account: SessionManager.accountId(),
+  });
 
   beforeLeave = (e: BeforeUnloadEvent) => {
     if (this.pool.processing.length == 0 && ![...this.waiting].some((u) => u.waiting)) {
@@ -205,8 +228,9 @@ export default class UploadManager {
         throw new UploaderError(UploaderErrorName.NoPolicySelected, "No policy selected.");
       }
 
-      this.fileInput.onchange = (ev: Event) => this.addFiles(ev, dst, resolve, reject);
-      this.directoryInput.onchange = (ev: Event) => this.addFiles(ev, dst, resolve, reject);
+      const target = this.target(dst);
+      this.fileInput.onchange = (ev: Event) => this.addFiles(ev, target, resolve, reject);
+      this.directoryInput.onchange = (ev: Event) => this.addFiles(ev, target, resolve, reject);
       this.fileInput.value = "";
       this.directoryInput.value = "";
       type == SelectType.File ? this.fileInput.click() : this.directoryInput.click();
@@ -231,13 +255,17 @@ export default class UploadManager {
     files: File[],
     getName?: (file: File) => string,
     promiseIds?: string[],
+    target = this.currentPath ? this.target() : undefined,
   ): Promise<Base[] | undefined> => {
-    if (!this.currentPath) {
+    if (!target) {
       return undefined;
     }
     const uploaders = await new Promise<Base[]>((resolve, reject) =>
-      this.addFiles(files, this.currentPath ?? defaultPath, resolve, reject, getName),
+      this.addFiles(files, target, resolve, reject, getName),
     );
+    if (uploaders.length == 0) {
+      return undefined;
+    }
     if (promiseIds) {
       uploaders.forEach((u, i) => {
         if (promiseIds[i]) {
@@ -251,10 +279,16 @@ export default class UploadManager {
   // Fylvo: an upload failed. Out of reach: it waits and is tried again. A taken name: asked once for
   // all files added together. Anything else is reported when nothing is running any more.
   public taskFailed = async (uploader: Base) => {
+    if (this.destroyed || uploader.foreign) {
+      return;
+    }
     if (uploader.waiting) {
       try {
         // A file that is gone or changed on the device looks like a lost connection, too.
         await uploader.task.file.slice(0, 1).arrayBuffer();
+        if (this.destroyed) {
+          return;
+        }
         this.waiting.add(uploader);
         this.scheduleNetworkTry();
         return;
@@ -263,11 +297,30 @@ export default class UploadManager {
       }
     }
     const batch = uploader.task.batch;
-    if (batch && isConflict(uploader.error) && !inConnectedStorage(uploader.task.dst)) {
+    if (
+      batch &&
+      isConflict(uploader.error) &&
+      !inConnectedStorage(uploader.task.dst) &&
+      (await this.folderThere(uploader, batch))
+    ) {
       this.conflict(uploader, batch);
       return;
     }
     this.report(uploader);
+  };
+
+  // Another spelling of a folder of the upload is answered as another spelling of the file: that one no
+  // other name of the file helps.
+  private folderThere = async ({ task, error }: Base, batch: UploadBatch): Promise<boolean> => {
+    if (!isCaseConflict(error) || task.dst == batch.dst) {
+      return true;
+    }
+    try {
+      await store.dispatch(getFileInfo({ uri: task.dst }, true));
+      return true;
+    } catch (e) {
+      return false;
+    }
   };
 
   public networkWorks = () => {
@@ -280,6 +333,9 @@ export default class UploadManager {
   };
 
   private scheduleNetworkTry = () => {
+    if (this.destroyed) {
+      return;
+    }
     this.networkTimer ??= setTimeout(
       () => {
         if (navigator.onLine) {
@@ -300,8 +356,12 @@ export default class UploadManager {
     // Not those cancelled or tried by the user meanwhile.
     const uploaders = [...this.waiting].filter((u) => u.waiting && u.status === Status.error);
     this.waiting.clear();
+    const giveUp = this.networkTries > maxNetworkTries;
+    if (giveUp) {
+      this.networkTries = 0;
+    }
     uploaders.forEach((u) => {
-      if (this.networkTries > maxNetworkTries) {
+      if (giveUp) {
         u.stopWaiting();
         this.report(u);
       } else {
@@ -311,6 +371,9 @@ export default class UploadManager {
   };
 
   private report = (uploader: Base) => {
+    if (this.destroyed) {
+      return;
+    }
     this.failed.push(uploader);
     const show = () => {
       this.failedTimer = undefined;
@@ -337,25 +400,41 @@ export default class UploadManager {
       others.push(uploader);
       return;
     }
-    const uploaders = [uploader];
-    this.conflicts.set(batch, uploaders);
+    this.conflicts.set(batch, [uploader]);
     this.asking = this.asking.then(async () => {
       // The other files of the same upload answer at about the same time.
       await new Promise((resolve) => setTimeout(resolve, 300));
-      batch.conflict = await this.options
+      // From here on a question is about these only; what comes meanwhile is asked about after it.
+      const uploaders = (this.conflicts.get(batch) ?? []).filter((u) => u.status === Status.error);
+      this.conflicts.delete(batch);
+      const [replaceable, others] = [true, false].map((can) => uploaders.filter((u) => u.replaceable == can));
+      await this.askAbout(batch, replaceable, true);
+      await this.askAbout(batch, others, false);
+    });
+  };
+
+  private askAbout = async (batch: UploadBatch, uploaders: Base[], canReplace: boolean) => {
+    if (uploaders.length == 0 || this.destroyed) {
+      return;
+    }
+    let choice: ConflictChoice | "none" | undefined = batch.conflict;
+    if (!choice) {
+      choice = await this.options
         .onConflict(
           uploaders.map((u) => u.task.name),
-          batch.canReplace,
+          canReplace,
         )
         .catch(() => "none" as const);
-      this.conflicts.delete(batch);
-      uploaders.forEach((u) => this.resolveConflict(u, batch.conflict ?? "none"));
-    });
+      if (choice != "replace") {
+        batch.conflict = choice;
+      }
+    }
+    uploaders.forEach((u) => this.resolveConflict(u, choice ?? "none"));
   };
 
   private resolveConflict = (uploader: Base, choice: ConflictChoice | "none") => {
     // Not those cancelled or tried again meanwhile, and nothing when the question was closed.
-    if (choice == "none" || uploader.status !== Status.error) {
+    if (choice == "none" || uploader.status !== Status.error || this.destroyed || uploader.foreign) {
       return;
     }
     if (!uploader.resolveConflict(choice)) {
@@ -377,13 +456,16 @@ export default class UploadManager {
 
   private addFiles = (
     ev: Event | File[],
-    dst: string,
+    { path: dst, policy, canReplace, account }: UploadTarget,
     resolve: (value: Base[] | PromiseLike<Base[]>) => void,
     reject: (reason?: any) => void,
     getName?: (file: File) => string,
-    policy = this.policy,
-    canReplace = this.canReplace,
   ) => {
+    // Fylvo: another account signed in meanwhile.
+    if (account !== SessionManager.accountId()) {
+      resolve([]);
+      return;
+    }
     let files: File[] = [];
     if (ev instanceof Event) {
       const target = ev.target as HTMLInputElement;
@@ -413,12 +495,13 @@ export default class UploadManager {
 
     if (files.length > 0) {
       let uploaders: Base[] = [];
-      const batch: UploadBatch = { canReplace };
+      const batch: UploadBatch = { canReplace, dst };
       try {
         uploaders = files.map((file): Base => {
           return this.dispatchUploader({
             type: TaskType.file,
             policy: policy as StoragePolicy,
+            account,
             dst: getDirectoryUploadDst(dst, file),
             file: file,
             size: file.size,
@@ -451,11 +534,8 @@ export default class UploadManager {
       if (!this.o.acceptDrop(!!folder)) {
         return;
       }
-      let target: UploadTarget | undefined = {
-        path: this.currentPath,
-        policy: this.policy,
-        canReplace: this.canReplace,
-      };
+      let target: UploadTarget | undefined = this.target();
+      const { account } = target;
       const reading = getAllFileEntries(e.dataTransfer!.items);
       if (folder && folder != this.currentPath) {
         target = await this.o.onDropTarget(folder);
@@ -463,11 +543,9 @@ export default class UploadManager {
           return;
         }
       }
-      const { path, policy, canReplace } = target;
+      const dst = { ...target, account };
       const items = await reading;
-      const uploaders = await new Promise<Base[]>((resolve, reject) =>
-        this.addFiles(items, path, resolve, reject, undefined, policy, canReplace),
-      );
+      const uploaders = await new Promise<Base[]>((resolve, reject) => this.addFiles(items, dst, resolve, reject));
       // Fylvo: nothing left to upload (only folders into a connected storage).
       if (uploaders.length == 0) {
         return;

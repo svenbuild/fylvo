@@ -33,8 +33,8 @@ export const removeDraft = (file: FileResponse) => {
 };
 
 export const writeDraft = (file: FileResponse, draft: Draft, uid?: string) => {
-  // Signed out or another account meanwhile.
-  if (!uid || uid != currentUid()) {
+  // Signed out (also in another tab) or another account meanwhile.
+  if (!uid || uid != currentUid() || SessionManager.isSignedOut(uid)) {
     return;
   }
   try {

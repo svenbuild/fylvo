@@ -1,5 +1,6 @@
 import CrUri from "../../../../util/uri";
 import { UploaderError, UploaderErrorName } from "../errors";
+import SessionManager from "../../../../session";
 import Logger from "../logger";
 import { Task } from "../types";
 import { ChunkProgress } from "../uploader/chunk";
@@ -37,7 +38,7 @@ function isTask(toBeDetermined: Task | string): toBeDetermined is Task {
 
 export function getResumeCtxKey(task: Task | string): string {
   if (isTask(task)) {
-    return `${resumeKeyPrefix}name_${task.name}_dst_${task.dst}_size_${task.size}_policy_${task.policy.id}`;
+    return `${resumeKeyPrefix}name_${task.name}_dst_${task.dst}_size_${task.size}_policy_${task.policy.id}_account_${task.account}`;
   }
 
   return task;
@@ -120,6 +121,11 @@ export function getResumeCtx(task: Task | string, logger: Logger): Task | null {
         `upload session already expired at ${localInfo.session.expires}. key: ${ctxKey}`,
       ),
     );
+    return null;
+  }
+
+  // Fylvo: an upload is resumed only by the account it belongs to.
+  if (localInfo && localInfo.account !== SessionManager.accountId()) {
     return null;
   }
 

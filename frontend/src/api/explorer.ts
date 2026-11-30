@@ -350,6 +350,8 @@ export interface MoveFileService extends MultipleUriService {
   // Fylvo: a name that is there already is answered with 40909 and the names (MoveConflict), and
   // nothing has happened.
   report_conflicts?: boolean;
+  // Fylvo: with "replace", the names the user was asked about; another one is answered with 40909 again.
+  replace_names?: string[];
   // Fylvo: in a connected storage, the id of each listed row by the address sent for it
   // (rename, move and delete act on exactly the row the user saw).
   ids?: { [uri: string]: string };

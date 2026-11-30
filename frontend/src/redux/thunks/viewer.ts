@@ -24,9 +24,10 @@ import { DefaultCloseAction } from "../../component/Common/Snackbar/snackbar.tsx
 import { canUpdate, getActionOpt } from "../../component/FileManager/ContextMenu/useActionDisplayOpt.ts";
 import { FileManagerIndex } from "../../component/FileManager/FileManager.tsx";
 import SessionManager, { UserSettings } from "../../session";
+import { ErrSessionChanged } from "../../session/errors.ts";
 import { isTrueVal } from "../../session/utils.ts";
 import { usableViewers } from "../../component/FileManager/Connected/usableViewers.ts";
-import { ConnectedCode, getConnectedUploadState, inConnectedStorage } from "../../api/connected.ts";
+import { ConnectedCode, getConnectedUploadState, inConnectedStorage, uniquePath } from "../../api/connected.ts";
 import { dataUrlToBytes, fileExtension, fileNameNoExt, getFileLinkedUri, sizeToString } from "../../util";
 import { base64Encode } from "../../util/base64.ts";
 import CrUri, { CrUriPrefix } from "../../util/uri.ts";
@@ -139,7 +140,10 @@ export function openViewer(
       enqueueSnackbar({ message: i18next.t("common:errors.40920"), variant: "warning", action: DefaultCloseAction });
       return;
     }
-    if (!forceNotOpenInNew && viewer.type != ViewerType.custom && isTrueVal(viewer.props?.openInNew ?? "")) {
+    // Fylvo: the new window finds the file only in the folder that is open here; another one (start page,
+    // favorites, search) opens in place.
+    const listed = getState().fileManager[FileManagerIndex.main].list?.files.some((f) => f.id == file.id);
+    if (listed && !forceNotOpenInNew && viewer.type != ViewerType.custom && isTrueVal(viewer.props?.openInNew ?? "")) {
       const currentUrl = new URL(window.location.href);
       currentUrl.searchParams.set("viewer", viewer.id ?? "");
       currentUrl.searchParams.set("version", preferredVersion ?? "");
@@ -522,12 +526,18 @@ export function saveImage(
 // replaced, also when the name is taken while the parts go. Parts go one after another, busy
 // answers wait (as for downloads); an unknown outcome reloads the list and keeps the editor's
 // content. Errors are told here; undefined when nothing was saved.
-function connectedSaveNew(uri: string, data: any): AppThunk<Promise<FileResponse | undefined>> {
+function connectedSaveNew(
+  uri: string,
+  data: any,
+  // A taken name is thrown instead of told.
+  throwTaken = false,
+): AppThunk<Promise<FileResponse | undefined>> {
   return async (dispatch) => {
     const blob = data instanceof Blob ? data : new Blob([data]);
+    const account = SessionManager.accountId();
     let session: UploadCredential | undefined;
     try {
-      session = await dispatch(sendCreateUploadSession({ uri, size: blob.size, policy_id: "" }));
+      session = await dispatch(sendCreateUploadSession({ uri, size: blob.size, policy_id: "" }, account));
       const id = session.session_id;
       const partSize = session.chunk_size > 0 ? session.chunk_size : Math.max(blob.size, 1);
       const parts = Math.max(1, Math.ceil(blob.size / partSize));
@@ -535,7 +545,7 @@ function connectedSaveNew(uri: string, data: any): AppThunk<Promise<FileResponse
       let file: unknown;
       for (let i = 0; i < parts; i++) {
         const part = blob.slice(i * partSize, (i + 1) * partSize);
-        file = await retryBusy(busy, () => dispatch(sendUploadChunk(id, part, i)));
+        file = await retryBusy(busy, () => dispatch(sendUploadChunk(id, part, i, undefined, undefined, account)));
       }
       if (!file) {
         // The last part was answered without the file: where it stands is not known.
@@ -543,6 +553,9 @@ function connectedSaveNew(uri: string, data: any): AppThunk<Promise<FileResponse
       }
       return file as FileResponse;
     } catch (e) {
+      if (e instanceof ErrSessionChanged) {
+        return undefined;
+      }
       let code = e instanceof AppError ? e.code : undefined;
       let message = e instanceof Error ? e.message : String(e);
       if (e instanceof ProviderGaveUp) {
@@ -573,12 +586,15 @@ function connectedSaveNew(uri: string, data: any): AppThunk<Promise<FileResponse
       } else if (session) {
         // Nothing stays open at the server (also when it is busy at first).
         const id = session.session_id;
-        retryBusy(newBusyState(), () => dispatch(sendDeleteUploadSession({ id, uri }))).catch(() => undefined);
+        retryBusy(newBusyState(), () => dispatch(sendDeleteUploadSession({ id, uri }, account))).catch(() => undefined);
       }
       if (!message && code !== undefined) {
         message = i18next.t(`common:errors.${code}`);
       }
       const taken = code == ConnectedCode.ObjectExists || code == connectedCaseTaken;
+      if (taken && throwTaken) {
+        throw new AppError({ code, msg: message, data: undefined });
+      }
       enqueueSnackbar({
         message: taken ? i18next.t("application:connected.nameTaken") : message,
         variant: "warning",
@@ -592,6 +608,70 @@ function connectedSaveNew(uri: string, data: any): AppThunk<Promise<FileResponse
 // A name that differs only in case from one that is there (OneDrive).
 const connectedCaseTaken = 40905;
 
+// Fylvo: names no version, so the server replaces nothing: it only creates, and refuses a name that is
+// there (40001), also one the list does not show.
+const createOnly = "-";
+const maxCopyNames = 100;
+
+// Fylvo: saves as a new file into the folder. A name that is taken gets a number behind it. Where nothing
+// may be created, another place is asked for.
+function saveCopy(
+  folder: string,
+  name: string,
+  data: any,
+  account: string,
+  taken: Set<string>,
+): AppThunk<Promise<FileResponse | undefined>> {
+  return async (dispatch) => {
+    const nameTaken = async (uri: string, code: number) => {
+      if (code != Code.ParamErr) {
+        return [Code.ObjectExists, Code.NameCaseTaken, Code.StaleVersion].includes(code);
+      }
+      try {
+        await dispatch(getFileInfo({ uri }, true));
+        return true;
+      } catch (e) {
+        return false;
+      }
+    };
+    for (let n = 0; n < maxCopyNames; n++) {
+      const uri = new CrUri(folder).join(uniquePath(name, taken)).toString();
+      try {
+        return await dispatch(
+          inConnectedStorage(uri)
+            ? connectedSaveNew(uri, data, true)
+            : sendUpdateFile({ uri, previous: createOnly }, data, { account, bypassSnackbar: () => true }),
+        );
+      } catch (e) {
+        if (e instanceof ErrSessionChanged) {
+          return undefined;
+        }
+        const code = e instanceof AppError ? e.code : undefined;
+        if (code !== undefined && (await nameTaken(uri, code))) {
+          continue;
+        }
+        enqueueSnackbar({
+          message: e instanceof Error ? e.message : String(e),
+          variant: "error",
+          action: DefaultCloseAction,
+        });
+        // What says that nothing may be created there.
+        if (![Code.PermissionDenied, Code.NodeFound, Code.ParentNotExist, Code.OwnerOnly].includes(code ?? 0)) {
+          return undefined;
+        }
+        const dst = await dispatch(askSaveAs(name));
+        return await dispatch(saveCopy(dst.uri, dst.name, data, account, new Set()));
+      }
+    }
+    enqueueSnackbar({
+      message: i18next.t("application:modals.nameTaken"),
+      variant: "warning",
+      action: DefaultCloseAction,
+    });
+    return undefined;
+  };
+}
+
 export function saveFile(
   uri: string,
   data: any,
@@ -602,8 +682,9 @@ export function saveFile(
   // connected storage that name must be free.
   asNew?: boolean,
 ): AppThunk<Promise<FileResponse | undefined>> {
-  return async (dispatch, _getState): Promise<FileResponse | undefined> => {
+  return async (dispatch, getState): Promise<FileResponse | undefined> => {
     let savedFile: FileResponse | undefined;
+    const account = SessionManager.accountId();
     if (saveAsNew) {
       try {
         const fileName = new CrUri(uri).elements().pop();
@@ -643,6 +724,7 @@ export function saveFile(
               previous_required: inConnectedStorage(uri) ? true : undefined,
             },
             data,
+            { account },
           ),
         );
       } catch (e) {
@@ -652,8 +734,19 @@ export function saveFile(
             const opt = await dispatch(askStaleVersionAction(uri));
             if (opt.overwrite) {
               return await dispatch(saveFile(uri, data));
-            } else if (opt.saveAs) {
-              return await dispatch(saveFile(opt.saveAs, data, version, false, false, true));
+            } else if (opt.saveCopy) {
+              const name = new CrUri(uri).elements().pop() ?? "";
+              const listed = getState().fileManager[FileManagerIndex.main].list?.files ?? [];
+              savedFile = await dispatch(
+                saveCopy(
+                  new CrUri(uri).parent().toString(),
+                  name,
+                  data,
+                  account,
+                  new Set([name, ...listed.map((f) => f.name)].map((n) => n.toLowerCase())),
+                ),
+              );
+              uri = savedFile?.path ?? uri;
             }
           } catch (e) {
             // Cancel save action

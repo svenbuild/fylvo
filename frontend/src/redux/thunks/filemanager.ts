@@ -11,13 +11,14 @@ import { FileManagerIndex } from "../../component/FileManager/FileManager.tsx";
 import { getPaginationState } from "../../component/FileManager/Pagination/PaginationFooter.tsx";
 import { Condition, ConditionType } from "../../component/FileManager/Search/AdvanceSearch/Condition.ts";
 import { MinPageSize } from "../../component/FileManager/TopBar/ViewOptionPopover.tsx";
-import { SelectType } from "../../component/Uploader/core";
+import { SelectType, UploadTarget } from "../../component/Uploader/core";
 import { Task } from "../../component/Uploader/core/types.ts";
 import { uploadPromisePool } from "../../component/Uploader/core/uploader/base.ts";
 import { defaultPath } from "../../hooks/useNavigation.tsx";
 import { router } from "../../router";
 import SessionManager, { UserSettings } from "../../session";
 import { getFileLinkedUri, sleep } from "../../util";
+import { canModifyFile } from "../../util/permission.ts";
 import CrUri, { Filesystem, SearchParam, UriQuery } from "../../util/uri.ts";
 import {
   appendListResponse,
@@ -769,7 +770,8 @@ export function selectAll(index: number): AppThunk {
     }
     await longRunningTaskWithSnackbar(dispatch(loadAllPages(index)), "application:fileManager.selectingAll");
     const now = getState().fileManager[index];
-    if (now.path == path && now.list && !now.list.pagination.next_token) {
+    // What was selected meanwhile (or another folder, which starts with a selection of its own) counts.
+    if (now.selected == fm.selected && now.path == path && now.list && !now.list.pagination.next_token) {
       dispatch(setSelected({ index, value: now.list.files }));
     }
   };
@@ -823,7 +825,7 @@ function offerAllPages(index: number): AppThunk {
 
 function selectAllPages(index: number, path: string): AppThunk {
   return async (dispatch, getState) => {
-    const { sortBy, sortDirection, list } = getState().fileManager[index];
+    const { sortBy, sortDirection, list, selected } = getState().fileManager[index];
     const load = async () => {
       const files: { [path: string]: FileResponse } = {};
       for (let page = 0; getState().fileManager[index].path == path; page++) {
@@ -844,7 +846,8 @@ function selectAllPages(index: number, path: string): AppThunk {
       return undefined;
     };
     const files = await longRunningTaskWithSnackbar(load(), "application:fileManager.selectingAll");
-    if (files && getState().fileManager[index].path == path) {
+    const now = getState().fileManager[index];
+    if (files && now.path == path && now.selected == selected) {
       dispatch(setSelected({ index, value: files }));
     }
   };
@@ -970,8 +973,20 @@ export function applyGalleryWidth(index: number, width: number): AppThunk {
   };
 }
 
+// Fylvo: the open folder as a destination of an upload.
+export const uploadTarget = ({ pure_path, list }: SingleManager): UploadTarget | undefined =>
+  pure_path
+    ? {
+        path: pure_path,
+        policy: list?.storage_policy,
+        canReplace: !!list?.parent && canModifyFile(list.parent),
+        account: SessionManager.accountId(),
+      }
+    : undefined;
+
 export function uploadRawFile(files: File): AppThunk<Promise<Task>> {
-  return async (dispatch, _getState) => {
+  return async (dispatch, getState) => {
+    const target = uploadTarget(getState().fileManager[FileManagerIndex.main]);
     const id = promiseId();
     return new Promise<Task>((resolve, reject) => {
       uploadPromisePool[id] = { resolve, reject };
@@ -979,6 +994,7 @@ export function uploadRawFile(files: File): AppThunk<Promise<Task>> {
         setUploadRawFiles({
           files: [files],
           promiseId: [id],
+          target,
         }),
       );
     });

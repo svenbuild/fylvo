@@ -11,8 +11,10 @@ import { clearSessionCache } from "../fileManagerSlice.ts";
 import {
   closeDesktopMountSetupDialog,
   closeMusicPlayer,
+  resetDialogs,
   setDarkMode,
   setDrawerWidth,
+  setFileClipboard,
   setPolicyOptionCache,
   setPreferredTheme,
   setUserInfoCache,
@@ -40,6 +42,9 @@ export function setTargetSession(session: LoginResponse): AppThunk {
   return async (dispatch, _getState) => {
     SessionManager.upsert(session);
     dispatch(clearAccountData());
+    // Fylvo: questions, editors and remembered files of the account before do not go on with this one.
+    dispatch(resetDialogs());
+    dispatch(setFileClipboard(undefined));
     dispatch(setPreferredTheme(session.user.preferred_theme ?? ""));
     if (session.user.language) {
       i18next.changeLanguage(session.user.language);

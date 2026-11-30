@@ -7,15 +7,18 @@ export enum TaskType {
 }
 
 // Fylvo: the files added at once. What to do with taken names is asked once for all of them ("none":
-// the question was closed).
+// the question was closed). Only "replace" counts just for the files the question was about.
 export interface UploadBatch {
   canReplace: boolean;
-  conflict?: ConflictChoice | "none";
+  dst: string;
+  conflict?: Exclude<ConflictChoice, "replace"> | "none";
 }
 
 export interface Task {
   type: TaskType;
   name: string;
+  // Fylvo: the account that queued it (SessionManager.accountId). It is uploaded as this one only.
+  account: string;
   size: number;
   policy: StoragePolicy;
   dst: string;

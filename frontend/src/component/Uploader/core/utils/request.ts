@@ -1,15 +1,19 @@
 import axios, { AxiosRequestConfig } from "axios";
 import { Response } from "../types";
-import { HTTPError, TransformResponseError } from "../errors";
+import { HTTPError, isUnreachable, TransformResponseError } from "../errors";
 
 export const { CancelToken } = axios;
 
 const baseConfig = {
   transformResponse: [
-    (response: any) => {
+    (response: any, _headers: unknown, status?: number) => {
       try {
         return JSON.parse(response);
       } catch (e) {
+        // Fylvo: the page of a proxy that does not reach the server, see isNetworkError.
+        if (isUnreachable(status)) {
+          return response;
+        }
         throw new TransformResponseError(response, e);
       }
     },

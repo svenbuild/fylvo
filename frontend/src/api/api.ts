@@ -75,7 +75,16 @@ import {
   ViewerGroup,
   ViewerSessionResponse,
 } from "./explorer.ts";
-import { AppError, Code, CrHeaders, defaultOpts, isRequestAbortedError, send, ThunkResponse } from "./request.ts";
+import {
+  AppError,
+  Code,
+  CrHeaders,
+  defaultOpts,
+  isRequestAbortedError,
+  requestOpts,
+  send,
+  ThunkResponse,
+} from "./request.ts";
 import { CreateDavAccountService, DavAccount, ListDavAccountsResponse, ListDavAccountsService } from "./setting.ts";
 import { ListShareResponse, ListShareService } from "./share.ts";
 import { CaptchaResponse, SiteConfig } from "./site.ts";
@@ -473,7 +482,7 @@ export function sendUnpinFile(req: PinFileService): ThunkResponse<void> {
   };
 }
 
-export function sendMoveFile(req: MoveFileService): ThunkResponse<void> {
+export function sendMoveFile(req: MoveFileService, account?: string): ThunkResponse<void> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
@@ -486,6 +495,7 @@ export function sendMoveFile(req: MoveFileService): ThunkResponse<void> {
           ...defaultOpts,
           skipBatchError: req.uris.length == 1,
           bypassSnackbar: (e) => e instanceof AppError && e.code == Code.NameTakenBatch,
+          account,
         },
       ),
     );
@@ -725,7 +735,11 @@ export function deleteVersion(req: VersionControlService): ThunkResponse<void> {
   };
 }
 
-export function sendUpdateFile(req: FileUpdateService, data: any): ThunkResponse<FileResponse> {
+export function sendUpdateFile(
+  req: FileUpdateService,
+  data: any,
+  opts?: Partial<requestOpts>,
+): ThunkResponse<FileResponse> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
@@ -741,6 +755,7 @@ export function sendUpdateFile(req: FileUpdateService, data: any): ThunkResponse
         {
           bypassSnackbar: (e) => e instanceof AppError && e.code == Code.StaleVersion,
           ...defaultOpts,
+          ...opts,
         },
       ),
     );
@@ -764,7 +779,7 @@ export function sendCreateViewerSession(req: CreateViewerSessionService): ThunkR
   };
 }
 
-export function sendCreateUploadSession(req: UploadSessionRequest): ThunkResponse<UploadCredential> {
+export function sendCreateUploadSession(req: UploadSessionRequest, account?: string): ThunkResponse<UploadCredential> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
@@ -775,6 +790,7 @@ export function sendCreateUploadSession(req: UploadSessionRequest): ThunkRespons
         },
         {
           ...defaultOpts,
+          account,
           bypassSnackbar: (_e) => true,
         },
       ),
@@ -788,6 +804,7 @@ export function sendUploadChunk(
   index: number,
   cancel?: CancelToken,
   onProgress?: (progressEvent: AxiosProgressEvent) => void,
+  account?: string,
 ): ThunkResponse<UploadCredential> {
   return async (dispatch, _getState) => {
     const streaming = chunk instanceof EncryptedBlob;
@@ -807,6 +824,7 @@ export function sendUploadChunk(
         },
         {
           ...defaultOpts,
+          account,
           bypassSnackbar: (_e) => true,
         },
       ),
@@ -814,7 +832,7 @@ export function sendUploadChunk(
   };
 }
 
-export function sendDeleteUploadSession(req: DeleteUploadSessionService): ThunkResponse<void> {
+export function sendDeleteUploadSession(req: DeleteUploadSessionService, account?: string): ThunkResponse<void> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
@@ -825,6 +843,7 @@ export function sendDeleteUploadSession(req: DeleteUploadSessionService): ThunkR
         },
         {
           ...defaultOpts,
+          account,
           bypassSnackbar: (_e) => true,
         },
       ),

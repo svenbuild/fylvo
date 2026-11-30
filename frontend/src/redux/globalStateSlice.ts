@@ -10,7 +10,7 @@ import {
 } from "../api/explorer.ts";
 import { Response } from "../api/request.ts";
 import { AppRegistration, User } from "../api/user.ts";
-import { SelectType } from "../component/Uploader/core";
+import { SelectType, UploadTarget } from "../component/Uploader/core";
 import SessionManager, { UserSettings } from "../session";
 
 export interface DndState {
@@ -246,6 +246,8 @@ export interface GlobalStateSlice {
   uploadFromClipboardDialogOpen?: boolean;
   uploadRawFiles?: File[];
   uploadRawPromiseId?: string[];
+  // Fylvo: the folder that was open when they were added.
+  uploadRawTarget?: UploadTarget;
 
   policyOptionCache?: StoragePolicy[];
 
@@ -272,6 +274,8 @@ export interface GlobalStateSlice {
 }
 
 export interface FileClipboard {
+  // The account that took them (SessionManager.accountId).
+  account: string;
   files: FileResponse[];
   cut: boolean;
 }
@@ -312,8 +316,10 @@ export const globalStateSlice = createSlice({
       action: PayloadAction<{
         files: File[];
         promiseId: string[];
+        target?: UploadTarget;
       }>,
     ) => {
+      state.uploadRawTarget = action.payload.target;
       state.uploadRawFiles = action.payload.files ?? [];
       state.uploadRawPromiseId = action.payload.promiseId ?? [];
     },
@@ -409,6 +415,9 @@ export const globalStateSlice = createSlice({
       state.selectOptionDialogOpen = state.selectOptionDialogOpen ? false : undefined;
       state.createArchiveDialogOpen = state.createArchiveDialogOpen ? false : undefined;
       state.extractArchiveDialogOpen = state.extractArchiveDialogOpen ? false : undefined;
+
+      state.staleVersionDialogOpen = state.staleVersionDialogOpen ? false : undefined;
+      state.saveAsDialogOpen = state.saveAsDialogOpen ? false : undefined;
 
       // reset all viewers
       state.imageViewer = undefined;
