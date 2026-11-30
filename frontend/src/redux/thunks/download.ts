@@ -7,6 +7,7 @@ import { AppError, Code } from "../../api/request.ts";
 import { GroupPermission } from "../../api/user.ts";
 import { DefaultCloseAction } from "../../component/Common/Snackbar/snackbar.tsx";
 import SessionManager from "../../session";
+import { whileDownloading } from "../../session/reload.ts";
 import { getFileLinkedUri } from "../../util";
 import Boolset from "../../util/boolset.ts";
 import "../../util/zip.js";
@@ -323,7 +324,10 @@ export function streamSaverDownload(files: FileResponse[]): AppThunk {
 
     if (window.WritableStream && readableZipStream.pipeTo) {
       try {
-        await longRunningTaskWithSnackbar(readableZipStream.pipeTo(fileStream), "fileManager.batchDownloadStarted");
+        await longRunningTaskWithSnackbar(
+          whileDownloading(readableZipStream.pipeTo(fileStream)),
+          "fileManager.batchDownloadStarted",
+        );
       } catch (e) {
         console.log(e);
         // Ends the transfer that is running and every wait (Fylvo).
@@ -438,7 +442,7 @@ export function downloadSingleFile(file: FileResponse, preferredEntity?: string,
           variant: "loading",
           persist: true,
         });
-        return readableStream.pipeTo(fileStream).finally(() => closeSnackbar(downloadingSnackbar));
+        return whileDownloading(readableStream.pipeTo(fileStream)).finally(() => closeSnackbar(downloadingSnackbar));
       }
     } else if (inConnectedStorage(file.path)) {
       // Fylvo: the content of a connected storage can still fail at the provider after the

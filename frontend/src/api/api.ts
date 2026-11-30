@@ -482,7 +482,7 @@ export function sendUnpinFile(req: PinFileService): ThunkResponse<void> {
   };
 }
 
-export function sendMoveFile(req: MoveFileService, account?: string): ThunkResponse<void> {
+export function sendMoveFile(req: MoveFileService): ThunkResponse<void> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
@@ -495,7 +495,6 @@ export function sendMoveFile(req: MoveFileService, account?: string): ThunkRespo
           ...defaultOpts,
           skipBatchError: req.uris.length == 1,
           bypassSnackbar: (e) => e instanceof AppError && e.code == Code.NameTakenBatch,
-          account,
         },
       ),
     );
@@ -779,7 +778,7 @@ export function sendCreateViewerSession(req: CreateViewerSessionService): ThunkR
   };
 }
 
-export function sendCreateUploadSession(req: UploadSessionRequest, account?: string): ThunkResponse<UploadCredential> {
+export function sendCreateUploadSession(req: UploadSessionRequest): ThunkResponse<UploadCredential> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
@@ -790,7 +789,6 @@ export function sendCreateUploadSession(req: UploadSessionRequest, account?: str
         },
         {
           ...defaultOpts,
-          account,
           bypassSnackbar: (_e) => true,
         },
       ),
@@ -804,7 +802,6 @@ export function sendUploadChunk(
   index: number,
   cancel?: CancelToken,
   onProgress?: (progressEvent: AxiosProgressEvent) => void,
-  account?: string,
 ): ThunkResponse<UploadCredential> {
   return async (dispatch, _getState) => {
     const streaming = chunk instanceof EncryptedBlob;
@@ -824,7 +821,6 @@ export function sendUploadChunk(
         },
         {
           ...defaultOpts,
-          account,
           bypassSnackbar: (_e) => true,
         },
       ),
@@ -832,7 +828,7 @@ export function sendUploadChunk(
   };
 }
 
-export function sendDeleteUploadSession(req: DeleteUploadSessionService, account?: string): ThunkResponse<void> {
+export function sendDeleteUploadSession(req: DeleteUploadSessionService): ThunkResponse<void> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
@@ -843,7 +839,6 @@ export function sendDeleteUploadSession(req: DeleteUploadSessionService, account
         },
         {
           ...defaultOpts,
-          account,
           bypassSnackbar: (_e) => true,
         },
       ),

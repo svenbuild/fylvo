@@ -1,13 +1,13 @@
 import axios, { AxiosRequestConfig } from "axios";
-import { setPrefs, setTags } from "../redux/fylvoSlice.ts";
 import { enqueueSnackbar, SnackbarAction } from "notistack";
-import { DefaultCloseAction, ErrorListDetailAction } from "../component/Common/Snackbar/snackbar.tsx";
+import { DefaultCloseAction, ErrorListDetailAction, RunAction } from "../component/Common/Snackbar/snackbar.tsx";
 import i18n from "../i18n.ts";
 import { AppThunk } from "../redux/store.ts";
 import { openLockConflictDialog } from "../redux/thunks/dialog.ts";
 import { router } from "../router";
 import SessionManager from "../session";
-import { ErrNames, ErrSessionChanged } from "../session/errors.ts";
+import { ErrNames } from "../session/errors.ts";
+import { loadAnew } from "../session/reload.ts";
 import { sendRefreshToken } from "./api.ts";
 
 export interface requestOpts {
@@ -18,8 +18,6 @@ export interface requestOpts {
   skipLockConflict?: boolean;
   withHost?: boolean;
   acceptBatchPartialSuccess?: boolean;
-  // Fylvo: sent only as this account (SessionManager.accountId), never as one signed in since.
-  account?: string;
 }
 
 export const defaultOpts: requestOpts = {
@@ -190,6 +188,9 @@ function getAccessToken(): AppThunk<Promise<string | undefined>> {
         case ErrNames.ErrNoAvailableSession:
         case ErrNames.ErrRefreshTokenExpired:
         case ErrNames.ErrNoSesssionSelected:
+          if (SessionManager.ended) {
+            startOver();
+          }
           return undefined;
         case ErrNames.ErrAccessTokenExpired:
           // try to refresh token
@@ -214,12 +215,30 @@ function refreshToken(): AppThunk<Promise<string>> {
 
 let signOutLock = false;
 
+// Fylvo: the sign-in of this page is over. When something unsaved is open, the browser asks before it leaves.
+const startOver = (url?: string) => {
+  loadAnew(url);
+  enqueueSnackbar?.({
+    message: i18n.t("errors.401", { ns: "common" }),
+    variant: "warning",
+    persist: true,
+    action: RunAction(i18n.t("application:login.signIn"), () => loadAnew(url)),
+  });
+};
+
+// Fylvo: a page belongs to one sign-in (see SessionManager.ended). Once it has ended nothing is sent, and no
+// answer or error goes on to what waits for it: whatever was started stops here.
+const dropped = new Promise<never>(() => undefined);
+
 export function send<T = any>(
   url: string,
   config?: AxiosRequestConfig,
   opts: requestOpts = defaultOpts,
 ): ThunkResponse<T> {
   return async (dispatch, _getState) => {
+    if (SessionManager.ended) {
+      return dropped;
+    }
     try {
       let axiosConf: AxiosRequestConfig = {
         ...config,
@@ -229,21 +248,10 @@ export function send<T = any>(
         url,
       };
 
-      const accountChanged = () => opts.account !== undefined && opts.account != SessionManager.accountId();
-      if (accountChanged()) {
-        throw new ErrSessionChanged();
-      }
-
       if (!opts.noCredential) {
         const token = await dispatch(getAccessToken());
-        if (accountChanged()) {
-          // Fylvo: the sign-in has just expired, as below.
-          if (!SessionManager.accountId() && !window.location.pathname.startsWith("/session")) {
-            router.navigate(
-              "/session?redirect=" + encodeURIComponent(window.location.pathname + window.location.search),
-            );
-          }
-          throw new ErrSessionChanged();
+        if (SessionManager.ended) {
+          return dropped;
         }
         if (token && axiosConf.headers) {
           axiosConf.headers["Authorization"] = token;
@@ -251,20 +259,22 @@ export function send<T = any>(
       }
 
       const resp = await instance.request<Response<T>>(axiosConf);
+      if (SessionManager.ended) {
+        return dropped;
+      }
 
       if (resp.data.code !== undefined && resp.data.code !== Code.Success) {
         switch (resp.data.code) {
           case Code.CredentialInvalid:
           case Code.CodeLoginRequired:
-            if (!signOutLock) {
-              SessionManager.signOutCurrent();
-              // Fylvo: forget the account's preferences and tags in this tab (as clearAccountData,
-              // which cannot be imported here without an import loop).
-              dispatch(setPrefs(undefined));
-              dispatch(setTags(undefined));
-              router.navigate(
-                "/session?redirect=" + encodeURIComponent(window.location.pathname + window.location.search),
-              );
+            const signIn = "/session?redirect=" + encodeURIComponent(window.location.pathname + window.location.search);
+            SessionManager.signOutCurrent(true);
+            if (SessionManager.ended) {
+              // Another tab may have signed in again.
+              const stay = SessionManager.isCurrent() || window.location.pathname.startsWith("/session");
+              startOver(stay ? undefined : signIn);
+            } else if (!signOutLock) {
+              router.navigate(signIn);
             }
             signOutLock = true;
         }
@@ -281,6 +291,9 @@ export function send<T = any>(
       }
       return resp.data.data;
     } catch (e) {
+      if (SessionManager.ended) {
+        return dropped;
+      }
       let partialSuccessResponse: any = undefined;
       if (e instanceof Error) {
         // Handle lock conflict error
@@ -296,7 +309,7 @@ export function send<T = any>(
           }
         }
 
-        if (e instanceof ErrSessionChanged || (opts.bypassSnackbar && opts.bypassSnackbar(e))) {
+        if (opts.bypassSnackbar && opts.bypassSnackbar(e)) {
           throw e;
         }
 

@@ -20,7 +20,6 @@ const pollInterval = 5 * 60 * 1000;
 const minInterval = 30 * 1000;
 
 const itemKey = (item: InboxItem) => `${item.kind}${item.id}${item.at}`;
-const currentUid = () => SessionManager.currentLoginOrNull()?.user.id;
 
 const Inbox = () => {
   const { t } = useTranslation("application");
@@ -34,19 +33,16 @@ const Inbox = () => {
   const answeredAt = useRef<string>();
 
   const poll = useCallback(async () => {
-    const uid = currentUid();
-    if (!uid) {
+    if (!SessionManager.accountId()) {
       return true;
     }
     try {
       const res = await dispatch(getInbox(getNoted<string>(Noted.InboxSeen)));
-      if (uid == currentUid()) {
-        if (!getNoted(Noted.InboxSeen)) {
-          setNoted(Noted.InboxSeen, res.now);
-        }
-        answeredAt.current = res.now;
-        setFresh((res.items ?? []).filter((item) => !seenKeys.current.has(itemKey(item))));
+      if (!getNoted(Noted.InboxSeen)) {
+        setNoted(Noted.InboxSeen, res.now);
       }
+      answeredAt.current = res.now;
+      setFresh((res.items ?? []).filter((item) => !seenKeys.current.has(itemKey(item))));
     } catch (e) {
       // An older server does not know it.
       return !(

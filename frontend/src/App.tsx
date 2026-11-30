@@ -15,6 +15,7 @@ import { GrowDialogTransition } from "./component/FileManager/Search/SearchPopup
 import Warning from "./component/Icons/Warning.tsx";
 import { useAppSelector } from "./redux/hooks.ts";
 import { withFylvoLook } from "./fylvoTheme.ts";
+import { takeNotice } from "./session/reload.ts";
 import { changeThemeColor } from "./util";
 
 export const applyThemeWithOverrides = (themeConfig: ThemeOptions): ThemeOptions => withFylvoLook(baseThemeOverrides(themeConfig));
@@ -329,6 +330,11 @@ const AppContent = () => {
   useEffect(() => {
     const loader = document.getElementById("app-loader");
     if (loader) loader.style.display = "none";
+    // Fylvo: what the page before had to tell.
+    const notice = takeNotice();
+    if (notice) {
+      enqueueSnackbar({ message: notice, variant: "success" });
+    }
   }, []);
 
   return (

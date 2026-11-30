@@ -9,7 +9,6 @@ import { inlineRenameDrawn } from "../../component/FileManager/Explorer/useInlin
 import { getPaginationState } from "../../component/FileManager/Pagination/PaginationFooter.tsx";
 import CrUri, { CrUriPrefix, Filesystem } from "../../util/uri.ts";
 import { getAllFileEntries } from "../../component/Uploader/core/utils";
-import SessionManager from "../../session";
 import { writeClipboard } from "../../util";
 import { ContextMenuTypes, Layouts, SingleManager } from "../fileManagerSlice.ts";
 import { setFileClipboard, setUploadRawFiles } from "../globalStateSlice.ts";
@@ -56,7 +55,7 @@ export function clipSelection(index: number, cut: boolean): AppThunk {
       hint(cut ? "cannotCut" : "cannotCopy");
       return;
     }
-    dispatch(setFileClipboard({ files, cut, account: SessionManager.accountId() }));
+    dispatch(setFileClipboard({ files, cut }));
     // The names go to the clipboard of the system, so a screenshot or file copied there before does
     // not win over these files (see pasteFiles).
     writeClipboard(files.map((f) => f.name).join("\n"));
@@ -92,7 +91,7 @@ export function pasteFiles(index: number, data: DataTransfer): AppThunk {
 export function pasteClipboard(index: number): AppThunk {
   return async (dispatch, getState) => {
     const clipboard = getState().globalState.fileClipboard;
-    if (!clipboard || clipboard.account !== SessionManager.accountId()) {
+    if (!clipboard) {
       return;
     }
     const fm = getState().fileManager[index];
@@ -109,7 +108,7 @@ export function pasteClipboard(index: number): AppThunk {
     dispatch(setFileClipboard(undefined));
     if (!(await dispatch(moveFiles(index, clipboard.files, dst, false)))) {
       // Nothing was moved: they can be pasted again.
-      if (clipboard.account === SessionManager.accountId() && !getState().globalState.fileClipboard) {
+      if (!getState().globalState.fileClipboard) {
         dispatch(setFileClipboard(clipboard));
       }
       return;

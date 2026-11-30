@@ -183,16 +183,17 @@ const CodeViewer = () => {
       setAnchorEl(null);
       setLoading(true);
       const sentAt = edits.current;
+      const opened = draft.opened();
       try {
         const saved = await dispatch(saveCode(value, viewerState.file, draft.version(), saveAs));
         if (saved) {
-          draft.saved();
+          draft.saved(opened);
         }
         // Only a save that went through, and not edits made meanwhile; a refused one keeps
         // the changes marked.
         if (saved && edits.current == sentAt) {
           setSaved(true);
-          draft.done(viewerState.file);
+          draft.done(opened);
           return true;
         }
       } catch (e) {
@@ -218,7 +219,7 @@ const CodeViewer = () => {
     !!viewerState?.open,
     () => !saved && supportUpdate,
     onSave,
-    draft.done,
+    () => draft.done(),
     closeViewer,
   );
 

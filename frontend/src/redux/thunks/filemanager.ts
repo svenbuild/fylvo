@@ -976,17 +976,11 @@ export function applyGalleryWidth(index: number, width: number): AppThunk {
 // Fylvo: the open folder as a destination of an upload.
 export const uploadTarget = ({ pure_path, list }: SingleManager): UploadTarget | undefined =>
   pure_path
-    ? {
-        path: pure_path,
-        policy: list?.storage_policy,
-        canReplace: !!list?.parent && canModifyFile(list.parent),
-        account: SessionManager.accountId(),
-      }
+    ? { path: pure_path, policy: list?.storage_policy, canReplace: !!list?.parent && canModifyFile(list.parent) }
     : undefined;
 
-export function uploadRawFile(files: File): AppThunk<Promise<Task>> {
-  return async (dispatch, getState) => {
-    const target = uploadTarget(getState().fileManager[FileManagerIndex.main]);
+export function uploadRawFile(files: File, target: UploadTarget): AppThunk<Promise<Task>> {
+  return async (dispatch) => {
     const id = promiseId();
     return new Promise<Task>((resolve, reject) => {
       uploadPromisePool[id] = { resolve, reject };

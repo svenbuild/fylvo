@@ -96,10 +96,10 @@ const SignUp = () => {
       .then((res) => {
         // Fylvo: signed in right away; an older server asks for the sign-in.
         if (res?.user && res.token) {
-          dispatch(refreshUserSession({ user: res.user, token: res.token }, null));
-        } else {
-          navigate("/session?phase=email&email=" + encodeURIComponent(email));
+          dispatch(refreshUserSession({ user: res.user, token: res.token }, null, t("login.signUpSuccess")));
+          return;
         }
+        navigate("/session?phase=email&email=" + encodeURIComponent(email));
         enqueueSnackbar({
           message: t("login.signUpSuccess"),
           variant: "success",

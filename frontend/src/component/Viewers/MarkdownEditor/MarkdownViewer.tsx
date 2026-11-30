@@ -84,7 +84,7 @@ const MarkdownViewer = () => {
     if (!viewerState?.open) {
       return null;
     }
-    return dispatch(markdownImageAutocompleteSuggestions());
+    return dispatch(markdownImageAutocompleteSuggestions(viewerState.file));
   }, [viewerState?.open]);
 
   const openMore = useCallback(
@@ -103,16 +103,17 @@ const MarkdownViewer = () => {
       setAnchorEl(null);
       setLoading(true);
       const sentAt = edits.current;
+      const opened = draft.opened();
       try {
         const saved = await dispatch(saveMarkdown(changedValue, viewerState.file, draft.version(), saveAs));
         if (saved) {
-          draft.saved();
+          draft.saved(opened);
         }
         // Only a save that went through, and not edits made meanwhile; a refused one keeps
         // the changes marked.
         if (saved && edits.current == sentAt) {
           setSaved(true);
-          draft.done(viewerState.file);
+          draft.done(opened);
           return true;
         }
       } catch (e) {
@@ -138,7 +139,7 @@ const MarkdownViewer = () => {
     !!viewerState?.open,
     () => !saved && supportUpdate,
     onSave,
-    draft.done,
+    () => draft.done(),
     closeViewer,
   );
 
@@ -158,16 +159,16 @@ const MarkdownViewer = () => {
 
   const imagePreviewHandler = useCallback(
     (imageSource: string) => {
-      return dispatch(markdownImagePreviewHandler(imageSource, viewerState?.file?.path ?? ""));
+      return dispatch(markdownImagePreviewHandler(imageSource, viewerState?.file));
     },
-    [dispatch, viewerState?.file?.path],
+    [dispatch, viewerState?.file],
   );
 
   const onImageUpload = useCallback(
     async (file: File): Promise<string> => {
-      return dispatch(uploadMarkdownImage(file));
+      return dispatch(uploadMarkdownImage(file, viewerState?.file));
     },
-    [dispatch],
+    [dispatch, viewerState?.file],
   );
 
   return (

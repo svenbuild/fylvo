@@ -96,18 +96,24 @@ export interface SessionState {
 
 const SESSION_KEY = "cloudreve_session";
 
+// Fylvo: sent right before this page ends (see Manager.ended), the last moment to store something.
+export const SessionEndingEvent = "fylvo:session-ending";
+
 export class Manager {
   private state: SessionState;
+
+  // Fylvo: a page belongs to the sign-in it was loaded with. When it changes (signed in, signed out, expired),
+  // the new one is only stored and the page is loaded anew (reload.ts). Until then this page keeps its account,
+  // sends nothing any more and drops every answer (send in api/request.ts), and stores no session.
+  public ended = false;
+
   constructor() {
     this.state = {
       sessions: {},
       anonymousSettings: {},
     };
 
-    const cached = localStorage.getItem(SESSION_KEY);
-    if (cached) {
-      this.state = JSON.parse(cached);
-    }
+    this.state = this.stored() ?? this.state;
 
     // Get user ID `user_hint` from query, find the user and set it as current.
     // if not found, redirect to login page/session, set redirect query to current url without user_hint
@@ -148,14 +154,13 @@ export class Manager {
   };
 
   public set(key: string, value: any) {
-    try {
-      this.currentLogin().settings[key] = value;
-    } catch (e) {
-      if (e instanceof ErrNoAvailableSessionClass || e instanceof NoSesssionSelected) {
-        this.state.anonymousSettings[key] = value;
+    const uid = this.currentLoginOrNull()?.user.id;
+    this.store((state) => {
+      const settings = uid ? state.sessions[uid]?.settings : state.anonymousSettings;
+      if (settings) {
+        settings[key] = value;
       }
-    }
-    this.syncToStore();
+    });
   }
 
   public getWithFallback(key: string): any {
@@ -186,17 +191,16 @@ export class Manager {
     }
   };
 
-  // Fylvo: the account of this tab ("" for a guest), to tell whether it is still the one something began with.
+  // Fylvo: the account of this page, "" for a guest.
   public accountId = (): string => this.currentLoginOrNull()?.user.id ?? "";
+
+  // Fylvo: whether a page loaded now would have the account of this one.
+  public isCurrent = (): boolean => this.stored()?.current === this.state.current;
 
   // Fylvo: whether the account was signed out, also by another tab.
   public isSignedOut = (uid: string): boolean => {
-    try {
-      const stored: SessionState | null = JSON.parse(localStorage.getItem(SESSION_KEY) ?? "null");
-      return !stored?.sessions[uid] || !!stored.sessions[uid].signedOut;
-    } catch (e) {
-      return true;
-    }
+    const session = this.stored()?.sessions[uid];
+    return !session || !!session.signedOut;
   };
 
   // similar to currentLoginOrNull, but anonymous user will be returned if no login user
@@ -223,20 +227,21 @@ export class Manager {
   };
 
   public upsert = (session: LoginResponse) => {
-    const settings = this.state.sessions[session.user.id] ? this.state.sessions[session.user.id].settings : {};
-    this.state.sessions[session.user.id] = { ...session, settings };
-    this.state.current = session.user.id;
-    this.syncToStore();
+    this.end((state) => {
+      const settings = state.sessions[session.user.id]?.settings ?? {};
+      state.sessions[session.user.id] = { ...session, settings };
+      state.current = session.user.id;
+    });
   };
 
   public updateUserIfExist = (u: User) => {
-    if (this.state.sessions[u.id]) {
-      this.state.sessions[u.id].user = u;
-      this.syncToStore();
-    } else if (u.anonymous) {
-      this.state.anonymousUser = u;
-      this.syncToStore();
-    }
+    this.store((state) => {
+      if (state.sessions[u.id]) {
+        state.sessions[u.id].user = u;
+      } else if (u.anonymous) {
+        state.anonymousUser = u;
+      }
+    });
   };
 
   public getAccessToken = async (): Promise<string> => {
@@ -254,7 +259,7 @@ export class Manager {
       const refreshExpires = dayjs(user.token.refresh_expires);
       if (refreshExpires.isBefore(ddl)) {
         // This session is no longer valid
-        this.signOutCurrent();
+        this.signOutCurrent(true);
         throw new ErrRefreshTokenExpired(refreshExpires);
       }
 
@@ -270,33 +275,69 @@ export class Manager {
       throw new ErrNoAvailableSessionClass();
     }
 
-    this.state.sessions[uid].token = token;
-    this.syncToStore();
+    // Fylvo: not into a session another tab has signed out.
+    this.store((state) => {
+      if (state.sessions[uid] && !state.sessions[uid].signedOut) {
+        state.sessions[uid].token = token;
+      }
+    });
   }
 
-  public signOutCurrent = () => {
-    const current = this.state.current;
-    this.state.current = undefined;
-    if (current && this.state.sessions[current]) {
-      this.state.sessions[current].signedOut = true;
-      this.state.sessions[current].token = {
-        access_token: "",
-        refresh_token: "",
-        access_expires: "",
-        refresh_expires: "",
-      };
+  // Fylvo: expired: only the sign-in of this page, not one another tab has stored for the account since.
+  public signOutCurrent = (expired = false) => {
+    const { current } = this.state;
+    if (!current) {
+      return;
     }
 
-    this.syncToStore();
+    const { refresh_token } = this.state.sessions[current]?.token ?? {};
+    this.end((state) => {
+      const session = state.sessions[current];
+      if (expired && session && session.token.refresh_token !== refresh_token) {
+        return;
+      }
+      if (state.current === current) {
+        state.current = undefined;
+      }
+      if (session) {
+        session.signedOut = true;
+        session.token = {
+          access_token: "",
+          refresh_token: "",
+          access_expires: "",
+          refresh_expires: "",
+        };
+      }
+    });
   };
 
-  public removeSession(uid: string) {
-    delete this.state.sessions[uid];
-    this.syncToStore();
-  }
+  private stored = (): SessionState | undefined => {
+    try {
+      return JSON.parse(localStorage.getItem(SESSION_KEY) ?? "null") ?? undefined;
+    } catch (e) {
+      return undefined;
+    }
+  };
 
-  private syncToStore = () => {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(this.state));
+  // Fylvo: only the change is stored, next to what other tabs have stored meanwhile.
+  private store = (change: (state: SessionState) => void) => {
+    change(this.state);
+    if (!this.ended) {
+      const state = this.stored() ?? this.state;
+      change(state);
+      localStorage.setItem(SESSION_KEY, JSON.stringify(state));
+    }
+  };
+
+  private end = (change: (state: SessionState) => void) => {
+    if (this.ended) {
+      return;
+    }
+    window.dispatchEvent(new Event(SessionEndingEvent));
+    const state: SessionState = this.stored() ?? JSON.parse(JSON.stringify(this.state));
+    change(state);
+    localStorage.setItem(SESSION_KEY, JSON.stringify(state));
+    this.ended = true;
   };
 }
 

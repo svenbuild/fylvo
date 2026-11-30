@@ -152,7 +152,6 @@ export interface GlobalStateSlice {
 
   // Stale version action dialog
   staleVersionDialogOpen?: boolean;
-  staleVersionUri?: string;
   staleVersionPromiseId?: string;
 
   // Save as dialog
@@ -244,10 +243,7 @@ export interface GlobalStateSlice {
   uploadTaskCount?: number;
   uploadTaskListOpen?: boolean;
   uploadFromClipboardDialogOpen?: boolean;
-  uploadRawFiles?: File[];
-  uploadRawPromiseId?: string[];
-  // Fylvo: the folder that was open when they were added.
-  uploadRawTarget?: UploadTarget;
+  uploadRawFiles?: RawUpload[];
 
   policyOptionCache?: StoragePolicy[];
 
@@ -273,9 +269,14 @@ export interface GlobalStateSlice {
   shortcutsDialogOpen?: boolean;
 }
 
+// Fylvo: files to upload, with the folder they go into.
+export interface RawUpload {
+  files: File[];
+  promiseId: string[];
+  target?: UploadTarget;
+}
+
 export interface FileClipboard {
-  // The account that took them (SessionManager.accountId).
-  account: string;
   files: FileResponse[];
   cut: boolean;
 }
@@ -311,17 +312,9 @@ export const globalStateSlice = createSlice({
       state.desktopMountSetupDialogOpen = false;
       state.desktopMountSetupState = undefined;
     },
-    setUploadRawFiles: (
-      state,
-      action: PayloadAction<{
-        files: File[];
-        promiseId: string[];
-        target?: UploadTarget;
-      }>,
-    ) => {
-      state.uploadRawTarget = action.payload.target;
-      state.uploadRawFiles = action.payload.files ?? [];
-      state.uploadRawPromiseId = action.payload.promiseId ?? [];
+    // Fylvo: one after the other, until the uploader has taken them (undefined).
+    setUploadRawFiles: (state, action: PayloadAction<RawUpload | undefined>) => {
+      state.uploadRawFiles = action.payload && [...(state.uploadRawFiles ?? []), action.payload];
     },
     setOAuthApp: (state, action: PayloadAction<AppRegistration>) => {
       state.oauthApp = action.payload;
@@ -399,9 +392,6 @@ export const globalStateSlice = createSlice({
     },
     closeRemoteDownloadDialog: (state) => {
       state.remoteDownloadDialogOpen = false;
-    },
-    setPolicyOptionCache: (state, action: PayloadAction<StoragePolicy[] | undefined>) => {
-      state.policyOptionCache = action.payload;
     },
     resetDialogs: (state) => {
       state.aggregatedErrorDialogOpen = state.aggregatedErrorDialogOpen ? false : undefined;
@@ -522,9 +512,6 @@ export const globalStateSlice = createSlice({
     },
     setMusicPlayer: (state, action: PayloadAction<MusicPlayerState>) => {
       state.musicPlayer = action.payload;
-    },
-    closeMusicPlayer: (state) => {
-      state.musicPlayer = undefined;
     },
     setEpubViewer: (state, action: PayloadAction<GeneralViewerState>) => {
       state.epubViewer = action.payload;
@@ -740,10 +727,9 @@ export const globalStateSlice = createSlice({
     closeImageEditor: (state) => {
       state.imageEditor = undefined;
     },
-    setStaleVersionDialog: (state, action: PayloadAction<{ open: boolean; promiseId: string; uri: string }>) => {
+    setStaleVersionDialog: (state, action: PayloadAction<{ open: boolean; promiseId: string }>) => {
       state.staleVersionDialogOpen = action.payload.open;
       state.staleVersionPromiseId = action.payload.promiseId;
-      state.staleVersionUri = action.payload.uri;
     },
     closeStaleVersionDialog: (state) => {
       state.staleVersionDialogOpen = false;
@@ -829,7 +815,6 @@ export const {
   setCreateNewDialog,
   closeCreateNewDialog,
   setMusicPlayer,
-  closeMusicPlayer,
   setEpubViewer,
   closeEpubViewer,
   setCustomViewer,
@@ -893,7 +878,6 @@ export const {
   setSaveAsDialog,
   closeSaveAsDialog,
   resetDialogs,
-  setPolicyOptionCache,
   setSearchPopup,
   setFileClipboard,
   setShortcutsDialog,

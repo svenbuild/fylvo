@@ -3,58 +3,52 @@ import { enqueueSnackbar } from "notistack";
 import { getUserInfo, sendSignout } from "../../api/api.ts";
 import { LoginResponse, User } from "../../api/user.ts";
 import { DefaultCloseAction } from "../../component/Common/Snackbar/snackbar.tsx";
-import { router } from "../../router";
-import SessionManager, { UserSettings } from "../../session";
+import SessionManager from "../../session";
 import { clearDrafts } from "../../session/drafts.ts";
-import { refreshTimeZone } from "../../util/datetime.ts";
-import { clearSessionCache } from "../fileManagerSlice.ts";
-import {
-  closeDesktopMountSetupDialog,
-  closeMusicPlayer,
-  resetDialogs,
-  setDarkMode,
-  setDrawerWidth,
-  setFileClipboard,
-  setPolicyOptionCache,
-  setPreferredTheme,
-  setUserInfoCache,
-} from "../globalStateSlice.ts";
+import { downloading, loadAnew } from "../../session/reload.ts";
+import { closeDesktopMountSetupDialog, setUserInfoCache } from "../globalStateSlice.ts";
 import { AppThunk } from "../store.ts";
-import { clearAccountData, loadPrefs, startPath } from "./fylvo.ts";
+import { confirmOperation } from "./dialog.ts";
 import { longRunningTaskWithSnackbar } from "./file.ts";
-import { updateSiteConfig } from "./site.ts";
 
-export function refreshUserSession(session: LoginResponse, redirect: string | null): AppThunk {
-  return async (dispatch, _getState) => {
-    dispatch(setTargetSession(session));
-    dispatch(updateSiteConfig());
-
-    if (redirect) {
-      router.navigate(redirect);
-    } else {
-      // Fylvo: the start page of the account decides where to go.
-      router.navigate(startPath(await dispatch(loadPrefs())));
+// Fylvo: before the account changes: an upload or download that runs and unsaved changes would be lost. Uploads
+// and editors tell the browser when it asks, so they are asked the same way. Rejects when the user wants to stay.
+export function confirmLeaving(): AppThunk<Promise<void>> {
+  return async (dispatch) => {
+    if (downloading() || !window.dispatchEvent(new Event("beforeunload", { cancelable: true }))) {
+      await dispatch(confirmOperation(i18next.t("application:login.leaveConfirm")));
     }
   };
 }
 
-export function setTargetSession(session: LoginResponse): AppThunk {
-  return async (dispatch, _getState) => {
+// Fylvo: a place on this site.
+const ownPage = (url: string | null): string | undefined => {
+  try {
+    const { origin, pathname, search, hash } = new URL(url ?? "", window.location.origin);
+    return url && origin == window.location.origin ? pathname + search + hash : undefined;
+  } catch (e) {
+    return undefined;
+  }
+};
+
+// Fylvo: the page is loaded anew with the account, so nothing of the one before goes on (SessionManager.ended).
+export function refreshUserSession(
+  session: LoginResponse,
+  redirect: string | null,
+  notice?: string,
+): AppThunk<Promise<void>> {
+  return async (dispatch) => {
+    try {
+      await dispatch(confirmLeaving());
+    } catch (e) {
+      return;
+    }
     SessionManager.upsert(session);
-    dispatch(clearAccountData());
-    // Fylvo: questions, editors and remembered files of the account before do not go on with this one.
-    dispatch(resetDialogs());
-    dispatch(setFileClipboard(undefined));
-    dispatch(setPreferredTheme(session.user.preferred_theme ?? ""));
     if (session.user.language) {
       i18next.changeLanguage(session.user.language);
     }
-    dispatch(setDrawerWidth(SessionManager.getWithFallback(UserSettings.DrawerWidth)));
-    dispatch(setDarkMode(SessionManager.get(UserSettings.PreferredDarkMode)));
-    // TODO: clear fm cache
-    dispatch(setPolicyOptionCache());
-    dispatch(clearSessionCache({ index: 0, value: undefined }));
-    refreshTimeZone();
+    // Without a redirect the start page of the account decides where to go.
+    loadAnew(ownPage(redirect) ?? "/", { agreed: true, notice });
   };
 }
 
@@ -78,16 +72,20 @@ export function signout(): AppThunk<void> {
       return;
     }
 
+    try {
+      await dispatch(confirmLeaving());
+    } catch (e) {
+      return;
+    }
+
     await longRunningTaskWithSnackbar(
       dispatch(sendSignout({ refresh_token: current.token.refresh_token })),
       "application:login.signingOut",
     );
 
-    router.navigate("/session");
-    dispatch(closeMusicPlayer());
     SessionManager.signOutCurrent();
     clearDrafts(current.user.id);
-    dispatch(clearAccountData());
+    loadAnew("/session", { agreed: true });
   };
 }
 

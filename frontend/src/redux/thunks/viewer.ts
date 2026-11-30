@@ -23,15 +23,15 @@ import { AppError, Code } from "../../api/request.ts";
 import { DefaultCloseAction } from "../../component/Common/Snackbar/snackbar.tsx";
 import { canUpdate, getActionOpt } from "../../component/FileManager/ContextMenu/useActionDisplayOpt.ts";
 import { FileManagerIndex } from "../../component/FileManager/FileManager.tsx";
+import { getPaginationState } from "../../component/FileManager/Pagination/PaginationFooter.tsx";
 import SessionManager, { UserSettings } from "../../session";
-import { ErrSessionChanged } from "../../session/errors.ts";
 import { isTrueVal } from "../../session/utils.ts";
 import { usableViewers } from "../../component/FileManager/Connected/usableViewers.ts";
 import { ConnectedCode, getConnectedUploadState, inConnectedStorage, uniquePath } from "../../api/connected.ts";
 import { dataUrlToBytes, fileExtension, fileNameNoExt, getFileLinkedUri, sizeToString } from "../../util";
 import { base64Encode } from "../../util/base64.ts";
 import CrUri, { CrUriPrefix } from "../../util/uri.ts";
-import { closeContextMenu, ContextMenuTypes, fileUpdated } from "../fileManagerSlice.ts";
+import { closeContextMenu, ContextMenuTypes, fileUpdated, setPage } from "../fileManagerSlice.ts";
 import {
   closeImageEditor,
   setArchiveViewer,
@@ -56,7 +56,7 @@ import {
 import { Viewers, ViewersByID } from "../siteConfigSlice.ts";
 import { AppThunk } from "../store.ts";
 import { askSaveAs, askStaleVersionAction } from "./dialog.ts";
-import { longRunningTaskWithSnackbar, refreshSingleFileSymbolicLinks } from "./file.ts";
+import { longRunningTaskWithSnackbar, refreshSingleFileSymbolicLinks, uploadTargetAt } from "./file.ts";
 import { navigateReconcile, refreshFileList, uploadRawFile } from "./filemanager.ts";
 
 export interface ExpandedViewerSetting {
@@ -534,10 +534,9 @@ function connectedSaveNew(
 ): AppThunk<Promise<FileResponse | undefined>> {
   return async (dispatch) => {
     const blob = data instanceof Blob ? data : new Blob([data]);
-    const account = SessionManager.accountId();
     let session: UploadCredential | undefined;
     try {
-      session = await dispatch(sendCreateUploadSession({ uri, size: blob.size, policy_id: "" }, account));
+      session = await dispatch(sendCreateUploadSession({ uri, size: blob.size, policy_id: "" }));
       const id = session.session_id;
       const partSize = session.chunk_size > 0 ? session.chunk_size : Math.max(blob.size, 1);
       const parts = Math.max(1, Math.ceil(blob.size / partSize));
@@ -545,7 +544,7 @@ function connectedSaveNew(
       let file: unknown;
       for (let i = 0; i < parts; i++) {
         const part = blob.slice(i * partSize, (i + 1) * partSize);
-        file = await retryBusy(busy, () => dispatch(sendUploadChunk(id, part, i, undefined, undefined, account)));
+        file = await retryBusy(busy, () => dispatch(sendUploadChunk(id, part, i)));
       }
       if (!file) {
         // The last part was answered without the file: where it stands is not known.
@@ -553,9 +552,6 @@ function connectedSaveNew(
       }
       return file as FileResponse;
     } catch (e) {
-      if (e instanceof ErrSessionChanged) {
-        return undefined;
-      }
       let code = e instanceof AppError ? e.code : undefined;
       let message = e instanceof Error ? e.message : String(e);
       if (e instanceof ProviderGaveUp) {
@@ -586,7 +582,7 @@ function connectedSaveNew(
       } else if (session) {
         // Nothing stays open at the server (also when it is busy at first).
         const id = session.session_id;
-        retryBusy(newBusyState(), () => dispatch(sendDeleteUploadSession({ id, uri }, account))).catch(() => undefined);
+        retryBusy(newBusyState(), () => dispatch(sendDeleteUploadSession({ id, uri }))).catch(() => undefined);
       }
       if (!message && code !== undefined) {
         message = i18next.t(`common:errors.${code}`);
@@ -619,7 +615,6 @@ function saveCopy(
   folder: string,
   name: string,
   data: any,
-  account: string,
   taken: Set<string>,
 ): AppThunk<Promise<FileResponse | undefined>> {
   return async (dispatch) => {
@@ -640,12 +635,9 @@ function saveCopy(
         return await dispatch(
           inConnectedStorage(uri)
             ? connectedSaveNew(uri, data, true)
-            : sendUpdateFile({ uri, previous: createOnly }, data, { account, bypassSnackbar: () => true }),
+            : sendUpdateFile({ uri, previous: createOnly }, data, { bypassSnackbar: () => true }),
         );
       } catch (e) {
-        if (e instanceof ErrSessionChanged) {
-          return undefined;
-        }
         const code = e instanceof AppError ? e.code : undefined;
         if (code !== undefined && (await nameTaken(uri, code))) {
           continue;
@@ -660,7 +652,7 @@ function saveCopy(
           return undefined;
         }
         const dst = await dispatch(askSaveAs(name));
-        return await dispatch(saveCopy(dst.uri, dst.name, data, account, new Set()));
+        return await dispatch(saveCopy(dst.uri, dst.name, data, new Set()));
       }
     }
     enqueueSnackbar({
@@ -684,7 +676,6 @@ export function saveFile(
 ): AppThunk<Promise<FileResponse | undefined>> {
   return async (dispatch, getState): Promise<FileResponse | undefined> => {
     let savedFile: FileResponse | undefined;
-    const account = SessionManager.accountId();
     if (saveAsNew) {
       try {
         const fileName = new CrUri(uri).elements().pop();
@@ -724,14 +715,13 @@ export function saveFile(
               previous_required: inConnectedStorage(uri) ? true : undefined,
             },
             data,
-            { account },
           ),
         );
       } catch (e) {
         if (e instanceof AppError && e.code == Code.StaleVersion) {
           // Handle version conflict
           try {
-            const opt = await dispatch(askStaleVersionAction(uri));
+            const opt = await dispatch(askStaleVersionAction());
             if (opt.overwrite) {
               return await dispatch(saveFile(uri, data));
             } else if (opt.saveCopy) {
@@ -742,7 +732,6 @@ export function saveFile(
                   new CrUri(uri).parent().toString(),
                   name,
                   data,
-                  account,
                   new Set([name, ...listed.map((f) => f.name)].map((n) => n.toLowerCase())),
                 ),
               );
@@ -964,7 +953,8 @@ export function siblingVideos(): AppThunk<{ videos: FileResponse[]; current: num
   };
 }
 
-// Fylvo: at the end of what is loaded, the next pages are loaded until a video is there.
+// Fylvo: at the end of what is loaded, the next pages are loaded until a video is there. Numbered pages are
+// shown one after the other, and the one before again when there is none.
 export function openSiblingVideo(direction: 1 | -1): AppThunk<Promise<boolean>> {
   return async (dispatch, getState) => {
     const sibling = () => {
@@ -976,7 +966,8 @@ export function openSiblingVideo(direction: 1 | -1): AppThunk<Promise<boolean>> 
     }
     let video = sibling();
     const open = getState().globalState.videoViewer?.file.path;
-    const token = () => getState().fileManager[FileManagerIndex.main].list?.pagination.next_token;
+    const fm = () => getState().fileManager[FileManagerIndex.main];
+    const token = () => fm().list?.pagination.next_token;
     while (!video && direction == 1 && token()) {
       const before = token();
       await dispatch(navigateReconcile(FileManagerIndex.main, { next_page: true }));
@@ -985,9 +976,29 @@ export function openSiblingVideo(direction: 1 | -1): AppThunk<Promise<boolean>> 
       }
       video = sibling();
     }
+    const { usePagination, currentPage, totalPages } = getPaginationState(fm().list?.pagination);
+    const { path } = fm();
+    const shown = currentPage - 1;
+    const showPage = async (page: number) => {
+      dispatch(setPage({ index: FileManagerIndex.main, value: page }));
+      await dispatch(navigateReconcile(FileManagerIndex.main));
+      return fm().path == path && !fm().showError;
+    };
+    let page = shown;
+    while (!video && usePagination && page + direction >= 0 && page + direction < totalPages) {
+      page += direction;
+      if (!(await showPage(page))) {
+        return false;
+      }
+      const { videos } = dispatch(siblingVideos());
+      video = direction == 1 ? videos[0] : videos[videos.length - 1];
+    }
     // Closed or another one meanwhile.
     const viewer = getState().globalState.videoViewer;
     if (!video || !viewer?.open || viewer.file.path != open) {
+      if (page != shown && fm().path == path) {
+        await showPage(shown);
+      }
       return false;
     }
     await dispatch(openViewer(video, ViewersByID[builtInViewers.video], video.size, undefined, true));
@@ -1030,18 +1041,21 @@ const BROKEN_IMG_URI =
     </svg>
 `);
 
-export function markdownImagePreviewHandler(imageSource: string, mdFileUri: string): AppThunk<Promise<string>> {
+// Fylvo: the folder a file lies in, also when a shortcut or a list of another folder led to it.
+const folderOf = (file: FileResponse) => new CrUri(getFileLinkedUri(file)).parent().toString();
+
+export function markdownImagePreviewHandler(imageSource: string, mdFile?: FileResponse): AppThunk<Promise<string>> {
   return async (dispatch, getState) => {
     // For URl, return the image source
     if (imageSource.startsWith("http://") || imageSource.startsWith("https://")) {
       return imageSource;
     }
 
-    let uri = new CrUri(mdFileUri)?.parent();
+    let uri: CrUri;
     if (imageSource.startsWith(CrUriPrefix)) {
       uri = new CrUri(imageSource);
-    } else if (uri) {
-      uri = uri.join_raw(imageSource);
+    } else if (mdFile) {
+      uri = new CrUri(folderOf(mdFile)).join_raw(imageSource);
     } else {
       return imageSource;
     }
@@ -1056,7 +1070,7 @@ export function markdownImagePreviewHandler(imageSource: string, mdFileUri: stri
   };
 }
 
-export function markdownImageAutocompleteSuggestions(): AppThunk<string[] | null> {
+export function markdownImageAutocompleteSuggestions(mdFile: FileResponse): AppThunk<string[] | null> {
   return (_dispatch, getState) => {
     const files = getState().fileManager[FileManagerIndex.main]?.list?.files;
     if (!files) {
@@ -1065,16 +1079,21 @@ export function markdownImageAutocompleteSuggestions(): AppThunk<string[] | null
 
     const suggestions = files.filter((f) => {
       const ext = fileExtension(f.name);
-      return ViewersByID[builtInViewers.image]?.exts.indexOf(ext ?? "") !== -1;
+      return ViewersByID[builtInViewers.image]?.exts.indexOf(ext ?? "") !== -1 && folderOf(f) == folderOf(mdFile);
     });
 
     return suggestions.map((f) => f.name);
   };
 }
 
-export function uploadMarkdownImage(file: File): AppThunk<Promise<string>> {
-  return async (dispatch, getState) => {
-    const task = await dispatch(uploadRawFile(file));
+// Fylvo: next to the Markdown file, which need not lie in the open folder.
+export function uploadMarkdownImage(file: File, mdFile?: FileResponse): AppThunk<Promise<string>> {
+  return async (dispatch) => {
+    const target = mdFile && (await dispatch(uploadTargetAt(folderOf(mdFile))));
+    if (!target) {
+      throw "cancel";
+    }
+    const task = await dispatch(uploadRawFile(file, target));
     return task.name;
   };
 }

@@ -305,11 +305,6 @@ export const fileManagerSlice = createSlice({
         failed,
       };
     },
-    clearSessionCache: (state, action: PayloadAction<FileManagerArgsBase<any>>) => {
-      const index = action.payload.index;
-      state[index].tree = {};
-      state[index].capacity = undefined;
-    },
     setCapacity: (state, action: PayloadAction<FileManagerArgsBase<Capacity>>) => {
       const index = action.payload.index;
       state[index].capacity = action.payload.value;
@@ -545,7 +540,6 @@ export const {
   clearSelected,
   setPage,
   setCapacity,
-  clearSessionCache,
   setPathProps,
   appendTreeCache,
   appendListResponse,

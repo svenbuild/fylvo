@@ -10,7 +10,6 @@ export default class Local extends Chunk {
         this.updateChunkProgress(p.loaded, chunkInfo.index);
       },
       this.cancelToken.token,
-      this.task.account,
     );
   }
 }

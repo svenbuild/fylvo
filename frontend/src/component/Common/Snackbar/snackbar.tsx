@@ -12,7 +12,7 @@ import { AppDispatch } from "../../../redux/store.ts";
 import { showAggregatedErrorDialog } from "../../../redux/thunks/dialog.ts";
 import { navigateToPath } from "../../../redux/thunks/filemanager.ts";
 import { undoFromMessage } from "../../../redux/thunks/shortcuts.ts";
-import { currentUser, UndoEntry } from "../../../redux/thunks/undo.ts";
+import { UndoEntry } from "../../../redux/thunks/undo.ts";
 import { FileManagerIndex } from "../../FileManager/FileManager.tsx";
 
 export const DefaultCloseAction = (snackbarId: SnackbarKey | undefined) => {
@@ -112,15 +112,9 @@ export const RunAction =
     );
   };
 
-// Fylvo: takes back what the message tells, only for the account that did it.
-export const UndoAction = (entry: UndoEntry) => {
-  const user = currentUser();
-  return RunAction(i18next.t("application:modals.undo"), (dispatch) => {
-    if (user == currentUser()) {
-      dispatch(undoFromMessage(entry));
-    }
-  });
-};
+// Fylvo: takes back what the message tells.
+export const UndoAction = (entry: UndoEntry) =>
+  RunAction(i18next.t("application:modals.undo"), (dispatch) => dispatch(undoFromMessage(entry)));
 
 export const ViewTaskAction =
   (path: string = "/tasks") =>

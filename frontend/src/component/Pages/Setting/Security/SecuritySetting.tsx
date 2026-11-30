@@ -16,12 +16,13 @@ import {
 import { useSnackbar } from "notistack";
 import React, { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import { sendRevokeOAuthGrant, sendUpdateUserSetting } from "../../../../api/api.ts";
 import { OAuthGrant, Passkey, UserSettings } from "../../../../api/user.ts";
 import { useAppDispatch, useAppSelector } from "../../../../redux/hooks.ts";
 import { confirmOperation } from "../../../../redux/thunks/dialog.ts";
+import { confirmLeaving } from "../../../../redux/thunks/session.ts";
 import SessionManager from "../../../../session";
+import { loadAnew } from "../../../../session/reload.ts";
 import { DefaultCloseAction } from "../../../Common/Snackbar/snackbar.tsx";
 import {
   DenseFilledTextField,
@@ -168,7 +169,6 @@ const SecuritySetting = ({ setting, setSetting }: ProfileSettingProps) => {
   const dispatch = useAppDispatch();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const { enqueueSnackbar } = useSnackbar();
-  const navigate = useNavigate();
 
   const authEnabled = useAppSelector((s) => s.siteConfig.login.config.authn);
 
@@ -199,23 +199,22 @@ const SecuritySetting = ({ setting, setSetting }: ProfileSettingProps) => {
       return;
     }
 
-    setResetLoading(true);
-    dispatch(
-      sendUpdateUserSetting({
-        current_password: currentPassword,
-        new_password: newPassword,
-      }),
-    )
+    // Fylvo: the new password ends this sign-in.
+    dispatch(confirmLeaving())
+      .then(() => {
+        setResetLoading(true);
+        return dispatch(
+          sendUpdateUserSetting({
+            current_password: currentPassword,
+            new_password: newPassword,
+          }),
+        );
+      })
       .then(() => {
         SessionManager.signOutCurrent();
-        navigate("/session");
-        setShowResetPassword(false);
-        enqueueSnackbar({
-          variant: "success",
-          message: t("login.passwordReset"),
-          action: DefaultCloseAction,
-        });
+        loadAnew("/session", { agreed: true, notice: t("login.passwordReset") });
       })
+      .catch(() => undefined)
       .finally(() => {
         setResetLoading(false);
       });

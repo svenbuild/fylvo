@@ -4,8 +4,7 @@ import { EncryptedBlob } from "./encrypt/blob";
 import { ConnectedCode, getConnectedUploadState, inConnectedStorage } from "../../../../api/connected.ts";
 import { firstWait, longestWait, maxBusyInARow } from "../../../FileManager/Connected/providerRetry.ts";
 import { store } from "../../../../redux/store.ts";
-import { LocalChunkUploadError } from "../errors";
-import { ErrSessionChanged } from "../../../../session/errors.ts";
+import { isNetworkError, LocalChunkUploadError } from "../errors";
 
 export interface ChunkProgress {
   loaded: number;
@@ -55,18 +54,28 @@ export default abstract class Chunk extends Base {
     }
   };
 
+  // Fylvo: asks for the outcome that was left open. When not everything had arrived, it is sent anew.
+  protected storedAlready = async (): Promise<boolean> => {
+    if (await this.connectedUploadDone(undefined)) {
+      return true;
+    }
+    await this.cancelUploadSession();
+    return false;
+  };
+
   // Fylvo: after a failure without an answer of the server (for example a dropped
   // connection), the state route says whether the upload into a connected storage went
   // through. A failure there is shown with its code; anything else but "done" is an unknown
-  // outcome: the user is told, nothing is sent again.
+  // outcome: the user is told, nothing is sent again. Out of reach as well: asked again later.
   private async connectedUploadDone(e: unknown): Promise<boolean> {
     const code = (e as { response?: { code?: number } })?.response?.code;
     const session = this.task.session?.session_id;
     // The pool cancels the token after any failure, so only the user's cancel counts here.
-    if (code !== undefined || !session || this.canceledByUser || e instanceof ErrSessionChanged) {
+    if (code !== undefined || !session || this.canceledByUser) {
       return false;
     }
     let failedCode: number | undefined;
+    this.outcomeOpen = false;
     try {
       // All bytes there and still "receiving": the server is storing it, asked again a few times.
       for (let ask = 0; ; ask++) {
@@ -90,7 +99,11 @@ export default abstract class Chunk extends Base {
           return false;
         }
       }
-    } catch (_) {
+    } catch (err) {
+      if (isNetworkError(err)) {
+        this.outcomeOpen = true;
+        throw err;
+      }
       // The server no longer knows the session (40016 or a restart): unknown as well.
     }
     throw new LocalChunkUploadError(

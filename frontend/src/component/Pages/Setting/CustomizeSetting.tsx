@@ -121,13 +121,12 @@ const CustomizeSetting = () => {
     savingViewRef.current = true;
     setSavingView(true);
     // Read again right before writing, so a change made meanwhile (another tab) is kept. Nothing is
-    // written when the account changed meanwhile or the view no longer syncs.
-    const uid = SessionManager.currentLoginOrNull()?.user.id;
+    // written when the view no longer syncs.
     let current: ExplorerView | undefined;
     try {
       current = (await dispatch(getFileList({ uri: defaultPath }))).view;
     } catch (e) {}
-    if (!current || uid != SessionManager.currentLoginOrNull()?.user.id) {
+    if (!current) {
       savingViewRef.current = false;
       setSavingView(false);
       dispatch(loadPrefs());

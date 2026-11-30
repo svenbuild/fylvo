@@ -58,8 +58,10 @@ const Reset = () => {
       .then((u) => {
         // Fylvo: signed in right away, or after the second factor; an older server asks for the sign-in.
         if (u?.user && u.token) {
-          dispatch(refreshUserSession({ user: u.user, token: u.token }, null));
-        } else if (u?.two_fa_session) {
+          dispatch(refreshUserSession({ user: u.user, token: u.token }, null, t("login.passwordReset")));
+          return;
+        }
+        if (u?.two_fa_session) {
           setTwoFaSession(u.two_fa_session);
         } else {
           navigate("/session?phase=email&email=" + encodeURIComponent(u?.email ?? ""));

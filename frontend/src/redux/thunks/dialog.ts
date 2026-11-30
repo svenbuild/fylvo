@@ -14,11 +14,12 @@ import {
   setSelectOptionDialog,
   setStaleVersionDialog,
 } from "../globalStateSlice.ts";
-import SessionManager from "../../session";
 import { sleep } from "../../util";
 import { AppThunk } from "../store.ts";
 
-export const promiseId = () => new Date().getTime().toString();
+// Fylvo: never the same twice, also within one millisecond.
+let lastPromiseId = 0;
+export const promiseId = () => (lastPromiseId = Math.max(lastPromiseId + 1, Date.now())).toString();
 export const deleteDialogPromisePool: {
   [key: string]: {
     resolve: (value: DeleteOption | PromiseLike<DeleteOption>) => void;
@@ -207,49 +208,34 @@ export function selectPath(variant: string, initialPath?: string): AppThunk<Prom
   };
 }
 
-// Fylvo: an answer counts only for the account that was asked.
-const sameAccount = async <T>(answer: Promise<T>): Promise<T> => {
-  const account = SessionManager.accountId();
-  const res = await answer;
-  if (account !== SessionManager.accountId()) {
-    throw "cancel";
-  }
-  return res;
-};
-
-export function askStaleVersionAction(uri: string): AppThunk<Promise<StaleVersionAction>> {
+export function askStaleVersionAction(): AppThunk<Promise<StaleVersionAction>> {
   return async (dispatch, _getState) => {
     const id = promiseId();
-    return sameAccount(
-      new Promise<StaleVersionAction>((resolve, reject) => {
-        staleVersionDialogPromisePool[id] = { resolve, reject };
-        dispatch(
-          setStaleVersionDialog({
-            open: true,
-            uri,
-            promiseId: id,
-          }),
-        );
-      }),
-    );
+    return new Promise<StaleVersionAction>((resolve, reject) => {
+      staleVersionDialogPromisePool[id] = { resolve, reject };
+      dispatch(
+        setStaleVersionDialog({
+          open: true,
+          promiseId: id,
+        }),
+      );
+    });
   };
 }
 
 export function askSaveAs(name: string): AppThunk<Promise<SaveAsAction>> {
   return async (dispatch, _getState) => {
     const id = promiseId();
-    return sameAccount(
-      new Promise<SaveAsAction>((resolve, reject) => {
-        saveAsDialogPromisePool[id] = { resolve, reject };
-        dispatch(
-          setSaveAsDialog({
-            open: true,
-            name,
-            promiseId: id,
-          }),
-        );
-      }),
-    );
+    return new Promise<SaveAsAction>((resolve, reject) => {
+      saveAsDialogPromisePool[id] = { resolve, reject };
+      dispatch(
+        setSaveAsDialog({
+          open: true,
+          name,
+          promiseId: id,
+        }),
+      );
+    });
   };
 }
 
@@ -276,20 +262,16 @@ const maxNames = 20;
 // Fylvo: one question for all files whose name is there already at the destination.
 export function askConflict(names: string[], total: number, canReplace: boolean): AppThunk<Promise<ConflictChoice>> {
   return async (dispatch, getState) => {
-    const account = SessionManager.accountId();
     // Another question is open: it is answered first.
     while (getState().globalState.selectOptionDialogOpen) {
       await sleep(300);
-    }
-    if (account !== SessionManager.accountId()) {
-      throw "cancel";
     }
     const option = (key: string, value: ConflictChoice) => ({
       name: i18next.t(`application:modals.${key}`),
       description: i18next.t(`application:modals.${key}Des`),
       value,
     });
-    const choice = dispatch(
+    return dispatch(
       selectOption(
         [
           option("keepBoth", "keep_both"),
@@ -300,7 +282,6 @@ export function askConflict(names: string[], total: number, canReplace: boolean)
         names.slice(0, maxNames).join(", ") + (total > maxNames ? ` (+${total - maxNames})` : ""),
       ),
     );
-    return sameAccount(choice);
   };
 }
 

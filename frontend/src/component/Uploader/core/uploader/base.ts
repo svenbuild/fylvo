@@ -12,8 +12,6 @@ import { CancelToken } from "../utils/request";
 import { validate } from "../utils/validator";
 import { EncryptedBlob } from "./encrypt/blob.ts";
 import { inConnectedStorage, limiter } from "../../../../api/connected.ts";
-import SessionManager from "../../../../session";
-import { ErrSessionChanged } from "../../../../session/errors.ts";
 
 export enum Status {
   added,
@@ -77,6 +75,14 @@ export const uploadPromisePool: {
   };
 } = {};
 
+// Fylvo: tells who waits for an upload that there will be none.
+export const rejectUpload = (promiseId: string | undefined, reason: any) => {
+  if (promiseId) {
+    uploadPromisePool[promiseId]?.reject(reason);
+    delete uploadPromisePool[promiseId];
+  }
+};
+
 // Fylvo: uploads into connected storages go at most two at a time; the server talks to the
 // provider with at most two requests per account.
 const connectedUploads = limiter(2);
@@ -98,6 +104,9 @@ export default abstract class Base {
   protected cancelToken: CancelTokenSource = CancelToken.source();
   // Fylvo: set by the user's cancel, apart from the token the chunk pool also cancels on errors.
   protected canceledByUser = false;
+  // Fylvo: the connection was lost with everything sent, so it may be stored: the server is asked before
+  // anything is sent again.
+  protected outcomeOpen = false;
 
   public lastTime = Date.now();
   public startTime = Date.now();
@@ -123,11 +132,6 @@ export default abstract class Base {
     this.subscriber = handlers;
   };
 
-  // Fylvo: another account is signed in than the one that queued this upload, or none.
-  public get foreign(): boolean {
-    return this.task.account !== SessionManager.accountId();
-  }
-
   // Fylvo: whether the file whose name is taken can be replaced.
   public get replaceable(): boolean {
     return !this.task.overwrite && !isCaseConflict(this.error) && this.task.batch?.canReplace !== false;
@@ -135,10 +139,6 @@ export default abstract class Base {
 
   public start = async () => {
     this.logger.info("Activate uploading task");
-    if (this.foreign) {
-      this.setError(new ErrSessionChanged());
-      return;
-    }
     this.transit(Status.initialized);
     this.lastTime = this.startTime = Date.now();
 
@@ -173,11 +173,17 @@ export default abstract class Base {
   };
 
   private runTask = async () => {
-    if (this.foreign) {
-      throw new ErrSessionChanged();
-    }
     this.logger.info("Start upload task, create upload session...");
     this.transit(Status.preparing);
+    if (this.outcomeOpen) {
+      if (await this.storedAlready()) {
+        this.transit(Status.finished);
+        return;
+      }
+      if (this.canceledByUser) {
+        return;
+      }
+    }
     const cachedInfo = utils.getResumeCtx(this.task, this.logger);
     if (cachedInfo == null) {
       const crUri = new CrUri(this.task.dst);
@@ -194,7 +200,6 @@ export default abstract class Base {
             this.task.policy.encryption && "crypto" in window ? [EncryptionCipher.aes256ctr] : undefined,
         },
         this.cancelToken.token,
-        this.task.account,
       );
       this.logger.info("Upload session created:", this.task.session);
     } else {
@@ -226,6 +231,8 @@ export default abstract class Base {
     this.logger.info("Upload task completed");
   };
 
+  protected storedAlready = async (): Promise<boolean> => false;
+
   public abstract upload(): Promise<any>;
   protected async afterUpload(): Promise<any> {
     return;
@@ -238,7 +245,9 @@ export default abstract class Base {
 
     this.canceledByUser = true;
     this.waiting = false;
+    this.outcomeOpen = false;
     this.cancelToken.cancel();
+    rejectUpload(this.promiseId, "cancel");
     await this.cancelUploadSession();
     this.transit(Status.canceled);
   };
@@ -310,19 +319,12 @@ export default abstract class Base {
       return;
     }
 
-    // Fylvo: nothing more is sent, its session and what is kept to resume it belong to the other account.
-    if (e instanceof ErrSessionChanged) {
-      this.status = Status.error;
-      this.error = e;
-      this.waiting = false;
-      this.subscriber.onError(e);
-      return;
-    }
-
     const network = isNetworkError(e);
     const resumable =
       resumePolicy.includes(this.task.policy.type) && (network || (e instanceof UploaderError && e.Retryable()));
-    if (!resumable) {
+    if (this.outcomeOpen) {
+      this.logger.info("The outcome is not known yet, the upload session stays");
+    } else if (!resumable) {
       this.logger.warn("Non-resume error occurs, clean resume ctx cache");
       this.cancelUploadSession();
     } else if (network && this.task.session && (this.task.policy.chunk_concurrency ?? 1) > 1) {
@@ -344,7 +346,7 @@ export default abstract class Base {
       utils.removeResumeCtx(this.task, this.logger);
       if (this.task.session) {
         setTimeout(() => {
-          deleteUploadSession(this.task.session!?.session_id, this.task.session!?.uri, this.task.account)
+          deleteUploadSession(this.task.session!?.session_id, this.task.session!?.uri)
             .catch((e) => {
               this.logger.warn("Failed to cancel upload session: ", e);
             })

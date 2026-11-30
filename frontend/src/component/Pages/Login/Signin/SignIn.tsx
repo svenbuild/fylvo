@@ -19,9 +19,9 @@ import { AppError, Code } from "../../../../api/request.ts";
 import { AppRegistration, GrantService, LoginResponse, PrepareLoginResponse } from "../../../../api/user.ts";
 import { clearOAuthApp, setOAuthApp, setOAuthAppLoading } from "../../../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../../../redux/hooks.ts";
-import { refreshUserSession, setTargetSession } from "../../../../redux/thunks/session.ts";
+import { refreshUserSession } from "../../../../redux/thunks/session.ts";
 import PageTitle from "../../../../router/PageTitle.tsx";
-import SessionManager, { Session } from "../../../../session/index.ts";
+import SessionManager from "../../../../session/index.ts";
 import { useQuery } from "../../../../util";
 import { CaptchaParams } from "../../../Common/Captcha/Captcha.tsx";
 import { DefaultCloseAction } from "../../../Common/Snackbar/snackbar.tsx";
@@ -184,19 +184,11 @@ const EmailLogin = ({ oauthConsent }: SignInProps) => {
     [requestedScopes, sendConsent],
   );
 
-  // Handle OAuth session switch (different from normal login - don't redirect)
+  // Handle OAuth session switch (different from normal login - back to this page, which goes on from there)
   const handleOAuthSessionSwitch = useCallback(
-    async (session: Session | LoginResponse) => {
-      const loginResponse: LoginResponse = { user: session.user, token: session.token };
-      dispatch(setTargetSession(loginResponse));
-
-      // Reload app registration to get updated consented scopes
-      const registration = await loadAppRegistration();
-      if (registration) {
-        await checkAndProceed(registration);
-      }
-    },
-    [dispatch, loadAppRegistration, checkAndProceed],
+    (session: LoginResponse) =>
+      dispatch(refreshUserSession(session, window.location.pathname + window.location.search)),
+    [dispatch],
   );
 
   // Fylvo: the password was right, but the account has to set a new one first.

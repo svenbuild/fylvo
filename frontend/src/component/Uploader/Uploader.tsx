@@ -12,16 +12,16 @@ import {
 } from "../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks.ts";
 import { askConflict } from "../../redux/thunks/dialog.ts";
-import { loadFolder } from "../../redux/thunks/file.ts";
+import { uploadTargetAt } from "../../redux/thunks/file.ts";
 import { refreshFileList, updateUserCapacity } from "../../redux/thunks/filemanager.ts";
 import SessionManager, { UserSettings } from "../../session";
 import { canModifyFile, isUploadOnly } from "../../util/permission.ts";
 import useActionDisplayOpt from "../FileManager/ContextMenu/useActionDisplayOpt.ts";
-import { DefaultCloseAction, RunAction } from "../Common/Snackbar/snackbar.tsx";
+import { RunAction } from "../Common/Snackbar/snackbar.tsx";
 import { FileManagerIndex } from "../FileManager/FileManager.tsx";
 import UploadManager, { SelectType } from "./core";
 import { UploaderError } from "./core/errors";
-import Base, { Status } from "./core/uploader/base.ts";
+import Base, { rejectUpload, Status } from "./core/uploader/base.ts";
 import { DropFileBackground } from "./DropFile.tsx";
 import PasteUploadDialog from "./PasteUploadDialog.tsx";
 import TaskList from "./Popup/TaskList.tsx";
@@ -48,9 +48,7 @@ const Uploader = () => {
   const policy = useAppSelector((state) => state.fileManager[FileManagerIndex.main].list?.storage_policy);
   const selectFileSignal = useAppSelector((state) => state.globalState.uploadFileSignal);
   const selectFolderSignal = useAppSelector((state) => state.globalState.uploadFolderSignal);
-  const uploadRawPromiseId = useAppSelector((state) => state.globalState.uploadRawPromiseId);
   const uploadRawFiles = useAppSelector((state) => state.globalState.uploadRawFiles);
-  const uploadRawTarget = useAppSelector((state) => state.globalState.uploadRawTarget);
 
   const displayOpt = useActionDisplayOpt([], ContextMenuTypes.empty, parent, FileManagerIndex.main);
   const exclidrawOpen = useAppSelector((state) => state.globalState.excalidrawViewer?.open);
@@ -113,26 +111,7 @@ const Uploader = () => {
       },
       onDragging: setDropBgOpen,
       acceptDrop: (onFolder) => !dropBlocked.current && (onFolder || uploadEnabled.current),
-      onDropTarget: async (uri) => {
-        try {
-          const { parent, policy, opt } = await dispatch(loadFolder(uri));
-          if (opt.showUpload && policy) {
-            return {
-              path: uri,
-              policy,
-              canReplace: !!parent && canModifyFile(parent),
-              account: SessionManager.accountId(),
-            };
-          }
-        } catch (e) {
-          // Not there any more, or not allowed.
-        }
-        enqueueSnackbar(t("application:uploader.cannotUploadHere"), {
-          variant: "warning",
-          action: DefaultCloseAction,
-        });
-        return undefined;
-      },
+      onDropTarget: (uri) => dispatch(uploadTargetAt(uri)),
       onConflict: (names, canReplace) => dispatch(askConflict(names, names.length, canReplace)),
       onSkipped: (uploader) => setUploaders((uploaders) => uploaders.filter((u) => u.id != uploader.id)),
       onFailed: (failed) => {
@@ -217,15 +196,16 @@ const Uploader = () => {
   );
 
   useEffect(() => {
-    if (uploadRawFiles && uploadRawFiles.length > 0) {
-      uploadManager
-        .addRawFiles(uploadRawFiles, getClipboardFileName, uploadRawPromiseId, uploadRawTarget)
-        .catch((e) => {
+    if (uploadRawFiles) {
+      dispatch(setUploadRawFiles(undefined));
+      uploadRawFiles.forEach(({ files, promiseId, target }) =>
+        uploadManager.addRawFiles(files, getClipboardFileName, promiseId, target).catch((e) => {
+          promiseId.forEach((id) => rejectUpload(id, e));
           handleUploaderError(e);
-        });
-      dispatch(setUploadRawFiles({ files: [], promiseId: [] }));
+        }),
+      );
     }
-  }, [uploadRawFiles, uploadRawPromiseId, handleUploaderError, uploadManager]);
+  }, [uploadRawFiles, handleUploaderError, uploadManager]);
 
   useEffect(() => {
     const unfinished = uploadManager.resumeTasks();

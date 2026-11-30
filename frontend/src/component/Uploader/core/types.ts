@@ -17,7 +17,7 @@ export interface UploadBatch {
 export interface Task {
   type: TaskType;
   name: string;
-  // Fylvo: the account that queued it (SessionManager.accountId). It is uploaded as this one only.
+  // Fylvo: the account that queued it (SessionManager.accountId). Only this one resumes it.
   account: string;
   size: number;
   policy: StoragePolicy;

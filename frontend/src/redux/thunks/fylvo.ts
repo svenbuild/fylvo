@@ -13,17 +13,9 @@ import {
 } from "../../api/fylvo.ts";
 import SessionManager, { UserSettings } from "../../session";
 import CrUri, { Filesystem } from "../../util/uri.ts";
-import {
-  increaseFavoritesGeneration,
-  readCachedPrefs,
-  setFavoriteIds,
-  setPrefs,
-  setTags,
-  writeCachedPrefs,
-} from "../fylvoSlice.ts";
+import { increaseFavoritesGeneration, setFavoriteIds, setPrefs, setTags, writeCachedPrefs } from "../fylvoSlice.ts";
 import { setDarkMode, setPreferredTheme } from "../globalStateSlice.ts";
 import { AppThunk } from "../store.ts";
-import { publishConnectedStorages } from "../../component/FileManager/Connected/useConnectedStorages.ts";
 
 // Fylvo: loading and saving the account preferences (design/customize-plan.md).
 
@@ -72,8 +64,8 @@ export function applyPrefs(prefs: Prefs): AppThunk {
 export const startPath = (prefs?: Prefs): string => (prefs?.start_page == "home" ? "/start" : "/home");
 
 // Answers can arrive late or out of order. Changes are sent one after the other; every change
-// raises the version when it starts and when it ends. A read is only applied when it still
-// belongs to the signed-in account and no change started or ended since it was asked for.
+// raises the version when it starts and when it ends. A read is only applied when no change
+// started or ended since it was asked for.
 let prefsVersion = 0;
 let changeQueue: Promise<unknown> = Promise.resolve();
 
@@ -85,9 +77,9 @@ const queueChange = <T>(run: () => Promise<T>): Promise<T> => {
 };
 const currentUid = () => SessionManager.currentLoginOrNull()?.user.id;
 
-function applyIfCurrent(prefs: Prefs, uid: string | undefined, version: number): AppThunk<boolean> {
+function applyIfCurrent(prefs: Prefs, version: number): AppThunk<boolean> {
   return (dispatch) => {
-    if (uid != currentUid() || version != prefsVersion) {
+    if (version != prefsVersion) {
       return false;
     }
     dispatch(applyPrefs(prefs));
@@ -97,14 +89,13 @@ function applyIfCurrent(prefs: Prefs, uid: string | undefined, version: number):
 
 export function loadPrefs(): AppThunk<Promise<Prefs | undefined>> {
   return async (dispatch) => {
-    const uid = currentUid();
-    if (!uid) {
+    if (!currentUid()) {
       return undefined;
     }
     const version = prefsVersion;
     try {
       const prefs = await dispatch(getPrefs());
-      dispatch(applyIfCurrent(prefs, uid, version));
+      dispatch(applyIfCurrent(prefs, version));
       return prefs;
     } catch (e) {
       return undefined;
@@ -112,30 +103,23 @@ export function loadPrefs(): AppThunk<Promise<Prefs | undefined>> {
   };
 }
 
-// A change belongs to the account that was signed in when the person made it. When another account
-// is signed in by the time it is sent, it is dropped.
-const accountChanged = () => new Error("the signed-in account changed");
+const notSignedIn = () => new Error("not signed in");
 
 function changePrefs(send: () => Promise<Prefs>): AppThunk<Promise<Prefs>> {
-  return (dispatch) => {
-    const uid = currentUid();
-    return queueChange(async () => {
-      if (!uid || uid != currentUid()) {
-        throw accountChanged();
+  return (dispatch) =>
+    queueChange(async () => {
+      if (!currentUid()) {
+        throw notSignedIn();
       }
       const version = ++prefsVersion;
       try {
         const prefs = await send();
-        dispatch(applyIfCurrent(prefs, uid, version));
+        dispatch(applyIfCurrent(prefs, version));
         return prefs;
       } finally {
-        // Only while the same account is signed in; a newer account's reads stay valid.
-        if (uid == currentUid()) {
-          prefsVersion++;
-        }
+        prefsVersion++;
       }
     });
-  };
 }
 
 export function savePrefs(patch: PrefsPatch): AppThunk<Promise<Prefs>> {
@@ -163,15 +147,11 @@ export function saveAppearanceMode(mode: AppearanceMode): AppThunk<Promise<void>
 
 export function loadTags(): AppThunk<Promise<void>> {
   return async (dispatch) => {
-    const uid = currentUid();
-    if (!uid) {
+    if (!currentUid()) {
       return;
     }
     try {
-      const tags = await dispatch(getTags());
-      if (uid == currentUid()) {
-        dispatch(setTags(tags));
-      }
+      dispatch(setTags(await dispatch(getTags())));
     } catch (e) {}
   };
 }
@@ -200,36 +180,20 @@ export const canBeFavorite = (file: FileResponse, shareInfo?: Record<string, Sha
 };
 
 export function setFavorite(files: FileResponse[], on: boolean): AppThunk<Promise<void>> {
-  return (dispatch) => {
-    const uid = currentUid();
-    return queueChange(async () => {
-      if (!uid || uid != currentUid()) {
-        throw accountChanged();
+  return (dispatch) =>
+    queueChange(async () => {
+      if (!currentUid()) {
+        throw notSignedIn();
       }
       prefsVersion++;
       try {
         const res = on
           ? await dispatch(sendAddFavorites(files.map((f) => f.path)))
           : await dispatch(sendRemoveFavorites(files.map((f) => f.id)));
-        if (uid == currentUid()) {
-          dispatch(setFavoriteIds(res.favorites));
-        }
+        dispatch(setFavoriteIds(res.favorites));
       } finally {
-        if (uid == currentUid()) {
-          prefsVersion++;
-        }
+        prefsVersion++;
       }
       dispatch(increaseFavoritesGeneration());
     });
-  };
-}
-
-// clearAccountData forgets what belongs to the account in this tab (on sign-out or switch).
-export function clearAccountData(): AppThunk {
-  return (dispatch) => {
-    prefsVersion++;
-    dispatch(setPrefs(readCachedPrefs()));
-    dispatch(setTags(undefined));
-    publishConnectedStorages(undefined);
-  };
 }

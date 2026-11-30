@@ -43,7 +43,7 @@ const ReadMeContent = () => {
 
   const imagePreviewHandler = useCallback(
     async (imageSource: string) => {
-      return dispatch(markdownImagePreviewHandler(imageSource, readMeTarget?.path ?? ""));
+      return dispatch(markdownImagePreviewHandler(imageSource, readMeTarget));
     },
     [dispatch, readMeTarget],
   );

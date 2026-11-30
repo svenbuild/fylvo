@@ -56,11 +56,12 @@ import { FileManagerIndex } from "../../component/FileManager/FileManager.tsx";
 import { MinPageSize } from "../../component/FileManager/TopBar/ViewOptionPopover.tsx";
 import { loadingDebounceMs } from "../../constants";
 import { defaultPath } from "../../hooks/useNavigation.tsx";
+import { UploadTarget } from "../../component/Uploader/core";
 import SessionManager, { UserSettings } from "../../session";
 import { addRecentTarget, addRecentUsedColor, addUsedTags } from "../../session/utils.ts";
 import { fileExtension, getFileLinkedUri } from "../../util";
 import Boolset from "../../util/boolset.ts";
-import { canCopyMoveTo } from "../../util/permission.ts";
+import { canCopyMoveTo, canModifyFile } from "../../util/permission.ts";
 import { rememberUndo, UndoEntry } from "./undo.ts";
 import CrUri, { Filesystem } from "../../util/uri.ts";
 import {
@@ -983,13 +984,12 @@ const liesIn = (file: FileResponse, folder: string) => new CrUri(file.path).pare
 // own: how many are copied into the folder they are in; those need no question, they get a number.
 function sendMove(
   req: MoveFileService,
-  account: string,
   own: number,
 ): AppThunk<Promise<{ choice: ConflictChoice; total: number } | undefined>> {
   return async (dispatch) => {
     const run = (r: MoveFileService) =>
       longRunningTaskWithSnackbar(
-        dispatch(sendMoveFile(r, account)),
+        dispatch(sendMoveFile(r)),
         r.copy ? "application:modals.processingCopying" : "application:modals.processingMoving",
       );
     let conflict: { choice: ConflictChoice; total: number } | undefined;
@@ -1034,7 +1034,6 @@ export function moveFiles(
   isCopy: boolean,
 ): AppThunk<Promise<boolean>> {
   return async (dispatch, getState) => {
-    const account = SessionManager.accountId();
     const dstUri = new CrUri(dst);
     if (
       !src.find((f) => f.metadata && f.metadata[Metadata.restore_uri]) &&
@@ -1113,7 +1112,7 @@ export function moveFiles(
     try {
       if (!connected) {
         // All in one request, so none of them replaces another one.
-        conflict = await dispatch(sendMove({ uris: uris(src), dst, copy: isCopy }, account, isCopy ? there.length : 0));
+        conflict = await dispatch(sendMove({ uris: uris(src), dst, copy: isCopy }, isCopy ? there.length : 0));
       } else {
         await longRunningTaskWithSnackbar(
           (async () => {
@@ -1122,7 +1121,7 @@ export function moveFiles(
             for (const group of groups) {
               try {
                 await dispatch(
-                  sendMoveFile({ uris: uris(group), dst, copy: isCopy, ids: connectedIds(group, dstFile) }, account),
+                  sendMoveFile({ uris: uris(group), dst, copy: isCopy, ids: connectedIds(group, dstFile) }),
                 );
               } catch (e) {
                 if (!(e instanceof AppError && e.aggregatedError)) {
@@ -1681,6 +1680,26 @@ export function loadFolder(
     const { parent, storage_policy } = await dispatch(getFileList({ uri, page_size: MinPageSize }, true));
     const opt = getActionOpt([], undefined, ContextMenuTypes.empty, parent, FileManagerIndex.main);
     return { parent, policy: storage_policy, opt };
+  };
+}
+
+// Fylvo: the folder at this address as a destination of an upload. When that is not possible, it is told.
+export function uploadTargetAt(uri: string): AppThunk<Promise<UploadTarget | undefined>> {
+  return async (dispatch) => {
+    try {
+      const { parent, policy, opt } = await dispatch(loadFolder(uri));
+      if (opt.showUpload && policy) {
+        return { path: uri, policy, canReplace: !!parent && canModifyFile(parent) };
+      }
+    } catch (e) {
+      // Not there any more, or not allowed.
+    }
+    enqueueSnackbar({
+      message: i18next.t("application:uploader.cannotUploadHere"),
+      variant: "warning",
+      action: DefaultCloseAction,
+    });
+    return undefined;
   };
 }
 

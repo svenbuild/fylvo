@@ -24,6 +24,7 @@ import { fileExtension, fileNameNoExt, getFileLinkedUri } from "../../../util";
 import CrUri from "../../../util/uri.ts";
 import { DenseDivider, SquareMenuItem } from "../../FileManager/ContextMenu/ContextMenu.tsx";
 import { FileManagerIndex } from "../../FileManager/FileManager.tsx";
+import { usePaginationState } from "../../FileManager/Pagination/PaginationFooter.tsx";
 import Checkmark from "../../Icons/Checkmark.tsx";
 import ChevronRight from "../../Icons/ChevronRight.tsx";
 import Subtitles from "../../Icons/Subtitles.tsx";
@@ -212,10 +213,10 @@ const VideoViewer = () => {
 
   // Fylvo: the videos next to this one in the folder.
   const files = useAppSelector((state) => state.fileManager[FileManagerIndex.main].list?.files);
-  const morePages = useAppSelector((state) => !!state.fileManager[FileManagerIndex.main].list?.pagination.next_token);
+  const { usePagination, currentPage, moreItems } = usePaginationState(FileManagerIndex.main);
   const { videos, current } = useMemo(() => dispatch(siblingVideos()), [files, file, viewerState?.version]);
-  const hasPrevious = current > 0;
-  const hasNext = current >= 0 && (current < videos.length - 1 || morePages);
+  const hasPrevious = current > 0 || (current == 0 && usePagination && currentPage > 1);
+  const hasNext = current >= 0 && (current < videos.length - 1 || moreItems);
   const playOn = useRef(false);
   const wide = useRef(false);
   const goTo = useCallback(

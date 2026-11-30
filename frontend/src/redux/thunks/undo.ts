@@ -1,5 +1,4 @@
 import { FileResponse } from "../../api/explorer.ts";
-import SessionManager from "../../session";
 
 // Fylvo: the last own action in the file manager, for Ctrl+Z. Only one step is kept. Actions
 // that cannot be undone cleanly but change the files (uploads, copies, new files or folders,
@@ -14,28 +13,26 @@ export type UndoEntry =
   | { kind: "trash"; files: FileResponse[] }
   | { kind: "none" };
 
-let last: { entry: UndoEntry; user?: string } | undefined;
+let last: UndoEntry | undefined;
 // While an undo runs, the actions it uses do not record themselves.
 let undoing = 0;
 
-export const currentUser = () => SessionManager.currentLoginOrNull()?.user.id;
-
 export function rememberUndo(entry: UndoEntry) {
   if (undoing == 0) {
-    last = { entry, user: currentUser() };
+    last = entry;
   }
 }
 
-// The last entry, only for the account that made it. It is taken, so it is undone only once.
+// The last entry. It is taken, so it is undone only once.
 export function takeUndo(): UndoEntry | undefined {
   const taken = last;
   last = undefined;
-  return taken && taken.user == currentUser() ? taken.entry : undefined;
+  return taken;
 }
 
 // An entry that is undone by the button of its message is no longer there for Ctrl+Z.
 export function forgetUndo(entry: UndoEntry) {
-  if (last?.entry == entry) {
+  if (last == entry) {
     last = undefined;
   }
 }

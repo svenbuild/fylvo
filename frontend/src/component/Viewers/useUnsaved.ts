@@ -1,12 +1,12 @@
 import i18next from "i18next";
 import { closeSnackbar, enqueueSnackbar, SnackbarKey } from "notistack";
 import { useCallback, useEffect, useRef } from "react";
-import { FileResponse, Metadata } from "../../api/explorer.ts";
+import { Metadata } from "../../api/explorer.ts";
 import { GeneralViewerState } from "../../redux/globalStateSlice.ts";
 import { useAppDispatch } from "../../redux/hooks.ts";
 import { selectOption } from "../../redux/thunks/dialog.ts";
-import SessionManager from "../../session";
-import { Draft, readDraft, removeDraft, writeDraft } from "../../session/drafts.ts";
+import SessionManager, { SessionEndingEvent } from "../../session";
+import { Draft, draftKey, removeDraft, takeDraft, writeDraft } from "../../session/drafts.ts";
 import { RunAction } from "../Common/Snackbar/snackbar.tsx";
 
 // Fylvo: closing an editor with unsaved changes asks whether to save them, leaving the page is warned about
@@ -76,17 +76,24 @@ const draftDelay = 500;
 export function useDraft(viewer: GeneralViewerState | undefined, editable: boolean, reload: () => void) {
   const file = viewer?.file;
   const version = viewer?.version;
-  const uid = SessionManager.currentLoginOrNull()?.user.id;
   const usable =
-    editable && !!uid && !!version && (!!file?.metadata?.[Metadata.share_redirect] || version == file?.primary_entity);
+    editable &&
+    !!SessionManager.accountId() &&
+    !!version &&
+    (!!file?.metadata?.[Metadata.share_redirect] || version == file?.primary_entity);
 
   // An editor may call back with what it was given when it started.
-  const now = useRef({ file, version, uid, usable });
-  now.current = { file, version, uid, usable };
+  const now = useRef({ file, version, usable });
+  now.current = { file, version, usable };
 
   // The version the text of a draft was written on, when it is not the one that was opened. A save names
   // it, so a newer version is never replaced unasked.
   const base = useRef<string>();
+  // Counts what was opened here, so a save that ends late changes nothing for the next one.
+  const opened = useRef(0);
+  // The place of this editor's draft, what it wrote there last, and what it has to write.
+  const own = useRef<{ key: string; file: string }>();
+  const written = useRef<() => void>();
   const pending = useRef<() => void>();
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const notice = useRef<SnackbarKey>();
@@ -94,14 +101,26 @@ export function useDraft(viewer: GeneralViewerState | undefined, editable: boole
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     pending.current?.();
+    written.current = pending.current ?? written.current;
     pending.current = undefined;
   }, []);
 
   useEffect(() => {
+    // An editor in another tab has taken the draft over: this one keeps what it has.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== null && e.key == own.current?.key && e.newValue === null) {
+        (pending.current ?? written.current)?.();
+      }
+    };
     window.addEventListener("pagehide", flush);
+    window.addEventListener(SessionEndingEvent, flush);
+    window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", flush);
     return () => {
+      flush();
       window.removeEventListener("pagehide", flush);
+      window.removeEventListener(SessionEndingEvent, flush);
+      window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", flush);
     };
   }, [flush]);
@@ -117,33 +136,51 @@ export function useDraft(viewer: GeneralViewerState | undefined, editable: boole
   useEffect(() => {
     if (!viewer?.open) {
       flush();
+      opened.current++;
+      own.current = undefined;
+      written.current = undefined;
       closeNotice();
     }
   }, [viewer?.open, flush]);
 
+  const forget = () => {
+    if (own.current) {
+      removeDraft(own.current.key);
+      own.current = undefined;
+    }
+  };
+
   // The text was saved or discarded.
-  const done = (of: FileResponse | undefined = now.current.file) => {
+  const done = (of = opened.current) => {
+    if (of != opened.current) {
+      return;
+    }
     clearTimeout(timer.current);
     pending.current = undefined;
+    written.current = undefined;
     base.current = undefined;
     closeNotice();
-    if (uid && of) {
-      removeDraft(of);
-    }
+    forget();
   };
 
   return {
     // The draft of a file just opened with this content.
     open: (content: string): string | undefined => {
       base.current = undefined;
-      const draft: Draft | undefined = usable && file ? readDraft(file) : undefined;
-      if (!draft || !file) {
+      if (!usable || !file) {
         return undefined;
       }
-      if (draft.text == content) {
-        removeDraft(file);
+      const key = draftKey(file);
+      let draft: Draft | undefined;
+      while ((draft = takeDraft(file, key)) && draft.text == content) {
+        removeDraft(key);
+      }
+      if (!draft) {
         return undefined;
       }
+      const taken = draft;
+      own.current = { key, file: file.id };
+      written.current = () => writeDraft(key, taken);
       const changed = draft.version != version;
       base.current = changed ? draft.version : undefined;
       notice.current = enqueueSnackbar({
@@ -151,24 +188,36 @@ export function useDraft(viewer: GeneralViewerState | undefined, editable: boole
         variant: changed ? "warning" : "info",
         autoHideDuration: 20000,
         action: RunAction(i18next.t("application:modals.discardChanges"), () => {
-          done(file);
+          done();
           reload();
         }),
       });
       return draft.text;
     },
     change: (text: string) => {
-      const { file, version, uid, usable } = now.current;
+      const { file, version, usable } = now.current;
       if (!usable || !file || !version) {
         return;
       }
-      pending.current = () => writeDraft(file, { text, version: base.current ?? version }, uid);
+      // Saved under another name meanwhile.
+      if (own.current?.file != file.id) {
+        forget();
+        own.current = { key: draftKey(file), file: file.id };
+      }
+      const { key } = own.current;
+      const draft = { text, version: base.current ?? version, at: Date.now() };
+      pending.current = () => writeDraft(key, draft);
       clearTimeout(timer.current);
       timer.current = setTimeout(flush, draftDelay);
     },
     done,
+    opened: () => opened.current,
     // A save went through: what is typed from now on is written on the version it made.
-    saved: () => (base.current = undefined),
+    saved: (of: number) => {
+      if (of == opened.current) {
+        base.current = undefined;
+      }
+    },
     // The version a save has to name.
     version: () => base.current ?? now.current.version,
   };
