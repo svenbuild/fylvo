@@ -92,7 +92,7 @@ export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
 
 // Too many files for the server, or something it leaves out of a ZIP (links to shares).
 const serverCannotPack = (e: unknown) =>
-  e instanceof AppError && (e.code == Code.FileCountLimitedReached || e.code == Code.ArchiveIncomplete);
+  e instanceof AppError && [Code.TooManyUris, Code.FileCountLimitedReached, Code.ArchiveIncomplete].includes(e.code);
 
 export function backendBatchDownload(files: FileResponse[], hasFallback = false): AppThunk {
   return async (dispatch, _getState) => {

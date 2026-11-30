@@ -81,7 +81,7 @@ function createWriter(underlyingSource) {
           "Cannot enqueue a chunk into a readable stream that is closed or has been requested to be closed",
         );
 
-      let name = fileLike.name.trim();
+      let name = fileLike.name;
       const date = new Date(typeof fileLike.lastModified === "undefined" ? Date.now() : fileLike.lastModified);
 
       if (fileLike.directory && !name.endsWith("/")) name += "/";

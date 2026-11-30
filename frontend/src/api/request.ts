@@ -150,6 +150,7 @@ export const Code = {
   AnonymouseAccessDenied: 40088,
   CodeLoginRequired: 401,
   PermissionDenied: 403,
+  TooManyUris: 40074,
   FileCountLimitedReached: 40079,
   NodeFound: 404,
   // Fylvo: the account has to set a new password first; data is the ticket
