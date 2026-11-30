@@ -255,6 +255,43 @@ class MoveAndDeleteTest {
         vm.clearSearch()
     }
 
+    @Test fun undoTakesTheRowOnScreenAndNoOlderOneOfRecent() {
+        files["cloudreve://my/A/x"] = "1"; files["cloudreve://my/A/y"] = "2"
+        vm.loadRecent()
+        waitUntil("recent") { vm.state.value.recent.size == 2 }
+        // On another device: x is renamed and moved, and a new x is uploaded.
+        synchronized(files) { files["cloudreve://my/B/old"] = "1"; files["cloudreve://my/A/x"] = "9" }
+        openFolder("cloudreve://my/A")
+        vm.moveTo(listOf("cloudreve://my/A/x"), "cloudreve://my/B", copy = false)
+        waitFor(R.plurals.moved_items)
+        vm.state.value.snackbar!!.action!!()
+        waitFor(R.plurals.moved_back_items)
+        val all = mapOf("cloudreve://my/A/x" to "9", "cloudreve://my/A/y" to "2", "cloudreve://my/B/old" to "1")
+        assertEquals(all, files.toMap())
+        trash["cloudreve://trash/1"] = "1" to "cloudreve://my/A/x"
+        vm.deletePaths(listOf("cloudreve://my/A/x", "cloudreve://my/A/y"))
+        waitFor(R.string.moved_to_trash_many)
+        vm.state.value.snackbar!!.action!!()
+        waitFor(R.string.restored)
+        assertEquals(all, files.toMap())
+        assertEquals(setOf("cloudreve://trash/1"), trash.keys)
+    }
+
+    @Test fun undoOfADeleteFindsManyThousandsAndCountsWhatIsMissing() {
+        repeat(2100) { files["cloudreve://my/A/f$it"] = "$it" }
+        openFolder("cloudreve://my/A")
+        vm.selectAll()
+        waitUntil("all") { vm.state.value.selected.size == 2100 && !vm.state.value.selectingAll }
+        vm.deletePaths(vm.state.value.selected.toList())
+        waitFor(R.string.moved_to_trash_many)
+        synchronized(files) { trash.remove("cloudreve://trash/7") }
+        vm.state.value.snackbar!!.action!!()
+        waitFor(R.string.restored_some)
+        assertEquals(listOf(2099, 2100), (vm.state.value.snackbar!!.text as UiText.Res).args.toList())
+        assertEquals(2099, files.size)
+        assertTrue(trash.isEmpty())
+    }
+
     private fun toFront(path: String, id: String) = synchronized(files) {
         val rest = LinkedHashMap(files)
         files.clear()

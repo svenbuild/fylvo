@@ -21,7 +21,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -93,6 +92,15 @@ class TextEditorViewModel(
     private var opened: EditorTarget? = null
     private var job: Job? = null
     private var draftJob: Job? = null
+    private val keepOpen = ::keepDraft
+
+    init {
+        drafts.keepOpen = keepOpen
+    }
+
+    override fun onCleared() {
+        if (drafts.keepOpen === keepOpen) drafts.keepOpen = null
+    }
 
     val dirty: Boolean get() = text.text.toString() != _state.value.saved || _state.value.unsavedNew || _state.value.unread
 
@@ -171,11 +179,11 @@ class TextEditorViewModel(
         _state.update { it.copy(message = UiText.Res(R.string.editor_draft_restored)) }
     }
 
-    /** Keeps the draft up to date while the editor is open, a moment after the last key. */
+    /** Keeps the draft up to date while the editor is open, also while somebody types without a pause. */
     private fun keepDrafts() {
         draftJob?.cancel()
         draftJob = viewModelScope.launch {
-            snapshotFlow { text.text.toString() }.collectLatest {
+            snapshotFlow { text.text.toString() }.collect {
                 kotlinx.coroutines.delay(DRAFT_DELAY_MS)
                 keepDraft()
             }

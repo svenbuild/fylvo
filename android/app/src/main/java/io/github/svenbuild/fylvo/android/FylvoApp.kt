@@ -185,6 +185,8 @@ class FylvoApp : Application(), ImageLoaderFactory {
                     // The sign-out goes on.
                 }
             }
+            // Fylvo: what was typed last stays too; after this nothing of the session is written any more.
+            if (expired) runCatching { withContext(Dispatchers.Main.immediate) { drafts.keepOpen?.invoke() } }
             // Fylvo: then no request of this session runs any more (nor its answer lands).
             sessionManager.endGeneration()
             /** Fylvo: one cleanup step; a failure (full storage, broken file) never stops the others. */

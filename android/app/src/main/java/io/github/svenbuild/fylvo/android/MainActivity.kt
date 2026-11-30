@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.withStarted
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -187,6 +188,11 @@ private class AppViewModelFactory(private val app: FylvoApp) : ViewModelProvider
     }
 }
 
+/** Fylvo: whether this screen has shown a signed-in account (also when it is rebuilt, like its other view models). */
+private class ShownSession : ViewModel() {
+    var signedIn by mutableStateOf(false)
+}
+
 @Composable
 fun App() {
     val context = LocalContext.current
@@ -196,21 +202,26 @@ fun App() {
 
     // Fylvo: when a session ends (sign-out or expired) start the screen afresh in a new task,
     // so no listing, recent file or thumbnail URL of the old account survives in a view model.
-    var wasLoggedIn by remember { mutableStateOf(false) }
+    // The old screen shows no login form: a sign-in there would find the old view models.
+    val shown = viewModel { ShownSession() }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(loggedIn) {
-        if (loggedIn == true) wasLoggedIn = true
-        if (loggedIn == false && wasLoggedIn) {
+        if (loggedIn == true) shown.signedIn = true
+        if (loggedIn == false && shown.signedIn) {
             fun restart(change: Intent.() -> Unit) = context.startActivity(
                 Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).apply(change),
             )
             // Fylvo: a shared file that waits for the sign-in goes along, with the right to read it and
             // those of uploads that wait too.
-            val waiting = IncomingQueue.waiting.orEmpty()
             val borrowed = withContext(Dispatchers.IO) { runCatching { UploadWorker.borrowedUris(context) }.getOrDefault(emptyList()) }
-            runCatching { restart { carryShared(waiting, borrowed) } }
-                .recoverCatching { restart { carryShared(waiting, emptyList()) } }
-                .onFailure { restart {} }
+            // Only from the foreground: Android ignores it otherwise.
+            lifecycle.withStarted {
+                val waiting = IncomingQueue.waiting.orEmpty()
+                runCatching { restart { carryShared(waiting, borrowed) } }
+                    .recoverCatching { restart { carryShared(waiting, emptyList()) } }
+                    .onFailure { restart {} }
+            }
         }
     }
 
@@ -270,7 +281,7 @@ fun App() {
         when (loggedIn) {
             null -> Unit // session store still loading; keep frame empty
             // Signing in flips loggedIn, which swaps in the files screen by itself.
-            false -> LoginScreen(viewModel = viewModel(factory = factory), onLoggedIn = {})
+            false -> if (!shown.signedIn) LoginScreen(viewModel = viewModel(factory = factory), onLoggedIn = {})
             // Fylvo: the cached customisation is read first, so the screen does not flicker.
             true -> if (prefsState.restored && settled) {
                 FilesScreen(viewModel = viewModel(factory = factory))

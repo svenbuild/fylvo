@@ -298,7 +298,6 @@ class FilesViewModel(
         const val STALE_RELOAD_MS = 60_000L
         const val PREFETCH_PARALLELISM = 6
         const val PROGRESS_INTERVAL_MS = 200L
-        const val UNDO_MAX_PAGES = 10
         const val BATCH_SAVE_KEY = "save-batch"
         const val PAGE_SIZE = 50
         /** Fylvo: the most rows a refresh asks for at once, and the pages of "Select all". */
@@ -1510,7 +1509,7 @@ class FilesViewModel(
     /** Fylvo: the ids of rows on screen, to their addresses; null unless all are known. */
     private fun rowIds(paths: List<String>): Map<String, String>? {
         val s = _state.value
-        val known = (s.files + s.searchResults + s.recent).associate { it.path to it.id }
+        val known = (if (s.home && s.searchQuery == null) s.recent else s.shownFiles).associate { it.path to it.id }
         return paths.associateBy { known[it].orEmpty() }.takeIf { "" !in it && it.size == paths.size }
     }
 
@@ -1903,10 +1902,9 @@ class FilesViewModel(
             runCatching {
                 val wanted = originalPaths.toSet()
                 // The just-deleted items sit at the top of the trash; page
-                // through in case the trash already held more than one page.
-                val trashed = mutableListOf<String>()
+                // through in case they are more than one page.
+                val trashed = mutableSetOf<String>()
                 var token: String? = null
-                var pages = 0
                 do {
                     val page = repo.list(
                         Category.TRASH.uri, pageToken = token,
@@ -1914,19 +1912,19 @@ class FilesViewModel(
                     )
                     trashed += page.files.filter { if (ids != null) it.id in ids else it.restoreUri in wanted }.map { it.path }
                     token = page.pagination.nextToken
-                    pages++
-                } while (trashed.size < wanted.size && !token.isNullOrEmpty() && pages < UNDO_MAX_PAGES)
-                if (trashed.isEmpty()) return@runCatching false
-                repo.restore(trashed)
-                true
+                } while (trashed.size < wanted.size && !token.isNullOrEmpty())
+                if (trashed.isNotEmpty()) repo.restore(trashed.toList())
+                trashed.size
             }
                 .onSuccess { found ->
-                    if (!found) {
+                    if (found == 0) {
                         _state.value = _state.value.copy(snackbar = UiMessage(UiText.Res(R.string.trash_items_not_found)))
                         return@onSuccess
                     }
                     listingCache.clear()
-                    _state.value = _state.value.copy(snackbar = UiMessage(UiText.Res(R.string.restored)))
+                    val count = originalPaths.size
+                    val text = if (found < count) UiText.Res(R.string.restored_some, found, count) else UiText.Res(R.string.restored)
+                    _state.value = _state.value.copy(snackbar = UiMessage(text))
                     reload()
                 }
                 .onFailure { _state.value = _state.value.copy(snackbar = failure(it)) }

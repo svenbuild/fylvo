@@ -1,6 +1,7 @@
 package io.github.svenbuild.fylvo.android.ui.editor
 
 import android.app.Application
+import android.os.Looper
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.svenbuild.fylvo.android.FakeServer
@@ -23,7 +24,9 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 /** Fylvo: unsaved text survives the app being closed, and nothing newer is overwritten by it. */
 @RunWith(RobolectricTestRunner::class)
@@ -42,9 +45,9 @@ class DraftRestoreTest {
         else -> """{"code":404,"msg":"none"}"""
     }
 
+    private val session by lazy { SessionManager(RuntimeEnvironment.getApplication()) }
+
     private fun editor(account: String = "acc"): TextEditorViewModel {
-        val context = RuntimeEnvironment.getApplication()
-        val session = SessionManager(context)
         runBlocking { session.saveServerUrl(server.url) }
         val api = ApiClient(session)
         return TextEditorViewModel(TextRepository(api, FileRepository(api), tmp.root, session), session, drafts, { account }) { false }
@@ -76,6 +79,29 @@ class DraftRestoreTest {
         assertEquals("my change", again.text.text.toString())
         assertTrue(again.dirty)
         assertEquals("v2", list().single().entity)
+    }
+
+    @Test fun typingWithoutAPauseIsKeptToo() {
+        val e = editor().opened(EditorTarget.Existing(file))
+        repeat(8) {
+            e.type("typed $it")
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        }
+        assertTrue(list().single().text.startsWith("typed "))
+        waitUntil("the last key") { list().single().text == "typed 7" }
+    }
+
+    @Test fun whatWasTypedLastIsKeptWhenTheSessionExpires() {
+        val e = editor().opened(EditorTarget.Existing(file))
+        e.type("just now")
+        assertEquals(0, list().size)
+        drafts.keepOpen!!()
+        session.endGeneration()
+        assertEquals("just now", list().single().text)
+        // Nothing of the ended session is written any more.
+        e.type("too late")
+        drafts.keepOpen!!()
+        assertEquals("just now", list().single().text)
     }
 
     @Test fun itStaysBasedOnItsOwnVersion() {

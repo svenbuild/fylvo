@@ -122,6 +122,7 @@
     <string name="undo">Rückgängig</string>
     <string name="trash_items_not_found">Elemente im Papierkorb nicht gefunden</string>
     <string name="restored">Wiederhergestellt</string>
+    <string name="restored_some">%1$d von %2$d wiederhergestellt</string>
     <plurals name="restored_items">
         <item quantity="one">%d Element wiederhergestellt</item>
         <item quantity="other">%d Elemente wiederhergestellt</item>

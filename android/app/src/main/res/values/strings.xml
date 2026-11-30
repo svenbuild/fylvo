@@ -123,6 +123,7 @@
     <string name="undo">Undo</string>
     <string name="trash_items_not_found">Couldn\'t find the items in the trash</string>
     <string name="restored">Restored</string>
+    <string name="restored_some">%1$d of %2$d restored</string>
     <plurals name="restored_items">
         <item quantity="one">Restored %d item</item>
         <item quantity="other">Restored %d items</item>

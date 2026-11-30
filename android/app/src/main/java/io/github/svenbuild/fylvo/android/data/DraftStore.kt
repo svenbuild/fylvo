@@ -39,6 +39,9 @@ class DraftStore(private val dir: File) {
     private val scope = CoroutineScope(SupervisorJob() + turn)
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** Set by the open editor: keeps what was typed last (called on the main thread). */
+    @Volatile var keepOpen: (() -> Unit)? = null
+
     /** [account]: AccountPrefsRepository.accountHash(); nothing is kept without one. */
     fun put(account: String, draft: Draft) {
         if (account.isEmpty()) return
