@@ -6,7 +6,7 @@ import { sendLeaveShare } from "../../api/fylvo.ts";
 import { DefaultCloseAction, OpenReadMeAction, RunAction } from "../../component/Common/Snackbar/snackbar.tsx";
 import { ShareSetting } from "../../component/FileManager/Dialogs/Share/ShareSetting.tsx";
 import { getPaginationState } from "../../component/FileManager/Pagination/PaginationFooter.tsx";
-import { copyToClipboard, writeClipboardLater } from "../../util";
+import { copyToClipboard, sizeToString, writeClipboardLater } from "../../util";
 import CrUri, { Filesystem } from "../../util/uri.ts";
 import { closeContextMenu, fileUpdated, removeTreeCache } from "../fileManagerSlice.ts";
 import {
@@ -97,11 +97,12 @@ export function loadShares(file: FileResponse): AppThunk<Promise<Share[]>> {
 
 const requestFilesLimit = 20 * 1024 * 1024 * 1024;
 
-// Fylvo: a link others upload into this folder with, without seeing what is in it. One that is there
-// already is used again.
+// Fylvo: a link others upload into this folder with, without seeing what is in it. One of this kind that is
+// there already is used again, as long as there is room left.
 export function requestFiles(index: number, folder: FileResponse): AppThunk<Promise<void>> {
   return async (dispatch) => {
     dispatch(closeContextMenu({ index, value: undefined }));
+    let room = requestFilesLimit;
     const getLink = async () => {
       const shares = folder.shared ? await dispatch(loadShares(folder)) : [];
       const existing = shares.find(
@@ -110,8 +111,10 @@ export function requestFiles(index: number, folder: FileResponse): AppThunk<Prom
           s.hide_content &&
           !s.expired &&
           !s.is_private &&
-          (!s.upload_limit || (s.uploaded ?? 0) < s.upload_limit),
+          s.upload_limit == requestFilesLimit &&
+          (s.uploaded ?? 0) < requestFilesLimit,
       );
+      room -= existing?.uploaded ?? 0;
       return (
         existing?.url ??
         (await dispatch(
@@ -131,7 +134,9 @@ export function requestFiles(index: number, folder: FileResponse): AppThunk<Prom
       const copied = await writeClipboardLater(link);
       const url = await link;
       enqueueSnackbar({
-        message: i18next.t(`application:modals.${copied ? "requestFilesCopied" : "requestFilesCreated"}`),
+        message: i18next.t(`application:modals.${copied ? "requestFilesCopied" : "requestFilesCreated"}`, {
+          size: sizeToString(room),
+        }),
         variant: "success",
         autoHideDuration: copied ? 8000 : null,
         action: copied

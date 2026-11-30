@@ -53,6 +53,7 @@
     "back": "Zurück",
     "logout": "Abmelden",
     "signingOut": "Wird abgemeldet...",
+    "leaveConfirm": "In diesem Tab ist etwas nicht fertig (ein Upload, ein Download oder ungespeicherte Änderungen) und ginge verloren. Trotzdem fortfahren?",
     "loggedOut": "Sie wurden abgemeldet",
     "clickToRefresh": "Klicken Sie, um das CAPTCHA zu aktualisieren",
     "switchLanguage": "Sprache wechseln"
@@ -688,8 +689,8 @@
     "linkCreatedCopied": "Link erstellt und kopiert.",
     "newShare": "Neu teilen",
     "stopSharing": "Beenden",
-    "requestFilesCopied": "Link kopiert. Wer ihn hat, kann Dateien in diesen Ordner hochladen (bis 20 GB), ohne den Inhalt zu sehen.",
-    "requestFilesCreated": "Der Link zum Hochladen in diesen Ordner (bis 20 GB) ist bereit.",
+    "requestFilesCopied": "Link kopiert. Wer ihn hat, kann Dateien in diesen Ordner hochladen (bis {{size}}), ohne den Inhalt zu sehen.",
+    "requestFilesCreated": "Der Link zum Hochladen in diesen Ordner (bis {{size}}) ist bereit.",
     "leaveShareConfirm": "\"{{name}}\" verlassen? Du siehst den Ordner dann nicht mehr. Der Besitzer kann ihn wieder mit dir teilen.",
     "shareLeft": "Du hast \"{{name}}\" verlassen.",
     "privateShare": "Link mit Passwort schützen",

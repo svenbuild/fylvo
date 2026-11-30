@@ -50,6 +50,7 @@
     "back": "Anterior",
     "logout": "Cerrar sesión",
     "signingOut": "Cerrando sesión...",
+    "leaveConfirm": "Hay algo sin terminar en esta pestaña (una subida, una descarga o cambios sin guardar) y se perdería. ¿Continuar de todos modos?",
     "loggedOut": "Has cerrado sesión",
     "clickToRefresh": "Haz clic para actualizar el código de verificación",
     "switchLanguage": "Cambiar idioma"
@@ -632,8 +633,8 @@
     "linkCreatedCopied": "Enlace creado y copiado.",
     "newShare": "Compartir de nuevo",
     "stopSharing": "Dejar de compartir",
-    "requestFilesCopied": "Enlace copiado. Quien lo tenga puede subir archivos a esta carpeta (hasta 20 GB) sin ver su contenido.",
-    "requestFilesCreated": "El enlace para subir archivos a esta carpeta (hasta 20 GB) está listo.",
+    "requestFilesCopied": "Enlace copiado. Quien lo tenga puede subir archivos a esta carpeta (hasta {{size}}) sin ver su contenido.",
+    "requestFilesCreated": "El enlace para subir archivos a esta carpeta (hasta {{size}}) está listo.",
     "leaveShareConfirm": "¿Salir de \"{{name}}\"? Dejará de ver la carpeta. Su propietario puede volver a compartirla con usted.",
     "shareLeft": "Ha salido de \"{{name}}\".",
     "privateShare": "Proteger con contraseña",

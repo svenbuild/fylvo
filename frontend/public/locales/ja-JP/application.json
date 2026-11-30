@@ -50,6 +50,7 @@
     "back": "前へ",
     "logout": "ログアウト",
     "signingOut": "ログアウト中...",
+    "leaveConfirm": "このタブには完了していないもの (アップロード、ダウンロード、または未保存の変更) があり、失われます。続行しますか？",
     "loggedOut": "ログアウトしました",
     "clickToRefresh": "CAPTCHAを再読み込み",
     "switchLanguage": "言語を切り替え"
@@ -579,8 +580,8 @@
     "linkCreatedCopied": "リンクを作成してコピーしました。",
     "newShare": "新しく共有",
     "stopSharing": "停止",
-    "requestFilesCopied": "リンクをコピーしました。リンクを持つ人は、中身を見ずにこのフォルダーへファイルをアップロードできます (最大 20 GB)。",
-    "requestFilesCreated": "このフォルダーへのアップロード用リンク (最大 20 GB) ができました。",
+    "requestFilesCopied": "リンクをコピーしました。リンクを持つ人は、中身を見ずにこのフォルダーへファイルをアップロードできます (最大 {{size}})。",
+    "requestFilesCreated": "このフォルダーへのアップロード用リンク (最大 {{size}}) ができました。",
     "leaveShareConfirm": "「{{name}}」から退出しますか？フォルダーは表示されなくなります。所有者はもう一度共有できます。",
     "shareLeft": "「{{name}}」から退出しました。",
     "privateShare": "パスワードで保護",

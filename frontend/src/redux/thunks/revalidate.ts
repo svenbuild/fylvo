@@ -89,7 +89,8 @@ export function revalidateFolder(index: number): AppThunk<Promise<void>> {
     if (
       listingGeneration(index) != generation ||
       now.path != path ||
-      !now.list ||
+      // Changed here meanwhile: the answer may be from before that.
+      now.list !== list ||
       inlineRenaming(index) ||
       getState().globalState.imageViewer?.open ||
       JSON.stringify(now.list.files) == JSON.stringify(files)

@@ -50,6 +50,7 @@
     "back": "Wstecz",
     "logout": "Wyloguj",
     "signingOut": "Wylogowywanie...",
+    "leaveConfirm": "W tej karcie coś nie zostało ukończone (przesyłanie, pobieranie lub niezapisane zmiany) i zostałoby utracone. Kontynuować mimo to?",
     "loggedOut": "Jesteś teraz wylogowany.",
     "clickToRefresh": "Kliknij, aby odświeżyć",
     "switchLanguage": "Zmień język"
@@ -579,8 +580,8 @@
     "linkCreatedCopied": "Link utworzony i skopiowany.",
     "newShare": "Udostępnij ponownie",
     "stopSharing": "Zakończ",
-    "requestFilesCopied": "Link skopiowany. Każdy, kto go ma, może przesyłać pliki do tego folderu (do 20 GB), nie widząc jego zawartości.",
-    "requestFilesCreated": "Link do przesyłania plików do tego folderu (do 20 GB) jest gotowy.",
+    "requestFilesCopied": "Link skopiowany. Każdy, kto go ma, może przesyłać pliki do tego folderu (do {{size}}), nie widząc jego zawartości.",
+    "requestFilesCreated": "Link do przesyłania plików do tego folderu (do {{size}}) jest gotowy.",
     "leaveShareConfirm": "Opuścić \"{{name}}\"? Nie będziesz już widzieć tego folderu. Właściciel może udostępnić go ponownie.",
     "shareLeft": "Opuszczono \"{{name}}\".",
     "privateShare": "Chroń hasłem",

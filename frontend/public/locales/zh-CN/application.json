@@ -50,6 +50,7 @@
     "back": "上一步",
     "logout": "退出登录",
     "signingOut": "正在退出登录...",
+    "leaveConfirm": "此标签页中还有未完成的内容（上传、下载或未保存的更改），继续将会丢失。仍要继续吗？",
     "loggedOut": "您已退出登录",
     "clickToRefresh": "点击刷新验证码",
     "switchLanguage": "切换语言"
@@ -579,8 +580,8 @@
     "linkCreatedCopied": "链接已创建并复制。",
     "newShare": "新建分享",
     "stopSharing": "停止",
-    "requestFilesCopied": "链接已复制。拥有链接的人可以向此文件夹上传文件（最多 20 GB），但看不到其中的内容。",
-    "requestFilesCreated": "此文件夹的上传链接（最多 20 GB）已就绪。",
+    "requestFilesCopied": "链接已复制。拥有链接的人可以向此文件夹上传文件（最多 {{size}}），但看不到其中的内容。",
+    "requestFilesCreated": "此文件夹的上传链接（最多 {{size}}）已就绪。",
     "leaveShareConfirm": "退出“{{name}}”？之后您将看不到此文件夹。所有者可以再次与您共享。",
     "shareLeft": "您已退出“{{name}}”。",
     "privateShare": "使用密码保护链接",

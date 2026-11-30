@@ -7,7 +7,6 @@ import { DefaultCloseAction } from "../../Common/Snackbar/snackbar.tsx";
 
 // Fylvo: a link with which a person sets the own password and is signed in. Copied right away.
 export interface CopiedInvite extends InviteResponse {
-  copied: boolean;
   // Whose link it is.
   email: string;
 }
@@ -30,6 +29,6 @@ export function copyInvite(email: string, groupId?: number): AppThunk<Promise<Co
         action: DefaultCloseAction,
       });
     }
-    return { ...res, copied, email };
+    return { ...res, email };
   };
 }

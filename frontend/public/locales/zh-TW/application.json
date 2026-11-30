@@ -50,6 +50,7 @@
     "back": "上一步",
     "logout": "退出登入",
     "signingOut": "正在退出登入...",
+    "leaveConfirm": "此分頁中還有未完成的內容（上傳、下載或未儲存的變更），繼續將會遺失。仍要繼續嗎？",
     "loggedOut": "您已退出登入",
     "clickToRefresh": "點選重新整理驗證碼",
     "switchLanguage": "切換語言"
@@ -579,8 +580,8 @@
     "linkCreatedCopied": "連結已建立並複製。",
     "newShare": "新增分享",
     "stopSharing": "停止",
-    "requestFilesCopied": "連結已複製。擁有連結的人可以將檔案上傳到此資料夾（最多 20 GB），但看不到其中的內容。",
-    "requestFilesCreated": "此資料夾的上傳連結（最多 20 GB）已就緒。",
+    "requestFilesCopied": "連結已複製。擁有連結的人可以將檔案上傳到此資料夾（最多 {{size}}），但看不到其中的內容。",
+    "requestFilesCreated": "此資料夾的上傳連結（最多 {{size}}）已就緒。",
     "leaveShareConfirm": "要退出「{{name}}」嗎？之後您將看不到此資料夾。擁有者可以再次與您共用。",
     "shareLeft": "您已退出「{{name}}」。",
     "privateShare": "使用密碼保護連結",

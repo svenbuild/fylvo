@@ -53,6 +53,7 @@
     "back": "Back",
     "logout": "Sign out",
     "signingOut": "Signing out...",
+    "leaveConfirm": "Something in this tab is not finished (an upload, a download or unsaved changes) and would be lost. Continue anyway?",
     "loggedOut": "You are signed out now.",
     "clickToRefresh": "Click to refresh",
     "switchLanguage": "Switch Language"
@@ -635,8 +636,8 @@
     "linkCreatedCopied": "Link created and copied.",
     "newShare": "Share anew",
     "stopSharing": "Stop",
-    "requestFilesCopied": "Link copied. Whoever has it can upload files into this folder (up to 20 GB) without seeing what is in it.",
-    "requestFilesCreated": "The link for uploads into this folder (up to 20 GB) is ready.",
+    "requestFilesCopied": "Link copied. Whoever has it can upload files into this folder (up to {{size}}) without seeing what is in it.",
+    "requestFilesCreated": "The link for uploads into this folder (up to {{size}}) is ready.",
     "leaveShareConfirm": "Leave \"{{name}}\"? You no longer see the folder then. Its owner can share it with you again.",
     "shareLeft": "You have left \"{{name}}\".",
     "privateShare": "Protect with password",

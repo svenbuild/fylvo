@@ -50,6 +50,7 @@
     "back": "Anterior",
     "logout": "Sair",
     "signingOut": "Saindo...",
+    "leaveConfirm": "Algo nesta aba não foi concluído (um envio, um download ou alterações não salvas) e seria perdido. Continuar mesmo assim?",
     "loggedOut": "Você saiu da conta",
     "clickToRefresh": "Clique para atualizar o código",
     "switchLanguage": "Mudar idioma"
@@ -632,8 +633,8 @@
     "linkCreatedCopied": "Link criado e copiado.",
     "newShare": "Compartilhar novamente",
     "stopSharing": "Parar",
-    "requestFilesCopied": "Link copiado. Quem o tiver pode enviar arquivos para esta pasta (até 20 GB) sem ver o conteúdo.",
-    "requestFilesCreated": "O link para enviar arquivos para esta pasta (até 20 GB) está pronto.",
+    "requestFilesCopied": "Link copiado. Quem o tiver pode enviar arquivos para esta pasta (até {{size}}) sem ver o conteúdo.",
+    "requestFilesCreated": "O link para enviar arquivos para esta pasta (até {{size}}) está pronto.",
     "leaveShareConfirm": "Sair de \"{{name}}\"? Você não verá mais a pasta. O proprietário pode compartilhá-la novamente.",
     "shareLeft": "Você saiu de \"{{name}}\".",
     "privateShare": "Proteger com senha",

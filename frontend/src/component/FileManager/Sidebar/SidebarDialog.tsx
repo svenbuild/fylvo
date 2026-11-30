@@ -28,8 +28,14 @@ const SidebarDialog = ({ inPhotoViewer }: SideBarProps) => {
   const imageOpen = useAppSelector((state) => !!state.globalState.imageViewer?.open);
   const folderOpen = useAppSelector((state) => !!state.fileManager[FileManagerIndex.main].path);
   const open = !!sidebarOpen && (imageOpen || folderOpen);
-  // The picture is hidden behind the details: Back leads to it.
-  useViewerBack(open && imageOpen, () => dispatch(closeSidebar()));
+  // What is hidden behind the details: Back leads to it.
+  useViewerBack(open, () => dispatch(closeSidebar()));
+  // They do not come back with the next picture or folder.
+  useEffect(() => {
+    if (sidebarOpen && !open) {
+      dispatch(closeSidebar());
+    }
+  }, [sidebarOpen, open]);
   // null: not valid, undefined: not loaded, FileResponse: loaded
   const [target, setTarget] = useState<FileResponse | undefined | null>(undefined);
 

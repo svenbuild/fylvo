@@ -50,6 +50,7 @@
     "back": "Indietro",
     "logout": "Logout",
     "signingOut": "Logout in corso...",
+    "leaveConfirm": "In questa scheda qualcosa non è terminato (un caricamento, un download o modifiche non salvate) e andrebbe perso. Continuare comunque?",
     "loggedOut": "Sei stato disconnesso",
     "clickToRefresh": "Clicca per aggiornare il CAPTCHA",
     "switchLanguage": "Cambia lingua"
@@ -632,8 +633,8 @@
     "linkCreatedCopied": "Link creato e copiato.",
     "newShare": "Nuova condivisione",
     "stopSharing": "Interrompi",
-    "requestFilesCopied": "Link copiato. Chi lo possiede può caricare file in questa cartella (fino a 20 GB) senza vederne il contenuto.",
-    "requestFilesCreated": "Il link per caricare file in questa cartella (fino a 20 GB) è pronto.",
+    "requestFilesCopied": "Link copiato. Chi lo possiede può caricare file in questa cartella (fino a {{size}}) senza vederne il contenuto.",
+    "requestFilesCreated": "Il link per caricare file in questa cartella (fino a {{size}}) è pronto.",
     "leaveShareConfirm": "Uscire da \"{{name}}\"? Non vedrai più la cartella. Il proprietario può condividerla di nuovo con te.",
     "shareLeft": "Hai lasciato \"{{name}}\".",
     "privateShare": "Proteggi con password",

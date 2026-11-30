@@ -53,6 +53,7 @@
     "back": "Retour",
     "logout": "Se déconnecter",
     "signingOut": "Déconnexion en cours...",
+    "leaveConfirm": "Quelque chose n'est pas terminé dans cet onglet (un envoi, un téléchargement ou des modifications non enregistrées) et serait perdu. Continuer quand même ?",
     "loggedOut": "Vous êtes maintenant déconnecté.",
     "clickToRefresh": "Cliquez pour actualiser",
     "switchLanguage": "Changer de langue"
@@ -632,8 +633,8 @@
     "linkCreatedCopied": "Lien créé et copié.",
     "newShare": "Nouveau partage",
     "stopSharing": "Arrêter",
-    "requestFilesCopied": "Lien copié. Toute personne qui l'a peut envoyer des fichiers dans ce dossier (jusqu'à 20 Go) sans en voir le contenu.",
-    "requestFilesCreated": "Le lien pour envoyer des fichiers dans ce dossier (jusqu'à 20 Go) est prêt.",
+    "requestFilesCopied": "Lien copié. Toute personne qui l'a peut envoyer des fichiers dans ce dossier (jusqu'à {{size}}) sans en voir le contenu.",
+    "requestFilesCreated": "Le lien pour envoyer des fichiers dans ce dossier (jusqu'à {{size}}) est prêt.",
     "leaveShareConfirm": "Quitter « {{name}} » ? Vous ne verrez plus ce dossier. Son propriétaire peut le partager à nouveau avec vous.",
     "shareLeft": "Vous avez quitté « {{name}} ».",
     "privateShare": "Protéger avec un mot de passe",
