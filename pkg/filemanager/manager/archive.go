@@ -344,7 +344,10 @@ func (m *manager) compressFileToArchive(ctx context.Context, parent string, file
 		_, err := zipWriter.CreateHeader(&zip.FileHeader{
 			Name: zipEntryName(parent, file), Modified: file.UpdatedAt(),
 		})
-		return err
+		if err != nil {
+			return fmt.Errorf("%w: header of %s: %w", errArchiveBroken, file.Uri(false), err)
+		}
+		return nil
 	}
 
 	es, err := m.GetEntitySource(ctx, file.PrimaryEntityID())

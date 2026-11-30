@@ -98,6 +98,8 @@ export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
     const uris = files.map((f) => new CrUri(getFileLinkedUri(f)));
     const shared = uris.every((u) => u.fs() == Filesystem.share && u.id() == uris[0].id());
     // A link to a share stands for its root, which the server does not pack.
+    const links = uris.filter((u) => u.fs() == Filesystem.share);
+    const packable = links.every((u) => u.elements().length > 0 && u.id() == links[0].id());
     const serverOnly = shared && !files.some((f) => f.metadata?.[Metadata.share_redirect]);
     const options: MultipleDownloadOption[] = [
       serverOnly ? MultipleDownloadOption.Backend : MultipleDownloadOption.StreamSaver,
@@ -110,6 +112,7 @@ export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
     const groupPermission = new Boolset(SessionManager.currentUser()?.group?.permission);
     if (
       !serverOnly &&
+      packable &&
       groupPermission.enabled(GroupPermission.archive_download) &&
       (files.length > 1 || !files[0].metadata?.[Metadata.share_redirect]) &&
       // Fylvo: the server builds no archives from a connected storage.
