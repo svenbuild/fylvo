@@ -48,7 +48,11 @@ internal interface EditServer {
     suspend fun cancel(sessionId: String, uri: String): Int?
 }
 
-internal class RepoEditServer(private val repo: FileRepository) : EditServer {
+internal open class RepoEditServer(
+    private val repo: FileRepository,
+    /** Fylvo: uploads belong to this session. */
+    private val tag: io.github.svenbuild.fylvo.android.api.SessionTag? = null,
+) : EditServer {
     override suspend fun lookup(uri: String): FileObject? = repo.lookup(uri)
 
     override suspend fun lookupById(id: String): FileObject? = repo.fileById(id)
@@ -56,7 +60,7 @@ internal class RepoEditServer(private val repo: FileRepository) : EditServer {
     override suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, onSession: (String, String, String) -> Unit) {
         repo.uploadFile(
             file, folder, name, overwrite = previous.isNotEmpty(), lastModified = lastModified,
-            previous = previous, previousRequired = previous.isNotEmpty(), strict = true, onSession = onSession,
+            previous = previous, previousRequired = previous.isNotEmpty(), strict = true, tag = tag, onSession = onSession,
         )
     }
 
