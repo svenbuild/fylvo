@@ -100,3 +100,5 @@ features = ["v4", "serde"]
 
 [dev-dependencies]
 tempfile = "3.8"
+# Fylvo: the stand-in for the server in tests (`tasks/fake_server.rs`)
+axum = "0.7"
