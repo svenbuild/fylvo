@@ -48,19 +48,29 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillNode
+import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalAutofill
+import androidx.compose.ui.platform.LocalAutofillTree
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -129,6 +139,7 @@ fun LoginScreen(viewModel: LoginViewModel, onLoggedIn: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun PasswordStep(state: LoginUiState, viewModel: LoginViewModel) {
     val context = LocalContext.current
@@ -157,11 +168,13 @@ private fun PasswordStep(state: LoginUiState, viewModel: LoginViewModel) {
                 onValueChange = viewModel::onEmailChange,
                 label = stringResource(R.string.email),
                 icon = Icons.Outlined.Email,
+                autofill = listOf(AutofillType.Username, AutofillType.EmailAddress),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
             )
             SoftField(
                 value = state.password,
                 onValueChange = viewModel::onPasswordChange,
+                autofill = listOf(AutofillType.Password),
                 label = stringResource(R.string.password),
                 icon = Icons.Outlined.Lock,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
@@ -185,6 +198,7 @@ private fun PasswordStep(state: LoginUiState, viewModel: LoginViewModel) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TwoFactorStep(state: LoginUiState, viewModel: LoginViewModel) {
     val focusRequester = remember { FocusRequester() }
@@ -208,6 +222,7 @@ private fun TwoFactorStep(state: LoginUiState, viewModel: LoginViewModel) {
             SoftField(
                 value = state.otp,
                 onValueChange = viewModel::onOtpChange,
+                autofill = listOf(AutofillType.SmsOtpCode),
                 label = stringResource(R.string.verification_code),
                 icon = Icons.Outlined.Pin,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
@@ -226,6 +241,7 @@ private fun TwoFactorStep(state: LoginUiState, viewModel: LoginViewModel) {
 }
 
 /** Fylvo: the account must set its own password before it gets in. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun NewPasswordStep(state: LoginUiState, viewModel: LoginViewModel) {
     val focus = LocalFocusManager.current
@@ -252,6 +268,7 @@ private fun NewPasswordStep(state: LoginUiState, viewModel: LoginViewModel) {
             SoftField(
                 value = state.newPassword,
                 onValueChange = viewModel::onNewPasswordChange,
+                autofill = listOf(AutofillType.NewPassword),
                 label = stringResource(R.string.new_password),
                 icon = Icons.Outlined.Lock,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
@@ -269,6 +286,7 @@ private fun NewPasswordStep(state: LoginUiState, viewModel: LoginViewModel) {
             SoftField(
                 value = state.newPasswordRepeat,
                 onValueChange = viewModel::onNewPasswordRepeatChange,
+                autofill = listOf(AutofillType.NewPassword),
                 label = stringResource(R.string.new_password_repeat),
                 icon = Icons.Outlined.Lock,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
@@ -306,6 +324,7 @@ private fun FormCard(content: @Composable () -> Unit) {
 }
 
 /** Filled text field with no indicator line: a soft shape, not an outline. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun SoftField(
     value: String,
@@ -318,6 +337,7 @@ private fun SoftField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
+    autofill: List<AutofillType> = emptyList(),
 ) {
     TextField(
         value = value,
@@ -341,8 +361,26 @@ private fun SoftField(
             disabledIndicatorColor = Color.Transparent,
             errorIndicatorColor = Color.Transparent,
         ),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.autofill(autofill, onValueChange).fillMaxWidth(),
     )
+}
+
+/** Fylvo: a password manager can fill this field. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Modifier.autofill(types: List<AutofillType>, onFill: (String) -> Unit): Modifier {
+    if (types.isEmpty()) return this
+    val fill by rememberUpdatedState(onFill)
+    val node = remember { AutofillNode(types, onFill = { fill(it) }) }
+    val tree = LocalAutofillTree.current
+    val autofill = LocalAutofill.current
+    DisposableEffect(node) {
+        tree += node
+        onDispose { tree.children.remove(node.id) }
+    }
+    return this
+        .onGloballyPositioned { node.boundingBox = it.boundsInWindow() }
+        .onFocusChanged { if (it.isFocused) autofill?.requestAutofillForNode(node) else autofill?.cancelAutofillForNode(node) }
 }
 
 @Composable

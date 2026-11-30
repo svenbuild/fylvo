@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
@@ -238,6 +239,17 @@ private fun providerApps(context: Context, uri: Uri): List<android.content.pm.Ac
 }
 
 /**
+ * Fylvo: connects a storage at [provider] ([reconnect]: that one again): in the app's browser tab
+ * when the server lets apps do that, otherwise in the web app.
+ */
+suspend fun connectStorage(context: Context, storages: ConnectedStorages, provider: String?, reconnect: String?) {
+    val app = context.applicationContext as io.github.svenbuild.fylvo.android.FylvoApp
+    if (storages.state.value.overview?.appSignin == true && provider != null) {
+        app.connect.start(provider, reconnect)?.let { ConnectController.openInTab(context, it) }
+    } else openInBrowser(context, storages.webSettingsUrl(reconnect))
+}
+
+/**
  * Fylvo: the section "Connected storages" (on Home today; the customisation work may place it
  * elsewhere, one row per storage). Reloads when the app comes back to the foreground, so a
  * storage connected again in the web app shows as usable.
@@ -246,7 +258,7 @@ private fun providerApps(context: Context, uri: Uri): List<android.content.pm.Ac
 fun ConnectedSection(
     state: ConnectedStorages.State,
     onOpen: (ConnectedStorage) -> Unit,
-    onOpenWeb: (reconnect: String?) -> Unit,
+    onConnect: (reconnect: ConnectedStorage?) -> Unit,
     onResume: () -> Unit,
 ) {
     LifecycleResumeEffect(Unit) {
@@ -264,9 +276,9 @@ fun ConnectedSection(
     )
     if (state.storages.isEmpty()) {
         ListItem(
-            modifier = Modifier.clickable { onOpenWeb(null) },
+            modifier = Modifier.clickable { onConnect(null) },
             headlineContent = { Text(stringResource(R.string.connected_connect_title)) },
-            supportingContent = { Text(stringResource(R.string.connected_connect_hint)) },
+            supportingContent = { Text(stringResource(if (state.overview?.appSignin == true) R.string.connect_in_browser else R.string.connected_connect_hint)) },
             leadingContent = { Icon(Icons.Outlined.AddLink, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )
@@ -302,32 +314,26 @@ fun ConnectedSection(
     troubled?.let { s ->
         ConnectedTroubleDialog(
             storage = s,
-            onOpenWeb = { troubled = null; onOpenWeb(s.id) },
+            inApp = state.overview?.appSignin == true,
+            onConnect = { troubled = null; onConnect(s) },
             onDismiss = { troubled = null },
         )
     }
 }
 
-/** Fylvo: [ConnectedSection] wired to the files screen: a storage opens as a folder, the web app in the browser. */
+/** Fylvo: [ConnectedSection] wired to the files screen: a storage opens as a folder; [onChoose]: which provider to connect. */
 @Composable
-fun ConnectedHomeSection(viewModel: FilesViewModel) {
+fun ConnectedHomeSection(viewModel: FilesViewModel, onChoose: () -> Unit) {
     val state by viewModel.connected.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     ConnectedSection(
         state = state,
         onOpen = { viewModel.openPlace(it.uri, origin = ORIGIN_HOME) },
-        onOpenWeb = { id ->
-            scope.launch {
-                val app = context.applicationContext as io.github.svenbuild.fylvo.android.FylvoApp
-                val overview = state.overview
-                // Fylvo 1.6: in the app when the server allows it (a reconnect of that storage, or the first provider).
-                val provider = id?.let { s -> overview?.storages?.firstOrNull { it.id == s }?.provider }
-                    ?: overview?.providers?.firstOrNull { it.configured }?.type
-                if (overview?.appSignin == true && provider != null && (id != null || overview.providers.count { it.configured } == 1)) {
-                    app.connect.start(provider, id)?.let { ConnectController.openInTab(context, it) }
-                } else openInBrowser(context, viewModel.connected.webSettingsUrl(id))
-            }
+        onConnect = { again ->
+            val providers = state.overview?.providers.orEmpty().filter { it.configured }
+            if (again == null && state.overview?.appSignin == true && providers.size > 1) onChoose()
+            else scope.launch { connectStorage(context, viewModel.connected, again?.provider ?: providers.firstOrNull()?.type, again?.id) }
         },
         onResume = { viewModel.connected.load() },
     )
@@ -340,15 +346,27 @@ private fun usageText(capacity: CapacityResponse?): String? = when {
     else -> stringResource(R.string.connected_usage_only, formatSize(capacity.used))
 }
 
-/** Fylvo: a storage that needs to be connected again (or cannot be used): it is done in the web app. */
+/** Fylvo: a storage that needs to be connected again (or cannot be used): done here ([inApp]) or in the web app. */
 @Composable
-fun ConnectedTroubleDialog(storage: ConnectedStorage, onOpenWeb: () -> Unit, onDismiss: () -> Unit) {
+fun ConnectedTroubleDialog(storage: ConnectedStorage, inApp: Boolean, onConnect: () -> Unit, onDismiss: () -> Unit) {
     val label = CrUri.rootLabel(storage.uri)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (storage.needsReconnect) stringResource(R.string.connected_reconnect_title, label) else label) },
-        text = { Text(stringResource(if (storage.needsReconnect) R.string.connected_reconnect_text else R.string.connected_unavailable_text)) },
-        confirmButton = { TextButton(onClick = onOpenWeb) { Text(stringResource(R.string.connected_open_web_app)) } },
+        text = {
+            Text(
+                stringResource(
+                    when {
+                        !storage.needsReconnect -> R.string.connected_unavailable_text
+                        inApp -> R.string.connected_reconnect_text_app
+                        else -> R.string.connected_reconnect_text
+                    },
+                ),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConnect) { Text(stringResource(if (inApp) R.string.connect_again else R.string.connected_open_web_app)) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
     )
 }
@@ -393,6 +411,7 @@ fun ConnectedFileSheet(
     onOpen: () -> Unit,
     onOpenExternal: (String) -> Unit,
     onDownload: () -> Unit,
+    onSend: () -> Unit,
     onDetails: () -> Unit,
     onRename: () -> Unit = {},
     onMove: () -> Unit = {},
@@ -435,6 +454,7 @@ fun ConnectedFileSheet(
                     if (export != null) stringResource(R.string.connected_open_office, export) else stringResource(R.string.open),
                     onOpen,
                 )
+                SheetRow(Icons.AutoMirrored.Outlined.Send, stringResource(R.string.send_file), onSend)
                 SheetRow(Icons.Default.Download, stringResource(R.string.download), onDownload)
             }
             // Writing as the row's bits allow (move stays inside the storage, delete goes to the provider's trash).
@@ -476,6 +496,7 @@ fun connectedSelectionActions(selected: List<FileObject>, count: Int): Selection
         menu = listOfNotNull(
             SelectionAction.SELECT_ALL,
             SelectionAction.DETAILS.takeIf { one != null && Connected.canInfo(one) },
+            SelectionAction.SEND.takeIf { all && selected.all { !it.isFolder && Connected.canDownload(it) } },
             SelectionAction.RENAME.takeIf { one != null && Connected.canRename(one) },
         ),
     )

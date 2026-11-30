@@ -1,11 +1,13 @@
 package io.github.svenbuild.fylvo.android.data.prefs
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import io.github.svenbuild.fylvo.android.MainActivity
 import io.github.svenbuild.fylvo.android.util.CrUri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -36,6 +38,8 @@ object FylvoActions {
     const val UPLOAD = "io.github.svenbuild.fylvo.android.action.UPLOAD"
     const val FAVORITES = "io.github.svenbuild.fylvo.android.action.FAVORITES"
     const val OPEN = "io.github.svenbuild.fylvo.android.action.OPEN"
+    /** A notification: opens the folder it is about. */
+    const val SHOW = "io.github.svenbuild.fylvo.android.action.SHOW"
     const val EXTRA_ACCOUNT = "account"
     const val EXTRA_FOLDER = "folder"
 
@@ -63,8 +67,22 @@ object FylvoActions {
                 null
             }
         }
+        SHOW -> intent.dataString?.takeIf { showAllowed(it) && accountHash.isNotEmpty() && intent.getStringExtra(EXTRA_ACCOUNT) == accountHash }
+            ?.let { Incoming.Open(it, folder = true) }
         else -> null
     }
+
+    /** What a notification about [uri] opens; only for the account it was made for. */
+    fun showIntent(context: Context, uri: String, accountHash: String, request: Int): PendingIntent = PendingIntent.getActivity(
+        context, request,
+        Intent(context, MainActivity::class.java).setAction(SHOW).setData(Uri.parse(uri)).putExtra(EXTRA_ACCOUNT, accountHash)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** Besides [openAllowed] My files itself and folders shared with the account (no link with a password). */
+    fun showAllowed(uri: String): Boolean = openAllowed(uri) || uri == CrUri.MY_PREFIX ||
+        (CrUri.isShare(uri) && !CrUri.hasSecret(uri) && !CrUri.isSearch(uri) && !uri.contains("/../") && !uri.endsWith("/.."))
 
     /** Only a plain address below My files (no search, no other root). */
     fun openAllowed(uri: String): Boolean =
@@ -73,7 +91,7 @@ object FylvoActions {
 
 private val Context.shareTargetStore by preferencesDataStore(name = "share_target")
 
-/** Fylvo: the folder chosen last when sharing into Fylvo (this device only; gone at sign-out). */
+/** Fylvo: the folder chosen last when sharing into Fylvo (this device only; gone at sign-out, kept for the same account after an expired sign-in). */
 class ShareTargetStore(private val context: Context) {
     private val uriKey = stringPreferencesKey("uri")
     private val idKey = stringPreferencesKey("id")
@@ -129,6 +147,8 @@ object IncomingQueue {
     @Volatile var session: io.github.svenbuild.fylvo.android.api.SessionTag? = null
     /** Files waiting in the sheet "Save in Fylvo" (kept while the screen is rebuilt). */
     val share = MutableStateFlow<List<Uri>?>(null)
+    /** Files shared while signed out: for the account whose sign-in expired, no other (see FylvoApp.settleKept). */
+    @Volatile var waiting: List<Uri>? = null
     /** The folder chosen in that sheet (address and id; the id is null only for My files). */
     val shareTarget = MutableStateFlow<Pair<String, String?>?>(null)
 }

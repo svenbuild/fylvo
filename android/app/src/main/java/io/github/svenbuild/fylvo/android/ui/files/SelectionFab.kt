@@ -42,6 +42,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.MoveToInbox
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.History
@@ -446,6 +449,7 @@ internal val SelectionAction.icon: ImageVector
         SelectionAction.SHOW_IN_FOLDER -> Icons.Outlined.FolderOpen
         SelectionAction.SHARE -> Icons.Default.Share
         SelectionAction.DOWNLOAD -> Icons.Default.Download
+        SelectionAction.SEND -> Icons.AutoMirrored.Outlined.Send
         SelectionAction.DELETE -> Icons.Outlined.Delete
         SelectionAction.MOVE -> Icons.AutoMirrored.Outlined.DriveFileMove
         SelectionAction.COPY -> Icons.Outlined.FileCopy
@@ -463,6 +467,8 @@ internal val SelectionAction.icon: ImageVector
         SelectionAction.PIN_HOME -> Icons.Outlined.AddToHomeScreen
         SelectionAction.MANAGE_SHARES -> Icons.Outlined.Link
         SelectionAction.VERSIONS -> Icons.Outlined.History
+        SelectionAction.REQUEST_FILES -> Icons.Outlined.MoveToInbox
+        SelectionAction.LEAVE -> Icons.AutoMirrored.Outlined.Logout
         SelectionAction.SHARE_PEOPLE -> Icons.Outlined.GroupAdd
         SelectionAction.VIEW_ARCHIVE -> Icons.Outlined.Inventory2
         SelectionAction.EXTRACT -> Icons.Outlined.Unarchive
@@ -478,6 +484,7 @@ internal fun SelectionAction.label(quick: Boolean): String = stringResource(
         SelectionAction.SHOW_IN_FOLDER -> R.string.show_in_folder
         SelectionAction.SHARE -> R.string.share
         SelectionAction.DOWNLOAD -> R.string.download
+        SelectionAction.SEND -> R.string.send_file
         SelectionAction.DELETE -> R.string.delete
         SelectionAction.MOVE -> if (quick) R.string.move else R.string.move_to
         SelectionAction.COPY -> R.string.copy_to
@@ -495,6 +502,8 @@ internal fun SelectionAction.label(quick: Boolean): String = stringResource(
         SelectionAction.PIN_HOME -> R.string.pin_to_home_screen
         SelectionAction.MANAGE_SHARES -> R.string.manage_shares
         SelectionAction.VERSIONS -> R.string.versions
+        SelectionAction.REQUEST_FILES -> R.string.request_files
+        SelectionAction.LEAVE -> R.string.leave_folder
         SelectionAction.SHARE_PEOPLE -> R.string.share_with_people
         SelectionAction.VIEW_ARCHIVE -> R.string.archive_view
         SelectionAction.EXTRACT -> R.string.archive_extract

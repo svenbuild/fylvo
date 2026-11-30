@@ -18,6 +18,9 @@
     <string name="move">Move</string>
     <string name="close">Close</string>
     <string name="download">Download</string>
+    <string name="send_file">Send to another app</string>
+    <string name="send_preparing">Preparing</string>
+    <string name="send_large">%1$s are downloaded first. Continue?</string>
     <string name="back">Back</string>
     <string name="up">Up</string>
     <string name="more">More</string>
@@ -66,6 +69,10 @@
     <string name="no_documents">No documents yet</string>
     <string name="nothing_shared">Nothing shared with you yet</string>
     <string name="upload_files">Upload files</string>
+    <string name="take_photo">Take a photo</string>
+    <string name="photo_name">Photo %1$s</string>
+    <string name="photo_kept">The photo was not uploaded. It is in Download/Fylvo on this phone.</string>
+    <string name="no_camera_app">No camera app found</string>
     <string name="into_folder">Into %s</string>
     <string name="new_name">New name</string>
     <string name="delete_file_title">Delete %s?</string>
@@ -222,7 +229,7 @@
     <string name="uploading_n_of">Uploading %1$d of %2$d</string>
     <string name="waiting">Waiting…</string>
     <string name="upload_target">%1$s · to %2$s</string>
-    <string name="syncing_folder">Syncing folder</string>
+    <string name="syncing_folder">Backing up the phone folder</string>
     <string name="background_progress">%1$s · %2$d of %3$d</string>
     <string name="waiting_to_upload">Waiting to upload…</string>
     <string name="waiting_for_connection">Waiting for a connection…</string>
@@ -341,17 +348,26 @@
     <string name="storage_used">%1$s of %2$s used</string>
     <string name="offline_files_hint">Files and folders you keep on this phone</string>
     <string name="offline_count">%d on this phone</string>
-    <string name="folder_sync">Folder sync</string>
-    <string name="mirror_local_folder">Mirror a local folder</string>
-    <string name="local_folder">Local: %s</string>
-    <string name="pick_device_folder">Pick a device folder to keep uploaded</string>
+    <string name="folder_sync">Folder backup</string>
+    <string name="mirror_local_folder">Back up a phone folder</string>
+    <string name="local_folder">On the phone: %s</string>
+    <string name="pick_device_folder">New and edited files are uploaded by themselves</string>
     <string name="wifi_only">Wi-Fi only</string>
     <string name="folder_in_my_files">Folder in My files</string>
-    <string name="last_folder_sync">Last folder sync %s</string>
+    <string name="last_folder_sync">Last backup %s</string>
+    <string name="backup_now">Back up now</string>
+    <string name="backup_unreadable">The phone folder can no longer be read. Tap to choose it again.</string>
+    <string name="backup_not_sent">The file could not be read or sent. It is tried again.</string>
+    <plurals name="backup_failed">
+        <item quantity="one">%d file could not be backed up</item>
+        <item quantity="other">%d files could not be backed up</item>
+    </plurals>
     <string name="sync_now">Sync now</string>
     <string name="notifications">Notifications</string>
     <string name="notify_finished_tasks">Notify on finished tasks</string>
     <string name="notify_finished_tasks_hint">When a job on the server finishes</string>
+    <string name="notify_inbox">Notify on shares and received files</string>
+    <string name="notify_inbox_hint">When someone shares a folder with you or uploads through your link</string>
     <string name="language">Language</string>
     <string name="language_device">Device language</string>
     <string name="language_english" translatable="false">English</string>
@@ -373,6 +389,11 @@
     <string name="sign_out">Sign out</string>
     <string name="sign_out_title">Sign out?</string>
     <string name="sign_out_text">You will need to sign in again to sync your files.</string>
+    <string name="sign_out_uploads">Files are still being uploaded. Signing out now stops them.</string>
+    <string name="sign_out_uploads_failed">Some files could not be uploaded.</string>
+    <string name="sign_out_after_uploads">Finish uploads, then sign out</string>
+    <string name="sign_out_finishing">Finishing the uploads</string>
+    <string name="sign_out_now">Sign out now</string>
 
     <!-- Sign-in -->
     <string name="sign_in_to_server">Sign in to your server</string>
@@ -413,13 +434,23 @@
     <string name="sign_in_timed_out">Sign-in timed out, please enter your password again</string>
 
     <!-- Notifications from background work -->
-    <string name="folder_sync_uploaded">%1$s (%2$d uploaded)</string>
     <string name="task_completed">%s completed</string>
     <string name="task_canceled">%s canceled</string>
     <string name="task_failed">%s failed</string>
     <string name="task_failed_reason">%1$s failed: %2$s</string>
     <string name="channel_task_updates">Task updates</string>
     <string name="channel_uploads">Uploads</string>
+    <string name="channel_inbox">Shares and received files</string>
+    <string name="inbox_shared">Shared with you</string>
+    <string name="inbox_shared_by">%1$s shared this folder with you</string>
+    <plurals name="inbox_uploaded">
+        <item quantity="one">%1$d new file through your link</item>
+        <item quantity="other">%1$d new files through your link</item>
+    </plurals>
+    <plurals name="inbox_uploaded_by">
+        <item quantity="one">%1$d new file from %2$s</item>
+        <item quantity="other">%1$d new files from %2$s</item>
+    </plurals>
     <string name="file_exists_in_folder">%s already exists in this folder</string>
     <string name="not_enough_storage">Not enough storage for %s</string>
     <string name="could_not_read_file">Could not read %s. Please pick it again.</string>
@@ -485,6 +516,7 @@
     <string name="connected_usage_only">%1$s used</string>
     <string name="connected_reconnect_title">Connect %1$s again</string>
     <string name="connected_reconnect_text">The provider no longer accepts the access of Fylvo to this storage. Connect it again in the Fylvo web app, under Settings, Connected storages. Your files stay where they are.</string>
+    <string name="connected_reconnect_text_app">The provider no longer accepts the access of Fylvo to this storage. The sign-in opens in the browser. Your files stay where they are.</string>
     <string name="connected_unavailable_text">This storage cannot be used right now. Try again later, or look at it in the Fylvo web app under Settings, Connected storages.</string>
     <string name="connected_open_web_app">Open web app</string>
     <string name="connected_open_at_provider">Open at the provider</string>
@@ -499,7 +531,7 @@
         <item quantity="other">%d entries with names Fylvo cannot show are hidden</item>
     </plurals>
     <string name="error_connected_unsupported">This is not possible in a connected storage.</string>
-    <string name="error_connected_reconnect">This storage has to be connected again. Do this in the Fylvo web app, under Settings, Connected storages.</string>
+    <string name="error_connected_reconnect">This storage has to be connected again.</string>
     <string name="error_connected_unavailable">Connected storages are not available on this server for your account.</string>
     <string name="error_connected_busy">The provider is busy. Please try again in a moment.</string>
     <string name="error_connected_listing_expired">The list has expired. Please refresh it.</string>

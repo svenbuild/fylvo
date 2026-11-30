@@ -5,11 +5,14 @@ import io.github.svenbuild.fylvo.android.util.localized
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -21,26 +24,37 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import io.github.svenbuild.fylvo.android.FylvoApp
-import io.github.svenbuild.fylvo.android.util.CrUri
+import io.github.svenbuild.fylvo.android.MainActivity
+import io.github.svenbuild.fylvo.android.data.FolderBackup
+import io.github.svenbuild.fylvo.android.data.PhoneFile
+import io.github.svenbuild.fylvo.android.data.RepoBackupServer
+import io.github.svenbuild.fylvo.android.data.SyncFolderSettings
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 /**
- * Periodically mirrors a user-picked SAF directory tree into a remote
- * Cloudreve folder (upload-only — remote files are never deleted).
- * Files unchanged since their last upload are skipped via a
- * "<uri>|<mtime>|<size>" signature set kept in SyncFolderSettings.
- * Subdirectory structure is mirrored; remote folders are created lazily
- * with mkdir errors swallowed (already-exists is expected).
+ * Periodically backs up a user-picked SAF directory tree into a remote
+ * Cloudreve folder (upload-only: remote files are never deleted).
+ * Fylvo: what is uploaded and how is decided in [FolderBackup].
  */
 class SyncFolderWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result {
+    // Two runs at once would upload the same files.
+    override suspend fun doWork(): Result = running.withLock { backUp() }
+
+    private suspend fun backUp(): Result {
         val app = applicationContext as FylvoApp
+        val tag = app.sessionManager.sessionTag()
+        app.settleKept()
         val settings = app.syncFolderSettings
         val cfg = settings.snapshotNow()
         val treeUri = cfg.treeUri?.let { Uri.parse(it) }
@@ -48,111 +62,107 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
         // Signed out: scanning and staging would only fail on 401s.
         if (app.sessionManager.refreshTokenNow().isEmpty()) return Result.success()
 
-        val root = DocumentFile.fromTreeUri(applicationContext, treeUri)
-            ?: return Result.failure()
-
         createChannel()
-
-        val synced = settings.syncedNow()
-        val ensuredDirs = mutableSetOf<String>()
-        var uploaded = 0
-        var lastForeground = 0L
-
+        val files = try {
+            walk(treeUri)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            settings.saveRun(finished = false, unreadable = true, failed = cfg.failedFiles)
+            if (!cfg.unreadable) notifyProblem(applicationContext.localized().getString(R.string.backup_unreadable))
+            return Result.success()
+        }
+        File(applicationContext.cacheDir, STAGING).deleteRecursively()
+        val backup = FolderBackup(
+            server = RepoBackupServer(app.fileRepository, tag),
+            records = settings.records(),
+            remoteFolder = cfg.remoteFolder,
+            uploadedBefore = settings.syncedNow(),
+            stage = ::stageToCache,
+            stillSignedIn = { app.sessionManager.isCurrent(tag) && app.sessionManager.refreshTokenNow().isNotEmpty() },
+        )
         // Resolve the pending set first so progress can say "x of y".
-        val pending = walk(root, "").filter { it.signature !in synced }.take(MAX_PER_RUN)
-        pending.forEachIndexed { i, entry ->
-            setProgress(BackgroundSync.progress(BackgroundSync.Kind.FOLDER, entry.name, i, pending.size))
+        val pending = backup.pending(files, all = inputData.getBoolean(KEY_ALL, false))
+        var lastForeground = 0L
+        val finished = backup.run(pending, MAX_PER_RUN) { i, file ->
+            setProgress(BackgroundSync.progress(BackgroundSync.Kind.FOLDER, file.name, i, pending.size))
             // Notification updates are throttled; setProgress above stays per-file.
             val now = System.currentTimeMillis()
             if (now - lastForeground >= FOREGROUND_INTERVAL_MS) {
                 lastForeground = now
-                setForeground(progressInfo(entry.name, uploaded))
+                // Not allowed from the background on every phone; the backup goes on without it.
+                runCatching { setForeground(progressInfo(file.name, i, pending.size)) }
             }
-            try {
-                ensureRemoteDirs(app, cfg.remoteFolder, entry.relativeDir, ensuredDirs)
-                val remoteParent = CrUri.join(cfg.remoteFolder, entry.relativeDir)
-                val tmp = stageToCache(entry)
-                try {
-                    app.fileRepository.uploadFile(tmp, remoteParent, remoteName = entry.name) { _, _ -> }
-                    settings.markSynced(entry.signature)
-                    uploaded++
-                } finally {
-                    tmp.delete()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Skipped for this run — no failure set here, so a transient
-                // failure simply retries on the next pass.
-            }
+        }
+        if (!app.sessionManager.isCurrent(tag)) return Result.success()
+        val failed = backup.failed(files).map { (file, code) -> SyncFolderSettings.Failed(file.name, code) }
+        settings.saveRun(finished, unreadable = false, failed = failed)
+        if (failed.size > cfg.failed) {
+            notifyProblem(applicationContext.localized().resources.getQuantityString(R.plurals.backup_failed, failed.size, failed.size))
         }
         return Result.success()
     }
 
-    private data class Entry(
-        val doc: DocumentFile,
-        val name: String,
-        val relativeDir: String,
-        val signature: String,
-    )
-
-    /** Flattens the tree into uploadable file entries with relative dirs. */
-    private fun walk(root: DocumentFile, prefix: String): List<Entry> {
-        val out = mutableListOf<Entry>()
+    /** Flattens the tree into uploadable file entries with relative dirs; fails when the folder cannot be read. */
+    private fun walk(treeUri: Uri): List<PhoneFile> {
+        val root = DocumentFile.fromTreeUri(applicationContext, treeUri)
+        if (root == null || !root.isDirectory || !root.canRead()) throw java.io.IOException("folder not readable")
+        val out = mutableListOf<PhoneFile>()
         val stack = ArrayDeque<Pair<DocumentFile, String>>()
-        stack.add(root to prefix)
+        stack.add(root to "")
         while (stack.isNotEmpty()) {
             val (dir, rel) = stack.removeLast()
             dir.listFiles().forEach { child ->
                 val name = child.name ?: return@forEach
                 when {
                     child.isDirectory -> stack.add(child to if (rel.isEmpty()) name else "$rel/$name")
-                    child.isFile -> out.add(
-                        Entry(
-                            doc = child,
-                            name = name,
-                            relativeDir = rel,
-                            signature = "${child.uri}|${child.lastModified()}|${child.length()}",
-                        )
-                    )
+                    child.isFile -> out.add(PhoneFile(child.uri.toString(), name, rel, child.lastModified(), child.length()))
                 }
             }
         }
         return out
     }
 
-    private suspend fun ensureRemoteDirs(
-        app: FylvoApp,
-        base: String,
-        relativeDir: String,
-        ensured: MutableSet<String>,
-    ) {
-        if (relativeDir.isEmpty()) return
-        var current = base
-        relativeDir.split('/').forEach { segment ->
-            current = CrUri.join(current, segment)
-            if (ensured.add(current)) {
-                runCatching { app.fileRepository.mkdir(current) }
+    private suspend fun stageToCache(file: PhoneFile): File = withContext(Dispatchers.IO) {
+        val dir = File(applicationContext.cacheDir, STAGING).apply { mkdirs() }
+        val tmp = File.createTempFile("backup", null, dir)
+        try {
+            applicationContext.contentResolver.openInputStream(Uri.parse(file.uri))!!.use { input ->
+                FileOutputStream(tmp).use { input.copyTo(it) }
             }
+            tmp
+        } catch (e: Throwable) {
+            tmp.delete()
+            throw e
         }
     }
 
-    private fun stageToCache(entry: Entry): File {
-        val dir = File(applicationContext.cacheDir, "sync_staging").apply { mkdirs() }
-        // The worker id keeps staging paths unique across overlapping runs.
-        val tmp = File(dir, "sync-$id-${entry.signature.hashCode()}-${entry.name}")
-        applicationContext.contentResolver.openInputStream(entry.doc.uri)!!.use { input ->
-            FileOutputStream(tmp).use { input.copyTo(it) }
-        }
-        return tmp
+    /** Fylvo: something the person should know; a tap opens the app. */
+    private fun notifyProblem(text: String) {
+        val notifications = NotificationManagerCompat.from(applicationContext)
+        if (!notifications.areNotificationsEnabled()) return
+        val open = PendingIntent.getActivity(
+            applicationContext, PROBLEM_ID, Intent(applicationContext, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        @Suppress("MissingPermission")
+        notifications.notify(
+            PROBLEM_ID,
+            NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setContentTitle(applicationContext.localized().getString(R.string.mirror_local_folder))
+                .setContentText(text)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
-    private fun progressInfo(text: String, done: Int): ForegroundInfo {
+    private fun progressInfo(text: String, index: Int, total: Int): ForegroundInfo {
         val texts = applicationContext.localized()
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle(texts.getString(R.string.syncing_folder))
-            .setContentText(if (done == 0) text else texts.getString(R.string.folder_sync_uploaded, text, done))
+            .setContentText(texts.getString(R.string.background_progress, text, index + 1, total))
             .setOngoing(true)
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -175,6 +185,11 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
         private const val WORK_ONCE = "sync_folder_once"
         private const val CHANNEL_ID = "sync_folder"
         private const val NOTIF_ID = 44
+        private const val PROBLEM_ID = 45
+        private const val STAGING = "sync_staging"
+        /** Fylvo: also the files that failed a short while ago. */
+        private const val KEY_ALL = "all"
+        private val running = Mutex()
         private const val MAX_PER_RUN = 100
         private const val FOREGROUND_INTERVAL_MS = 500L
 
@@ -215,6 +230,7 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
                 ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<SyncFolderWorker>()
                 .addTag(BackgroundSync.TAG)
+                    .setInputData(workDataOf(KEY_ALL to true))
                     .setConstraints(constraints(wifiOnly))
                     .build(),
             )

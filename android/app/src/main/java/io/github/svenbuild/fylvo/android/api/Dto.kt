@@ -433,3 +433,26 @@ data class ArchiveListRequest(val uri: String, val password: String)
 /** Fylvo 1.6: sources and target of an archive task (never a password, see the plan). */
 @Serializable
 data class WorkflowRequest(val src: List<String>, val dst: String)
+
+/** Fylvo: `fylvo/inbox`: what others did for the account since [InboxAnswer.now] of the answer before. */
+@Serializable
+data class InboxAnswer(val now: String = "", val items: List<InboxItem> = emptyList())
+
+/** A folder shared with the account, or files uploaded through one of its links ([count], per folder). */
+@Serializable
+data class InboxItem(
+    val kind: String = "",
+    val id: String = "",
+    val at: String = "",
+    /** Empty: a visitor without an account, or several people. */
+    val who: String = "",
+    val name: String = "",
+    val uri: String = "",
+    val count: Int = 0,
+) {
+    val notificationId: Int get() = "$kind $id".hashCode()
+
+    companion object {
+        const val UPLOAD = "upload"
+    }
+}

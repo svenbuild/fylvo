@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.Data
 import androidx.work.ForegroundInfo
@@ -59,6 +60,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     private val notifications =
         applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private var lastNotified = 0L
+    private var tag: io.github.svenbuild.fylvo.android.api.SessionTag? = null
     /** One notification per batch: batches can run side by side. */
     private val notificationId = NOTIF_ID_BASE + (id.hashCode() and 0xFFFF)
 
@@ -71,13 +73,18 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     private suspend fun work(): Result {
         val app = applicationContext as FylvoApp
+        // Fylvo: every file of this run goes up in this session, or not at all.
+        tag = app.sessionManager.sessionTag()
+        app.settleKept()
+        // Fylvo: signed out, or the sign-in is no longer accepted: the batch waits for the next one.
+        if (app.sessionManager.refreshTokenNow().isEmpty() || (runAttemptCount > 0 && !app.fileRepository.signedIn())) return Result.retry()
         val queue = queue(applicationContext)
         var batch = inputData.getString(KEY_BATCH_ID)?.let(queue::load)
             ?: legacyBatch(queue)
             // Nothing to do (the list is gone); success, so no other upload is affected.
             ?: return Result.success(workDataOf(KEY_UPLOADED to 0, KEY_FAILED to 0))
         // Queued for another account (a sign-out raced with queuing): never upload it here.
-        if (batch.account != null && batch.account != currentAccount(app)) {
+        if (batch.account != null && !isCurrent(app, batch.account.orEmpty())) {
             finish(queue, batch)
             return Result.success(workDataOf(KEY_UPLOADED to 0, KEY_FAILED to 0))
         }
@@ -87,7 +94,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         suspend fun targetStillThere(): Boolean? {
             val expected = batch.expectedParentId ?: return true
             // Null (no answer now) stays null: the run waits and asks again, it never guesses.
-            return app.fileRepository.folderIdMatches(parentUri, expected)
+            // Fylvo: "gone" counts only while signed in (a share looks gone to nobody).
+            return app.fileRepository.folderIdMatches(parentUri, expected)?.let { same -> if (same || app.fileRepository.signedIn()) same else null }
         }
         val targetChanged = applicationContext.localized().getString(R.string.upload_target_changed)
         when (targetStillThere()) {
@@ -321,7 +329,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             // A system stop keeps the sessions: the next run checks them first (see above).
             withContext(NonCancellable) {
                 stagingFiles().forEach { it.delete() }
-                if (isCancelledByPerson()) {
+                // Fylvo: after an expired sign-in the batch stays, with its sessions.
+                if (!keepAll && isCancelledByPerson()) {
                     batch.items.forEachIndexed { i, item ->
                         if (item.state == UploadItem.State.Pending && item.sessionId != null && cancelSession(app, item)) {
                             update(i) { it.copy(sessionId = null, targetUri = null) }
@@ -513,7 +522,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 try {
                     app.fileRepository.uploadFile(
                         tmp, parentUri, remoteName = item.name, overwrite = overwrite, mimeType = mime,
-                        lastModified = modified,
+                        lastModified = modified, tag = tag,
                         onSession = { sessionId, target, _ -> onSession(sessionId, target, tmp.length()) }, onProgress = onProgress,
                     )
                     break
@@ -539,8 +548,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 }
             }
             // The proxy cannot reach the NAS (502/503/504): like a lost network, never counted
-            // against the file.
-            if (e.code in 502..504) return Outcome.TryLater(applicationContext.localized().getString(R.string.upload_waits_for_network), network = true)
+            // against the file. Fylvo: so is an expired sign-in.
+            if (e.code in 502..504 || e.code == ApiException.CODE_LOGIN_REQUIRED) return Outcome.TryLater(applicationContext.localized().getString(R.string.upload_waits_for_network), network = true)
             if (e.isTransient) Outcome.TryLater(describe(e, item.name), network = false) else Outcome.Failed(describe(e, item.name))
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Upload failed: ${e.javaClass.simpleName}")
@@ -568,6 +577,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     /** The batch is over: forget its list and give back read permissions no other upload needs. */
     private fun finish(queue: UploadQueue, batch: UploadBatch) {
         queue.delete(batch.id)
+        releasePhotos(applicationContext, batch)
         releaseUnused(applicationContext, queue, batch.items.map { it.uri })
     }
 
@@ -621,7 +631,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
      * point outside the staging folder.
      */
     private fun stageToCache(uri: Uri): File {
-        if (!isForeignContentUri(applicationContext, uri)) throw IllegalArgumentException("Unsupported file source")
+        // Fylvo: of the app's own files only a photo taken for this upload.
+        if (!isForeignContentUri(applicationContext, uri) && CameraPhotos.fileOf(applicationContext, uri) == null) throw IllegalArgumentException("Unsupported file source")
         val dir = File(applicationContext.cacheDir, "upload_staging").apply { mkdirs() }
         val tmp = File(dir, "$id-${staged.getAndIncrement()}")
         applicationContext.contentResolver.openInputStream(uri)!!.use { input ->
@@ -731,7 +742,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             // the oldest ones beyond, e.g. the folder-sync folder). Only picker documents can be
             // kept; without it a file can still be read until the app is closed.
             val room = grantBudget() - context.contentResolver.persistedUriPermissions.size
-            uris.take(room.coerceAtLeast(0)).forEach { uri ->
+            uris.filter { isForeignContentUri(context, it) }.take(room.coerceAtLeast(0)).forEach { uri ->
                 runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             }
             val account = account ?: kotlinx.coroutines.runBlocking { currentAccount(context.applicationContext as FylvoApp) }
@@ -744,23 +755,45 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 batch = batch.copy(expectedParentId = expectedParentId)
                 queue(context).save(batch)
             }
-            val request = OneTimeWorkRequestBuilder<UploadWorker>()
+            // Each batch is its own job: cancelling or failing one never touches another.
+            WorkManager.getInstance(context).enqueue(requestFor(batch)).result.get()
+        }
+
+        private fun requestFor(batch: UploadBatch) =
+            OneTimeWorkRequestBuilder<UploadWorker>()
                 .addTag(TAG)
                 .addTag(BATCH_TAG_PREFIX + batch.id)
                 // The target folder as a tag: a waiting job has no progress data to read it from.
-                .addTag(PARENT_TAG_PREFIX + parentUri)
+                .addTag(PARENT_TAG_PREFIX + batch.parentUri)
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                .setInputData(workDataOf(KEY_BATCH_ID to batch.id, KEY_PARENT_URI to parentUri))
+                .setInputData(workDataOf(KEY_BATCH_ID to batch.id, KEY_PARENT_URI to batch.parentUri))
                 .build()
-            // Each batch is its own job: cancelling or failing one never touches another.
-            WorkManager.getInstance(context).enqueue(request).result.get()
+
+        /** Fylvo: set while the session ends because it expired: stopped batches are not cleaned up. */
+        @Volatile var keepAll = false
+
+        /**
+         * Fylvo: the account whose sign-in expired is back: its batches go on, each as one job (also
+         * when this was stopped half way and runs again). Off the main thread.
+         */
+        suspend fun resumeAll(app: FylvoApp) {
+            val queue = queue(app)
+            queue.ids().mapNotNull(queue::load).forEach { batch ->
+                if (batch.account != null && !isCurrent(app, batch.account)) return@forEach
+                WorkManager.getInstance(app)
+                    .enqueueUniqueWork(BATCH_TAG_PREFIX + batch.id, ExistingWorkPolicy.KEEP, requestFor(batch)).result.get()
+            }
         }
 
-        /** The signed-in account as "server email", to bind a batch to it. */
-        suspend fun currentAccount(app: FylvoApp): String =
-            "${app.sessionManager.serverUrlNow()} ${app.sessionManager.userEmail.first()}"
+        /** The signed-in account, to bind a batch to it. Fylvo: by its id, an address can change hands. */
+        suspend fun currentAccount(app: FylvoApp): String = app.sessionManager.accountNow().ifEmpty { oldAccount(app) }
+
+        /** How batches of app versions before 1.8 name the account: "server email". */
+        private suspend fun oldAccount(app: FylvoApp) = "${app.sessionManager.serverUrlNow()} ${app.sessionManager.userEmail.first()}"
+
+        private suspend fun isCurrent(app: FylvoApp, account: String) = account == currentAccount(app) || account == oldAccount(app)
 
         /**
          * Cancels a batch. A job that waits (for the network) runs no code on cancel, so its
@@ -785,6 +818,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 if (sessionId != null && target != null) app.fileRepository.deleteUploadSession(sessionId, target)
             }
             queue.delete(batchId)
+            releasePhotos(context, batch)
             releaseUnused(context, queue, batch.items.map { it.uri })
             runCatching { FolderUpload.releaseFinished(context) }
             File(context.cacheDir, "upload_staging").listFiles { f -> f.name.startsWith("$workId-") }?.forEach { it.delete() }
@@ -810,6 +844,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             WorkManager.getInstance(context).cancelAllWorkByTag(TAG).result.get()
             val app = context.applicationContext as FylvoApp
             val queue = queue(context)
+            // First, so the requests below cannot keep photos from being kept.
+            queue.ids().forEach { id -> queue.load(id)?.let { releasePhotos(context, it) } }
             queue.ids().forEach { id ->
                 queue.load(id)?.items?.forEach { item ->
                     val sessionId = item.sessionId
@@ -868,16 +904,26 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
          * job), with their permissions. Runs off the main thread.
          */
         fun cleanUpOldBatches(context: Context) {
+            // Fylvo: signed out, they wait for the account they belong to.
+            val app = context.applicationContext as FylvoApp
+            if (kotlinx.coroutines.runBlocking { app.sessionManager.refreshTokenNow().isEmpty() }) return
             val queue = queue(context)
             val live = WorkManager.getInstance(context).getWorkInfosByTag(TAG).get()
                 .filter { !it.state.isFinished }
                 .flatMap { info -> info.tags.filter { it.startsWith(BATCH_TAG_PREFIX) }.map { it.removePrefix(BATCH_TAG_PREFIX) } }
                 .toSet()
             queue.idsOlderThan(TimeUnit.DAYS.toMillis(7)).filter { it !in live }.forEach { id ->
-                val uris = queue.load(id)?.items?.map { it.uri }.orEmpty()
+                val batch = queue.load(id)
                 queue.delete(id)
-                releaseUnused(context, queue, uris)
+                if (batch != null) releasePhotos(context, batch)
+                releaseUnused(context, queue, batch?.items?.map { it.uri }.orEmpty())
             }
+            CameraPhotos.cleanUp(context, queue)
+        }
+
+        /** Fylvo: photos taken for [batch], which is over. */
+        private fun releasePhotos(context: Context, batch: UploadBatch) = batch.items.forEach {
+            CameraPhotos.release(context, Uri.parse(it.uri), it.name, uploaded = it.state == UploadItem.State.Done)
         }
 
         /**

@@ -3,6 +3,7 @@ package io.github.svenbuild.fylvo.android
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.work.WorkManager
 import coil.ImageLoader
@@ -25,8 +26,15 @@ import io.github.svenbuild.fylvo.android.data.SyncFolderSettings
 import io.github.svenbuild.fylvo.android.data.ViewSettings
 import io.github.svenbuild.fylvo.android.data.offline.OfflineEdits
 import io.github.svenbuild.fylvo.android.data.offline.OfflineManager
+import io.github.svenbuild.fylvo.android.data.prefs.Incoming
+import io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue
 import io.github.svenbuild.fylvo.android.util.CrUri
 import io.github.svenbuild.fylvo.android.util.localized
+import io.github.svenbuild.fylvo.android.work.CameraPhotos
+import io.github.svenbuild.fylvo.android.work.InboxWorker
+import io.github.svenbuild.fylvo.android.work.SyncFolderWorker
+import io.github.svenbuild.fylvo.android.work.TaskPollWorker
+import io.github.svenbuild.fylvo.android.work.UploadWorker
 
 class FylvoApp : Application(), ImageLoaderFactory {
 
@@ -78,6 +86,8 @@ class FylvoApp : Application(), ImageLoaderFactory {
     /** Fylvo: unsaved text of the editor, and where videos were left. */
     val drafts by lazy { io.github.svenbuild.fylvo.android.data.DraftStore(filesDir.resolve("drafts")) }
     val playback by lazy { io.github.svenbuild.fylvo.android.data.PlaybackPositions(this) }
+    /** Fylvo: what others shared with the account or uploaded for it. */
+    val inbox by lazy { io.github.svenbuild.fylvo.android.data.Inbox(this, apiClient, sessionManager) }
     /** Fylvo 1.6: the account's own shares. */
     lateinit var shares: io.github.svenbuild.fylvo.android.data.ShareRepository
         private set
@@ -150,14 +160,19 @@ class FylvoApp : Application(), ImageLoaderFactory {
      * jobs, offline copies, cached downloads and app updates, upload staging, folder-sync and notification
      * settings, URI grants. On sign-out the refresh token is revoked on the server; when the
      * server already ended the session ([expired]) the server address and email stay for the
-     * login form. The session store is cleared last: that switches the app to the login
-     * screen and restarts it (see MainActivity).
+     * login form, and what [settleKept] goes on with for the same account. The session store
+     * is cleared last: that switches the app to the login screen and restarts it (see MainActivity).
      */
     suspend fun endSession(expired: Boolean = false) {
         // Runs to the end even when the caller's screen or search is cancelled meanwhile.
         withContext(NonCancellable) { endLock.withLock {
             // Fylvo: two expiries at the same time end the session once (the second finds it gone).
             if (!sessionManager.isLoggedIn.first()) return@withLock
+            // Fylvo: kept only for an account known by its id, whose data this is.
+            val keep = expired && sessionManager.accountNow().let { it.isNotEmpty() && it == sessionManager.ownerNow() }
+            UploadWorker.keepAll = keep
+            // A file just shared into the app, with the sheet open: it waits too.
+            val shared = IncomingQueue.share.value ?: (IncomingQueue.pending.value as? Incoming.Share)?.uris
             // Open uploads first, while the sign-in still works and its token can be renewed
             // (their sessions on the server are cancelled).
             if (!expired) {
@@ -197,11 +212,12 @@ class FylvoApp : Application(), ImageLoaderFactory {
             step { account.clear() }
             step { connect.clear() }
             step { io.github.svenbuild.fylvo.android.widget.FolderShortcuts.disableAll(this@FylvoApp) }
-            step { io.github.svenbuild.fylvo.android.data.prefs.ShareTargetStore(this@FylvoApp).clear() }
+            step { NotificationManagerCompat.from(this@FylvoApp).cancelAll() }
             io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.pending.value = null
             io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.share.value = null
             io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.shareTarget.value = null
             io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.session = null
+            IncomingQueue.waiting = shared.takeIf { keep }
             step { io.github.svenbuild.fylvo.android.util.CrUri.forgetShareNames() }
             step { io.github.svenbuild.fylvo.android.util.Connected.forgetNames() }
             step { fileRepository.forgetThumbs() }
@@ -222,15 +238,7 @@ class FylvoApp : Application(), ImageLoaderFactory {
             step { offlineEdits.forget() }
             // Fylvo: unsaved text stays for the same account after an expired session.
             if (!expired) step { drafts.clear(); playback.clear() }
-            step { syncFolderSettings.clear() }
-            step { taskNotifySettings.clear() }
-            step {
-                contentResolver.persistedUriPermissions.forEach {
-                    val flags = (if (it.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
-                        (if (it.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
-                    runCatching { contentResolver.releasePersistableUriPermission(it.uri, flags) }
-                }
-            }
+            if (!keep) clearKept()
             // Grants other apps got to our documents (system Files app) end with the session.
             step {
                 revokeUriPermission(
@@ -249,8 +257,6 @@ class FylvoApp : Application(), ImageLoaderFactory {
                 withContext(Dispatchers.IO) {
                     // Copies of app versions before 1.2 (directly in offline/); offline/files is handled above.
                     filesDir.resolve("offline").listFiles()?.forEach { if (it.name != "files") it.deleteRecursively() }
-                    // Lists of uploads that were still waiting (their jobs are cancelled above).
-                    filesDir.resolve("upload_batches").deleteRecursively()
                     // Also removes cacheDir/updates, the downloaded app update.
                     cacheDir.listFiles()?.forEach { it.deleteRecursively() }
                 }
@@ -259,6 +265,72 @@ class FylvoApp : Application(), ImageLoaderFactory {
                 if (expired) sessionManager.clearSession() else sessionManager.clear()
             }
         } }
+    }
+
+    /** Fylvo: everything an expired sign-in keeps; one step that fails never stops the others. */
+    private suspend fun clearKept() {
+        suspend fun step(block: suspend () -> Unit) {
+            runCatching { block() }
+        }
+        IncomingQueue.waiting = null
+        // Lists of uploads that were still waiting (their jobs are cancelled).
+        step {
+            withContext(Dispatchers.IO) {
+                filesDir.resolve("upload_batches").deleteRecursively()
+                CameraPhotos.clear(this@FylvoApp)
+            }
+        }
+        step { io.github.svenbuild.fylvo.android.data.prefs.ShareTargetStore(this).clear() }
+        step { syncFolderSettings.clear() }
+        step { taskNotifySettings.clear() }
+        step { inbox.clear() }
+        step {
+            contentResolver.persistedUriPermissions.forEach {
+                val flags = (if (it.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+                    (if (it.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+                runCatching { contentResolver.releasePersistableUriPermission(it.uri, flags) }
+            }
+        }
+    }
+
+    /**
+     * Fylvo: called while signed in, before anything is shown: what an expired sign-in left (waiting
+     * uploads, folder backup, a shared file, the last folders) goes on for the same account on the
+     * same server; for any other it is removed first. Background work calls it too, so nothing of
+     * one account ever runs for another. Safe to repeat.
+     */
+    suspend fun settleKept() = withContext(NonCancellable) { endLock.withLock {
+        if (!sessionManager.isLoggedIn.first()) return@withLock
+        val account = sessionManager.accountNow()
+        val owner = sessionManager.ownerNow()
+        val same = owner.isNotEmpty() && owner == account
+        if (!same && owner.isNotEmpty()) clearKept()
+        if (!same || sessionManager.resumeNow()) {
+            UploadWorker.keepAll = false
+            if (same) withContext(Dispatchers.IO) { runCatching { UploadWorker.resumeAll(this@FylvoApp) } }
+            sessionManager.saveOwner(account)
+            if (same) startBackgroundWork()
+        }
+        IncomingQueue.waiting?.let {
+            IncomingQueue.waiting = null
+            if (same) {
+                IncomingQueue.session = sessionManager.sessionTag()
+                IncomingQueue.pending.value = Incoming.Share(it)
+            }
+        }
+    } }
+
+    /** Fylvo: the periodic work the account has switched on (at sign-in, app start and after a restart of the phone). */
+    suspend fun startBackgroundWork() {
+        if (!sessionManager.isLoggedIn.first()) return
+        runCatching { syncFolderSettings.snapshotNow().let { if (it.enabled) SyncFolderWorker.apply(this, it.wifiOnly) } }
+        runCatching { if (taskNotifySettings.enabledNow()) TaskPollWorker.apply(this) }
+        startInbox()
+    }
+
+    /** Fylvo: on unless it was switched off. */
+    suspend fun startInbox() {
+        runCatching { if (inbox.enabled.first()) InboxWorker.apply(this) }
     }
 
     /** Fylvo: one session end at a time. */

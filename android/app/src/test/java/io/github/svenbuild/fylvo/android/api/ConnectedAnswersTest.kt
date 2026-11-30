@@ -145,9 +145,9 @@ class ConnectedAnswersTest {
         val ctx = SelectionContext(connected = true)
         val notes = root.files.single { it.name == "notes.txt" }
         val one = selectionActions(listOf(notes), ctx)
-        // Read only (no write bits): download and details.
+        // Read only (no write bits): download, send and details.
         assertEquals(listOf(SelectionAction.DOWNLOAD), one.quick)
-        assertEquals(listOf(SelectionAction.SELECT_ALL, SelectionAction.DETAILS), one.menu)
+        assertEquals(listOf(SelectionAction.SELECT_ALL, SelectionAction.DETAILS, SelectionAction.SEND), one.menu)
         // A folder or a duplicate in the selection: nothing to download.
         val mixed = selectionActions(root.files, ctx)
         assertTrue(mixed.quick.isEmpty())

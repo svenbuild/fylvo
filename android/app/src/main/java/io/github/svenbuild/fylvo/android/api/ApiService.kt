@@ -317,6 +317,18 @@ interface ApiService {
     @GET("api/v4/user/search")
     suspend fun searchUsers(@Query("keyword") keyword: String): Response<ApiResponse<List<User>>>
 
+    /** Fylvo: people the account shares folders with, or who share with it, the latest first. */
+    @GET("api/v4/fylvo/contacts")
+    suspend fun contacts(): Response<ApiResponse<List<User>>>
+
+    /** Fylvo: leaves a folder that was shared with the account. */
+    @POST("api/v4/fylvo/shares/{id}/leave")
+    suspend fun leaveShare(@Path("id") id: String, @Tag session: SessionTag): Response<ApiResponse<Unit>>
+
+    /** Fylvo: what is new for the account since [since] (`now` of the answer before). */
+    @GET("api/v4/fylvo/inbox")
+    suspend fun inbox(@Query("since") since: String?, @Tag session: SessionTag): Response<ApiResponse<InboxAnswer>>
+
     /** Fylvo: the signed-in account with its group rights. */
     @GET("api/v4/user/me")
     suspend fun me(@Tag session: SessionTag): Response<ApiResponse<Me>>

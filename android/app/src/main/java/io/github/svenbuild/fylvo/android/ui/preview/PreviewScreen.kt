@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -103,6 +104,8 @@ fun PreviewScreen(
     onClose: () -> Unit,
     onShare: (FileObject) -> Unit,
     onDownload: (FileObject) -> Unit,
+    /** Fylvo: the file itself to another app. */
+    onSend: (FileObject) -> Unit,
     onOpenWith: (FileObject) -> Unit,
     onDelete: (FileObject) -> Unit,
     /** Fylvo: hide actions the user may not take on this file (see util/Permissions). */
@@ -203,6 +206,11 @@ fun PreviewScreen(
                     Box {
                         IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more)) }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.send_file)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Send, null) },
+                                onClick = { menuOpen = false; onSend(current) },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.open_with_another_app)) },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },

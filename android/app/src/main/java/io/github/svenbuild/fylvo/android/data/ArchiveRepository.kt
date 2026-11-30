@@ -73,6 +73,17 @@ class ArchiveRepository(private val api: ApiClient, private val session: Session
             return direct.values.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
         }
 
+        /** Fylvo: where the finished [task] put something: an extraction its folder, an archive the folder it lies in. */
+        fun resultFolder(task: TaskItem): String? {
+            val dst = (task.summary?.props?.get("dst") as? kotlinx.serialization.json.JsonPrimitive)?.content
+            return when {
+                task.status != "completed" -> null
+                task.type == "extract_archive" -> openable(dst)
+                task.type == "create_archive" -> openable(dst?.let(CrUri::parent))
+                else -> null
+            }
+        }
+
         /** The folder an archive's task result lands in, to open from the task list. */
         fun openable(uri: String?): String? = uri?.takeIf { it.startsWith(CrUri.MY_PREFIX) || CrUri.isShare(it) }
     }

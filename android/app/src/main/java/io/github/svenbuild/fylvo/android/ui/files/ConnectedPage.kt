@@ -75,13 +75,7 @@ fun ConnectedPage(
     val overview = state.overview
 
     fun connect(provider: String, reconnect: String?) {
-        scope.launch {
-            if (overview?.appSignin != true) {
-                openInBrowser(context, viewModel.connected.webSettingsUrl(reconnect))
-                return@launch
-            }
-            app.connect.start(provider, reconnect)?.let { ConnectController.openInTab(context, it) }
-        }
+        scope.launch { connectStorage(context, viewModel.connected, provider, reconnect) }
     }
 
     PlacePage(stringResource(R.string.connected_storages), onBack, bottomBar) { padding ->

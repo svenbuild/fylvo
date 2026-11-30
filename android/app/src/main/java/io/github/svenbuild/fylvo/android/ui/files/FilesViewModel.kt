@@ -123,6 +123,9 @@ data class MoveConflict(val paths: List<String>, val dst: String, val copy: Bool
     val canReplace: Boolean get() = CrUri.root(dst) == CrUri.MY_PREFIX
 }
 
+/** Fylvo: how far [FilesViewModel.sendFiles] is: file [index] of [total], [fraction] of it (null: size unknown). */
+data class Sending(val name: String, val index: Int, val total: Int, val fraction: Float? = null)
+
 /** One-off message for the snackbar, optionally with an action such as Undo. [long]: stays longer (hints). */
 data class UiMessage(val text: UiText, val actionLabel: UiText? = null, val action: (() -> Unit)? = null, val long: Boolean = false)
 
@@ -169,10 +172,15 @@ data class FilesUiState(
     val selected: Set<String> = emptySet(),
     /** Upload batches still running, newest last. */
     val uploads: List<UploadStatus> = emptyList(),
+    /** Fylvo: how many batches ended with files that are not on the server (sign-out asks then). */
+    val uploadsFailed: Int = 0,
     /** Periodic folder mirror runs in progress. */
     val backgroundSyncs: List<BackgroundSync.Status> = emptyList(),
     /** Files being fetched for open/download: path to fraction (null = size unknown). */
     val downloading: Map<String, Float?> = emptyMap(),
+    /** Fylvo: files being fetched to send them to another app, and the fetched ones (until they are taken). */
+    val sending: Sending? = null,
+    val toSend: List<File>? = null,
     /** Fylvo: several selected files are being saved one after another. */
     val batchSaving: Boolean = false,
     /** Non-null while the search UI is open (even with an empty query). */
@@ -702,7 +710,10 @@ class FilesViewModel(
                 UiText.Res(R.string.uploaded_some_failed_reason, u.uploaded, u.failed, u.error)
             else -> UiText.Res(R.string.uploaded_some_failed, u.uploaded, u.failed)
         }
-        _state.value = _state.value.copy(snackbar = UiMessage(message, long = Connected.isConnected(u.parentUri) && u.failed > 0))
+        _state.value = _state.value.copy(
+            snackbar = UiMessage(message, long = Connected.isConnected(u.parentUri) && u.failed > 0),
+            uploadsFailed = _state.value.uploadsFailed + if (u.failed > 0 || u.state != WorkInfo.State.SUCCEEDED) 1 else 0,
+        )
         // Fylvo: a connected folder is listed again after any upload into it (an unknown outcome too).
         if (Connected.isConnected(u.parentUri)) listingCache.remove(u.parentUri)
         if (u.uploaded > 0 || Connected.isConnected(u.parentUri)) {
@@ -982,36 +993,54 @@ class FilesViewModel(
         downloadJobs[BATCH_SAVE_KEY] = job
     }
 
+    // ---- Fylvo: sending the files themselves to another app ---------------------------------
+
+    private var sendJob: Job? = null
+
+    /** Fetches [files] (a copy on the phone is used) and hands them over in [FilesUiState.toSend], all or none. */
+    fun sendFiles(context: Context, files: List<FileObject>) {
+        if (sendJob?.isActive == true) return
+        sendJob = viewModelScope.launch {
+            var current = files.first()
+            try {
+                val ready = files.mapIndexed { i, file ->
+                    current = file
+                    var shown = -1
+                    _state.update { it.copy(sending = Sending(file.name, i, files.size)) }
+                    localCopy(context, file) { part ->
+                        val percent = ((part ?: 0f) * 100).toInt()
+                        if (percent != shown) {
+                            shown = percent
+                            _state.update { s -> s.copy(sending = s.sending?.copy(fraction = part)) }
+                        }
+                    }
+                }
+                _state.update { it.copy(toSend = ready) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = downloadFailure(current, e)
+                _state.update { it.copy(snackbar = message) }
+            } finally {
+                _state.update { it.copy(sending = null) }
+            }
+        }
+    }
+
+    fun cancelSending() {
+        sendJob?.cancel()
+    }
+
+    fun sendTaken() = _state.update { it.copy(toSend = null) }
+
     private suspend fun saveToDeviceIo(context: Context, file: FileObject, entity: String? = null): Saved {
         val archive = file.isFolder
         val url = repo.downloadUrl(file.path, archive = archive, entity = entity ?: saveEntity(file))
         val displayName = if (archive) "${file.name}.zip" else Connected.downloadName(file)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val resolver = context.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-                put(
-                    MediaStore.Downloads.MIME_TYPE,
-                    if (archive) "application/zip"
-                    else java.net.URLConnection.guessContentTypeFromName(displayName)
-                        ?: "application/octet-stream",
-                )
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Fylvo")
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw ApiException(-1, "Could not create download")
-            try {
-                resolver.openOutputStream(uri)!!.use { out -> streamTo(url, out, file.path) }
-            } catch (e: Exception) {
-                resolver.delete(uri, null, null)
-                throw e
-            }
-            resolver.update(
-                uri,
-                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
-                null, null,
-            )
+            val mime = if (archive) "application/zip"
+            else java.net.URLConnection.guessContentTypeFromName(displayName) ?: "application/octet-stream"
+            val uri = io.github.svenbuild.fylvo.android.util.saveToDownloads(context, displayName, mime) { out -> streamTo(url, out, file.path) }
             return Saved(displayName, uri)
         }
         // API 28: no MediaStore Downloads collection; the app-specific external

@@ -77,6 +77,9 @@ fun BottomTabs(tabs: List<Place>, selected: Place, onSelect: (Place) -> Unit) {
     val updater = (LocalContext.current.applicationContext as FylvoApp).appUpdater
     val updateState by updater.state.collectAsState()
     val updateWaiting = updateState is AppUpdater.State.Available || updateState is AppUpdater.State.Downloading
+    // Fylvo: and on the tab that shows it (see InboxRows), while something new waits.
+    val inbox by (LocalContext.current.applicationContext as FylvoApp).inbox.unread.collectAsState(emptyList())
+    val inboxTab = if (Place.Home in tabs) Place.Home else Place.Files
     Box(
         Modifier
             .fillMaxWidth()
@@ -113,7 +116,7 @@ fun BottomTabs(tabs: List<Place>, selected: Place, onSelect: (Place) -> Unit) {
                     tabs.forEach { tab ->
                         TabItem(
                             tab, tab == selected, Modifier.weight(1f).fillMaxHeight(),
-                            dot = tab == Place.Account && updateWaiting,
+                            dot = (tab == Place.Account && updateWaiting) || (tab == inboxTab && inbox.isNotEmpty()),
                         ) { onSelect(tab) }
                     }
                 }

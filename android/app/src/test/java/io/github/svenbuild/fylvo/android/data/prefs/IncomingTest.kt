@@ -42,6 +42,17 @@ class IncomingTest {
     }
 
     @Test
+    fun aNotificationOpensFoldersOfThisAccountOnly() {
+        fun show(uri: String, account: String?) = FylvoActions.parse(open(uri, account).setAction(FylvoActions.SHOW), hash)
+        listOf("cloudreve://my/Projects", "cloudreve://my", "cloudreve://abc@share", "cloudreve://abc@share/x")
+            .forEach { assertEquals(Incoming.Open(it, true), show(it, hash)) }
+        assertNull(show("cloudreve://my/Projects", "deadbeef"))
+        assertNull(show("cloudreve://my/Projects", null))
+        listOf("cloudreve://abc:secret@share", "cloudreve://trash/x", "cloudreve://abc@share?name=x", "cloudreve://abc@share/../x", "https://example.com")
+            .forEach { assertNull(it, show(it, hash)) }
+    }
+
+    @Test
     fun accountHashIsShortAndStable() {
         assertEquals(16, hash.length)
         assertEquals(hash, FylvoActions.accountHash("https://cloud.example.com|u1"))

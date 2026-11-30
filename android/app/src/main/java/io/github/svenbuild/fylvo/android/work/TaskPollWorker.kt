@@ -19,6 +19,10 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import io.github.svenbuild.fylvo.android.FylvoApp
+import io.github.svenbuild.fylvo.android.api.TaskItem
+import io.github.svenbuild.fylvo.android.data.ArchiveRepository
+import io.github.svenbuild.fylvo.android.data.prefs.FylvoActions
+import io.github.svenbuild.fylvo.android.util.CrUri
 import java.util.concurrent.TimeUnit
 
 /**
@@ -32,6 +36,7 @@ class TaskPollWorker(context: Context, params: WorkerParameters) :
 
     override suspend fun doWork(): Result {
         val app = applicationContext as FylvoApp
+        app.settleKept()
         val settings = app.taskNotifySettings
         if (!settings.enabledNow()) return Result.success()
         // Signed out: polling would only collect 401s.
@@ -39,6 +44,8 @@ class TaskPollWorker(context: Context, params: WorkerParameters) :
 
         createChannel()
 
+        val tag = app.sessionManager.sessionTag()
+        val account = app.accountPrefs.accountHash()
         val seen = settings.seenNow()
         val tasks = runCatching {
             app.apiClient.service().listTasks(pageSize = 20, category = "general")
@@ -53,30 +60,33 @@ class TaskPollWorker(context: Context, params: WorkerParameters) :
             if (previous == t.status) return@forEach
             settings.markSeen(t.id, t.status)
             if (fresh && t.status in TERMINAL) {
-                notify(t.id, t.type, t.status, t.error)
+                if (!app.sessionManager.isCurrent(tag)) return Result.success()
+                notify(t, account)
             }
         }
         return Result.success()
     }
 
-    private fun notify(id: String, type: String, status: String, error: String?) {
+    private fun notify(task: TaskItem, account: String) {
         if (!NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) return
         val texts = applicationContext.localized()
-        val label = texts.getString(taskTypeLabel(type))
-        val text = when (status) {
+        val label = texts.getString(taskTypeLabel(task.type))
+        val text = when (task.status) {
             "completed" -> texts.getString(R.string.task_completed, label)
             "canceled" -> texts.getString(R.string.task_canceled, label)
-            else -> error?.let { texts.getString(R.string.task_failed_reason, label, it) }
+            else -> task.error?.let { texts.getString(R.string.task_failed_reason, label, it) }
                 ?: texts.getString(R.string.task_failed, label)
         }
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(texts.getString(R.string.task_other))
             .setContentText(text)
+            // Fylvo: a tap opens the folder the result is in (nothing to open: the app).
+            .setContentIntent(FylvoActions.showIntent(applicationContext, ArchiveRepository.resultFolder(task) ?: CrUri.MY_PREFIX, account, task.id.hashCode()))
             .setAutoCancel(true)
             .build()
         NotificationManagerCompat.from(applicationContext)
-            .notify(id.hashCode(), notification)
+            .notify(task.id.hashCode(), notification)
     }
 
     private fun createChannel() {

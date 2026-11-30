@@ -58,6 +58,9 @@ import kotlinx.coroutines.launch
 /** Fylvo 1.6: a folder to share with people, and its share with people when it has one. */
 data class PeopleTarget(val uri: String, val share: ShareInfo?)
 
+/** Fylvo: so many people to pick are shown at once; typing narrows them down. */
+private const val SHOWN_PEOPLE = 10
+
 /** One person of a share: [name] as far as known. */
 private data class Person(val id: String, val name: String, val canEdit: Boolean)
 
@@ -106,6 +109,8 @@ fun PeopleSheet(target: PeopleTarget, onDone: (String?) -> Unit, onDismiss: () -
         }.onFailure { error = userError(it).resolve(context); loadFailed = true }
         loading = false
     }
+    // Fylvo: the people this account shares with, to pick without typing.
+    val contacts by androidx.compose.runtime.produceState(emptyList<User>()) { value = app.shares.contacts() }
     LaunchedEffect(query) {
         found = emptyList()
         if (query.trim().length < 2) return@LaunchedEffect
@@ -182,7 +187,9 @@ fun PeopleSheet(target: PeopleTarget, onDone: (String?) -> Unit, onDismiss: () -
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 )
-                found.forEach { u ->
+                val typed = query.trim()
+                val known = contacts.filter { u -> u.id != myId && (typed.isEmpty() || u.nickname.contains(typed, true) || u.email.contains(typed, true)) }
+                (known + found).distinctBy { it.id }.filter { u -> people.none { it.id == u.id } }.take(SHOWN_PEOPLE).forEach { u ->
                     ListItem(
                         modifier = Modifier.clickable {
                             people += Person(u.id, u.nickname, canEdit = false)

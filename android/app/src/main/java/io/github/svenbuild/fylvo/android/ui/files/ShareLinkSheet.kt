@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +90,8 @@ fun ShareLinkSheet(
     save: suspend (LinkOptions) -> String,
     onDismiss: () -> Unit,
     onMessage: (String) -> Unit,
+    /** Fylvo: "Request files": the link is made at once, without options. */
+    request: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -103,6 +106,16 @@ fun ShareLinkSheet(
     val customDownloads = options.downloads?.takeIf { it !in DOWNLOAD_OPTIONS }
     val customLimit = options.uploadLimit.takeIf { l -> l > 0 && UPLOAD_LIMIT_GB.none { it * GB == l } }
 
+    if (request) LaunchedEffect(Unit) {
+        runCatching { save(options) }
+            .onSuccess { link = it }
+            .onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                onMessage(userError(it, fallback = R.string.create_link_failed).resolve(context))
+                onDismiss()
+            }
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(
@@ -111,13 +124,16 @@ fun ShareLinkSheet(
             ) {
                 thumb()
                 Column(Modifier.padding(start = 16.dp)) {
-                    Text(stringResource(if (existing == null) R.string.share_link else R.string.share_edit_link), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(if (request) R.string.request_files else if (existing == null) R.string.share_link else R.string.share_edit_link), style = MaterialTheme.typography.titleMedium)
                     Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
             val made = link
-            if (made == null) {
+            if (request) Hint(stringResource(R.string.request_files_hint))
+            if (made == null && request) {
+                CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(24.dp))
+            } else if (made == null) {
                 OptionLabel(stringResource(R.string.link_expires))
                 ChipRow {
                     EXPIRY_DAYS.forEach { days ->

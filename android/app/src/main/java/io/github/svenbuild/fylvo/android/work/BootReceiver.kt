@@ -22,9 +22,7 @@ class BootReceiver : BroadcastReceiver() {
         val result = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val sync = app.syncFolderSettings.snapshotNow()
-                if (sync.enabled) SyncFolderWorker.apply(context, sync.wifiOnly)
-                if (app.taskNotifySettings.enabledNow()) TaskPollWorker.apply(context)
+                app.startBackgroundWork()
                 if (app.sessionManager.refreshTokenNow().isNotEmpty()) app.offlineManager.start()
             } finally {
                 result.finish()

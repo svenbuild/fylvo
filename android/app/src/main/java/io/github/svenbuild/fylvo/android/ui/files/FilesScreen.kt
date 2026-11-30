@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -145,9 +146,6 @@ fun FilesScreen(
     var movePick by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
     /** Fylvo: the folders the picker offers first (My files only). */
     val shareTargets = remember { io.github.svenbuild.fylvo.android.data.prefs.ShareTargetStore(context.applicationContext) }
-    val recentTargets by produceState(emptyList<ShareTarget>(), movePick) {
-        if (movePick != null) value = shareTargets.recent().map { (uri, id) -> ShareTarget(uri, id) }
-    }
     /** Fylvo: row ids of a connected storage, taken when a move or delete of several rows starts. */
     var actionIds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     /** Folder the search was opened from (scope chip), null when opened at root/home. */
@@ -155,6 +153,9 @@ fun FilesScreen(
     /** Fylvo: the Account tab, and the offline files page reached from it. */
     // Saveable: a language change restarts the activity and should land on the Account tab again.
     var accountOpen by rememberSaveable { mutableStateOf(false) }
+    val recentTargets by produceState(emptyList<ShareTarget>(), movePick, accountOpen) {
+        if (movePick != null || accountOpen) value = shareTargets.recent().map { (uri, id) -> ShareTarget(uri, id) }
+    }
     var offlineOpen by remember { mutableStateOf(false) }
     /** Fylvo: Account › Customise. */
     var customizeOpen by rememberSaveable { mutableStateOf(false) }
@@ -247,7 +248,10 @@ fun FilesScreen(
     fun moreActions(file: FileObject): List<SelectionAction> {
         if (state.offlineMode || file.isUploading || state.inTrash) return emptyList()
         return listOfNotNull(
+            SelectionAction.SEND.takeIf { !file.isFolder },
             SelectionAction.MANAGE_SHARES.takeIf { file.shared == true && Permissions.canShare(file, groupShare) },
+            SelectionAction.REQUEST_FILES.takeIf { file.isFolder && Permissions.canShare(file, groupShare) },
+            SelectionAction.LEAVE.takeIf { state.category == Category.SHARED_WITH_ME && file.sharedRedirect != null && file.owned != true },
             SelectionAction.SHARE_PEOPLE.takeIf { file.isFolder && Permissions.canShare(file, groupShare) },
             // Not while an offline working copy is open (its base would go stale unnoticed).
             SelectionAction.VERSIONS.takeIf { Permissions.canManageVersions(file) && state.editOf(file) == null },
@@ -261,8 +265,21 @@ fun FilesScreen(
         )
     }
 
+    /** Fylvo: a folder files are requested for, and one being left (asked first). */
+    var requestTarget by remember { mutableStateOf<FileObject?>(null) }
+    var leaveTarget by remember { mutableStateOf<FileObject?>(null) }
+    /** Fylvo: files to send to another app, when so much is fetched first that it is asked about. */
+    var sendAsk by remember { mutableStateOf<List<FileObject>?>(null) }
+    fun send(files: List<FileObject>) {
+        if (files.sumOf { it.size } > SEND_ASK_BYTES && files.any { state.editOf(it) == null && !state.isOffline(it) }) sendAsk = files
+        else viewModel.sendFiles(context, files)
+    }
+
     fun runMore(action: SelectionAction, file: FileObject) {
         when (action) {
+            SelectionAction.SEND -> send(listOf(file))
+            SelectionAction.REQUEST_FILES -> requestTarget = file
+            SelectionAction.LEAVE -> leaveTarget = file
             SelectionAction.MANAGE_SHARES -> sharesOfTarget = file
             SelectionAction.VERSIONS -> versionsTarget = file
             SelectionAction.VIEW_ARCHIVE -> archiveView = file
@@ -303,6 +320,45 @@ fun FilesScreen(
                 withContext(Dispatchers.IO) { UploadWorker.enqueueSafely(context, uris, parentUri, pending.names) }
             } else {
                 pendingUpload = pending
+            }
+        }
+    }
+
+    // Fylvo: a photo taken with the phone's camera app goes up into the folder it was started in.
+    var photo by rememberSaveable { mutableStateOf<String?>(null) }
+    var photoTarget by rememberSaveable { mutableStateOf("") }
+    var photoTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var photoAccount by rememberSaveable { mutableStateOf("") }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val uri = photo?.let(android.net.Uri::parse) ?: return@rememberLauncherForActivityResult
+        val target = photoTarget
+        val targetId = photoTargetId
+        val account = photoAccount
+        photo = null
+        // Like an upload: goes on when the screen goes.
+        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+        kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+            val time = java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.ROOT).format(java.util.Date())
+            val name = context.getString(R.string.photo_name, time) + ".jpg"
+            val size = io.github.svenbuild.fylvo.android.work.CameraPhotos.fileOf(context, uri)?.length() ?: 0
+            val queued = taken && size > 0 && app.sessionManager.refreshTokenNow().isNotEmpty() && UploadWorker.currentAccount(app) == account &&
+                UploadWorker.enqueueSafely(context, listOf(uri), target, listOf(name), expectedParentId = targetId, account = account)
+            // Not taken, or nowhere to go: a taken one is kept on the phone.
+            if (!queued) io.github.svenbuild.fylvo.android.work.CameraPhotos.release(context, uri, name, uploaded = !taken)
+        }
+    }
+    fun takePhoto() {
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) { runCatching { io.github.svenbuild.fylvo.android.work.CameraPhotos.create(context) }.getOrNull() }
+            val account = UploadWorker.currentAccount(app)
+            if (uri == null) return@launch
+            photo = uri.toString()
+            photoTarget = state.currentUri
+            photoTargetId = state.parent?.id?.takeIf { it.isNotEmpty() && !CrUri.isRoot(state.currentUri) && !state.inConnected }
+            photoAccount = account
+            runCatching { camera.launch(uri) }.onFailure {
+                photo = null
+                snackbar.showSnackbar(context.getString(R.string.no_camera_app))
             }
         }
     }
@@ -659,6 +715,7 @@ fun FilesScreen(
                 selectedFiles.size == state.selected.size,
             groupShare = groupShare,
             more = selectedOne?.let(::moreActions).orEmpty(),
+            sendable = selectedFiles.size == state.selected.size && selectedFiles.none { it.isFolder || it.isUploading },
             compress = !inSearch && selectedFiles.size > 1 && selectedFiles.size == state.selected.size &&
                 Permissions.canArchiveFrom(selectedFiles, groupArchive) && Permissions.canArchiveInto(state.parent),
             pinnable = selectedOne != null && selectedOne.owned == true &&
@@ -708,7 +765,8 @@ fun FilesScreen(
             SelectionAction.COLOR -> colorTarget = targets
             SelectionAction.TAGS -> tagsTarget = targets
             SelectionAction.MANAGE_SHARES, SelectionAction.VERSIONS, SelectionAction.VIEW_ARCHIVE, SelectionAction.EXTRACT,
-            SelectionAction.SHARE_PEOPLE -> one?.let { runMore(action, it) }
+            SelectionAction.REQUEST_FILES, SelectionAction.LEAVE, SelectionAction.SHARE_PEOPLE -> one?.let { runMore(action, it) }
+            SelectionAction.SEND -> if (targets.isNotEmpty()) send(targets)
             SelectionAction.COMPRESS -> if (targets.isNotEmpty()) compressAsk = targets
             SelectionAction.PIN_HOME -> one?.let { folder ->
                 scope.launch { io.github.svenbuild.fylvo.android.widget.FolderShortcuts.pin(context, folder, prefsRepo.accountHash()) }
@@ -733,6 +791,9 @@ fun FilesScreen(
         storages = connectedState.storages.map { it.id },
     ).filter { it !is io.github.svenbuild.fylvo.android.data.prefs.Place.Storage || connectedState.storages.any { s -> s.id == it.id } } else emptyList()
     val showChips = !state.home && !inSearch && !state.selecting && state.currentUri == CrUri.MY_PREFIX
+    // Fylvo: what is new for the account, here only without a Home tab.
+    val showInbox = showChips && io.github.svenbuild.fylvo.android.data.prefs.Place.Home !in tabs
+    LaunchedEffect(state.currentUri, state.home) { if (!state.home) runCatching { app.inbox.seen(state.currentUri) } }
     // Fylvo 1.6: "Shared by me" next to the shares of others.
     val showSharedChips = !state.home && !inSearch && !state.selecting && state.currentUri == CrUri.SHARED_WITH_ME
     val startTab = io.github.svenbuild.fylvo.android.data.prefs.Navigation.startTab(prefsState.prefs?.startPage.takeIf { prefsState.usable }, tabs)
@@ -982,6 +1043,8 @@ fun FilesScreen(
                     onFileMore = { sheetTarget = it },
                     extras = homeExtras,
                     swipeFor = { swipeFor(it, limited = true) },
+                    onOpenInbox = { viewModel.openPlace(it, origin = ORIGIN_HOME) },
+                    onConnectStorage = { accountOpen = true; accountPage = ACCOUNT_CONNECTED },
                 )
                 // Fylvo 1.6: a pasted link is opened, not searched for.
                 inSearch && io.github.svenbuild.fylvo.android.util.ShareLinks.looksLikeLink(state.searchQuery.orEmpty()) -> {
@@ -1033,10 +1096,15 @@ fun FilesScreen(
                     icon = Icons.Outlined.FolderOpen,
                     title = stringResource(R.string.load_folder_failed),
                     detail = state.error?.asString(),
-                    // Fylvo: a connected storage that must be connected again: that is done in the web app.
+                    // Fylvo: a connected storage that must be connected again: here, or in the web app.
                     action = if (state.inConnected && state.errorCode == Connected.CODE_RECONNECT) {
-                        stringResource(R.string.connected_open_web_app) to {
-                            scope.launch { openInBrowser(context, viewModel.connected.webSettingsUrl(Connected.storageId(state.currentUri))) }
+                        stringResource(if (connectedState.overview?.appSignin == true) R.string.connect_again else R.string.connected_open_web_app) to {
+                            scope.launch {
+                                connectStorage(
+                                    context, viewModel.connected,
+                                    viewModel.connected.storageOf(state.currentUri)?.provider, Connected.storageId(state.currentUri),
+                                )
+                            }
                             Unit
                         }
                     } else {
@@ -1047,6 +1115,7 @@ fun FilesScreen(
                 state.files.isEmpty() && state.uploadsHere.isEmpty() -> when (state.category) {
                     null -> Column(Modifier.fillMaxSize()) {
                         if (showChips) PlaceChips(chips, ::openChip)
+                        if (showInbox) InboxRows { viewModel.openPlace(it, origin = CrUri.MY_PREFIX) }
                         // Fylvo: a connected folder whose entries were all left out says so.
                         if (state.inConnected) ConnectedBanner(state.connected?.omitted ?: 0)
                         EmptyState(
@@ -1075,6 +1144,7 @@ fun FilesScreen(
                 else -> Column(Modifier.fillMaxSize()) {
                     // Fylvo: the places of the sidebar above My files.
                     if (showChips) PlaceChips(chips, ::openChip)
+                    if (showInbox) InboxRows { viewModel.openPlace(it, origin = CrUri.MY_PREFIX) }
                     if (showSharedChips) SharedChips { page = PAGE_SHARES }
                     if (state.offlineMode) OfflineBanner()
                     if (state.inConnected) ConnectedBanner(state.connected?.omitted ?: 0)
@@ -1144,6 +1214,7 @@ fun FilesScreen(
             onClose = { preview = null },
             onShare = { shareLink(it) },
             onDownload = { f -> viewModel.saveToDevice(context, f) },
+            onSend = { send(listOf(it)) },
             onOpenWith = { openWithSystemApp(it) },
             onDelete = { file ->
                 deleteFile(file)
@@ -1218,6 +1289,16 @@ fun FilesScreen(
                 headlineContent = { Text(stringResource(R.string.upload_files)) },
                 supportingContent = { Text(stringResource(R.string.into_folder, state.folderTitle())) },
                 leadingContent = { Icon(Icons.Outlined.UploadFile, contentDescription = null) },
+            )
+            // Fylvo: by the phone's camera app, so the app itself needs no camera permission.
+            if ((!state.inConnected || Connected.canUploadTo(state.parent)) && !CrUri.hasSecret(state.currentUri) &&
+                context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
+            ) ListItem(
+                colors = itemColors,
+                modifier = Modifier.clickable { addSheetOpen = false; takePhoto() },
+                headlineContent = { Text(stringResource(R.string.take_photo)) },
+                supportingContent = { Text(stringResource(R.string.into_folder, state.folderTitle())) },
+                leadingContent = { Icon(Icons.Outlined.PhotoCamera, contentDescription = null) },
             )
             // Fylvo 1.6: a whole folder of the phone (not into connected storages, like the web).
             if (!state.inConnected && !state.offlineMode && Permissions.canAddTo(state.parent)) ListItem(
@@ -1295,6 +1376,43 @@ fun FilesScreen(
             save = { options -> app.shares.create(file, options).also { viewModel.refresh() } },
             onDismiss = { shareTarget = null },
             onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+        )
+    }
+
+    requestTarget?.let { folder ->
+        ShareLinkSheet(
+            name = folder.name,
+            isFolder = true,
+            thumb = { FileThumb(folder, null, size = 48.dp) },
+            existing = null,
+            save = { app.shares.requestFiles(folder) },
+            onDismiss = { requestTarget = null; viewModel.refresh() },
+            onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+            request = true,
+        )
+    }
+    leaveTarget?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { leaveTarget = null },
+            title = { Text(stringResource(R.string.leave_title, folder.name)) },
+            text = { Text(stringResource(R.string.leave_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    leaveTarget = null
+                    viewModel.clearSelection()
+                    scope.launch {
+                        val share = folder.sharedRedirect.orEmpty()
+                        runCatching { app.shares.leave(CrUri.shareId(share).orEmpty()) }
+                            .onSuccess {
+                                runCatching { app.inbox.seen(share) }
+                                viewModel.reload()
+                                snackbar.showSnackbar(context.getString(R.string.left_folder, folder.name))
+                            }
+                            .onFailure { snackbar.showSnackbar(io.github.svenbuild.fylvo.android.util.userError(it).resolve(context)) }
+                    }
+                }) { Text(stringResource(R.string.leave_folder), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { leaveTarget = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
@@ -1518,6 +1636,7 @@ fun FilesScreen(
             onOpen = { sheetTarget = null; openFile(file) },
             onOpenExternal = { url -> sheetTarget = null; openAtProvider(context, url) },
             onDownload = { sheetTarget = null; viewModel.saveToDevice(context, file) },
+            onSend = { sheetTarget = null; send(listOf(file)) },
             onDetails = { sheetTarget = null; detailsTarget = file },
             onRename = { sheetTarget = null; renameTarget = file },
             onMove = { sheetTarget = null; actionIds = Connected.idsOf(listOf(file)); movePick = listOf(file.path) to false },
@@ -1676,6 +1795,38 @@ fun FilesScreen(
         )
     }
 
+    sendAsk?.let { files ->
+        AlertDialog(
+            onDismissRequest = { sendAsk = null },
+            title = { Text(stringResource(R.string.send_file)) },
+            text = { Text(stringResource(R.string.send_large, formatSize(files.sumOf { it.size }))) },
+            confirmButton = { TextButton(onClick = { sendAsk = null; viewModel.sendFiles(context, files) }) { Text(stringResource(R.string.ok)) } },
+            dismissButton = { TextButton(onClick = { sendAsk = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    state.sending?.let { s ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(if (s.total > 1) stringResource(R.string.background_progress, stringResource(R.string.send_preparing), s.index + 1, s.total) else stringResource(R.string.send_preparing)) },
+            text = {
+                Column {
+                    Text(s.name)
+                    val bar = Modifier.fillMaxWidth().padding(top = 12.dp)
+                    if (s.fraction != null) LinearProgressIndicator(progress = { s.fraction }, modifier = bar) else LinearProgressIndicator(bar)
+                }
+            },
+            confirmButton = { TextButton(onClick = { viewModel.cancelSending() }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    // Only while the app is in front: another app cannot be opened from the background.
+    LifecycleResumeEffect(state.toSend) {
+        state.toSend?.let { files ->
+            viewModel.sendTaken()
+            if (!sendToApp(context, files)) scope.launch { snackbar.showSnackbar(context.getString(R.string.no_app_for_file)) }
+        }
+        onPauseOrDispose { }
+    }
+
     state.moveConflict?.let { MoveConflictDialog(it, viewModel::resolveMoveConflict) }
 
     deleteForeverTarget?.let { paths ->
@@ -1737,6 +1888,8 @@ fun FilesScreen(
 
     if (accountOpen) {
         AccountScreen(
+            viewModel = viewModel,
+            targets = recentTargets to favoriteTargets().filter { f -> recentTargets.none { it.uri == f.uri } },
             offlineCount = state.offlineRoots.size,
             onOpenOffline = { offlineOpen = true },
             onOpenShares = { page = PAGE_SHARES },
@@ -1807,7 +1960,12 @@ fun FilesScreen(
     LaunchedEffect(connectMessage) {
         connectMessage?.let { snackbar.showSnackbar(it.resolve(context)); app.connect.messageShown() }
     }
-    LaunchedEffect(Unit) { app.reloadConnected = { viewModel.connected.reload() } }
+    LaunchedEffect(Unit) {
+        app.reloadConnected = {
+            viewModel.connected.reload()
+            if (viewModel.state.value.errorCode == Connected.CODE_RECONNECT) viewModel.refresh()
+        }
+    }
     // Fylvo 1.6: pictures of storages no longer connected leave the caches (a disconnect the app
     // did not live to finish, or one made in the web app).
     LaunchedEffect(connectedState.overview) {
@@ -2105,6 +2263,22 @@ internal fun openWithSystem(context: Context, uri: android.net.Uri): Boolean {
         false
     }
 }
+
+/** Fylvo: from this size on the app asks before it fetches files to send them. */
+private const val SEND_ASK_BYTES = 100L * 1024 * 1024
+
+/** Fylvo: the [files] themselves to an app the person picks; false when there is none. */
+private fun sendToApp(context: Context, files: List<File>): Boolean = runCatching {
+    val uris = files.map { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }
+    val types = uris.map { context.contentResolver.getType(it) ?: "*/*" }.distinct()
+    val intent = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+        type = types.singleOrNull() ?: types.map { it.substringBefore('/') }.distinct().singleOrNull()?.let { "$it/*" } ?: "*/*"
+        if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.first()) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        clipData = android.content.ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, null))
+}.isSuccess
 
 /** Fylvo: the pages of places that are not folder listings. */
 internal const val PAGE_FAVORITES = "favorites"

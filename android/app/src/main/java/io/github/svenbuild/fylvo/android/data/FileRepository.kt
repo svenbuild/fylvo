@@ -161,6 +161,21 @@ class FileRepository(private val api: ApiClient) {
         runCatching { api.service().capacity().unwrap() }.getOrNull()
 
     /**
+     * Fylvo: false when the server asks to sign in (also when nobody is): background work waits
+     * for the next sign-in then, nothing of it has failed.
+     */
+    suspend fun signedIn(): Boolean = try {
+        api.service().capacity().unwrap()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: ApiException) {
+        e.code != ApiException.CODE_LOGIN_REQUIRED
+    } catch (_: Exception) {
+        true
+    }
+
+    /**
      * The server builds signed URLs from its `siteURL` setting. A siteURL of
      * `localhost` (the out-of-box default) is unreachable from any remote
      * client, so loopback URLs get their scheme+host rewritten to the address

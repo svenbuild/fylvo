@@ -77,6 +77,9 @@ fun HomeScreen(
     extras: HomeExtras? = null,
     /** Fylvo: swipe actions of the Recent rows (only removing the star there). */
     swipeFor: (FileObject) -> RowSwipe? = { null },
+    /** Fylvo: the page where a provider is chosen. */
+    onConnectStorage: () -> Unit = {},
+    onOpenInbox: (String) -> Unit = {},
 ) {
     // Home has no top app bar, so the Scaffold gives it no top inset: take the
     // status bar height here or the search field draws under the clock.
@@ -94,6 +97,8 @@ fun HomeScreen(
             ActivityCard(state, onOpenUploads = onOpenRecent)
         }
 
+        InboxRows(onOpenInbox)
+
         if (extras == null) {
             RecentSection(state, viewModel, onOpenFile, onOpenRecent, onFileMore, swipeFor)
         } else {
@@ -109,7 +114,7 @@ fun HomeScreen(
         }
 
         // Fylvo: Google Drive, OneDrive and the like, connected in the web app.
-        ConnectedHomeSection(viewModel)
+        ConnectedHomeSection(viewModel, onConnectStorage)
     }
 }
 

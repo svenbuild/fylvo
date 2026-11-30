@@ -104,6 +104,9 @@ class ShareRepository(private val api: ApiClient, private val session: SessionMa
             return o.keepEnd?.let { LinkOptions.remainingSeconds(it, now).takeIf { s -> s > 0 } ?: throw ShareEndPassed() } ?: o.expireSeconds
         }
 
+        /** Fylvo: so much can come in through a link of "Request files" (20 GB). */
+        private const val REQUEST_LIMIT = 20L * 1024 * 1024 * 1024
+
         /** App-side code: the last downloads were used up while the link was being edited. */
         const val CODE_NO_DOWNLOADS_LEFT = -40
 
@@ -187,6 +190,22 @@ class ShareRepository(private val api: ApiClient, private val session: SessionMa
     fun folderOf(share: ShareInfo, source: String): String = if (share.isFolder) source else CrUri.parent(source)
 
     suspend fun user(id: String): io.github.svenbuild.fylvo.android.api.User = api.service().userInfo(id).unwrap()
+
+    /** Fylvo: people to share with, without typing; none on an older server. */
+    suspend fun contacts(): List<io.github.svenbuild.fylvo.android.api.User> =
+        runCatching { api.service().contacts().unwrap() }.getOrDefault(emptyList())
+
+    /** Fylvo: leaves the folder somebody shared with the account; the owner can share it again. */
+    suspend fun leave(id: String) = api.service().leaveShare(id, session.sessionTag()).unwrapEmpty()
+
+    /** Fylvo: a link others can only upload into the folder [file] with; the one made before, when it still works. */
+    suspend fun requestFiles(file: FileObject): String {
+        val before = sharesOf(file.path).firstOrNull {
+            !it.memberOnly && it.allowUpload && it.hideContent && !it.passwordProtected && !it.expired && it.expires == null &&
+                it.uploadLimit == REQUEST_LIMIT && it.url.isNotEmpty()
+        }
+        return before?.url ?: create(file, LinkOptions(upload = UploadMode.UPLOAD_ONLY, uploadLimit = REQUEST_LIMIT))
+    }
 
     suspend fun searchUsers(keyword: String): List<io.github.svenbuild.fylvo.android.api.User> = api.service().searchUsers(keyword).unwrap()
 

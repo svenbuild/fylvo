@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Fylvo: only the folders the app hands to other apps (downloaded and offline copies, working
      copies in use for editors (never finished ones or the edit index), and the downloaded app
-     update for the system installer).
+     update for the system installer), and photos the camera app takes for an upload.
      Never the whole filesDir: it holds the session store. -->
 <paths>
     <cache-path name="downloads" path="downloads/" />
     <files-path name="offline" path="offline/" />
     <files-path name="edit" path="offline-edit/files/" />
+    <files-path name="camera" path="camera/" />
     <!-- Saved downloads on Android 9 (later ones are in the phone's Downloads). -->
     <external-files-path name="saved" path="Download/" />
     <cache-path name="updates" path="updates/" />

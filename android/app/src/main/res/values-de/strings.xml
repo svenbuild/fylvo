@@ -17,6 +17,9 @@
     <string name="move">Verschieben</string>
     <string name="close">Schliessen</string>
     <string name="download">Herunterladen</string>
+    <string name="send_file">An andere App senden</string>
+    <string name="send_preparing">Wird vorbereitet</string>
+    <string name="send_large">Zuerst werden %1$s heruntergeladen. Weiter?</string>
     <string name="back">Zurück</string>
     <string name="up">Nach oben</string>
     <string name="more">Mehr</string>
@@ -65,6 +68,10 @@
     <string name="no_documents">Noch keine Dokumente</string>
     <string name="nothing_shared">Noch nichts mit dir geteilt</string>
     <string name="upload_files">Dateien hochladen</string>
+    <string name="take_photo">Foto aufnehmen</string>
+    <string name="photo_name">Foto %1$s</string>
+    <string name="photo_kept">Das Foto wurde nicht hochgeladen. Es liegt auf diesem Handy unter Download/Fylvo.</string>
+    <string name="no_camera_app">Keine Kamera-App gefunden</string>
     <string name="into_folder">In %s</string>
     <string name="new_name">Neuer Name</string>
     <string name="delete_file_title">%s löschen?</string>
@@ -221,7 +228,7 @@
     <string name="uploading_n_of">Wird hochgeladen: %1$d von %2$d</string>
     <string name="waiting">Wartet…</string>
     <string name="upload_target">%1$s · nach %2$s</string>
-    <string name="syncing_folder">Ordner wird synchronisiert</string>
+    <string name="syncing_folder">Handy-Ordner wird gesichert</string>
     <string name="background_progress">%1$s · %2$d von %3$d</string>
     <string name="waiting_to_upload">Wartet auf Upload…</string>
     <string name="waiting_for_connection">Wartet auf Verbindung…</string>
@@ -340,17 +347,26 @@
     <string name="storage_used">%1$s von %2$s belegt</string>
     <string name="offline_files_hint">Dateien und Ordner, die du auf diesem Handy behältst</string>
     <string name="offline_count">%d auf diesem Handy</string>
-    <string name="folder_sync">Ordner-Sync</string>
-    <string name="mirror_local_folder">Lokalen Ordner spiegeln</string>
-    <string name="local_folder">Lokal: %s</string>
-    <string name="pick_device_folder">Wähle einen Ordner auf dem Gerät, der laufend hochgeladen wird</string>
+    <string name="folder_sync">Ordner-Sicherung</string>
+    <string name="mirror_local_folder">Handy-Ordner sichern</string>
+    <string name="local_folder">Auf dem Handy: %s</string>
+    <string name="pick_device_folder">Neue und geänderte Dateien werden von selbst hochgeladen</string>
     <string name="wifi_only">Nur über WLAN</string>
     <string name="folder_in_my_files">Ordner in Meine Dateien</string>
-    <string name="last_folder_sync">Letzter Ordner-Sync %s</string>
+    <string name="last_folder_sync">Letzte Sicherung %s</string>
+    <string name="backup_now">Jetzt sichern</string>
+    <string name="backup_unreadable">Der Handy-Ordner lässt sich nicht mehr lesen. Tippe, um ihn neu zu wählen.</string>
+    <string name="backup_not_sent">Die Datei liess sich nicht lesen oder senden. Es wird erneut versucht.</string>
+    <plurals name="backup_failed">
+        <item quantity="one">%d Datei konnte nicht gesichert werden</item>
+        <item quantity="other">%d Dateien konnten nicht gesichert werden</item>
+    </plurals>
     <string name="sync_now">Jetzt synchronisieren</string>
     <string name="notifications">Benachrichtigungen</string>
     <string name="notify_finished_tasks">Bei fertigen Aufgaben benachrichtigen</string>
     <string name="notify_finished_tasks_hint">Wenn ein Auftrag auf dem Server fertig ist</string>
+    <string name="notify_inbox">Bei Freigaben und erhaltenen Dateien benachrichtigen</string>
+    <string name="notify_inbox_hint">Wenn jemand einen Ordner mit dir teilt oder über deinen Link hochlädt</string>
     <string name="language">Sprache</string>
     <string name="language_device">Gerätesprache</string>
     <string name="app_version">App-Version</string>
@@ -370,6 +386,11 @@
     <string name="sign_out">Abmelden</string>
     <string name="sign_out_title">Abmelden?</string>
     <string name="sign_out_text">Du musst dich erneut anmelden, um deine Dateien zu synchronisieren.</string>
+    <string name="sign_out_uploads">Es werden noch Dateien hochgeladen. Beim Abmelden brechen sie ab.</string>
+    <string name="sign_out_uploads_failed">Einige Dateien konnten nicht hochgeladen werden.</string>
+    <string name="sign_out_after_uploads">Fertig hochladen, dann abmelden</string>
+    <string name="sign_out_finishing">Uploads werden abgeschlossen</string>
+    <string name="sign_out_now">Jetzt abmelden</string>
 
     <!-- Sign-in -->
     <string name="sign_in_to_server">Bei deinem Server anmelden</string>
@@ -410,13 +431,23 @@
     <string name="sign_in_timed_out">Anmeldung abgelaufen, bitte gib dein Passwort erneut ein</string>
 
     <!-- Notifications from background work -->
-    <string name="folder_sync_uploaded">%1$s (%2$d hochgeladen)</string>
     <string name="task_completed">%s abgeschlossen</string>
     <string name="task_canceled">%s abgebrochen</string>
     <string name="task_failed">%s fehlgeschlagen</string>
     <string name="task_failed_reason">%1$s fehlgeschlagen: %2$s</string>
     <string name="channel_task_updates">Aufgaben</string>
     <string name="channel_uploads">Uploads</string>
+    <string name="channel_inbox">Freigaben und erhaltene Dateien</string>
+    <string name="inbox_shared">Mit dir geteilt</string>
+    <string name="inbox_shared_by">%1$s hat diesen Ordner mit dir geteilt</string>
+    <plurals name="inbox_uploaded">
+        <item quantity="one">%1$d neue Datei über deinen Link</item>
+        <item quantity="other">%1$d neue Dateien über deinen Link</item>
+    </plurals>
+    <plurals name="inbox_uploaded_by">
+        <item quantity="one">%1$d neue Datei von %2$s</item>
+        <item quantity="other">%1$d neue Dateien von %2$s</item>
+    </plurals>
     <string name="file_exists_in_folder">%s ist in diesem Ordner schon vorhanden</string>
     <string name="not_enough_storage">Nicht genug Speicherplatz für %s</string>
     <string name="could_not_read_file">%s konnte nicht gelesen werden. Bitte erneut auswählen.</string>
@@ -482,6 +513,7 @@
     <string name="connected_usage_only">%1$s belegt</string>
     <string name="connected_reconnect_title">%1$s neu verbinden</string>
     <string name="connected_reconnect_text">Der Anbieter nimmt den Zugang von Fylvo zu diesem Speicher nicht mehr an. Verbinde ihn in der Fylvo-Web-App neu, unter Einstellungen, Verbundene Speicher. Deine Dateien bleiben, wo sie sind.</string>
+    <string name="connected_reconnect_text_app">Der Anbieter nimmt den Zugang von Fylvo zu diesem Speicher nicht mehr an. Die Anmeldung öffnet sich im Browser. Deine Dateien bleiben, wo sie sind.</string>
     <string name="connected_unavailable_text">Dieser Speicher lässt sich gerade nicht benutzen. Versuch es später nochmal oder schau ihn in der Fylvo-Web-App an, unter Einstellungen, Verbundene Speicher.</string>
     <string name="connected_open_web_app">Web-App öffnen</string>
     <string name="connected_open_at_provider">Beim Anbieter öffnen</string>
@@ -496,7 +528,7 @@
         <item quantity="other">%d Einträge mit Namen, die Fylvo nicht zeigen kann, sind ausgeblendet</item>
     </plurals>
     <string name="error_connected_unsupported">Das geht in einem verbundenen Speicher nicht.</string>
-    <string name="error_connected_reconnect">Dieser Speicher muss neu verbunden werden. Das geht in der Fylvo-Web-App, unter Einstellungen, Verbundene Speicher.</string>
+    <string name="error_connected_reconnect">Dieser Speicher muss neu verbunden werden.</string>
     <string name="error_connected_unavailable">Verbundene Speicher sind auf diesem Server für dein Konto nicht verfügbar.</string>
     <string name="error_connected_busy">Der Anbieter ist gerade ausgelastet. Bitte gleich nochmal versuchen.</string>
     <string name="error_connected_listing_expired">Die Liste ist abgelaufen. Bitte neu laden.</string>

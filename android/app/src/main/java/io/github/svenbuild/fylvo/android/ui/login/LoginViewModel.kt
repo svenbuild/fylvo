@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -58,7 +59,28 @@ class LoginViewModel(
     fun onServerUrlChange(v: String) = _state.value.let { _state.value = it.copy(serverUrl = v, error = null) }
     fun onEmailChange(v: String) = _state.value.let { _state.value = it.copy(email = v, error = null) }
     fun onPasswordChange(v: String) = _state.value.let { _state.value = it.copy(password = v, error = null) }
-    fun onOtpChange(v: String) = _state.value.let { _state.value = it.copy(otp = v.filter(Char::isDigit).take(6), error = null) }
+    /** Fylvo: the code sent by itself; each one only once. */
+    private var sentOtp = ""
+
+    fun onOtpChange(v: String) {
+        val s = _state.value
+        if (s.loading) return
+        val otp = v.filter(Char::isDigit).take(6)
+        _state.value = s.copy(otp = otp, error = null)
+        if (otp.length == 6 && otp != sentOtp) {
+            sentOtp = otp
+            verify2FA()
+        }
+    }
+
+    init {
+        // Fylvo: after an expired sign-in only the password is left to type.
+        viewModelScope.launch {
+            val server = session.serverUrlNow()
+            val email = session.userEmail.first()
+            _state.value.let { if (it.serverUrl.isEmpty() && it.email.isEmpty()) _state.value = it.copy(serverUrl = server, email = email) }
+        }
+    }
 
     fun onNewPasswordChange(v: String) = _state.value.let { _state.value = it.copy(newPassword = v, error = null) }
     fun onNewPasswordRepeatChange(v: String) = _state.value.let { _state.value = it.copy(newPasswordRepeat = v, error = null) }
@@ -97,6 +119,7 @@ class LoginViewModel(
                         val sessionId = (data as? JsonPrimitive)?.content
                             ?: throw LoginError(UiText.Res(R.string.two_factor_without_session))
                         _state.value = _state.value.copy(loading = false, twoFactorSessionId = sessionId, otp = "")
+                        sentOtp = ""
                     }
                     CODE_PASSWORD_CHANGE_REQUIRED -> startPasswordChange(data)
                     0 -> completeLogin(api.json.decodeFromJsonElement(LoginResponse.serializer(), data))

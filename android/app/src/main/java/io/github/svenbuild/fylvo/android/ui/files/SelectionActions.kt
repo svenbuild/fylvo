@@ -33,6 +33,8 @@ enum class SelectionAction(
     TAGS,
     /** Fylvo: an own folder as its own icon on the home screen. */
     PIN_HOME(server = false),
+    /** Fylvo: the files themselves to another app. */
+    SEND,
     /** Fylvo 1.6: the shares of one file. */
     MANAGE_SHARES,
     /** Fylvo 1.6: older versions of an own file. */
@@ -40,6 +42,10 @@ enum class SelectionAction(
     /** Fylvo 1.6: archives: look inside, extract all, pack the selection as a ZIP. */
     /** Fylvo 1.6: share a folder with chosen people. */
     SHARE_PEOPLE,
+    /** Fylvo: a link others upload into the folder with. */
+    REQUEST_FILES,
+    /** Fylvo: a folder somebody shared with the account is left. */
+    LEAVE,
     VIEW_ARCHIVE,
     EXTRACT,
     COMPRESS,
@@ -72,6 +78,8 @@ data class SelectionContext(
     val more: List<SelectionAction> = emptyList(),
     /** Fylvo 1.6: the selection (several items) can be packed as a ZIP. */
     val compress: Boolean = false,
+    /** Fylvo: the selection (several files) can be sent to another app. */
+    val sendable: Boolean = false,
 )
 
 /**
@@ -156,7 +164,7 @@ fun selectionActions(selected: List<FileObject>, ctx: SelectionContext, count: I
                     SelectionAction.DOWNLOAD,
                     SelectionAction.DELETE.takeIf { canModify },
                 ),
-                menu = listOfNotNull(SelectionAction.SELECT_ALL) + customizeActions(selected, ctx) +
+                menu = listOfNotNull(SelectionAction.SELECT_ALL, SelectionAction.SEND.takeIf { ctx.sendable }) + customizeActions(selected, ctx) +
                     listOfNotNull(SelectionAction.COPY.takeIf { canModify }, SelectionAction.COMPRESS.takeIf { ctx.compress }),
             )
         }

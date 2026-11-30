@@ -53,6 +53,12 @@ class SelectionActionsTest {
     }
 
     @Test
+    fun severalFilesCanBeSent() {
+        val a = selectionActions(listOf(own("a"), own("b")), SelectionContext(sendable = true))
+        assertEquals(listOf(SELECT_ALL, SelectionAction.SEND, COPY), a.menu)
+    }
+
+    @Test
     fun severalWithOneReadOnlyOnlyDownload() {
         val a = selectionActions(listOf(own("a"), readOnlyShare("b")), SelectionContext())
         assertEquals(listOf(DOWNLOAD), a.quick)

@@ -65,7 +65,7 @@ class ConnectedWriteTest {
         val notes = row("notes.txt")
         val one = selectionActions(listOf(notes), ctx)
         assertEquals(listOf(SelectionAction.MOVE, SelectionAction.DOWNLOAD, SelectionAction.DELETE), one.quick)
-        assertEquals(listOf(SelectionAction.SELECT_ALL, SelectionAction.DETAILS, SelectionAction.RENAME), one.menu)
+        assertEquals(listOf(SelectionAction.SELECT_ALL, SelectionAction.DETAILS, SelectionAction.SEND, SelectionAction.RENAME), one.menu)
         // With the Google document in it: no move, no delete (and no download of the folder).
         val mixed = selectionActions(listOf(notes, row("Budget.gsheet")), ctx)
         assertTrue(mixed.quick.none { it == SelectionAction.MOVE || it == SelectionAction.DELETE })

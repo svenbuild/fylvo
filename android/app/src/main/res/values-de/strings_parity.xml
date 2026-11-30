@@ -270,6 +270,12 @@
 
     <!-- Mit Personen teilen -->
     <string name="share_with_people">Mit Personen teilen</string>
+    <string name="request_files">Dateien anfordern</string>
+    <string name="request_files_hint">Mit diesem Link kann jede Person bis zu 20 GB in diesen Ordner hochladen. Sie sieht nicht, was darin liegt.</string>
+    <string name="leave_folder">Ordner verlassen</string>
+    <string name="leave_title">\"%1$s\" verlassen?</string>
+    <string name="leave_text">Du siehst diesen Ordner dann nicht mehr. Die Person, der er gehört, kann ihn wieder mit dir teilen.</string>
+    <string name="left_folder">%1$s verlassen</string>
     <string name="people_add">Person hinzufügen (Name oder E-Mail)</string>
     <string name="people_read">Lesen</string>
     <string name="people_edit">Bearbeiten</string>

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.OfflinePin
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.Info
@@ -35,7 +36,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
@@ -57,11 +58,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 import io.github.svenbuild.fylvo.android.FylvoApp
 import io.github.svenbuild.fylvo.android.data.offline.OfflineEdits
+import io.github.svenbuild.fylvo.android.data.ApiException
 import io.github.svenbuild.fylvo.android.ui.files.EditChoiceDialog
+import io.github.svenbuild.fylvo.android.ui.files.FilesViewModel
+import io.github.svenbuild.fylvo.android.ui.files.FolderPicker
+import io.github.svenbuild.fylvo.android.ui.files.ShareTarget
+import io.github.svenbuild.fylvo.android.ui.files.transfers.uploadHeadline
+import io.github.svenbuild.fylvo.android.util.ErrorText
 import io.github.svenbuild.fylvo.android.ui.files.notUploadedText
 import io.github.svenbuild.fylvo.android.util.asString
 import androidx.compose.ui.res.pluralStringResource
@@ -74,6 +82,7 @@ import io.github.svenbuild.fylvo.android.ui.files.formatSize
 import io.github.svenbuild.fylvo.android.util.AppLanguage
 import io.github.svenbuild.fylvo.android.util.CrUri
 import io.github.svenbuild.fylvo.android.data.SyncFolderSettings
+import io.github.svenbuild.fylvo.android.work.InboxWorker
 import io.github.svenbuild.fylvo.android.work.SyncFolderWorker
 import io.github.svenbuild.fylvo.android.work.TaskPollWorker
 import java.text.DateFormat
@@ -88,6 +97,9 @@ import java.util.Date
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountScreen(
+    viewModel: FilesViewModel,
+    /** Fylvo: folders the target of the folder backup can be picked from with one tap. */
+    targets: Pair<List<ShareTarget>, List<ShareTarget>>,
     offlineCount: Int,
     onOpenOffline: () -> Unit,
     /** Fylvo 1.6: Account › My shares. */
@@ -115,20 +127,15 @@ fun AccountScreen(
     val email by app.sessionManager.userEmail.collectAsState(initial = "")
     val offlineMobileData by app.offlineManager.mobileData.collectAsState(initial = false)
 
-    // Fylvo: the user edits a plain path below My files ("Sync/Phone"), stored as a cloudreve:// URI.
-    var syncFolder by remember(syncSnap?.remoteFolder) {
-        mutableStateOf(
-            (syncSnap?.remoteFolder ?: SyncFolderSettings.DEFAULT_FOLDER).removePrefix(CrUri.MY_PREFIX).trim('/')
-        )
-    }
-    fun syncFolderUri() = CrUri.join(CrUri.MY_PREFIX, syncFolder.trim('/').ifEmpty { "Sync" })
+    /** Fylvo: the target folder of the backup is being picked. */
+    var pickTarget by remember { mutableStateOf(false) }
+    var showFailed by remember { mutableStateOf(false) }
 
     val treeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             scope.launch {
                 sync.setTreeUri(uri.toString())
-                sync.setRemoteFolder(syncFolderUri())
                 sync.setEnabled(true)
                 SyncFolderWorker.apply(context, syncSnap?.wifiOnly ?: true)
             }
@@ -140,13 +147,23 @@ fun AccountScreen(
             TaskPollWorker.apply(context)
         }
     }
-    fun persistFolders() = scope.launch {
-        sync.setRemoteFolder(syncFolderUri())
+    /** Fylvo: news of others ([io.github.svenbuild.fylvo.android.data.Inbox]). */
+    val inboxEnabled by app.inbox.enabled.collectAsState(initial = true)
+    var mayNotify by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    val inboxPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        mayNotify = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+    LifecycleResumeEffect(Unit) {
+        mayNotify = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        onPauseOrDispose { }
     }
 
-    // System back bypasses the TopAppBar button; persist there too.
-    BackHandler { persistFolders(); onBack() }
+    BackHandler { onBack() }
 
+    val uploads = viewModel.state.collectAsState().value.let { it.uploads to it.uploadsFailed }
+    /** Fylvo: sign out when the uploads are done: how many batches had failed when it was asked for. */
+    var signOutAfter by remember { mutableStateOf<Int?>(null) }
+    var uploadsMissing by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     /** Fylvo: edited files with changes not on the server yet ask before the sign-out. */
     var editSignOut by remember { mutableStateOf<EditSignOut?>(null) }
@@ -161,6 +178,14 @@ fun AccountScreen(
                 is OfflineEdits.SignOutResult.Failed -> EditSignOut(result.ids, result.reason, code = result.code)
             }
         }
+    }
+    LaunchedEffect(signOutAfter, uploads) {
+        val failedBefore = signOutAfter ?: return@LaunchedEffect
+        if (uploads.first.isNotEmpty()) return@LaunchedEffect
+        signOutAfter = null
+        // Something did not arrive: asked again.
+        uploadsMissing = uploads.second > failedBefore
+        if (uploadsMissing) confirmSignOut = true else signOut(OfflineEdits.SignOutChoice.None)
     }
     var chooseLanguage by remember { mutableStateOf(false) }
     // A change usually restarts the screen; kept as state for when the shown language stays the same.
@@ -289,7 +314,26 @@ fun AccountScreen(
                         }
                     },
                 )
-                FolderField(stringResource(R.string.folder_in_my_files), syncFolder) { syncFolder = it }
+                ListItem(
+                    modifier = Modifier.clickable { pickTarget = true },
+                    headlineContent = { Text(stringResource(R.string.folder_in_my_files)) },
+                    supportingContent = { Text(CrUri.displayPath(syncSnap?.remoteFolder ?: SyncFolderSettings.DEFAULT_FOLDER)) },
+                    trailingContent = { Icon(Icons.Outlined.FolderOpen, contentDescription = null) },
+                )
+                if (syncSnap?.unreadable == true) {
+                    ListItem(
+                        modifier = Modifier.clickable { treeLauncher.launch(null) },
+                        headlineContent = { Text(stringResource(R.string.backup_unreadable), color = MaterialTheme.colorScheme.error) },
+                    )
+                }
+                val failed = syncSnap?.failed ?: 0
+                if (failed > 0) {
+                    ListItem(
+                        modifier = Modifier.clickable { showFailed = true },
+                        headlineContent = { Text(pluralStringResource(R.plurals.backup_failed, failed, failed), color = MaterialTheme.colorScheme.error) },
+                        supportingContent = { Text(syncSnap?.failedFiles.orEmpty().take(3).joinToString(", ") { it.name }, maxLines = 2) },
+                    )
+                }
                 syncSnap?.lastSyncAt?.takeIf { it > 0 }?.let {
                     Text(
                         stringResource(R.string.last_folder_sync, formatDateTime(it)),
@@ -300,19 +344,32 @@ fun AccountScreen(
                 }
                 FilledTonalButton(
                     onClick = {
-                        persistFolders()
                         if (syncSnap?.enabled == true) SyncFolderWorker.syncNow(context, syncSnap?.wifiOnly ?: true)
                     },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Icon(Icons.Default.Sync, contentDescription = null)
-                    Text("  " + stringResource(R.string.sync_now))
+                    Text("  " + stringResource(R.string.backup_now))
                 }
 
             }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionLabel(stringResource(R.string.notifications))
+            SwitchRow(
+                title = stringResource(R.string.notify_inbox),
+                subtitle = stringResource(R.string.notify_inbox_hint),
+                checked = inboxEnabled && mayNotify,
+                onCheckedChange = { want ->
+                    scope.launch {
+                        app.inbox.setEnabled(want)
+                        if (want) app.startInbox() else InboxWorker.cancel(context)
+                    }
+                    if (want && !mayNotify && android.os.Build.VERSION.SDK_INT >= 33) {
+                        inboxPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                },
+            )
             SwitchRow(
                 title = stringResource(R.string.notify_finished_tasks),
                 subtitle = stringResource(R.string.notify_finished_tasks_hint),
@@ -344,7 +401,7 @@ fun AccountScreen(
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             ListItem(
-                modifier = Modifier.clickable { confirmSignOut = true },
+                modifier = Modifier.clickable { uploadsMissing = false; confirmSignOut = true },
                 headlineContent = { Text(stringResource(R.string.sign_out), color = MaterialTheme.colorScheme.error) },
                 leadingContent = {
                     Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = MaterialTheme.colorScheme.error)
@@ -354,18 +411,97 @@ fun AccountScreen(
     }
 
     if (confirmSignOut) {
+        val running = uploads.first.isNotEmpty()
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text(stringResource(R.string.sign_out_title)) },
-            text = { Text(stringResource(R.string.sign_out_text)) },
+            text = {
+                Text(
+                    stringResource(
+                        when {
+                            running -> R.string.sign_out_uploads
+                            uploadsMissing -> R.string.sign_out_uploads_failed
+                            else -> R.string.sign_out_text
+                        },
+                    ),
+                )
+            },
             confirmButton = {
+                // Fylvo: uploads still under way can finish first.
+                if (running) TextButton(onClick = { confirmSignOut = false; uploadsMissing = false; signOutAfter = uploads.second }) {
+                    Text(stringResource(R.string.sign_out_after_uploads))
+                }
                 TextButton(onClick = { confirmSignOut = false; signOut(OfflineEdits.SignOutChoice.None) }) {
-                    Text(stringResource(R.string.sign_out), color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(if (running) R.string.sign_out_now else R.string.sign_out), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.cancel)) }
             },
+        )
+    }
+
+    if (signOutAfter != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(R.string.sign_out_finishing)) },
+            text = {
+                Column {
+                    uploads.first.forEach { u ->
+                        Text(if (u.waitingForNetwork) stringResource(R.string.waiting_for_connection) else uploadHeadline(u))
+                        val fraction = u.fraction
+                        if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                        else LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { signOutAfter = null; signOut(OfflineEdits.SignOutChoice.None) }) {
+                    Text(stringResource(R.string.sign_out_now), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { signOutAfter = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    if (showFailed) {
+        AlertDialog(
+            onDismissRequest = { showFailed = false },
+            title = { Text((syncSnap?.failed ?: 0).let { pluralStringResource(R.plurals.backup_failed, it, it) }) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    syncSnap?.failedFiles.orEmpty().forEach { f ->
+                        Text(f.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (f.code == 0) stringResource(R.string.backup_not_sent) else ErrorText.of(ApiException(f.code, "")).asString(),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showFailed = false }) { Text(stringResource(R.string.close)) } },
+        )
+    }
+
+    if (pickTarget) {
+        FolderPicker(
+            title = stringResource(R.string.folder_in_my_files),
+            confirmLabel = R.string.share_save_here,
+            startUri = CrUri.MY_PREFIX,
+            excluded = emptySet(),
+            loadFolders = { viewModel.listFolders(it) },
+            onCreateFolder = { parent, name -> viewModel.createFolder(parent, name) },
+            recent = targets.first,
+            favorites = targets.second,
+            folderId = viewModel::pickerFolderId,
+            onPick = { dst ->
+                pickTarget = false
+                scope.launch { sync.setRemoteFolder(dst) }
+            },
+            onDismiss = { pickTarget = false },
         )
     }
 
@@ -498,19 +634,6 @@ private fun SwitchRow(
         headlineContent = { Text(title) },
         supportingContent = subtitle?.let { { Text(it) } },
         trailingContent = { Switch(checked = checked, onCheckedChange = onCheckedChange) },
-    )
-}
-
-@Composable
-private fun FolderField(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
     )
 }
 

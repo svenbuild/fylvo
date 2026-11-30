@@ -28,6 +28,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue
 import io.github.svenbuild.fylvo.android.ui.files.FilesScreen
 import io.github.svenbuild.fylvo.android.ui.files.FilesViewModel
 import io.github.svenbuild.fylvo.android.ui.login.LoginScreen
@@ -46,7 +47,14 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !fromHistory) handleShareIntent(intent)
+        // Fylvo: rebuilt while a shared file waits for the sign-in.
+        else if (savedInstanceState?.getBoolean(SHARE_WAITS) == true && IncomingQueue.waiting == null) handleShareIntent(intent)
         setContent { App() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(SHARE_WAITS, IncomingQueue.waiting != null)
     }
 
     /** Fylvo: back in the app: edited files that wait get their check soon. */
@@ -57,6 +65,7 @@ class MainActivity : AppCompatActivity() {
         // Fylvo: settings changed on the web show up when coming back after a while.
         lifecycleScope.launch {
             if (app.sessionManager.isLoggedIn.first()) {
+                runCatching { app.settleKept(); app.inbox.check(ifOlderThanMs = INBOX_STALE_MS) }
                 runCatching { app.accountPrefs.refresh(ifOlderThanMs = io.github.svenbuild.fylvo.android.data.prefs.AccountPrefsRepository.STALE_MS) }
             }
         }
@@ -125,13 +134,28 @@ class MainActivity : AppCompatActivity() {
         val accepted = uris.orEmpty().filter { UploadWorker.isForeignContentUri(this, it) }
         if (accepted.isNotEmpty()) {
             lifecycleScope.launch {
-                if (!app.sessionManager.isLoggedIn.first()) return@launch
-                io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.session = app.sessionManager.sessionTag()
-                io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.pending.value =
+                if (!app.sessionManager.isLoggedIn.first()) {
+                    // Fylvo: kept for the account whose sign-in expired, when it comes back (FylvoApp.settleKept).
+                    if (app.sessionManager.ownerNow().isNotEmpty()) IncomingQueue.waiting = accepted
+                    return@launch
+                }
+                IncomingQueue.session = app.sessionManager.sessionTag()
+                IncomingQueue.pending.value =
                     io.github.svenbuild.fylvo.android.data.prefs.Incoming.Share(accepted)
             }
         }
     }
+}
+
+/** Fylvo: coming back to the app asks for news at most this often. */
+private const val INBOX_STALE_MS = 60_000L
+private const val SHARE_WAITS = "share_waits"
+
+private fun Intent.carryShared(uris: List<Uri>) {
+    action = Intent.ACTION_SEND_MULTIPLE
+    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+    clipData = android.content.ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } }
+    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 }
 
 private class AppViewModelFactory(private val app: FylvoApp) : ViewModelProvider.Factory {
@@ -170,25 +194,34 @@ fun App() {
     LaunchedEffect(loggedIn) {
         if (loggedIn == true) wasLoggedIn = true
         if (loggedIn == false && wasLoggedIn) {
-            context.startActivity(
+            fun restart(change: Intent.() -> Unit) = context.startActivity(
                 Intent(context, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).apply(change),
             )
+            // Fylvo: a shared file that waits for the sign-in goes along, with the right to read it.
+            val waiting = IncomingQueue.waiting
+            runCatching { restart { if (waiting != null) carryShared(waiting) } }.onFailure { restart {} }
         }
     }
 
     // Fylvo: the account's light/dark choice, accent and density (cached copy first, then the server).
     val prefsState by app.accountPrefs.state.collectAsState()
+    var settled by remember(loggedIn) { mutableStateOf(false) }
     LaunchedEffect(loggedIn) {
         // Fylvo: not signed in (also when the stored sign-in cannot be read any more): the widget
         // shows no names of files.
         if (loggedIn == false) runCatching { io.github.svenbuild.fylvo.android.widget.FylvoWidget.clear(context) }
         if (loggedIn == true) {
+            // Fylvo: before anything is shown: what an expired sign-in left goes on, or is removed.
+            runCatching { app.settleKept() }
+            settled = true
             // A storage problem (full, broken file) must not end the app at every start.
             runCatching { app.accountPrefs.restore() }.onFailure { app.accountPrefs.markRestored() }
             // Folders pinned for this account work again after a sign-in.
             runCatching { io.github.svenbuild.fylvo.android.widget.FolderShortcuts.enableFor(context, app.accountPrefs.accountHash()) }
             runCatching { app.accountPrefs.refresh(ifOlderThanMs = io.github.svenbuild.fylvo.android.data.prefs.AccountPrefsRepository.STALE_MS) }
+            app.startInbox()
+            runCatching { app.inbox.check(ifOlderThanMs = INBOX_STALE_MS) }
             // Fylvo: the group rights decide which actions are offered.
             runCatching { app.account.ensureLoaded() }
         }
@@ -229,7 +262,7 @@ fun App() {
             // Signing in flips loggedIn, which swaps in the files screen by itself.
             false -> LoginScreen(viewModel = viewModel(factory = factory), onLoggedIn = {})
             // Fylvo: the cached customisation is read first, so the screen does not flicker.
-            true -> if (prefsState.restored) {
+            true -> if (prefsState.restored && settled) {
                 FilesScreen(viewModel = viewModel(factory = factory))
             }
         }

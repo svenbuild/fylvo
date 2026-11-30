@@ -2,6 +2,7 @@ package io.github.svenbuild.fylvo.android.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -62,6 +63,10 @@ class SessionManager(private val context: Context) {
         val userNick = stringPreferencesKey("user_nick")
         /** Fylvo: the account's id on the server; binds the offline data to the account. */
         val userId = stringPreferencesKey("user_id")
+        /** Fylvo: the account what the app keeps for later belongs to, also after its session expired. */
+        val owner = stringPreferencesKey("owner")
+        /** Fylvo: its session expired; its work goes on when it signs in again. */
+        val resume = booleanPreferencesKey("resume")
     }
 
     val serverUrl: Flow<String> = context.sessionStore.data.map { it[Keys.serverUrl] ?: "" }
@@ -104,6 +109,26 @@ class SessionManager(private val context: Context) {
     suspend fun refreshTokenNow(): String = secret(Keys.refreshToken)
     suspend fun accessExpiresAtNow(): Long =
         context.sessionStore.data.first()[Keys.accessExpiresAt] ?: 0L
+
+    /** Fylvo: the account on its server; empty when its id is not known (then nothing is kept for it). */
+    suspend fun accountNow(): String = accountOf(context.sessionStore.data.first())
+
+    private fun accountOf(p: Preferences): String {
+        val server = p[Keys.serverUrl].orEmpty()
+        val id = p[Keys.userId].orEmpty()
+        return if (server.isEmpty() || id.isEmpty()) "" else io.github.svenbuild.fylvo.android.data.offline.accountKey(server, id, "")
+    }
+
+    suspend fun ownerNow(): String = context.sessionStore.data.first()[Keys.owner].orEmpty()
+    suspend fun resumeNow(): Boolean = context.sessionStore.data.first()[Keys.resume] ?: false
+
+    /** Fylvo: [account] is the signed-in one; what is kept belongs to it from now on. */
+    suspend fun saveOwner(account: String) {
+        context.sessionStore.edit {
+            it[Keys.owner] = account
+            it.remove(Keys.resume)
+        }
+    }
 
     suspend fun saveServerUrl(url: String) {
         context.sessionStore.edit { it[Keys.serverUrl] = normalizeServerUrl(url) }
@@ -177,6 +202,7 @@ class SessionManager(private val context: Context) {
             it.remove(Keys.refreshToken)
             it.remove(Keys.accessExpiresAt)
             it.remove(Keys.userNick)
+            it[Keys.resume] = true
         }
         forgetSecrets()
         notifyDocumentsRoots()

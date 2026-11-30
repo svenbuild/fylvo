@@ -256,13 +256,7 @@ private fun TaskRow(task: TaskItem, onOpenFolder: (String) -> Unit) {
             else -> R.string.task_other
         },
     )
-    // A finished extraction opens its target folder; a finished archive the folder it lies in.
-    val open = when {
-        task.status != "completed" -> null
-        task.type == "extract_archive" -> ArchiveRepository.openable(dst)
-        task.type == "create_archive" -> ArchiveRepository.openable(dst?.let(CrUri::parent))
-        else -> null
-    }
+    val open = ArchiveRepository.resultFolder(task)
     Column(
         Modifier.fillMaxWidth().clickable(enabled = open != null) { open?.let(onOpenFolder) }.padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
