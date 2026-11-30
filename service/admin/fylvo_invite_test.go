@@ -216,6 +216,70 @@ func TestInviteOfAnAccountThatWasNeverActivated(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// changedMeanwhile sets another password right after one was stored.
+type changedMeanwhile struct {
+	inventory.UserClient
+	registering bool
+}
+
+func (c *changedMeanwhile) SetOwnPassword(ctx context.Context, u *ent.User, password string) (string, error) {
+	stored, err := c.UserClient.SetOwnPassword(ctx, u, password)
+	if err == nil {
+		current, _ := c.UserClient.GetByID(ctx, u.ID)
+		_, err = c.UserClient.UpdatePassword(ctx, current, "danach-gesetzt")
+	}
+	return stored, err
+}
+
+func (c *changedMeanwhile) GetActiveByID(ctx context.Context, id int) (*ent.User, error) {
+	if c.registering {
+		current, err := c.UserClient.GetByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := c.UserClient.UpdatePassword(ctx, current, "danach-gesetzt"); err != nil {
+			return nil, err
+		}
+	}
+	return c.UserClient.GetActiveByID(ctx, id)
+}
+
+// A session belongs to the password it was made with, not to one set right afterwards.
+func TestSignInEndsWithAPasswordSetMeanwhile(t *testing.T) {
+	e := newInviteEnv(t)
+	e.register("admin@fylvo.test")
+	link := e.invite("admin@fylvo.test").URL
+	users := e.dep.UserClient()
+	client := &changedMeanwhile{UserClient: users}
+	e.dep = dependency.NewDependency(dependency.WithLogger(e.dep.Logger()), dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini")),
+		dependency.WithDbClient(e.client), dependency.WithKV(e.kv), dependency.WithHashIDEncoder(e.dep.HashIDEncoder()),
+		dependency.WithUserClient(client), dependency.WithTokenAuth(e.dep.TokenAuth()), dependency.WithGeneralAuth(e.dep.GeneralAuth()))
+
+	res, err := e.reset(link, "neues-passwort")
+	require.NoError(t, err)
+	require.NoError(t, inventory.CheckPassword(e.user("admin@fylvo.test"), "danach-gesetzt"))
+	_, err = e.dep.TokenAuth().Refresh(e.request(), res["token"].(map[string]any)["refresh_token"].(string))
+	require.Error(t, err)
+
+	// With 2FA the code does not finish it either.
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "Fylvo", AccountName: "admin"})
+	require.NoError(t, err)
+	_, err = users.UpdateTwoFASecret(context.Background(), e.user("admin@fylvo.test"), key.Secret())
+	require.NoError(t, err)
+	res, err = e.reset(e.invite("admin@fylvo.test").URL, "neues-passwort")
+	require.NoError(t, err)
+	code, err := totp.GenerateCode(key.Secret(), time.Now())
+	require.NoError(t, err)
+	_, err = (&usersvc.OtpValidationService{SessionID: res["two_fa_session"].(string), OTP: code}).Verify2FA(e.request())
+	requireCode(t, err, serializer.CodeNotFound)
+
+	client.registering = true
+	data := answer(t, e.register("b@fylvo.test").Data)
+	client.registering = false
+	_, err = e.dep.TokenAuth().Refresh(e.request(), data["token"].(map[string]any)["refresh_token"].(string))
+	require.Error(t, err)
+}
+
 func TestResetStillAsksForTheSecondFactor(t *testing.T) {
 	e := newInviteEnv(t)
 	e.register("admin@fylvo.test")

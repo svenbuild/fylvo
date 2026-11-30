@@ -56,9 +56,11 @@ func TestSetOwnPasswordClearsTheHold(t *testing.T) {
 	require.NoError(t, err)
 	fingerprint := PasswordFingerprint(u)
 
-	require.NoError(t, users.SetOwnPassword(ctx, u, "eigenes-passwort"))
+	stored, err := users.SetOwnPassword(ctx, u, "eigenes-passwort")
+	require.NoError(t, err)
 	reloaded, err := users.GetByID(ctx, u.ID)
 	require.NoError(t, err)
+	require.Equal(t, reloaded.Password, stored)
 	require.False(t, MustChangePassword(reloaded))
 	require.Equal(t, "de-DE", reloaded.Settings.Language, "other settings stay")
 	require.NoError(t, CheckPassword(reloaded, "eigenes-passwort"))
@@ -78,12 +80,15 @@ func TestSetOwnPasswordRefusesAPasswordChangedMeanwhile(t *testing.T) {
 	// and a second finish with the same copy too (the proof is single-use).
 	_, err = users.Upsert(ctx, u, "admin-passwort", "", nil)
 	require.NoError(t, err)
-	require.ErrorIs(t, users.SetOwnPassword(ctx, &stale, "eigenes-passwort"), ErrPasswordChangedMeanwhile)
+	_, err = users.SetOwnPassword(ctx, &stale, "eigenes-passwort")
+	require.ErrorIs(t, err, ErrPasswordChangedMeanwhile)
 
 	fresh, err := users.GetByID(ctx, u.ID)
 	require.NoError(t, err)
-	require.NoError(t, users.SetOwnPassword(ctx, fresh, "eigenes-passwort"))
-	require.ErrorIs(t, users.SetOwnPassword(ctx, fresh, "noch-eines"), ErrPasswordChangedMeanwhile)
+	_, err = users.SetOwnPassword(ctx, fresh, "eigenes-passwort")
+	require.NoError(t, err)
+	_, err = users.SetOwnPassword(ctx, fresh, "noch-eines")
+	require.ErrorIs(t, err, ErrPasswordChangedMeanwhile)
 }
 
 func TestMustChangePasswordWithoutSettings(t *testing.T) {

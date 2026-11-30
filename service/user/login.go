@@ -64,7 +64,8 @@ func (service *UserResetService) Reset(c *gin.Context) (*SignedInUser, error) {
 		return nil, serializer.NewError(serializer.CodeSamePassword, "The new password must differ from the current one", nil)
 	}
 
-	if err := userClient.SetOwnPassword(c, u, service.Password); err != nil {
+	stored, err := userClient.SetOwnPassword(c, u, service.Password)
+	if err != nil {
 		if errors.Is(err, inventory.ErrPasswordChangedMeanwhile) {
 			return nil, serializer.NewError(serializer.CodeTempLinkExpired, "Link is expired", nil)
 		}
@@ -81,6 +82,7 @@ func (service *UserResetService) Reset(c *gin.Context) (*SignedInUser, error) {
 		return nil, serializer.NewError(serializer.CodeUserNotFound, "User not found", err)
 	}
 
+	u.Password = stored // a password set meanwhile ends this sign-in too
 	return signIn(c, u), nil
 }
 

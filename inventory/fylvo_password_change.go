@@ -55,11 +55,12 @@ func WithMustChangePassword(settings *types.UserSetting, on bool) *types.UserSet
 // SetOwnPassword stores a password the person chose and clears the password-change flag, in one
 // write and only while the stored password is still the one in u. A second call with the same u
 // therefore fails, as does a call after the admin set another password. The settings are only
-// written when the flag was set.
-func (c *userClient) SetOwnPassword(ctx context.Context, u *ent.User, newPassword string) error {
+// written when the flag was set. It returns the password as stored: who signs in with it must not
+// get a session for another password set right afterwards.
+func (c *userClient) SetOwnPassword(ctx context.Context, u *ent.User, newPassword string) (string, error) {
 	digest, err := digestPassword(newPassword)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	q := c.client.User.Update().
@@ -71,7 +72,7 @@ func (c *userClient) SetOwnPassword(ctx context.Context, u *ent.User, newPasswor
 		defer settingsMu.Unlock()
 		fresh, err := c.freshSettings(ctx, u.ID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		fresh.FylvoMustChangePassword = false
 		q.SetSettings(fresh)
@@ -79,10 +80,10 @@ func (c *userClient) SetOwnPassword(ctx context.Context, u *ent.User, newPasswor
 
 	updated, err := q.Save(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if updated == 0 {
-		return ErrPasswordChangedMeanwhile
+		return "", ErrPasswordChangedMeanwhile
 	}
-	return nil
+	return digest, nil
 }

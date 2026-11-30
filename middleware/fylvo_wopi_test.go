@@ -57,7 +57,8 @@ func TestOfficeSessionEndsWithNewPassword(t *testing.T) {
 	require.True(t, ended(open(e, "")), "a session without fingerprint is not valid")
 
 	// A new password ends the session.
-	require.NoError(t, e.users.SetOwnPassword(context.Background(), e.user, "neues-passwort"))
+	_, err := e.users.SetOwnPassword(context.Background(), e.user, "neues-passwort")
+	require.NoError(t, err)
 	require.True(t, ended(open(e, current)))
 
 	// An account that has to set a new password has no session either.

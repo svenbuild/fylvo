@@ -95,6 +95,32 @@ func TestPasswordChangeFlow(t *testing.T) {
 	require.Equal(t, serializer.CodePasswordChangeExpired, appErrorCode(t, err))
 }
 
+// setMeanwhile sets another password right after one was stored.
+type setMeanwhile struct {
+	inventory.UserClient
+}
+
+func (c *setMeanwhile) SetOwnPassword(ctx context.Context, u *ent.User, password string) (string, error) {
+	stored, err := c.UserClient.SetOwnPassword(ctx, u, password)
+	if err == nil {
+		current, _ := c.UserClient.GetByID(ctx, u.ID)
+		_, err = c.UserClient.UpdatePassword(ctx, current, "danach-gesetzt")
+	}
+	return stored, err
+}
+
+func TestPasswordChangeSignsInWithItsOwnPasswordOnly(t *testing.T) {
+	e := newPasswordChangeEnv(t)
+	ticket := e.start(t, e.held)
+	e.dep = dependency.NewDependency(dependency.WithUserClient(&setMeanwhile{e.users}), dependency.WithKV(e.kv),
+		dependency.WithLogger(logging.NewConsoleLogger(logging.LevelError)))
+
+	u, err := (&PasswordChangeService{SessionID: ticket, Password: "eigenes-passwort"}).Finish(e.context())
+	require.NoError(t, err)
+	require.NoError(t, inventory.CheckPassword(u, "eigenes-passwort"))
+	require.Nil(t, userFromTicket(e.context(), loginTicket(u)), "what is bound to it ended")
+}
+
 func TestPasswordChangeTicketEndsWithAnotherPassword(t *testing.T) {
 	e := newPasswordChangeEnv(t)
 	ticket := e.start(t, e.held)

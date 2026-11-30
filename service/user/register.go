@@ -89,6 +89,7 @@ func (service *UserRegisterService) Register(c *gin.Context) serializer.Response
 	res := serializer.Response{Data: BuildUser(expectedUser, dep.HashIDEncoder())}
 	created, err := userClient.GetActiveByID(context.WithValue(c, inventory.LoadUserGroup{}, true), expectedUser.ID)
 	if err == nil {
+		created.Password = expectedUser.Password // a password set meanwhile ends this sign-in too
 		res.Data = signIn(c, created)
 	}
 	return res

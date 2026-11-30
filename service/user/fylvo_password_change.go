@@ -110,7 +110,8 @@ func (s *PasswordChangeService) Finish(c *gin.Context) (*ent.User, error) {
 		return nil, serializer.NewError(serializer.CodeSamePassword, "The new password must differ from the current one", nil)
 	}
 
-	if err := dep.UserClient().SetOwnPassword(c, u, s.Password); err != nil {
+	stored, err := dep.UserClient().SetOwnPassword(c, u, s.Password)
+	if err != nil {
 		if errors.Is(err, inventory.ErrPasswordChangedMeanwhile) {
 			return nil, errPasswordChangeExpired
 		}
@@ -124,5 +125,6 @@ func (s *PasswordChangeService) Finish(c *gin.Context) (*ent.User, error) {
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeUserNotFound, "User not found", err)
 	}
+	u.Password = stored // a password set meanwhile ends this sign-in too
 	return u, nil
 }

@@ -90,8 +90,8 @@ type (
 		// UpgradePassword Fylvo: stores a password checked against an old hash with bcrypt.
 		UpgradePassword(ctx context.Context, u *ent.User, password string) (string, error)
 		// SetOwnPassword Fylvo: stores a password the person chose and clears the
-		// password-change flag, see fylvo_password_change.go.
-		SetOwnPassword(ctx context.Context, u *ent.User, newPassword string) error
+		// password-change flag, see fylvo_password_change.go. It returns the password as stored.
+		SetOwnPassword(ctx context.Context, u *ent.User, newPassword string) (string, error)
 		// UpdateTwoFASecret updates user two factor secret.
 		UpdateTwoFASecret(ctx context.Context, u *ent.User, secret string) (*ent.User, error)
 		// ListPasskeys list user's passkeys.
