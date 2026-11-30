@@ -83,7 +83,7 @@ const ErrorTable = (props: ErrorTableProps) => {
                       disabled={!conflict.token || props.loading}
                       onClick={() => props.unlock([conflict.token ?? ""])}
                     >
-                      <Typography variant={"body2"}>{t("application:modals.forceUnlock")}</Typography>
+                      <Typography variant={"body2"}>{t("application:modals.unlockAnyway")}</Typography>
                     </Button>
                   </span>
                 </Tooltip>
@@ -198,7 +198,7 @@ const LockConflictDetails = () => {
 
   return (
     <DraggableDialog
-      title={t("application:modals.lockConflictTitle")}
+      title={t("application:modals.openElsewhere")}
       dialogProps={{
         open: open ?? false,
         onClose: onClose,
@@ -208,14 +208,14 @@ const LockConflictDetails = () => {
     >
       <DialogContent>
         <Stack spacing={2}>
-          <StyledDialogContentText>{t("application:modals.lockConflictDescription")}</StyledDialogContentText>
+          <StyledDialogContentText>{t("application:modals.openElsewhereDes")}</StyledDialogContentText>
           {files && error && error.data && (
             <ErrorTable unlock={forceUnlockByToken} loading={loading} data={error.data} files={files} />
           )}
           {showUnlockAll && (
             <Box>
-              <Button onClick={unlockAll} disabled={loading} variant={"contained"}>
-                {t("application:modals.forceUnlockAll")}
+              <Button onClick={unlockAll} disabled={loading} color="inherit">
+                {t("application:modals.unlockAllAnyway")}
               </Button>
             </Box>
           )}

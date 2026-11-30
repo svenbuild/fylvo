@@ -1,11 +1,13 @@
-import { Trans, useTranslation } from "react-i18next";
-import { Button, DialogContent, Stack } from "@mui/material";
+import { useTranslation } from "react-i18next";
+import { Button, DialogContent } from "@mui/material";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
 import { useCallback } from "react";
 import DraggableDialog, { StyledDialogContentText } from "../../Dialogs/DraggableDialog.tsx";
-import { askSaveAs, staleVersionDialogPromisePool } from "../../../redux/thunks/dialog.ts";
+import { uniquePath } from "../../../api/connected.ts";
+import { staleVersionDialogPromisePool } from "../../../redux/thunks/dialog.ts";
 import { closeStaleVersionDialog } from "../../../redux/globalStateSlice.ts";
 import CrUri from "../../../util/uri.ts";
+import { FileManagerIndex } from "../FileManager.tsx";
 
 const StaleVersionConfirm = () => {
   const { t } = useTranslation();
@@ -22,49 +24,38 @@ const StaleVersionConfirm = () => {
     }
   }, [dispatch, promiseId]);
 
-  const onAccept = useCallback(
-    (e?: React.FormEvent<HTMLFormElement>) => {
-      if (e) {
-        e.preventDefault();
-      }
-      if (promiseId) {
-        staleVersionDialogPromisePool[promiseId]?.resolve({ overwrite: true });
-        dispatch(closeStaleVersionDialog());
-      }
-    },
-    [promiseId, name],
-  );
+  const onReplace = useCallback(() => {
+    if (promiseId) {
+      staleVersionDialogPromisePool[promiseId]?.resolve({ overwrite: true });
+      dispatch(closeStaleVersionDialog());
+    }
+  }, [dispatch, promiseId]);
 
-  const onSaveAs = useCallback(async () => {
-    if (!uri) {
+  // Fylvo: saved next to the file, with a number behind the name.
+  const listed = useAppSelector((state) => state.fileManager[FileManagerIndex.main].list?.files);
+  const onSaveCopy = useCallback(() => {
+    const name = uri ? new CrUri(uri).elements().pop() : undefined;
+    if (!uri || !name || !promiseId) {
       return;
     }
-    try {
-      const fileName = new CrUri(uri).elements().pop();
-      if (fileName && promiseId) {
-        const saveAsDst = await dispatch(askSaveAs(fileName));
-        const dst = new CrUri(saveAsDst.uri).join(saveAsDst.name);
-        staleVersionDialogPromisePool[promiseId]?.resolve({
-          overwrite: false,
-          saveAs: dst.toString(),
-        });
-        dispatch(closeStaleVersionDialog());
-      }
-    } catch (e) {
-      return;
-    }
-  }, [dispatch, promiseId, uri]);
+    const taken = new Set([name, ...(listed ?? []).map((f) => f.name)].map((n) => n.toLowerCase()));
+    staleVersionDialogPromisePool[promiseId]?.resolve({
+      overwrite: false,
+      saveAs: new CrUri(uri).parent().join(uniquePath(name, taken)).toString(),
+    });
+    dispatch(closeStaleVersionDialog());
+  }, [dispatch, promiseId, uri, listed]);
 
   return (
     <DraggableDialog
-      title={t("application:modals.versionConflict")}
+      title={t("application:modals.changedElsewhere")}
       showActions
-      okText={t("application:modals.overwrite")}
+      okText={t("application:modals.saveCopy")}
       showCancel
-      onAccept={onAccept}
+      onAccept={onSaveCopy}
       secondaryAction={
-        <Button variant={"contained"} onClick={onSaveAs} color="primary">
-          {t("modals.saveAs")}
+        <Button onClick={onReplace} color="inherit">
+          {t("application:modals.replace")}
         </Button>
       }
       dialogProps={{
@@ -74,15 +65,8 @@ const StaleVersionConfirm = () => {
         maxWidth: "sm",
       }}
     >
-      <DialogContent sx={{ pb: 0 }}>
-        <Stack spacing={2}>
-          <StyledDialogContentText>
-            {t("modals.conflictDes1")}
-            <ul>
-              <Trans i18nKey="modals.conflictDes2" ns={"application"} components={[<li key={0} />, <li key={1} />]} />
-            </ul>
-          </StyledDialogContentText>
-        </Stack>
+      <DialogContent>
+        <StyledDialogContentText>{t("application:modals.changedElsewhereDes")}</StyledDialogContentText>
       </DialogContent>
     </DraggableDialog>
   );
