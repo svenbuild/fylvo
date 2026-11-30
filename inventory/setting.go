@@ -587,7 +587,7 @@ var DefaultSettings = map[string]string{
 	"viewer_session_timeout":                     "36000",
 	"hash_id_salt":                               util.RandStringRunesCrypto(64),
 	"access_token_ttl":                           "3600",
-	"refresh_token_ttl":                          "1209600", // 2 weeks
+	"refresh_token_ttl":                          defaultRefreshTTL, // Fylvo: 90 days
 	"use_cursor_pagination":                      "1",
 	"max_page_size":                              "2000",
 	"max_recursive_searched_folder":              "65535",

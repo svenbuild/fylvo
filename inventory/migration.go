@@ -196,7 +196,7 @@ func migrateUserGroup(l logging.Logger, client *ent.Client, ctx context.Context)
 	if _, err := client.Group.Create().
 		SetName("User").
 		SetStoragePoliciesID(1).
-		SetMaxStorage(1 * constants.GB). // 1 GB default storage
+		SetMaxStorage(100 * constants.GB). // Fylvo: enough for a folder of photos
 		SetPermissions(permissions).
 		SetSettings(&types.GroupSetting{
 			SourceBatchSize:  10,
