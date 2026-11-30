@@ -189,6 +189,14 @@ func TestActivityOfMembersAndGuests(t *testing.T) {
 	require.Equal(t, link.ID, entries[0].ShareID)
 	require.Equal(t, e.owner.ID, entries[0].OwnerID)
 	require.Equal(t, activity.ViaLink, entries[0].Via)
+
+	// A visitor with an account: both are known.
+	require.NoError(t, e.tryUpload(e.as(e.outsider), at("/from-visitor.txt"), 2, nil))
+	entries = log()[2:]
+	require.Len(t, entries, 1)
+	require.Equal(t, e.outsider.ID, entries[0].UserID)
+	require.Equal(t, link.ID, entries[0].ShareID)
+	require.Empty(t, entries[0].Via)
 }
 
 func TestActivitySystemDeletes(t *testing.T) {
