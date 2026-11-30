@@ -11,6 +11,7 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
+	"github.com/samber/lo"
 )
 
 // In-app updates of Fylvo Desktop. scripts/publish-desktop.sh writes into
@@ -54,6 +55,12 @@ type DesktopRelease struct {
 
 func (r DesktopRelease) checksum() string { return r.SHA256 }
 func (r DesktopRelease) fileSize() int64  { return r.Size }
+func (r DesktopRelease) version() []int {
+	return lo.Map(strings.Split(r.Version, "."), func(part string, _ int) int {
+		n, _ := strconv.Atoi(part)
+		return n
+	})
+}
 func (r DesktopRelease) valid() bool {
 	return ValidDesktopVersion(r.Version) && desktopFileName.MatchString(r.FileName) &&
 		r.FileName != "." && r.FileName != ".." && validSignature(r.Signature)
@@ -91,12 +98,13 @@ type DesktopReleases struct {
 	stores map[string]*releaseStore[DesktopRelease]
 }
 
-// NewDesktopReleases reads releases from dir/<platform>.
-func NewDesktopReleases(dir string) *DesktopReleases {
+// NewDesktopReleases reads releases from <dir>/<platform> of dirs, the newest counts.
+func NewDesktopReleases(dirs ...string) *DesktopReleases {
 	d := &DesktopReleases{stores: map[string]*releaseStore[DesktopRelease]{}}
 	for _, p := range DesktopPlatforms {
-		d.stores[p] = newReleaseStore[DesktopRelease](filepath.Join(dir, p), desktopPackageExt,
-			maxDesktopPackageSize, ErrNoDesktopRelease)
+		d.stores[p] = newReleaseStore[DesktopRelease](lo.Map(dirs, func(dir string, _ int) string {
+			return filepath.Join(dir, p)
+		}), desktopPackageExt, maxDesktopPackageSize, ErrNoDesktopRelease)
 	}
 	return d
 }
@@ -106,10 +114,10 @@ var (
 	defaultDesktopReleasesOnce sync.Once
 )
 
-// DefaultDesktopReleases reads from <data>/desktop.
+// DefaultDesktopReleases reads from <data>/desktop and what came with the server.
 func DefaultDesktopReleases() *DesktopReleases {
 	defaultDesktopReleasesOnce.Do(func() {
-		defaultDesktopReleases = NewDesktopReleases(util.DataPath("desktop"))
+		defaultDesktopReleases = NewDesktopReleases(util.DataPath("desktop"), util.RelativePath(filepath.Join(bundledApps, "desktop")))
 	})
 	return defaultDesktopReleases
 }

@@ -5,32 +5,7 @@ fixes, `v1.1.0` new features, `v2.0.0` changes that need steps from the admin. T
 own version numbers. The signing keys of the apps stay on the maintainer's PC, never in the
 repository or the CI.
 
-## 1. Server and image
-
-```bash
-git switch main && git pull
-git tag -a v1.0.0 -m "Fylvo 1.0.0"
-git push origin v1.0.0
-```
-
-The workflow [Release](../.github/workflows/release.yml) builds and tests the server, pushes
-`ghcr.io/svenbuild/fylvo:1.0.0` and creates a **draft** release with the server archives. When you
-publish the release, [Promote](../.github/workflows/promote.yml) also tags that image `:1.0`, `:1`
-and `:latest`, the tags people pull. A tag like `v1.1.0-rc.1` becomes a pre-release and is never
-promoted.
-
-Publish one release at a time and wait until Promote has finished before the next one: GitHub keeps
-only one waiting run of it.
-
-The very first time, try the pipeline with a pre-release tag (`v1.0.0-rc.1`, never promoted) while
-the repository is still private, then delete that release, its image version and the tag
-(`git push --delete origin v1.0.0-rc.1 && git tag -d v1.0.0-rc.1`).
-
-Only the first time: GitHub creates the image as private. Open the package `fylvo` under the
-profile's "Packages", "Package settings", set the visibility to public and link it to the
-repository.
-
-## 2. Apps
+## 1. Apps
 
 Build the signed apps: Android as described in [android/README.md](../android/README.md)
 (`FYLVO_KEYSTORE_PASSWORD=... ./gradlew :app:assembleRelease`), Windows with
@@ -70,12 +45,46 @@ bash -euc '
 It stops at the first failed check and starts from an empty folder each time, so a retry never
 packs older files. The listing at the end must show `0/0` as owner on every line.
 
-## 3. Publish
+Make the draft release with them, before the tag: the image is built from the bundle in it.
 
 ```bash
 cd ~/fylvo-release/1.0.0
-gh release upload v1.0.0 --repo svenbuild/fylvo Fylvo-Android-*.apk Fylvo-Desktop-*.zip *.AppImage *.deb *.rpm fylvo-app-updates-*.tar.gz
+gh release create v1.0.0 --repo svenbuild/fylvo --draft --title "Fylvo 1.0.0" --notes "" \
+  Fylvo-Android-*.apk Fylvo-Desktop-*.zip *.AppImage *.deb *.rpm fylvo-app-updates-1.0.0.tar.gz
 ```
+
+For a pre-release add `--prerelease`. A release without new apps takes the app files and the
+bundle of the last release, the bundle renamed to its own version.
+
+## 2. Server and image
+
+```bash
+git switch main && git pull
+git tag -a v1.0.0 -m "Fylvo 1.0.0"
+git push origin v1.0.0
+```
+
+The workflow [Release](../.github/workflows/release.yml) builds and tests the server, checks the
+signatures and checksums of the app bundle in the draft (`scripts/unpack-app-updates.sh`), pushes
+`ghcr.io/svenbuild/fylvo:1.0.0` with the apps in it and adds the server archives to the **draft**
+release. Without a draft or without the bundle in it the workflow warns, makes the draft itself and
+the image carries no apps. After a failure, start the failed run again: the draft stays. When you
+publish the release, [Promote](../.github/workflows/promote.yml) also tags that image `:1.0`, `:1`
+and `:latest`, the tags people pull. A tag like `v1.1.0-rc.1` becomes a pre-release and is never
+promoted.
+
+Publish one release at a time and wait until Promote has finished before the next one: GitHub keeps
+only one waiting run of it.
+
+The very first time, try the pipeline with a pre-release tag (`v1.0.0-rc.1`, never promoted) while
+the repository is still private, then delete that release, its image version and the tag
+(`git push --delete origin v1.0.0-rc.1 && git tag -d v1.0.0-rc.1`).
+
+Only the first time: GitHub creates the image as private. Open the package `fylvo` under the
+profile's "Packages", "Package settings", set the visibility to public and link it to the
+repository.
+
+## 3. Publish
 
 Open the draft on GitHub, fill in "Changes" and the app versions, then "Publish release". Then
 check that a plain `docker pull ghcr.io/svenbuild/fylvo:1` works without being logged in.

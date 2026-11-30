@@ -7,6 +7,8 @@
 *.db
 *.bin
 /release/
+/.build/apps/*
+!/.build/apps/.gitkeep
 application/statics/assets.zip
 master_v4
 slave_v4

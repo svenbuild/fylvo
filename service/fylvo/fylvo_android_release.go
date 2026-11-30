@@ -3,6 +3,7 @@ package fylvo
 
 import (
 	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
@@ -34,18 +35,19 @@ type AndroidRelease struct {
 
 func (r AndroidRelease) checksum() string { return r.SHA256 }
 func (r AndroidRelease) fileSize() int64  { return r.Size }
+func (r AndroidRelease) version() []int   { return []int{r.VersionCode} }
 func (r AndroidRelease) valid() bool {
 	return r.VersionCode > 0 && r.VersionName != "" && len(r.VersionName) <= 32
 }
 
-// AndroidReleases reads the published release from one folder.
+// AndroidReleases reads the published release.
 type AndroidReleases struct {
 	store *releaseStore[AndroidRelease]
 }
 
-// NewAndroidReleases reads releases from dir.
-func NewAndroidReleases(dir string) *AndroidReleases {
-	return &AndroidReleases{store: newReleaseStore[AndroidRelease](dir, ".apk", maxApkSize, ErrNoAndroidRelease)}
+// NewAndroidReleases reads releases from dirs, the newest counts.
+func NewAndroidReleases(dirs ...string) *AndroidReleases {
+	return &AndroidReleases{store: newReleaseStore[AndroidRelease](dirs, ".apk", maxApkSize, ErrNoAndroidRelease)}
 }
 
 var (
@@ -53,10 +55,10 @@ var (
 	defaultReleasesOnce sync.Once
 )
 
-// DefaultAndroidReleases reads from <data>/android.
+// DefaultAndroidReleases reads from <data>/android and what came with the server.
 func DefaultAndroidReleases() *AndroidReleases {
 	defaultReleasesOnce.Do(func() {
-		defaultReleases = NewAndroidReleases(util.DataPath("android"))
+		defaultReleases = NewAndroidReleases(util.DataPath("android"), util.RelativePath(filepath.Join(bundledApps, "android")))
 	})
 	return defaultReleases
 }

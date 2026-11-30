@@ -200,10 +200,17 @@ over https.
 WebDAV works with any client: address `https://cloud.example.com/dav`, your email as user name and
 a WebDAV account you create under "Connect & Mount" in the web app.
 
-**App updates from your server.** The apps ask your server for new versions. Each release has a
-file `fylvo-app-updates-<version>.tar.gz` with the new app packages in the layout Fylvo expects.
-This replaces the app packages your server offers; if the download or the unpacking fails, the
-old ones stay:
+**App updates from your server.** The apps ask your server for new versions. The Docker image
+carries the apps of its release, so an update of the server (step 4) is all it takes. Signed-in
+apps find the new version within a few hours and install it after asking (Android) or when nothing
+syncs (Windows, Linux). The apps only accept packages signed with the same key as the installed
+app.
+
+Packages in `data/android` and `data/desktop` count too: for each app the server offers the newer
+of the two. Older ones there do no harm and can be deleted. To offer the apps of a release without
+its image (a server started from the archive, or to hold the server back), unpack its
+`fylvo-app-updates-<version>.tar.gz` there; if the download or the unpacking fails, the old ones
+stay:
 
 ```bash
 V=1.0.0   # the release
@@ -221,10 +228,6 @@ bash -euc '
   sudo rm -rf android.old desktop.old
 ' apps "$V"
 ```
-
-Signed-in apps find the update within a few hours and install it after asking (Android) or when
-nothing syncs (Windows, Linux). The apps only accept packages signed with the same key as the
-installed app.
 
 ## 6. Google Drive and OneDrive
 

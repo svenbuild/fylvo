@@ -1,8 +1,10 @@
 name: Release
 
 # A version tag (v1.2.3, or v1.2.3-rc.1 for a pre-release) builds and tests the server, pushes the
-# Docker image for amd64 and arm64 to ghcr.io as :1.2.3 only and creates a DRAFT release with the
-# server binaries. The signed app files are added by hand before publishing (docs/releasing.md).
+# Docker image for amd64 and arm64 to ghcr.io as :1.2.3 only and adds the server binaries to the
+# DRAFT release. The maintainer makes the draft with the signed app files before pushing the tag
+# (docs/releasing.md); the image carries them. Without a draft one is made here, and the image
+# has no apps.
 # The tags people pull (:1.2, :1, :latest) move only when the release is published (promote.yml).
 
 on:
@@ -36,6 +38,26 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [[ "$version" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
           echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Apps of this release
+        id: apps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          release="$(gh release list --limit 1000 --json tagName,isDraft --jq ".[] | select(.tagName == \"$GITHUB_REF_NAME\") | .isDraft")"
+          [ "$release" != "false" ] || { echo "Release $GITHUB_REF_NAME is published already" >&2; exit 1; }
+          bundle="fylvo-app-updates-$VERSION.tar.gz"
+          if [ "$release" = "true" ] &&
+            [ -n "$(gh release view "$GITHUB_REF_NAME" --json assets --jq ".assets[] | select(.name == \"$bundle\") | .name")" ]; then
+            gh release download "$GITHUB_REF_NAME" --pattern "$bundle" --dir "$RUNNER_TEMP"
+            scripts/unpack-app-updates.sh "$RUNNER_TEMP/$bundle"
+          else
+            echo "::warning::No draft release with $bundle: the image carries no apps"
+          fi
+          echo "draft=${release:-false}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v7
         with:
@@ -111,6 +133,9 @@ jobs:
             docker run --rm --platform "linux/$arch" --entrypoint /fylvo/fylvo "$IMAGE:$VERSION" --help > /dev/null
             # The Craft editors (office in the browser) are in the image.
             docker run --rm --platform "linux/$arch" --entrypoint sh "$IMAGE:$VERSION" -c               'for a in wordcraft gridcraft deckcraft pdfcraft; do test -f "/fylvo/craft/$a/index.html" || exit 1; done'
+            # And the apps, the same files as were checked above.
+            (cd .build/apps && find . -type f ! -name .gitkeep -exec sha256sum {} +) > apps.sha256
+            [ ! -s apps.sha256 ] || docker run --rm -i --platform "linux/$arch" --entrypoint sh "$IMAGE:$VERSION" -c 'cd /fylvo/apps && sha256sum -c -s' < apps.sha256
             rm "fylvo-$arch"
             docker image rm -f "$IMAGE:$VERSION" > /dev/null
             docker image prune -af > /dev/null
@@ -138,8 +163,12 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           IMAGE: ${{ steps.version.outputs.image }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          DRAFT: ${{ steps.apps.outputs.draft }}
         run: |
           set -euo pipefail
+          apps="Your server does not carry these versions, see [how to offer them](https://github.com/$GH_REPO/blob/main/docs/self-hosting.md#5-connect-the-apps)."
+          [ ! -d .build/apps/android ] && [ ! -d .build/apps/desktop ] ||
+            apps="The image carries these versions and offers them to the apps ([more](https://github.com/$GH_REPO/blob/main/docs/self-hosting.md#5-connect-the-apps))."
           cat > notes.md <<EOF
           ## Install or update
 
@@ -161,8 +190,17 @@ jobs:
           | Windows | | \`Fylvo-Desktop-<version>-windows-x64.zip\` |
           | Linux (preview) | | AppImage, \`.deb\`, \`.rpm\` |
 
-          \`fylvo-app-updates-$VERSION.tar.gz\` lets your server offer these versions to the apps ([how](https://github.com/$GH_REPO/blob/main/docs/self-hosting.md#5-connect-the-apps)).
+          $apps
           EOF
-          flags=(--draft --title "Fylvo $VERSION" --notes-file notes.md --verify-tag)
-          [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*
+          flags=(--draft --title "Fylvo $VERSION" --notes-file notes.md --verify-tag "--prerelease=$PRERELEASE")
+          if [ "$DRAFT" != "true" ]; then
+            gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*
+            exit
+          fi
+          # The draft of the maintainer keeps its files, and its text if it has one.
+          gh release upload "$GITHUB_REF_NAME" --clobber dist/*
+          if [ -z "$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)" ]; then
+            gh release edit "$GITHUB_REF_NAME" "${flags[@]}"
+          else
+            gh release edit "$GITHUB_REF_NAME" --draft --verify-tag "--prerelease=$PRERELEASE"
+          fi
