@@ -22,6 +22,7 @@ import {
   verifyFileSystemRWPermission,
 } from "../../util/filesystem.ts";
 import "../../util/zip.js";
+import CrUri, { Filesystem } from "../../util/uri.ts";
 import { closeContextMenu } from "../fileManagerSlice.ts";
 import { DialogSelectOption, setBatchDownloadLog, setBatchDownloadProgress } from "../globalStateSlice.ts";
 import { AppThunk } from "../store.ts";
@@ -43,6 +44,9 @@ import {
   ProviderGaveUp,
   retryBusy,
 } from "../../component/FileManager/Connected/providerRetry.ts";
+
+// Fylvo: the helper page of StreamSaver from this server, not from its author's site (vite.config.ts).
+streamSaver.mitm = "/static/streamsaver/mitm.html?version=2.0.0";
 
 enum MultipleDownloadOption {
   Browser,
@@ -71,7 +75,13 @@ export function downloadFiles(index: number, files: FileResponse[]): AppThunk {
 export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
   return async (dispatch, _getState) => {
     // Prepare download options
-    const options: MultipleDownloadOption[] = [MultipleDownloadOption.StreamSaver];
+    // Fylvo: what is shared comes as a ZIP of the server: it needs no memory on the device.
+    const shared = files.every((f) => new CrUri(getFileLinkedUri(f)).fs() == Filesystem.share);
+    const sharedRoot = files.length == 1 && !!files[0].metadata?.[Metadata.share_redirect];
+    const serverOnly = shared && !sharedRoot;
+    const options: MultipleDownloadOption[] = [
+      serverOnly ? MultipleDownloadOption.Backend : MultipleDownloadOption.StreamSaver,
+    ];
     // @ts-ignore
     if (window.isSecureContext && window.showDirectoryPicker) {
       options.push(MultipleDownloadOption.Browser);
@@ -79,6 +89,7 @@ export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
 
     const groupPermission = new Boolset(SessionManager.currentUser()?.group?.permission);
     if (
+      !serverOnly &&
       groupPermission.enabled(GroupPermission.archive_download) &&
       (files.length > 1 || !files[0].metadata?.[Metadata.share_redirect]) &&
       // Fylvo: the server builds no archives from a connected storage.

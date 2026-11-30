@@ -40,10 +40,18 @@ export default defineConfig({
           "**/pdfjs/**",
           "pdfviewer.html",
           "static/craft-blank/**",
+          "static/streamsaver/**",
         ],
         maximumFileSizeToCacheInBytes: 10000000,
         // Fylvo: the Craft editors are pages of the server, never the web app.
-        navigateFallbackDenylist: [/^\/pdfviewer.html/, /^\/api\/(.+)/, /^\/f\/(.+)/, /^\/s\/(.+)/, /^\/craft\//],
+        navigateFallbackDenylist: [
+          /^\/pdfviewer.html/,
+          /^\/api\/(.+)/,
+          /^\/f\/(.+)/,
+          /^\/s\/(.+)/,
+          /^\/craft\//,
+          /^\/static\/streamsaver\//,
+        ],
       },
       devOptions: {
         enabled: true,
@@ -54,6 +62,13 @@ export default defineConfig({
         {
           src: "node_modules/pdfjs-dist/build/*.mjs",
           dest: "assets/pdfjs",
+        },
+        // Fylvo: see redux/thunks/download.ts
+        {
+          src: ["node_modules/streamsaver/mitm.html", "node_modules/streamsaver/sw.js"],
+          dest: "static/streamsaver",
+          // Under this address getRegistration() finds the service worker of the web app.
+          transform: (content) => content.replace("return swReg || navigator", "return navigator"),
         },
       ],
     }),

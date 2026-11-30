@@ -2,10 +2,12 @@ package manager
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/bodgit/sevenzip"
+	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
@@ -42,6 +45,9 @@ type (
 const (
 	ArchiveListCacheTTL = 3600 // 1 hour
 )
+
+// errArchiveBroken: an entry of the archive was begun and could not be finished.
+var errArchiveBroken = errors.New("archive entry is incomplete")
 
 func init() {
 	gob.Register([]ArchivedFile{})
@@ -176,18 +182,42 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 		files = append(files, file)
 	}
 
+	// Fylvo: one ZIP is one download of the link.
+	if o.ArchiveDownload && len(files) > 0 {
+		if err := m.fs.ExecuteNavigatorHooks(ctx, fs.HookTypeBeforeDownload, files[0]); err != nil {
+			return 0, fmt.Errorf("failed to count the download: %w", err)
+		}
+	}
+
 	zipWriter := zip.NewWriter(writer)
-	defer zipWriter.Close()
+	// Fylvo: a download that failed must not end like a complete ZIP.
+	if !o.ArchiveDownload {
+		defer zipWriter.Close()
+	}
 
 	var compressed int64
+	// Fylvo: of a ZIP sent to a person, what could not be read. It is named inside the ZIP. A file
+	// that breaks off midway ends the download: a ZIP with half a file must not look complete.
+	var missing []string
+	skip := func(name string, err error) error {
+		failed++
+		m.l.Warning("Failed to compress %s: %s, skipping it...", name, err)
+		if o.ArchiveDownload && (errors.Is(err, errArchiveBroken) || ctx.Err() != nil) {
+			return err
+		}
+		missing = append(missing, name)
+		return nil
+	}
+
 	included := make([]fs.File, 0, len(files))
 	for _, file := range files {
 		included = append(included, file)
 		if file.Type() == types.FileTypeFile {
 			if err := m.compressFileToArchive(ctx, "/", file, zipWriter, o.ArchiveCompression, o.DryRun); err != nil {
 				included = included[:len(included)-1]
-				failed++
-				m.l.Warning("Failed to compress file %s: %s, skipping it...", file.Uri(false), err)
+				if err := skip(file.DisplayName(), err); err != nil {
+					return failed, err
+				}
 			}
 
 			compressed += file.Size()
@@ -202,14 +232,24 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 		} else {
 			// Fylvo: a folder counts as downloaded when something of it is in the ZIP.
 			written := 0
-			if err := m.Walk(ctx, file.Uri(false), intsets.MaxInt, func(f fs.File, level int) error {
+			// Fylvo: visitors of a link may list its folders, but not walk them.
+			walk := m.Walk
+			if file.Uri(false).FileSystem() == constants.FileSystemShare {
+				walk = m.walkByListing
+			}
+			if err := walk(ctx, file.Uri(false), intsets.MaxInt, func(f fs.File, level int) error {
 				if f.Type() == types.FileTypeFolder || f.IsSymbolic() {
+					if f.IsSymbolic() && o.ArchiveDownload {
+						missing = append(missing, path.Join(strings.TrimPrefix(f.Uri(false).Dir(), file.Uri(false).Dir()), f.DisplayName()))
+					}
 					return nil
 				}
 				if err := m.compressFileToArchive(ctx, strings.TrimPrefix(f.Uri(false).Dir(),
 					file.Uri(false).Dir()), f, zipWriter, o.ArchiveCompression, o.DryRun); err != nil {
-					failed++
-					m.l.Warning("Failed to compress file %s: %s, skipping it...", f.Uri(false), err)
+					parent := strings.TrimPrefix(f.Uri(false).Dir(), file.Uri(false).Dir())
+					if err := skip(path.Join(parent, f.DisplayName()), err); err != nil {
+						return err
+					}
 				} else {
 					written++
 				}
@@ -225,8 +265,9 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 
 				return nil
 			}); err != nil {
-				m.l.Warning("Failed to walk folder %s: %s, skipping it...", file.Uri(false), err)
-				failed++
+				if err := skip(file.DisplayName(), err); err != nil {
+					return failed, err
+				}
 			}
 			if written == 0 {
 				included = included[:len(included)-1]
@@ -234,9 +275,22 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 		}
 	}
 
+	if o.ArchiveDownload && len(missing) > 0 {
+		w, err := zipWriter.Create("_MISSING.txt")
+		if err != nil {
+			return failed, err
+		}
+		if _, err := io.WriteString(w, "These files could not be read and are missing:\n\n"+strings.Join(missing, "\n")+"\n"); err != nil {
+			return failed, err
+		}
+	}
+
 	// Fylvo: a guest of a link downloaded a ZIP, see the share navigator. Logged once the ZIP
 	// is complete, for what is in it.
-	if o.ArchiveDownload && o.DryRun == nil && zipWriter.Close() == nil {
+	if o.ArchiveDownload {
+		if err := zipWriter.Close(); err != nil {
+			return failed, err
+		}
 		for _, file := range included {
 			if err := m.fs.ExecuteNavigatorHooks(ctx, fs.HookTypeDownloadLink, file); err != nil {
 				m.l.Warning("Failed to execute navigator hooks: %s", err)
@@ -247,17 +301,70 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 	return failed, nil
 }
 
+// zipEntryName is relative: some programs refuse archives with absolute names.
+func zipEntryName(parent string, file fs.File) string {
+	return filepath.FromSlash(strings.TrimPrefix(path.Join(parent, file.DisplayName()), "/"))
+}
+
+// walkByListing walks a folder with what its lists show to the user. The lists are sorted by
+// name, which is unique in a folder, so no page repeats or leaves out a file.
+func (m *manager) walkByListing(ctx context.Context, uri *fs.URI, depth int, f fs.WalkFunc, opts ...fs.Option) error {
+	args := &ListArgs{PageSize: m.settings.DBFS(ctx).MaxPageSize, Order: "name"}
+	for {
+		_, res, err := m.List(ctx, uri, args)
+		if err != nil {
+			return err
+		}
+		for _, child := range res.Files {
+			if err := f(child, 1); err != nil {
+				return err
+			}
+			if child.Type() == types.FileTypeFolder && !child.IsSymbolic() && depth > 1 {
+				if err := m.walkByListing(ctx, child.Uri(false), depth-1, f); err != nil {
+					return err
+				}
+			}
+		}
+
+		page := res.Pagination
+		switch {
+		case page.IsCursor && page.NextPageToken != "":
+			args.PageToken = page.NextPageToken
+		case !page.IsCursor && len(res.Files) > 0 && (page.Page+1)*page.PageSize < page.TotalItems:
+			args.Page = page.Page + 1
+		default:
+			return nil
+		}
+	}
+}
+
 func (m *manager) compressFileToArchive(ctx context.Context, parent string, file fs.File, zipWriter *zip.Writer,
 	compression bool, dryrun fs.CreateArchiveDryRunFunc) error {
+	// Fylvo: an empty file may have no content on the server.
+	if file.Size() == 0 && dryrun == nil {
+		_, err := zipWriter.CreateHeader(&zip.FileHeader{
+			Name: zipEntryName(parent, file), Modified: file.UpdatedAt(),
+		})
+		return err
+	}
+
 	es, err := m.GetEntitySource(ctx, file.PrimaryEntityID())
 	if err != nil {
 		return fmt.Errorf("failed to get entity source for file %s: %w", file.Uri(false), err)
 	}
+	defer es.Close()
 
-	zipName := filepath.FromSlash(path.Join(parent, file.DisplayName()))
+	zipName := zipEntryName(parent, file)
 	if dryrun != nil {
 		dryrun(zipName, es.Entity())
 		return nil
+	}
+
+	// Fylvo: a file that cannot be read is noticed before its entry is begun.
+	es.Apply(entitysource.WithContext(ctx))
+	content := bufio.NewReader(es)
+	if _, err := content.Peek(1); err != nil && err != io.EOF {
+		return fmt.Errorf("failed to read file %s: %w", file.Uri(false), err)
 	}
 
 	m.l.Debug("Compressing %s to archive...", file.Uri(false))
@@ -275,13 +382,17 @@ func (m *manager) compressFileToArchive(ctx context.Context, parent string, file
 
 	writer, err := zipWriter.CreateHeader(header)
 	if err != nil {
-		return fmt.Errorf("failed to create zip header for %s: %w", file.Uri(false), err)
+		return fmt.Errorf("%w: header of %s: %w", errArchiveBroken, file.Uri(false), err)
 	}
 
-	es.Apply(entitysource.WithContext(ctx))
-	_, err = io.Copy(writer, es)
-	return err
-
+	written, err := io.Copy(writer, content)
+	if err == nil && written != es.Entity().Size() {
+		err = io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", errArchiveBroken, file.Uri(false), err)
+	}
+	return nil
 }
 
 func getZipFileList(ctx context.Context, file io.ReaderAt, size int64, textEncoding encoding.Encoding, _ string) ([]ArchivedFile, error) {
