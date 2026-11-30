@@ -144,6 +144,20 @@ async fn server_to_linux_folder() {
     wait_for("backup removed", || names(&s.sync) == ["a.txt", "sub"]).await;
     assert!(LocalFileInfo::from_path(&a).unwrap().in_sync());
 
+    // A link to it, the same one each time. None to another file that took its place.
+    let link = s._manager.share_link(a.clone()).await.unwrap();
+    assert!(link.starts_with(&s.server.url), "{link}");
+    assert_eq!(s._manager.share_link(a.clone()).await.unwrap(), link);
+    let deep = s.sync.join("sub/deep");
+    assert!(s._manager.share_link(deep).await.is_ok());
+    let inventory = s._manager.get_inventory();
+    let row = inventory.query_by_path(a.to_str().unwrap()).unwrap().unwrap();
+    let mut other = crate::inventory::MetadataEntry::from(&row);
+    other.metadata.insert(crate::drive::case::FILE_ID_KEY.into(), s.server.info("sub/b.txt").await.id);
+    inventory.upsert(&other).unwrap();
+    assert!(s._manager.share_link(a.clone()).await.is_err());
+    inventory.upsert(&crate::inventory::MetadataEntry::from(&row)).unwrap();
+
     // A rename on the server moves the file here (same inode, no new download).
     let inode = LocalStamp::of_path(&b).unwrap().inode;
     s.server.rename("sub/b.txt", "b2.txt").await.unwrap();

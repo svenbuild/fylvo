@@ -453,6 +453,16 @@ impl VirtualDrive {
         tree.nodes.get(&ino).map(|n| n.is_dir)
     }
 
+    /// The server's id of the file or folder at `path` (relative), as it is shown here.
+    pub async fn file_id(&self, path: &str) -> Option<String> {
+        let shown = Drive::find(&self.drive.tree(), path);
+        let ino = match shown {
+            Some(ino) => ino,
+            None => self.drive.resolve(path).await.ok()?,
+        };
+        self.drive.tree().nodes.get(&ino)?.remote.as_ref().map(|remote| remote.id.clone())
+    }
+
     /// After `stop`: copy the changes that were never uploaded to `target` (see
     /// `export_changes`).
     pub fn export_unsent(&self, target: &Path, incomplete: bool) -> Result<usize> {

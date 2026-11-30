@@ -110,6 +110,8 @@ async fn the_drive_reads_and_writes_like_a_folder() {
     let (drive, mnt) = mount(&setup, server.client.clone(), &server.url).await;
 
     // A path is found before its folder was listed.
+    assert_eq!(drive.file_id("docs/hello.txt").await, Some(server.info("docs/hello.txt").await.id));
+    assert_eq!(drive.file_id("docs/none.txt").await, None);
     let m = mnt.clone();
     let size = fs(move || std::fs::metadata(m.join("docs/hello.txt")).unwrap().len()).await;
     assert_eq!(size, 5);

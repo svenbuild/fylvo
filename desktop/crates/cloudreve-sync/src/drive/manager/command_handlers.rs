@@ -1,6 +1,8 @@
 use super::DriveManager;
+use crate::drive::case::FILE_ID_KEY;
 use crate::drive::commands::{ManagerCommand, MountCommand};
 use crate::drive::utils::{local_path_to_cr_uri, view_online_url};
+use crate::tasks::upload::is_same_file;
 use crate::utils::toast;
 use anyhow::{Context, Result};
 use std::path::PathBuf;
@@ -194,37 +196,12 @@ impl DriveManager {
     }
 
     async fn handle_copy_share_link(&self, path: PathBuf) -> Result<()> {
-        use cloudreve_api::{client::RequestOptions, api::ExplorerApi, models::explorer::GetFileInfoService};
-
         // Keep the clipboard owner alive on Linux. Serialize lookups and creation so two
         // clicks on the same item reuse the first link.
         static CLIPBOARD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
         static SHARE_LINK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _share_link = SHARE_LINK.lock().await;
-        let mount = self.search_drive_by_child_path(path.to_str().context("invalid path")?)
-            .await.context("path is not in a drive")?;
-        let config = mount.get_config().await;
-        let path = if mount.is_virtual() { path } else { path.canonicalize()? };
-        let root = if mount.is_virtual() { config.sync_path } else { config.sync_path.canonicalize()? };
-        let uri = local_path_to_cr_uri(path, root, config.remote_path)?.to_string();
-        let info = mount.cr_client.get_file_info(&GetFileInfoService {
-            uri: Some(uri),
-            extended: Some(true),
-            id: None,
-            folder_summary: None,
-        }).await?;
-        let plain = info.extended_info.and_then(|details| details.shares)
-            .unwrap_or_default().into_iter().find(|share| share.is_plain_link());
-
-        let link = match plain {
-            Some(share) => share.url,
-            None => {
-                // These are the defaults in the web Share dialog (a public, unrestricted link).
-                mount.cr_client.put::<_, String>("/share", &serde_json::json!({ "uri": info.path }),
-                    RequestOptions::new()).await?
-            }
-        };
-        anyhow::ensure!(!link.is_empty(), "server returned an empty share link");
+        let link = self.share_link(path).await?;
         tokio::task::spawn_blocking(move || -> Result<()> {
             let mut clipboard = CLIPBOARD.lock().unwrap();
             if clipboard.is_none() {
@@ -233,6 +210,53 @@ impl DriveManager {
             clipboard.as_mut().unwrap().set_text(link)?;
             Ok(())
         }).await?
+    }
+
+    /// The link to the file or folder at `path`, made if there is none. Only to the one that is
+    /// here: another device may have put another one in its place on the server.
+    pub(crate) async fn share_link(&self, path: PathBuf) -> Result<String> {
+        use cloudreve_api::{client::RequestOptions, api::ExplorerApi, models::explorer::GetFileInfoService};
+
+        let mount = self.search_drive_by_child_path(path.to_str().context("invalid path")?)
+            .await.context("path is not in a drive")?;
+        let config = mount.get_config().await;
+        let path = if mount.is_virtual() { path } else { path.canonicalize()? };
+        let root = if mount.is_virtual() { config.sync_path.clone() } else { config.sync_path.canonicalize()? };
+        let local = config.sync_path.join(path.strip_prefix(&root)?);
+        let row = self.inventory.query_by_path(local.to_str().context("invalid path")?)?;
+        let known = row.and_then(|row| row.metadata.get(FILE_ID_KEY).cloned());
+        #[cfg(target_os = "linux")]
+        let known = match &mount.vfs {
+            Some(vfs) => vfs.file_id(&vfs.relative(&local).context("path is not in the drive")?).await,
+            None => known,
+        };
+        let is_drive = path == root;
+        let uri = local_path_to_cr_uri(path, root, config.remote_path)?.to_string();
+        let ask = GetFileInfoService {
+            uri: Some(uri),
+            extended: Some(true),
+            id: None,
+            folder_summary: None,
+        };
+        let info = mount.cr_client.get_file_info(&ask).await?;
+        anyhow::ensure!(is_drive || is_same_file(known.as_ref(), &info), "the server has another item there");
+        let plain = info.extended_info.and_then(|details| details.shares)
+            .unwrap_or_default().into_iter().find(|share| share.is_plain_link());
+
+        let link = match plain {
+            Some(share) => share.url,
+            None => {
+                // These are the defaults in the web Share dialog (a public, unrestricted link).
+                let link = mount.cr_client.put::<_, String>("/share", &serde_json::json!({ "uri": info.path }),
+                    RequestOptions::new()).await?;
+                // Replaced right then: the link to the other one is not given out.
+                let now = mount.cr_client.get_file_info(&ask).await?;
+                anyhow::ensure!(now.id == info.id, "the server has another item there now");
+                link
+            }
+        };
+        anyhow::ensure!(!link.is_empty(), "server returned an empty share link");
+        Ok(link)
     }
 
     /// Handle OpenProfileUrl command - opens user profile page in browser
