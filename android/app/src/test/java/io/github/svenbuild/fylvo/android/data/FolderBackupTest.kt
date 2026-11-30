@@ -89,6 +89,13 @@ class FolderBackupTest {
         assertEquals(emptyList<String>(), pending())
     }
 
+    @Test fun theComparisonOfTheContentCanBeStopped() {
+        class Stop : RuntimeException()
+        val endless = object : java.io.InputStream() { override fun read() = 1 }
+        var asked = 0
+        org.junit.Assert.assertThrows(Stop::class.java) { sameBytes(endless, endless) { if (++asked == 3) throw Stop() } }
+    }
+
     @Test fun anEditBecomesAVersionAlsoAfterARenameOnTheServer() {
         phone["a.txt"] = "A" to 1L
         run()

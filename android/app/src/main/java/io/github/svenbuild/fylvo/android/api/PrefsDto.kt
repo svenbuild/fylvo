@@ -164,6 +164,8 @@ data class ShareInfo(
     @SerialName("allow_upload") val allowUpload: Boolean = false,
     @SerialName("hide_content") val hideContent: Boolean = false,
     @SerialName("upload_limit") val uploadLimit: Long = 0,
+    /** Fylvo: bytes that came in through the link so far. */
+    val uploaded: Long = 0,
     val members: List<ShareMemberDto> = emptyList(),
     /** With `owner_extended`: the shared item's folder (a single file: its parent). */
     @SerialName("source_uri") val sourceUri: String = "",

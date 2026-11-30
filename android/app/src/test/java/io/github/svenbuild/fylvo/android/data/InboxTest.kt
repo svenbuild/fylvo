@@ -91,6 +91,9 @@ class InboxTest {
             assertEquals("https://x/s/new", shares.requestFiles(folder))
             shared = """{"id":"3","url":"https://x/s/before","allow_upload":true,"hide_content":true,"upload_limit":21474836480}"""
             assertEquals("https://x/s/before", shares.requestFiles(folder))
+            // Full: nobody could upload with it any more.
+            shared = """{"id":"3","url":"https://x/s/before","allow_upload":true,"hide_content":true,"upload_limit":21474836480,"uploaded":21474836480}"""
+            assertEquals("https://x/s/new", shares.requestFiles(folder))
         }
     }
 

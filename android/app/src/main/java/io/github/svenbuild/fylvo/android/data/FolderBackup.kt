@@ -11,6 +11,8 @@ import io.github.svenbuild.fylvo.android.data.offline.isNameTaken
 import io.github.svenbuild.fylvo.android.util.CrUri
 import io.github.svenbuild.fylvo.android.work.UploadWorker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -95,12 +97,16 @@ internal class RepoBackupServer(private val repo: FileRepository, tag: SessionTa
             throw ApiException(resp.code(), "HTTP ${resp.code()}")
         }
         val body = resp.body() ?: throw IOException("no answer from the server")
-        body.byteStream().use { theirs -> local.inputStream().buffered().use { mine -> sameBytes(theirs.buffered(), mine) } }
+        val job = currentCoroutineContext()
+        body.byteStream().use { theirs -> local.inputStream().buffered().use { mine -> sameBytes(theirs.buffered(), mine) { job.ensureActive() } } }
     }
 }
 
-internal fun sameBytes(a: InputStream, b: InputStream): Boolean {
+/** [goOn] is asked now and then and throws to end it. */
+internal fun sameBytes(a: InputStream, b: InputStream, goOn: () -> Unit = {}): Boolean {
+    var n = 0
     while (true) {
+        if (n++ and 0xFFFF == 0) goOn()
         val x = a.read()
         if (x != b.read()) return false
         if (x < 0) return true

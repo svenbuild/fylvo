@@ -97,6 +97,21 @@ class DraftRestoreTest {
         assertEquals(null, e.state.value.loadError)
     }
 
+    @Test fun anEmptiedFileThatCannotBeReadStaysADraft() {
+        drafts.put("acc", Draft("a.txt", file.path, "f1", "v1", text = ""))
+        gone = true
+        val e = editor().opened(EditorTarget.Existing(file))
+        assertTrue(e.dirty)
+        e.keepDraft()
+        assertEquals("", list().single().text)
+        // Once it is saved, there is nothing left to keep.
+        gone = false
+        e.save()
+        waitUntil("saved") { !e.state.value.saving && e.state.value.wroteSomething }
+        assertFalse(e.dirty)
+        waitUntil("draft gone") { list().isEmpty() }
+    }
+
     @Test fun closingDropsTheDraft() {
         val e = editor().opened(EditorTarget.Existing(file))
         e.type("discarded")

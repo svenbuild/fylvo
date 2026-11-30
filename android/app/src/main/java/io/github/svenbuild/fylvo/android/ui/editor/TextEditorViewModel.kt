@@ -62,6 +62,8 @@ class TextEditorViewModel(
         val saving: Boolean = false,
         /** Text of the last successful load or save; changes are compared against it. */
         val saved: String = "",
+        /** What is on the server could not be read: [saved] says nothing about it. */
+        val unread: Boolean = false,
         /** Nothing is on the server yet (a new file before its first save). */
         val unsavedNew: Boolean = false,
         val conflict: Conflict? = null,
@@ -92,7 +94,7 @@ class TextEditorViewModel(
     private var job: Job? = null
     private var draftJob: Job? = null
 
-    val dirty: Boolean get() = text.text.toString() != _state.value.saved || _state.value.unsavedNew
+    val dirty: Boolean get() = text.text.toString() != _state.value.saved || _state.value.unsavedNew || _state.value.unread
 
     fun open(target: EditorTarget) {
         if (opened == target) return
@@ -142,7 +144,7 @@ class TextEditorViewModel(
                 e.fileId = draft.fileId
                 e.bom = draft.bom
                 restore(e, draft)
-                _state.update { it.copy(loading = false) }
+                _state.update { it.copy(loading = false, unread = true) }
                 return
             }
             val error = when (ex) {
@@ -188,7 +190,7 @@ class TextEditorViewModel(
         if (s.loading || s.loadError != null || !session.isCurrent(e.tag)) return
         val content = text.text.toString()
         val draft = when {
-            content == s.saved -> null
+            content == s.saved && !s.unread -> null
             // An address with a share password is never stored.
             target is EditorTarget.New && e.file == null -> newDraft(target, content).takeUnless { CrUri.hasSecret(it.uri) }
             e.fileId.isEmpty() || CrUri.hasSecret(e.uri) -> null
@@ -284,7 +286,7 @@ class TextEditorViewModel(
                 e.entity = saved.primaryEntity
                 _state.update {
                     it.copy(
-                        saved = content, conflict = null, wroteSomething = true, unsavedNew = false,
+                        saved = content, conflict = null, wroteSomething = true, unsavedNew = false, unread = false,
                         // From now on the editor edits the saved file (also a copy it just made).
                         target = EditorTarget.Existing(saved),
                         message = UiText.Res(R.string.editor_saved),

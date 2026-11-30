@@ -202,7 +202,7 @@ class ShareRepository(private val api: ApiClient, private val session: SessionMa
     suspend fun requestFiles(file: FileObject): String {
         val before = sharesOf(file.path).firstOrNull {
             !it.memberOnly && it.allowUpload && it.hideContent && !it.passwordProtected && !it.expired && it.expires == null &&
-                it.uploadLimit == REQUEST_LIMIT && it.url.isNotEmpty()
+                it.uploadLimit == REQUEST_LIMIT && it.uploaded < it.uploadLimit && it.url.isNotEmpty()
         }
         return before?.url ?: create(file, LinkOptions(upload = UploadMode.UPLOAD_ONLY, uploadLimit = REQUEST_LIMIT))
     }
