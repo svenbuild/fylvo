@@ -1,0 +1,106 @@
+//! Fylvo: which folder the sync folder is. Another folder at the same path (the old one was
+//! moved away, a disk is not mounted) must never be taken for it: its files would replace those
+//! on the server, or count as deleted.
+
+use std::path::{Path, PathBuf};
+
+/// Where a drive's configuration keeps the identity of its sync folder.
+pub const SYNC_FOLDER_ID: &str = "sync_folder_id";
+
+#[derive(Debug)]
+pub struct SyncFolder {
+    path: PathBuf,
+    id: Option<String>,
+}
+
+impl SyncFolder {
+    /// The folder that is at `path` now.
+    pub fn open(path: &Path) -> Self {
+        Self { path: path.to_path_buf(), id: identity(path) }
+    }
+
+    /// For a virtual drive, whose mount point is never looked at.
+    pub fn none() -> Self {
+        Self { path: PathBuf::new(), id: None }
+    }
+
+    pub fn is_original(&self) -> bool {
+        self.id.is_some() && identity(&self.path) == self.id
+    }
+}
+
+/// What tells a folder from any other: it stays the same when the folder's disk is taken out and
+/// put in again.
+#[cfg(target_os = "linux")]
+pub fn identity(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).ok().filter(|meta| meta.is_dir())?;
+    // The device number changes with every mount, the time of birth does not.
+    let birth = meta.created().ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+    Some(match birth {
+        Some(birth) => format!("{}:{}", meta.ino(), birth.as_nanos()),
+        None => format!("{}:dev{}", meta.ino(), meta.dev()),
+    })
+}
+
+#[cfg(windows)]
+pub fn identity(path: &Path) -> Option<String> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+    };
+    let folder = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(path)
+        .ok()?;
+    if !folder.metadata().ok()?.is_dir() {
+        return None;
+    }
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(folder.as_raw_handle()), &mut info) }.ok()?;
+    Some(format!("{:x}:{:x}:{:x}", info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_or_replaced_sync_folder_is_not_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, away) = (dir.path().join("root"), dir.path().join("away"));
+        std::fs::create_dir(&root).unwrap();
+        let folder = SyncFolder::open(&root);
+        assert!(folder.is_original());
+        std::fs::rename(&root, &away).unwrap();
+        assert!(!folder.is_original());
+        std::fs::create_dir(&root).unwrap();
+        assert!(!folder.is_original());
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::write(&root, b"a file").unwrap();
+        assert!(!folder.is_original());
+        std::fs::remove_file(&root).unwrap();
+        std::fs::rename(&away, &root).unwrap();
+        assert!(folder.is_original());
+        // Opened while nothing was there: nothing that appears later counts.
+        let missing = SyncFolder::open(&away);
+        std::fs::create_dir(&away).unwrap();
+        assert!(!missing.is_original());
+        assert!(!SyncFolder::none().is_original());
+    }
+
+    /// A disk that is taken out and put in again gets another device number.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_device_number_is_no_part_of_the_identity() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let meta = std::fs::metadata(dir.path()).unwrap();
+        if meta.created().is_ok() {
+            let id = identity(dir.path()).unwrap();
+            assert!(id.starts_with(&format!("{}:", meta.ino())) && !id.contains("dev"), "{id}");
+        }
+    }
+}

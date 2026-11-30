@@ -1,0 +1,433 @@
+//! Fylvo: what the sync does with files that are being uploaded, with conflicts, with a sync
+//! folder that is gone and when a drive is removed. The real drive, queue and inventory against
+//! `fake_server.rs`.
+
+use super::fake_server::{FakeServer, ROOT, TOKEN};
+use super::upload::{note_failure, refused_as_conflict};
+use super::{TaskKind, TaskPayload};
+use crate::drive::local::LocalFileInfo;
+use crate::drive::local_linux::{LOCAL_STATE_KEY, LocalStamp};
+use crate::drive::mounts::{Credentials, DriveConfig, Mount};
+use crate::drive::sync::SyncMode;
+use crate::inventory::{InventoryDb, MetadataEntry, NewTaskRecord, TaskStatus, TaskUpdate};
+use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, Uploader, UploaderConfig};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+/// One for all tests: the local state of every file is read from it (rows are kept by path).
+pub(crate) fn inventory() -> Arc<InventoryDb> {
+    static INVENTORY: OnceLock<(Arc<InventoryDb>, tempfile::TempDir)> = OnceLock::new();
+    let (inventory, _) = INVENTORY.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let inventory = Arc::new(InventoryDb::with_path(dir.path().join("meta.db")).unwrap());
+        crate::drive::local_linux::set_inventory(inventory.clone());
+        (inventory, dir)
+    });
+    inventory.clone()
+}
+
+pub(crate) fn config(server: &FakeServer, root: &Path) -> DriveConfig {
+    let far = "2099-01-01T00:00:00Z".to_string();
+    DriveConfig {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: "test".into(),
+        instance_url: server.url.clone(),
+        remote_path: ROOT.into(),
+        credentials: Credentials {
+            access_token: Some(TOKEN.into()),
+            refresh_token: "refresh".into(),
+            refresh_expires: far.clone(),
+            access_expires: Some(far),
+        },
+        sync_path: root.to_path_buf(),
+        ..Default::default()
+    }
+}
+
+struct Drive {
+    server: FakeServer,
+    mount: Arc<Mount>,
+    dir: tempfile::TempDir,
+    _working: tokio::sync::RwLockReadGuard<'static, ()>,
+}
+
+impl Drive {
+    /// A drive whose commands (the sync after a refused upload) run, without a file watcher.
+    async fn start() -> Self {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Fylvo");
+        std::fs::create_dir(&root).unwrap();
+        let (commands, _) = tokio::sync::mpsc::unbounded_channel();
+        let mount = Arc::new(Mount::new(config(&server, &root), inventory(), commands).await);
+        crate::drive::local_linux::register_sync_root(&root);
+        mount.spawn_command_processor(mount.clone()).await;
+        Self { server, mount, dir, _working }
+    }
+
+    fn root(&self) -> PathBuf {
+        self.dir.path().join("Fylvo")
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root().join(name)
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// A file that was in sync with `version`, then changed here to `text`.
+    fn write_changed(&self, name: &str, version: &str, text: &str) -> PathBuf {
+        let path = self.write(name, "as it was in sync");
+        let stamp = LocalStamp::of_path(&path).unwrap();
+        let id = uuid::Uuid::parse_str(&self.mount.id).unwrap();
+        let mut row = MetadataEntry::new(id, path.to_str().unwrap(), false).with_etag(version.to_string());
+        row.metadata.insert(LOCAL_STATE_KEY.into(), stamp.encode());
+        inventory().upsert(&row).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.root())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn tasks(&self) -> Vec<(String, String, TaskStatus)> {
+        let mut tasks: Vec<_> = inventory()
+            .list_tasks(Some(&self.mount.id), None)
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.task_type, t.local_path.rsplit('/').next().unwrap().to_string(), t.status))
+            .collect();
+        tasks.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        tasks
+    }
+
+    fn add_task(&self, id: &str, name: &str, status: TaskStatus) -> String {
+        let id = format!("{id}-{}", self.mount.id);
+        let path = self.path(name);
+        let mut task = NewTaskRecord::new(id.clone(), self.mount.id.clone(), "upload", path.to_str().unwrap());
+        task.status = status;
+        inventory().insert_task_if_not_exist(&task).unwrap();
+        id
+    }
+
+    async fn sync(&self) -> anyhow::Result<()> {
+        self.mount.sync_paths(vec![self.root()], SyncMode::FullHierarchy).await
+    }
+
+    async fn upload(&self, path: &Path) {
+        self.mount.enqueue_upload(TaskPayload::upload(path.to_path_buf())).await.unwrap();
+    }
+
+    fn conflict_copy(&self) -> Option<String> {
+        self.names().into_iter().find(|name| name.starts_with("__conflict__"))
+    }
+}
+
+async fn wait_for(what: &str, check: impl Fn() -> bool) {
+    for _ in 0..600 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("timed out waiting for: {what}");
+}
+
+fn refusal() -> anyhow::Error {
+    let code = cloudreve_api::error::ErrorCode::StaleVersion as i32;
+    anyhow::Error::new(cloudreve_api::ApiError::ApiError {
+        code,
+        message: String::new(),
+        error_detail: None,
+        correlation_id: None,
+        aggregated_errors: None,
+    })
+}
+
+struct NoProgress;
+
+impl ProgressCallback for NoProgress {
+    fn on_progress(&self, _update: ProgressUpdate) {}
+}
+
+async fn a_moment() {
+    tokio::time::sleep(Duration::from_millis(600)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_whose_upload_is_not_finished_is_left_alone() {
+    let d = Drive::start().await;
+    // Another device uploads `a.txt` and `b.txt` right now. `a.txt` is also new here.
+    d.server.put_unfinished("a.txt", "other", 5);
+    d.server.put_unfinished("b.txt", "other2", 5);
+    let a = d.write("a.txt", "mine");
+    d.sync().await.unwrap();
+    // Not even after the server refused the upload of this one.
+    d.upload(&a).await;
+    wait_for("the refusal", || refused_as_conflict(&a)).await;
+    a_moment().await;
+    d.sync().await.unwrap();
+    a_moment().await;
+    assert_eq!(d.names(), ["a.txt"]);
+    assert_eq!(std::fs::read(&a).unwrap(), b"mine");
+    assert_eq!(d.tasks(), [("upload".into(), "a.txt".into(), TaskStatus::Failed)]);
+
+    // Finished there: both versions are kept.
+    d.server.put("a.txt", "other", "v7");
+    d.server.lock().files.remove("b.txt");
+    d.sync().await.unwrap();
+    wait_for("both versions on the server", || d.server.finished().len() == 2).await;
+    let copy = d.conflict_copy().unwrap();
+    assert_eq!(std::fs::read(d.path(&copy)).unwrap(), b"mine");
+    assert_eq!(d.server.content(&copy).as_deref(), Some("mine"));
+    assert_eq!(d.server.content("a.txt").as_deref(), Some("other"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_of_this_pc_that_was_never_finished_is_taken_up_again() {
+    let d = Drive::start().await;
+    let a = d.write("a.txt", "mine");
+    // The network goes while the file uploads: neither the chunk nor the cancel is answered.
+    d.server.lock().down.extend(["chunk", "cancel"]);
+    let uploader = Uploader::new(
+        d.mount.cr_client.clone(),
+        inventory(),
+        UploaderConfig { max_retries: 0, ..Default::default() },
+    );
+    let params = UploadParams {
+        local_path: a.clone(),
+        remote_uri: format!("{ROOT}/a.txt"),
+        file_size: 4,
+        mime_type: None,
+        last_modified: None,
+        overwrite: false,
+        previous_version: String::new(),
+        task_id: "t".into(),
+        drive_id: d.mount.id.clone(),
+    };
+    assert!(uploader.upload(params.clone(), NoProgress).await.is_err());
+    let session = || inventory().get_upload_session_by_path(a.to_str().unwrap()).unwrap();
+    assert_eq!(session().unwrap().session_id(), "s1");
+    // Still no answer to the cancel: no second session either.
+    assert!(uploader.upload(params, NoProgress).await.is_err());
+    assert_eq!(session().unwrap().session_id(), "s1");
+    assert_eq!(d.server.lock().log.iter().filter(|l| l.starts_with("create")).count(), 1);
+
+    // The network is back: the sync removes what is left and uploads the file, no copy.
+    d.server.lock().down.clear();
+    d.sync().await.unwrap();
+    wait_for("the upload", || d.server.content("a.txt").as_deref() == Some("mine")).await;
+    wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
+    assert_eq!(d.names(), ["a.txt"]);
+    assert!(session().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_conflict_copy_while_an_upload_of_the_file_runs() {
+    let d = Drive::start().await;
+    d.server.put("a.txt", "theirs", "v2");
+    let a = d.write_changed("a.txt", "v1", "mine, changed");
+    // Refused before, and tried again right now.
+    note_failure(&a, &refusal(), false);
+    assert!(refused_as_conflict(&a));
+    let running = d.add_task("running", "a.txt", TaskStatus::Running);
+    assert!(d.sync().await.is_err());
+    assert_eq!(d.names(), ["a.txt"]);
+    assert_eq!(std::fs::read(&a).unwrap(), b"mine, changed");
+    assert_eq!(d.tasks(), [("upload".into(), "a.txt".into(), TaskStatus::Running)]);
+
+    // The upload came through and its row is there: nothing to keep apart.
+    inventory()
+        .update_task(&running, TaskUpdate { status: Some(TaskStatus::Completed), ..Default::default() })
+        .unwrap();
+    d.server.put("a.txt", "mine, changed", "v3");
+    d.write_changed("a.txt", "v3", "mine, changed");
+    let row = inventory().query_by_path(a.to_str().unwrap()).unwrap().unwrap();
+    let mut row = MetadataEntry::from(&row);
+    row.metadata.insert(LOCAL_STATE_KEY.into(), LocalStamp::of_path(&a).unwrap().encode());
+    inventory().upsert(&row).unwrap();
+    d.sync().await.unwrap();
+    assert_eq!(d.names(), ["a.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_sides_changed_keeps_both() {
+    let d = Drive::start().await;
+    d.server.put("a.txt", "theirs", "v2");
+    let a = d.write_changed("a.txt", "v1", "mine, changed");
+    // A sync pass leaves the decision to the server; its refusal makes the copy.
+    d.sync().await.unwrap();
+    wait_for("the conflict copy on the server", || d.server.finished().len() == 2).await;
+    let copy = d.conflict_copy().unwrap();
+    assert_eq!(std::fs::read(d.path(&copy)).unwrap(), b"mine, changed");
+    wait_for("the server's version here", || std::fs::read(&a).is_ok_and(|t| t == b"theirs")).await;
+    wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
+    assert_eq!(d.server.content("a.txt").as_deref(), Some("theirs"));
+    assert_eq!(d.server.content(&copy).as_deref(), Some("mine, changed"));
+    assert!(d.mount.unresolved_failures().unwrap().is_empty(), "the refusal is settled");
+    assert!(!refused_as_conflict(&a));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_bytes_on_both_sides_are_no_conflict() {
+    let d = Drive::start().await;
+    // The server has the upload, its answer got lost: the row still names the old version.
+    d.server.put("a.txt", "mine, changed", "v2");
+    let a = d.write_changed("a.txt", "v1", "mine, changed");
+    d.upload(&a).await;
+    wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
+    let row = inventory().query_by_path(a.to_str().unwrap()).unwrap().unwrap();
+    assert_eq!(row.etag, "v2");
+    a_moment().await;
+    assert_eq!(d.names(), ["a.txt"]);
+    assert_eq!(d.tasks(), [("upload".into(), "a.txt".into(), TaskStatus::Completed)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_uploaded_from_a_folder_that_took_the_place_of_the_sync_folder() {
+    let d = Drive::start().await;
+    d.server.put("a.txt", "as it was in sync", "v1");
+    let a = d.write_changed("a.txt", "v1", "mine, changed");
+    let away = d.dir.path().join("away");
+    std::fs::rename(d.root(), &away).unwrap();
+    std::fs::create_dir(d.root()).unwrap();
+    d.write("a.txt", "a file of another folder");
+
+    d.upload(&a).await;
+    d.mount.task_queue.enqueue(TaskPayload::download(d.path("b.txt"))).await.unwrap();
+    assert!(d.sync().await.is_err());
+    a_moment().await;
+    assert_eq!(d.server.content("a.txt").as_deref(), Some("as it was in sync"));
+    assert!(d.tasks().iter().all(|(_, _, status)| *status == TaskStatus::Pending), "{:?}", d.tasks());
+    assert_eq!(d.names(), ["a.txt"]);
+    // Nor with a chunk that starts after the folder was replaced.
+    let config = UploaderConfig { max_retries: 0, folder: Some(d.mount.task_queue.folder.clone()), ..Default::default() };
+    let uploader = Uploader::new(d.mount.cr_client.clone(), inventory(), config);
+    let params = UploadParams {
+        local_path: a.clone(),
+        remote_uri: format!("{ROOT}/a.txt"),
+        file_size: 24,
+        mime_type: None,
+        last_modified: None,
+        overwrite: true,
+        previous_version: "v1".into(),
+        task_id: "t".into(),
+        drive_id: d.mount.id.clone(),
+    };
+    let err = uploader.upload(params, NoProgress).await.unwrap_err();
+    assert!(super::upload::is_temporary(&err), "{err:?}");
+    assert!(!d.server.lock().log.iter().any(|l| l.starts_with("chunk")));
+
+    // The folder is back: its file goes up.
+    std::fs::remove_dir_all(d.root()).unwrap();
+    std::fs::rename(&away, d.root()).unwrap();
+    wait_for("the upload", || d.server.content("a.txt").as_deref() == Some("mine, changed")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_waits_for_uploads_and_tries_waiting_retries_now() {
+    let d = Drive::start().await;
+    let a = d.write("a.txt", "mine");
+    // Failed on the way: the next try is a minute away.
+    d.server.lock().down.insert("create");
+    d.upload(&a).await;
+    wait_for("the failure", || d.tasks() == [("upload".into(), "a.txt".into(), TaskStatus::Failed)]).await;
+    // Still no connection: the file is named.
+    let open = d.mount.finish_uploads().await.unwrap();
+    assert_eq!(open, [a.to_str().unwrap()]);
+    // The drive goes on: uploads are still taken.
+    d.server.lock().down.clear();
+    let b = d.write("b.txt", "more");
+    d.upload(&b).await;
+    let running = d.add_task("running", "big.bin", TaskStatus::Running);
+    let mount = d.mount.clone();
+    let removal = tokio::spawn(async move { mount.finish_uploads().await });
+    wait_for("the retry", || d.server.content("a.txt").as_deref() == Some("mine")).await;
+    a_moment().await;
+    assert!(!removal.is_finished(), "an upload runs");
+    inventory()
+        .update_task(&running, TaskUpdate { status: Some(TaskStatus::Completed), ..Default::default() })
+        .unwrap();
+    assert!(removal.await.unwrap().unwrap().is_empty());
+    // Closed now: an upload that comes after this one would be cut off.
+    assert!(d.mount.enqueue_upload(TaskPayload::upload(d.write("c.txt", "late"))).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_without_the_sync_folder_names_what_waits() {
+    let d = Drive::start().await;
+    let a = d.write("a.txt", "mine");
+    std::fs::rename(d.root(), d.dir.path().join("away")).unwrap();
+    assert!(d.mount.finish_uploads().await.unwrap().is_empty());
+    d.upload(&a).await;
+    assert_eq!(d.mount.finish_uploads().await.unwrap(), [a.to_str().unwrap()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_upload_goes_on_when_it_is_saved_again_meanwhile() {
+    let d = Drive::start().await;
+    let a = d.write("a.txt", "mine");
+    d.server.lock().refuse = Some(40051);
+    d.upload(&a).await;
+    wait_for("the refusal", || d.tasks() == [("upload".into(), "a.txt".into(), TaskStatus::Failed)]).await;
+    // Full: waits long, but not for ever, and the sync does not send it on every pass.
+    let wait = super::upload::automatic_retry_after(&a);
+    assert!(wait > Duration::from_secs(3000) && wait <= Duration::from_secs(3600), "{wait:?}");
+    assert!(super::failed_recently(&a));
+    // A change of the file is uploaded at once.
+    d.server.lock().refuse = None;
+    std::fs::write(&a, "mine, smaller").unwrap();
+    d.upload(&a).await;
+    wait_for("the upload", || d.server.content("a.txt").as_deref() == Some("mine, smaller")).await;
+    assert!(!super::failed_recently(&a));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failures_that_are_settled_are_forgotten() {
+    let d = Drive::start().await;
+    let failed = |id: &str, kind: TaskKind, name: &str| {
+        let id = format!("{id}-{}", d.mount.id);
+        let path = d.path(name);
+        let mut task = NewTaskRecord::new(id, d.mount.id.clone(), kind.as_str().to_string(), path.to_str().unwrap());
+        task.status = TaskStatus::Failed;
+        task.updated_at = 1000;
+        inventory().insert_task_if_not_exist(&task).unwrap();
+    };
+    let open = || -> Vec<String> {
+        d.mount.unresolved_failures().unwrap().into_iter().map(|t| t.local_path.rsplit('/').next().unwrap().to_string()).collect()
+    };
+    failed("gone", TaskKind::Upload, "gone.txt");
+    let synced = d.write_changed("synced.txt", "v1", "x");
+    let row = inventory().query_by_path(synced.to_str().unwrap()).unwrap().unwrap();
+    let mut row = MetadataEntry::from(&row);
+    row.metadata.insert(LOCAL_STATE_KEY.into(), LocalStamp::of_path(&synced).unwrap().encode());
+    inventory().upsert(&row).unwrap();
+    failed("synced", TaskKind::Upload, "synced.txt");
+    failed("download", TaskKind::Download, "deleted on the server.txt");
+    d.write("changed.txt", "mine");
+    failed("changed", TaskKind::Upload, "changed.txt");
+    let mut names = open();
+    names.sort();
+    assert_eq!(names, ["changed.txt", "deleted on the server.txt"]);
+    // A folder that is gone settles nothing.
+    let away = d.dir.path().join("away");
+    std::fs::rename(d.root(), &away).unwrap();
+    assert_eq!(open().len(), 2);
+    std::fs::rename(&away, d.root()).unwrap();
+    // A pass over the whole drive asks for every download that is still needed.
+    d.server.put("synced.txt", "x", "v1");
+    d.sync().await.unwrap();
+    assert_eq!(open(), ["changed.txt"]);
+}

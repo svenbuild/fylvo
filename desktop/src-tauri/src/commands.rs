@@ -218,19 +218,21 @@ pub async fn add_drive(
     Ok(id)
 }
 
-/// Remove a drive by ID
+/// Remove a drive by ID. Fylvo: returns the files that did not reach the server; then nothing is
+/// removed until the user says so (`force`).
 #[tauri::command]
 pub async fn remove_drive(
     state: State<'_, AppStateHandle>,
     drive_id: String,
-) -> CommandResult<Option<DriveConfig>> {
+    force: bool,
+) -> CommandResult<Vec<String>> {
     let app_state = state
         .get()
         .ok_or_else(|| "App not yet initialized".to_string())?;
 
     let result = app_state
         .drive_manager
-        .remove_drive(&drive_id)
+        .remove_drive(&drive_id, force)
         .await
         .map_err(|e| e.to_string())?;
 

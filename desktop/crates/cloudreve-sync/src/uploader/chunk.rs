@@ -2,7 +2,6 @@
 
 use crate::uploader::UploaderConfig;
 use crate::uploader::encrypt::EncryptionConfig;
-use crate::uploader::error::UploadError;
 use crate::uploader::progress::{ProgressCallback, ProgressTracker};
 use crate::uploader::providers::{self, PolicyType};
 use crate::uploader::session::UploadSession;
@@ -720,7 +719,12 @@ async fn upload_chunk_with_retry(
         // Create a fresh stream for each attempt
         let inner_stream = ChunkStream::from_chunk(local_path, chunk, encryption.clone())
             .await
-            .map_err(|e| UploadError::FileReadError(format!("Failed to create stream: {}", e)))?;
+            .context("failed to read the local file")?;
+        // Fylvo: never a file of a folder that took the place of the sync folder.
+        if config.folder.as_ref().is_some_and(|folder| !folder.is_original()) {
+            return Err(anyhow::Error::from(io::Error::from(io::ErrorKind::NotFound))
+                .context("the sync folder is unavailable"));
+        }
 
         // Wrap with progress tracking
         let progress_stream = ProgressStream::new(inner_stream, Arc::clone(tracker));
@@ -757,7 +761,7 @@ async fn upload_chunk_with_retry(
                 // Use the captured counter to get bytes sent after stream was consumed
                 let bytes_sent = bytes_sent_counter.load(Ordering::SeqCst);
                 tracker.reset_chunk_bytes(bytes_sent);
-                if attempt == config.max_retries || !crate::tasks::upload::is_temporary(&e) {
+                if attempt == config.max_retries {
                     error!(
                         target: "uploader::chunk",
                         chunk = chunk.index,

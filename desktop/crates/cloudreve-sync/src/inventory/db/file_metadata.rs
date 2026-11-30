@@ -36,6 +36,14 @@ impl InventoryDb {
         )
         .execute(&mut conn)
         .context("Failed to delete inventory rows for drive")?;
+        // Fylvo: with its tasks, which would else be shown as waiting for ever.
+        use crate::inventory::schema::{task_queue, upload_sessions};
+        diesel::delete(task_queue::table.filter(task_queue::drive_id.eq(drive)))
+            .execute(&mut conn)
+            .context("Failed to delete tasks of drive")?;
+        diesel::delete(upload_sessions::table.filter(upload_sessions::drive_id.eq(drive)))
+            .execute(&mut conn)
+            .context("Failed to delete upload sessions of drive")?;
         Ok(())
     }
 
@@ -130,18 +138,6 @@ impl InventoryDb {
             );
         }
         rows.into_iter().map(FileMetadata::try_from).collect()
-    }
-
-    /// Query file metadata by id
-    pub fn query_by_id(&self, id: i64) -> Result<Option<FileMetadata>> {
-        let mut conn = self.connection()?;
-        let row = file_metadata_dsl::file_metadata
-            .filter(file_metadata_dsl::id.eq(id))
-            .first::<FileMetadataRow>(&mut conn)
-            .optional()
-            .context("Failed to query inventory metadata by id")?;
-
-        row.map(FileMetadata::try_from).transpose()
     }
 
     /// Batch delete file metadata by local path

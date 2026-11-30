@@ -11,13 +11,15 @@ use crate::drive::event_blocker::EventBlocker;
 use crate::drive::guard::DeletionGuardState;
 use std::sync::atomic::{AtomicBool, Ordering};
 use crate::drive::ignore::IgnoreMatcher;
+use crate::drive::local::LocalFileInfo;
 #[cfg(not(target_os = "linux"))]
 use crate::drive::sync::group_fs_events;
 use crate::drive::sync::SyncMode;
+use crate::drive::sync_folder::SyncFolder;
 #[cfg(windows)]
 use crate::drive::utils::recycle_bin_url;
-use crate::inventory::{DrivePropsUpdate, InventoryDb, TaskRecord};
-use crate::tasks::{TaskProgress, TaskQueue, TaskQueueConfig};
+use crate::inventory::{DrivePropsUpdate, InventoryDb, TaskRecord, TaskStatus};
+use crate::tasks::{TaskKind, TaskProgress, TaskQueue, TaskQueueConfig};
 use crate::utils::toast;
 use ::serde::{Deserialize, Serialize};
 use anyhow::{Context, Result};
@@ -195,7 +197,7 @@ pub struct Mount {
     pub(crate) drive_letter_handle: Mutex<Option<JoinHandle<()>>>,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) drive_letter_closed: AtomicBool,
-    root_handle: Option<SyncFolderHandle>,
+    /// Fylvo: the sync folder was missing or replaced since the watcher started.
     sync_folder_missing: AtomicBool,
     /// Fylvo: local renames the app makes itself, not sent to the server (see `case.rs`).
     pub(crate) own_renames: crate::drive::case::OwnRenames,
@@ -263,8 +265,10 @@ impl Mount {
         let cr_client_arc = Arc::new(cr_client);
         let id = config.id.clone();
         let mode = config.mode;
-        let root_handle = (mode == DriveMode::Sync)
-            .then(|| sync_folder_handle(&config.sync_path)).flatten();
+        let folder = match mode {
+            DriveMode::Sync => SyncFolder::open(&config.sync_path),
+            DriveMode::Drive => SyncFolder::none(),
+        };
         let queue_config = resolve_task_queue_config(&config);
         // Fylvo (Linux): leftovers of a crash are put right before the queue can start a
         // persisted download (which would open a new temp file of the same kind). A walk of the
@@ -284,6 +288,7 @@ impl Mount {
             queue_config,
             config.sync_path.clone(),
             config.remote_path.clone(),
+            Arc::new(folder),
             command_tx.clone(),
         )
         .await;
@@ -339,7 +344,6 @@ impl Mount {
             drive_letter_notified: AtomicBool::new(false),
             drive_letter_handle: Mutex::new(None),
             drive_letter_closed: AtomicBool::new(false),
-            root_handle,
             sync_folder_missing: AtomicBool::new(false),
             own_renames: Default::default(),
             case_retries: Default::default(),
@@ -349,10 +353,9 @@ impl Mount {
         }
     }
 
+    /// Fylvo: whether the folder this drive syncs is at its path (not missing, not another one).
     pub(crate) fn sync_folder_available(&self) -> bool {
-        let available = self.root_handle.as_ref().is_some_and(|original| {
-            sync_folder_handle(&self.task_queue.sync_path).as_ref() == Some(original)
-        });
+        let available = self.task_queue.folder.is_original();
         if !available {
             self.sync_folder_missing.store(true, Ordering::SeqCst);
         }
@@ -377,6 +380,55 @@ impl Mount {
             user_initiated: false,
         }).context("failed to sync the folder after it returned")?;
         Ok(())
+    }
+
+    /// Fylvo: the transfers of this drive that failed and still matter. An upload does not once
+    /// its file is gone or in sync (the server's version was taken, or it was uploaded since).
+    pub(crate) fn unresolved_failures(&self) -> Result<Vec<TaskRecord>> {
+        let failed = self.inventory.unresolved_failures(&self.id)?;
+        if !self.sync_folder_available() {
+            return Ok(failed);
+        }
+        let (open, done): (Vec<_>, Vec<_>) = failed.into_iter().partition(|task| {
+            task.task_type != TaskKind::Upload.as_str()
+                || LocalFileInfo::from_path(Path::new(&task.local_path))
+                    .map_or(true, |info| info.exists && !info.in_sync())
+        });
+        for task in done {
+            self.inventory.delete_task(&task.id)?;
+        }
+        Ok(open)
+    }
+
+    /// Fylvo: what failed for `path` is settled.
+    pub(crate) fn forget_failures(&self, path: &Path) {
+        let Some(text) = path.to_str() else { return };
+        if let Err(err) = self.inventory.forget_failures(&self.id, text) {
+            tracing::warn!(target: "drive::mounts", id = %self.id, error = %err, "Could not clear past failures");
+        }
+    }
+
+    /// Fylvo: before the drive is removed: wait for the uploads. Returns the files that did not
+    /// reach the server; without any, no upload starts from now on.
+    pub(crate) async fn finish_uploads(&self) -> Result<Vec<String>> {
+        #[cfg(target_os = "linux")]
+        if let Some(vfs) = &self.vfs {
+            return vfs.finish_uploads().await;
+        }
+        loop {
+            if !self.sync_folder_available() {
+                return not_uploaded(&self.inventory, &self.id);
+            }
+            self.task_queue.finish_uploads().await?;
+            if self.task_queue.is_shut_down() {
+                return Ok(Vec::new());
+            }
+            let failed = upload_paths(self.unresolved_failures()?);
+            if !failed.is_empty() || self.task_queue.close_to_uploads()? {
+                return Ok(failed);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 
     /// Fylvo: whether this is a virtual drive (no sync engine runs for it).
@@ -709,7 +761,7 @@ impl Mount {
                         let _busy = busy;
                         if user_initiated {
                             for path in &local_paths {
-                                crate::tasks::upload::reset_upload_failures(path);
+                                crate::tasks::upload::reset_upload_failures(path, false);
                             }
                         }
                         match s_clone.sync_paths(local_paths, mode).await {
@@ -827,25 +879,22 @@ impl Mount {
         tracing::info!(target: "drive::mounts", id = %mount_id, "Command processor stopped");
     }
 
-    pub async fn delete(&self) -> Result<()> {
+    /// Fylvo: `force`: also if Windows does not let go of the folder.
+    pub async fn delete(&self, force: bool) -> Result<()> {
         self.shutdown().await;
-        #[cfg(windows)]
-        if let Some(ref connection) = self.connection {
-            connection.disconnect().context("faield to disconnect sync root")?;
-        }
         self.task_queue.shutdown().await;
         #[cfg(windows)]
-        if let Some(sync_root_id) = self.config.read().await.sync_root_id.as_ref() {
-            if let Err(e) = sync_root_id.unregister() {
-                tracing::warn!(target: "drive::mounts", id=%self.id, error=%e, "Failed to unregister sync root");
-                return Err(anyhow::anyhow!("Failed to unregister sync root: {}", e));
+        if let Some(ref connection) = self.connection {
+            if let Err(e) = connection.disconnect() {
+                tracing::warn!(target: "drive::mounts", id=%self.id, error=%e, "Failed to disconnect sync root");
+                anyhow::ensure!(force, "Failed to disconnect sync root: {e}");
             }
         }
+        let config = self.config.read().await;
+        unregister_folder(&config, force)?;
         #[cfg(target_os = "linux")]
         if let Some(vfs) = &self.vfs {
             vfs.delete_data();
-        } else {
-            crate::drive::local_linux::unregister_sync_root(&self.config.read().await.sync_path);
         }
         if let Err(e) = self.inventory.nuke_drive(&self.id) {
             tracing::error!(target: "drive::mounts", id=%self.id, error=%e, "Failed to nuke drive");
@@ -987,6 +1036,44 @@ impl Mount {
     }
 }
 
+/// Fylvo: the system forgets the folder of a drive that is removed.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub(crate) fn unregister_folder(config: &DriveConfig, force: bool) -> Result<()> {
+    #[cfg(windows)]
+    if let Some(sync_root_id) = config.sync_root_id.as_ref() {
+        if sync_root_id.is_registered().unwrap_or(true) {
+            if let Err(e) = sync_root_id.unregister() {
+                tracing::warn!(target: "drive::mounts", id=%config.id, error=%e, "Failed to unregister sync root");
+                anyhow::ensure!(force, "Failed to unregister sync root: {e}");
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if config.mode == DriveMode::Sync {
+        crate::drive::local_linux::unregister_sync_root(&config.sync_path);
+    }
+    Ok(())
+}
+
+fn upload_paths(tasks: Vec<TaskRecord>) -> Vec<String> {
+    let mut paths: Vec<String> = tasks
+        .into_iter()
+        .filter(|task| task.task_type == TaskKind::Upload.as_str())
+        .map(|task| task.local_path)
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// Fylvo: the files of a drive whose folder cannot be looked at that wait for an upload or
+/// failed to upload.
+pub(crate) fn not_uploaded(inventory: &InventoryDb, id: &str) -> Result<Vec<String>> {
+    let mut tasks = inventory.list_tasks(Some(id), Some(&[TaskStatus::Pending, TaskStatus::Running]))?;
+    tasks.extend(inventory.unresolved_failures(id)?);
+    Ok(upload_paths(tasks))
+}
+
 #[cfg(windows)]
 fn generate_sync_root_id(
     instance_url: &str,
@@ -1031,45 +1118,5 @@ fn resolve_task_queue_config(config: &DriveConfig) -> TaskQueueConfig {
 
     TaskQueueConfig {
         max_concurrent: concurrency,
-    }
-}
-
-#[cfg(windows)]
-type SyncFolderHandle = same_file::Handle;
-#[cfg(target_os = "linux")]
-type SyncFolderHandle = (u64, u64);
-
-fn sync_folder_handle(path: &Path) -> Option<SyncFolderHandle> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if !meta.is_dir() {
-        return None;
-    }
-    #[cfg(windows)]
-    return same_file::Handle::from_path(path).ok();
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Some((meta.dev(), meta.ino()))
-    }
-}
-
-#[cfg(test)]
-mod sync_folder_tests {
-    use super::*;
-
-    #[test]
-    fn a_missing_or_replaced_sync_folder_is_not_the_original() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("root");
-        let away = dir.path().join("away");
-        std::fs::create_dir(&root).unwrap();
-        let original = sync_folder_handle(&root).unwrap();
-        std::fs::rename(&root, &away).unwrap();
-        assert!(sync_folder_handle(&root).is_none());
-        std::fs::create_dir(&root).unwrap();
-        assert_ne!(sync_folder_handle(&root).as_ref(), Some(&original));
-        std::fs::remove_dir(&root).unwrap();
-        std::fs::rename(&away, &root).unwrap();
-        assert_eq!(sync_folder_handle(&root).as_ref(), Some(&original));
     }
 }

@@ -1,0 +1,241 @@
+//! Fylvo: a small stand-in for the server in tests: files of one folder with versions, upload
+//! sessions (listed as soon as they start, as the server does) and downloads.
+
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{Path as UrlPath, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
+};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+pub(crate) const ROOT: &str = "cloudreve://my/T";
+/// An access token as the client accepts it (it only looks for scopes).
+pub(crate) const TOKEN: &str = "e30.eyJzY29wZXMiOlsiYSJdfQ.s";
+const DATE: &str = "2026-11-19T10:00:00Z";
+/// The version of a file that has none yet: not empty on the server either.
+const NO_VERSION: &str = "v0";
+
+#[derive(Clone)]
+pub(crate) struct FakeFile {
+    pub content: String,
+    pub version: String,
+    /// The upload that is not finished.
+    pub session: Option<String>,
+    size: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct Inner {
+    /// By name.
+    pub files: BTreeMap<String, FakeFile>,
+    /// What was asked for: `create a.txt`, `chunk s1`, `cancel s1`.
+    pub log: Vec<String>,
+    /// Kinds of requests (as in the log) answered with 503.
+    pub down: HashSet<&'static str>,
+    /// Uploads are refused with this code.
+    pub refuse: Option<i32>,
+    count: usize,
+}
+
+#[derive(Clone)]
+pub(crate) struct FakeServer {
+    pub url: String,
+    inner: Arc<Mutex<Inner>>,
+}
+
+fn name_of(uri: &str) -> String {
+    let name = uri.trim_start_matches(ROOT).trim_start_matches('/');
+    decode(name)
+}
+
+fn decode(text: &str) -> String {
+    url::Url::parse(&format!("http://x/?n={}", text.replace('+', "%2B")))
+        .ok()
+        .and_then(|url| url.query_pairs().next().map(|(_, v)| v.to_string()))
+        .unwrap_or_default()
+}
+
+fn ok(data: Value) -> Response {
+    Json(json!({ "code": 0, "msg": "", "data": data })).into_response()
+}
+
+fn error(code: i32) -> Response {
+    Json(json!({ "code": code, "msg": format!("refused with {code}") })).into_response()
+}
+
+fn file_json(name: &str, file: &FakeFile) -> Value {
+    json!({
+        "type": 0, "id": format!("id-{name}"), "name": name, "created_at": DATE,
+        "updated_at": DATE, "size": file.content.len(), "path": format!("{ROOT}/{name}"),
+        "primary_entity": file.version,
+        "metadata": file.session.as_ref().map(|s| json!({ "sys:upload_session_id": s })),
+    })
+}
+
+type Shared = State<FakeServer>;
+type Params = Query<HashMap<String, String>>;
+
+impl FakeServer {
+    pub(crate) async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = Self {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            inner: Default::default(),
+        };
+        let app = Router::new()
+            .route("/api/v4/file", get(list))
+            .route("/api/v4/file/info", get(info))
+            .route("/api/v4/file/url", post(file_url))
+            .route("/api/v4/file/upload", put(create).delete(cancel))
+            .route("/api/v4/file/upload/:session/:index", post(chunk))
+            .route("/raw/:name", get(raw))
+            .with_state(server.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        server
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap()
+    }
+
+    pub(crate) fn put(&self, name: &str, content: &str, version: &str) {
+        let file = FakeFile { content: content.into(), version: version.into(), session: None, size: 0 };
+        self.lock().files.insert(name.into(), file);
+    }
+
+    /// An upload of `name` that was started and is not finished.
+    pub(crate) fn put_unfinished(&self, name: &str, session: &str, size: usize) {
+        let file = FakeFile {
+            content: String::new(),
+            version: NO_VERSION.into(),
+            session: Some(session.into()),
+            size,
+        };
+        self.lock().files.insert(name.into(), file);
+    }
+
+    pub(crate) fn content(&self, name: &str) -> Option<String> {
+        self.lock().files.get(name).map(|file| file.content.clone())
+    }
+
+    /// The files whose upload is finished.
+    pub(crate) fn finished(&self) -> Vec<String> {
+        self.lock().files.iter().filter(|(_, f)| f.session.is_none()).map(|(n, _)| n.clone()).collect()
+    }
+
+    /// Note a request; `Some`: it is not answered.
+    fn note(&self, kind: &'static str, what: &str) -> Option<Response> {
+        let mut inner = self.lock();
+        inner.log.push(format!("{kind} {what}"));
+        inner.down.contains(kind).then(|| StatusCode::SERVICE_UNAVAILABLE.into_response())
+    }
+}
+
+async fn list(State(server): Shared) -> Response {
+    if let Some(down) = server.note("list", "") {
+        return down;
+    }
+    let files: Vec<Value> = server.lock().files.iter().map(|(name, file)| file_json(name, file)).collect();
+    ok(json!({
+        "files": files,
+        "pagination": { "page": 0, "page_size": 1000 },
+        "props": { "max_page_size": 1000, "order_by_options": [], "order_direction_options": [] },
+    }))
+}
+
+async fn info(State(server): Shared, Query(params): Params) -> Response {
+    let name = name_of(&params["uri"]);
+    if let Some(down) = server.note("info", &name) {
+        return down;
+    }
+    match server.lock().files.get(&name) {
+        Some(file) => ok(file_json(&name, file)),
+        None => error(40016),
+    }
+}
+
+async fn file_url(State(server): Shared, Json(request): Json<Value>) -> Response {
+    let name = name_of(request["uris"][0].as_str().unwrap());
+    ok(json!({ "urls": [{ "url": format!("{}/raw/{name}", server.url) }], "expires": DATE }))
+}
+
+async fn raw(State(server): Shared, UrlPath(name): UrlPath<String>) -> Response {
+    match server.content(&name) {
+        Some(content) => content.into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn create(State(server): Shared, Json(request): Json<Value>) -> Response {
+    let name = name_of(request["uri"].as_str().unwrap());
+    if let Some(down) = server.note("create", &name) {
+        return down;
+    }
+    let mut inner = server.lock();
+    if let Some(code) = inner.refuse {
+        return error(code);
+    }
+    inner.count += 1;
+    let session = format!("s{}", inner.count);
+    let size = request["size"].as_u64().unwrap() as usize;
+    match inner.files.get_mut(&name) {
+        Some(_) if request["entity_type"].is_null() => return error(40004),
+        Some(file) if request["previous"].as_str().is_some_and(|v| v != file.version) => return error(40076),
+        Some(file) if file.session.is_some() => return error(40073),
+        Some(file) => {
+            file.session = Some(session.clone());
+            file.size = size;
+        }
+        None => {
+            let file = FakeFile {
+                content: String::new(),
+                version: NO_VERSION.into(),
+                session: Some(session.clone()),
+                size,
+            };
+            inner.files.insert(name.clone(), file);
+        }
+    }
+    ok(json!({
+        "session_id": session, "expires": 4_000_000_000i64, "chunk_size": 0,
+        "callback_secret": "", "uri": request["uri"], "entity_id": format!("v-{session}"),
+        "storage_policy": { "id": "p", "name": "p", "type": "local", "max_size": 0 },
+    }))
+}
+
+async fn chunk(State(server): Shared, UrlPath((session, _)): UrlPath<(String, usize)>, body: Bytes) -> Response {
+    if let Some(down) = server.note("chunk", &session) {
+        return down;
+    }
+    let mut inner = server.lock();
+    let Some(file) = inner.files.values_mut().find(|file| file.session.as_deref() == Some(&session)) else {
+        return error(40011);
+    };
+    assert_eq!(body.len(), file.size);
+    file.content = String::from_utf8(body.to_vec()).unwrap();
+    file.version = format!("v-{session}");
+    file.session = None;
+    ok(Value::Null)
+}
+
+async fn cancel(State(server): Shared, Json(request): Json<Value>) -> Response {
+    let session = request["id"].as_str().unwrap().to_string();
+    if let Some(down) = server.note("cancel", &session) {
+        return down;
+    }
+    let mut inner = server.lock();
+    let name = inner.files.iter().find(|(_, f)| f.session.as_deref() == Some(&session)).map(|(n, _)| n.clone());
+    match name {
+        None => return error(404),
+        Some(name) if inner.files[&name].version == NO_VERSION => {
+            inner.files.remove(&name);
+        }
+        Some(name) => inner.files.get_mut(&name).unwrap().session = None,
+    }
+    ok(Value::Null)
+}

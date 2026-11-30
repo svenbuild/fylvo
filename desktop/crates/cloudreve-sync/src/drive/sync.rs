@@ -10,8 +10,8 @@ use crate::{
         placeholder::CrPlaceholder,
         utils::{local_path_to_cr_uri, remote_path_to_local_relative_path},
     },
-    inventory::{ConflictState, FileMetadata, MetadataEntry},
-    tasks::TaskPayload,
+    inventory::{FileMetadata, MetadataEntry},
+    tasks::{TaskPayload, upload::{forget_conflict, refused_as_conflict, upload_unfinished}},
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -235,12 +235,17 @@ enum SyncAction {
     RenameLocalWithConflict {
         original: PathBuf,
         renamed: PathBuf,
+        /// Fylvo: only while it holds a local change (else it was uploaded since it was planned).
+        changed_only: bool,
     },
 }
 
 #[derive(Debug, Clone, Copy)]
 enum UploadReason {
+    RemoteMismatch,
     RemoteMissing,
+    /// Fylvo: an upload of this PC that was never finished.
+    Unfinished,
     /// Fylvo: changed here from the version the server still has (an earlier upload failed).
     NotUploaded,
 }
@@ -429,6 +434,9 @@ impl Mount {
             return Ok(());
         }
 
+        let whole_drive = mode == SyncMode::FullHierarchy
+            && local_paths.contains(&self.task_queue.sync_path);
+        let started = Utc::now().timestamp();
         let mut grouped: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
 
         for path in local_paths {
@@ -448,7 +456,12 @@ impl Mount {
             }
         }
 
-        aggregate_error.into_result()
+        aggregate_error.into_result()?;
+        // Fylvo: everything was compared, so what is still to be downloaded has a new task.
+        if whole_drive {
+            self.inventory.forget_failed_downloads(&self.id, started)?;
+        }
+        Ok(())
     }
 
     async fn sync_group(
@@ -630,6 +643,7 @@ impl Mount {
             if failed.contains(action.path()) {
                 continue;
             }
+            anyhow::ensure!(self.sync_folder_available(), "{}", t!("syncFolderUnavailable"));
             let errors_before = aggregate_error.entries.len();
             self.process_action(action, &sync_root, &drive_id, aggregate_error)
                 .await;
@@ -911,7 +925,7 @@ impl Mount {
                     aggregate_error.push(path.clone(), err);
                 }
             }
-            SyncAction::RenameLocalWithConflict { original, renamed } => {
+            SyncAction::RenameLocalWithConflict { original, renamed, changed_only } => {
                 tracing::info!(
                     target: "drive::sync",
                     id = %self.id,
@@ -920,33 +934,23 @@ impl Mount {
                     "Renaming local file to resolve conflict"
                 );
 
-                // Cancel tasks for the original path
-                if let Err(err) = self.task_queue.cancel_by_path(original).await {
-                    aggregate_error.push(original.clone(), err);
-                    return;
-                }
-                let current = match LocalFileInfo::from_path(original) {
-                    Ok(info) => info,
+                // Fylvo: queued transfers of the original path are stopped. Not while one runs: it
+                // may be the one that brings both sides together, so nothing is done now. An
+                // upload the server refuses again asks for this sync again.
+                let tasks = match self.stop_tasks_under(original).await {
+                    Ok(tasks) => tasks,
                     Err(err) => {
                         aggregate_error.push(original.clone(), err);
                         return;
                     }
                 };
-                if current.is_placeholder() && current.partial_on_disk() && !current.is_directory {
-                    aggregate_error.push(original.clone(), anyhow::anyhow!("conflict copy needs the local file contents"));
+                if let Err(err) = self.prepare_conflict_copy(original, *changed_only) {
+                    self.queue_tasks_again(&tasks, original, original).await;
+                    aggregate_error.push(original.clone(), err);
                     return;
                 }
                 #[cfg(windows)]
-                {
-                    if current.is_placeholder() && !current.is_directory {
-                        if let Err(err) = crate::drive::placeholder::revert_placeholder(original) {
-                            aggregate_error.push(original.clone(), err);
-                            return;
-                        }
-                    }
-                    self.own_renames.register(original, renamed);
-                    self.event_blocker.register_once(&EventKind::Remove(RemoveKind::Any), original.clone());
-                }
+                self.own_renames.register(original, renamed);
 
                 // Fylvo: never replaces another file (an older conflict copy).
                 #[cfg(target_os = "linux")]
@@ -956,10 +960,8 @@ impl Mount {
                     #[cfg(target_os = "linux")]
                     crate::drive::watch_linux::forget_own_move(original, renamed);
                     #[cfg(windows)]
-                    {
-                        self.own_renames.matches(original, renamed, true);
-                        self.event_blocker.unregister_once(&EventKind::Remove(RemoveKind::Any), original);
-                    }
+                    self.own_renames.matches(original, renamed, true);
+                    self.queue_tasks_again(&tasks, original, original).await;
                     tracing::error!(
                         target: "drive::sync",
                         id = %self.id,
@@ -971,11 +973,8 @@ impl Mount {
                     aggregate_error.push(original.clone(), err);
                     return;
                 }
-                if let Some(original) = original.to_str() {
-                    if let Err(err) = self.inventory.clear_upload_failures(&self.id, original) {
-                        tracing::warn!(target: "drive::sync", error = %err, "Could not clear past conflict failures");
-                    }
-                }
+                forget_conflict(original);
+                self.forget_failures(original);
                 if renamed.is_dir() {
                     let _ = self.command_tx.send(MountCommand::Sync {
                         local_paths: vec![renamed.clone()],
@@ -985,12 +984,27 @@ impl Mount {
                 } else if let Err(e) = self.enqueue_upload(TaskPayload::upload(renamed.clone())).await {
                     tracing::warn!(target: "drive::sync", path = %renamed.display(), error = ?e, "Failed to enqueue upload of the conflict copy");
                 }
-                crate::utils::toast::send_general_text_toast(
+                crate::utils::toast::send_conflict_toast(
                     &t!("conflictRenamed"),
                     &t!("newName", "name" => renamed.file_name().unwrap_or_default().to_string_lossy()),
                 );
             }
         }
+    }
+
+    /// Fylvo: whether `original` can be moved aside as a conflict copy, as it is now.
+    fn prepare_conflict_copy(&self, original: &Path, changed_only: bool) -> Result<()> {
+        let current = LocalFileInfo::from_path(original)?;
+        anyhow::ensure!(
+            !changed_only || appeared_meanwhile(&current),
+            "no change is left here, nothing to keep as a conflict copy"
+        );
+        if current.is_placeholder() && !current.is_directory {
+            anyhow::ensure!(!current.partial_on_disk(), "a conflict copy needs the whole file here");
+            #[cfg(windows)]
+            crate::drive::placeholder::revert_placeholder(original)?;
+        }
+        Ok(())
     }
 
     async fn fetch_local_file_infos(
@@ -1223,7 +1237,14 @@ impl Mount {
             }
             let remote = remote_files.get(path);
             let inventory = inventory_entries.get(path);
-            plan_entry_actions(path, mode, remote, &local_info, inventory, read_only, &mut plan);
+            let upload = UploadState {
+                refused: refused_as_conflict(path),
+                started: remote.is_some_and(upload_unfinished)
+                    && path.to_str().is_some_and(|path| {
+                        matches!(self.inventory.get_upload_session_by_path(path), Ok(Some(_)))
+                    }),
+            };
+            plan_entry_actions(path, mode, remote, &local_info, inventory, read_only, upload, &mut plan);
         }
 
         plan
@@ -1498,6 +1519,16 @@ impl Mount {
 /// behavior (a pinned file is downloaded again).
 const ONLY_DATE_CHANGED_IS_ROW_UPDATE: bool = cfg!(target_os = "linux");
 
+/// Fylvo: what this PC knows of its own uploads of a path.
+#[derive(Debug, Clone, Copy, Default)]
+struct UploadState {
+    /// The server refused the last upload: both sides changed.
+    refused: bool,
+    /// An upload was started and not finished.
+    started: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn plan_entry_actions(
     path: &PathBuf,
     mode: SyncMode,
@@ -1505,8 +1536,21 @@ fn plan_entry_actions(
     local: &LocalFileInfo,
     inventory: Option<&FileMetadata>,
     read_only: bool,
+    upload: UploadState,
     plan: &mut SyncPlan,
 ) {
+    // Fylvo: the server lists a new file as soon as its upload starts. Until that is finished
+    // there is nothing to compare with: no copy, download or upload. The server tells when it
+    // is, or removes it. Only what this PC started and did not finish is uploaded again.
+    if remote.is_some_and(upload_unfinished) {
+        if upload.started && local.exists && !local.is_directory {
+            plan.actions.push(SyncAction::QueueUpload {
+                path: path.clone(),
+                reason: UploadReason::Unfinished,
+            });
+        }
+        return;
+    }
     match (remote, local.exists) {
         (Some(remote_entry), true) => plan_entry_with_remote_and_local(
             path,
@@ -1515,6 +1559,7 @@ fn plan_entry_actions(
             local,
             inventory,
             read_only,
+            upload,
             plan,
         ),
         (Some(remote_entry), false) => {
@@ -1529,6 +1574,7 @@ fn plan_entry_actions(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_entry_with_remote_and_local(
     path: &PathBuf,
     mode: SyncMode,
@@ -1536,6 +1582,7 @@ fn plan_entry_with_remote_and_local(
     local: &LocalFileInfo,
     inventory: Option<&FileMetadata>,
     read_only: bool,
+    upload: UploadState,
     plan: &mut SyncPlan,
 ) {
     let remote_is_dir = remote.file_type == file_type::FOLDER;
@@ -1552,6 +1599,7 @@ fn plan_entry_with_remote_and_local(
             plan.actions.push(SyncAction::RenameLocalWithConflict {
                 original: path.clone(),
                 renamed: generate_conflict_path(path),
+                changed_only: false,
             });
         }
 
@@ -1593,29 +1641,15 @@ fn plan_entry_with_remote_and_local(
         return;
     }
 
-    if local.is_placeholder() && local.partial_on_disk() && !local.in_sync() {
-        return;
-    }
-
-    if (!etag_match || read_only || inventory.is_some_and(|row| row.conflict_state.is_some()))
-        && appeared_meanwhile(local)
-    {
-        plan.actions.push(SyncAction::RenameLocalWithConflict {
-            original: path.clone(),
-            renamed: generate_conflict_path(path),
-        });
-        plan.actions.push(SyncAction::CreatePlaceholderAndInventory {
-            path: path.clone(),
-            remote: remote.clone(),
-        });
-    } else if etag_match && !modify_date_match && ONLY_DATE_CHANGED_IS_ROW_UPDATE && local.in_sync() {
+    if etag_match && !modify_date_match && ONLY_DATE_CHANGED_IS_ROW_UPDATE && local.in_sync() {
         plan.actions.push(SyncAction::UpdateInventoryFromRemote {
             path: path.clone(),
             remote: remote.clone(),
             invalidate_all: false,
         });
     } else if !etag_match || !modify_date_match {
-        plan_file_actions(path, remote, local, plan);
+        let both_changed = upload.refused && !etag_match;
+        plan_file_actions(path, remote, local, read_only, both_changed, plan);
     } else if local_change_not_uploaded(local, inventory, read_only) {
         // Fylvo: the server has the version this file was changed from, so the change is
         // still to be uploaded. Before, a failed upload (for example refused for a moment
@@ -1636,18 +1670,14 @@ fn appeared_meanwhile(local: &LocalFileInfo) -> bool {
 
 /// Whether a local file with an inventory row holds a change that is not on the server: it is
 /// no synced placeholder or not in sync. Not an online-only placeholder (no local bytes, so no
-/// local change), not in a read-only drive (nothing can be uploaded there) and not while a
-/// conflict waits for the user's choice.
+/// local change), not in a read-only drive (nothing can be uploaded there).
 fn local_change_not_uploaded(
     local: &LocalFileInfo,
     inventory: Option<&FileMetadata>,
     read_only: bool,
 ) -> bool {
-    let Some(entry) = inventory else {
-        return false;
-    };
-    !read_only
-        && entry.conflict_state != Some(ConflictState::Pending)
+    inventory.is_some()
+        && !read_only
         && (!local.is_placeholder() || (!local.in_sync() && !local.partial_on_disk()))
 }
 
@@ -1703,12 +1733,36 @@ fn plan_file_actions(
     path: &PathBuf,
     remote: &FileResponse,
     local: &LocalFileInfo,
+    read_only: bool,
+    both_changed: bool,
     plan: &mut SyncPlan,
 ) {
-    if appeared_meanwhile(local) {
+    if !local.is_placeholder() || !local.in_sync() {
+        // Fylvo: in a read-only drive the local change can never be uploaded, and where the
+        // server has another version it refused the upload. Keep the local change as a conflict
+        // copy and take the server's version, instead of skipping it forever. Everywhere else
+        // the upload decides: the server knows whether its version is the one this file was
+        // changed from, the client may not (its own upload can be on the way).
+        if read_only || both_changed {
+            // Without all its bytes here it cannot be kept under another name.
+            if both_changed && local.is_placeholder() && local.partial_on_disk() {
+                return;
+            }
+            plan.actions.push(SyncAction::RenameLocalWithConflict {
+                original: path.clone(),
+                renamed: generate_conflict_path(path),
+                changed_only: true,
+            });
+            plan.actions
+                .push(SyncAction::CreatePlaceholderAndInventory {
+                    path: path.clone(),
+                    remote: remote.clone(),
+                });
+            return;
+        }
         plan.actions.push(SyncAction::QueueUpload {
             path: path.clone(),
-            reason: UploadReason::NotUploaded,
+            reason: UploadReason::RemoteMismatch,
         });
         return;
     }
@@ -1917,6 +1971,16 @@ mod tests {
         inventory: Option<&FileMetadata>,
         read_only: bool,
     ) -> SyncPlan {
+        plan_after(UploadState::default(), remote, local, inventory, read_only)
+    }
+
+    fn plan_after(
+        upload: UploadState,
+        remote: Option<&FileResponse>,
+        local: &LocalFileInfo,
+        inventory: Option<&FileMetadata>,
+        read_only: bool,
+    ) -> SyncPlan {
         let mut plan = SyncPlan::default();
         let path = PathBuf::from(r"C:\S\x");
         plan_entry_actions(
@@ -1926,6 +1990,7 @@ mod tests {
             local,
             inventory,
             read_only,
+            upload,
             &mut plan,
         );
         plan
@@ -1988,18 +2053,15 @@ mod tests {
     }
 
     #[test]
-    fn remote_and_local_changes_keep_both() {
+    fn local_change_is_uploaded_unless_read_only() {
         let server = remote(false, "e2");
         let known = inventory("e1");
+        // The server decides whether its version is the one the file was changed from.
         assert_eq!(
             kinds(&plan_one(Some(&server), &modified(), Some(&known), false)),
-            ["conflict_copy", "create"]
+            ["upload"]
         );
-        // A create arriving before its upload is also a conflict.
-        assert_eq!(
-            kinds(&plan_one(Some(&server), &normal(false), None, false)),
-            ["conflict_copy", "create"]
-        );
+        assert_eq!(kinds(&plan_one(Some(&server), &normal(false), None, false)), ["upload"]);
         // Read-only drive: keep the local change as a copy, take the server's version.
         assert_eq!(
             kinds(&plan_one(Some(&server), &modified(), Some(&known), true)),
@@ -2008,37 +2070,51 @@ mod tests {
     }
 
     #[test]
-    fn conflict_keeps_local_bytes_and_only_restores_remote_after_a_successful_move() {
-        use crate::drive::utils::move_no_replace;
-
-        let dir = tempfile::tempdir().unwrap();
-        let original = dir.path().join("notes.txt");
-        let mut known = inventory("e1");
-        for upload_first in [false, true] {
-            known.conflict_state = upload_first.then_some(ConflictState::Pending);
-            fs::write(&original, b"local edits").unwrap();
-            let mut plan = SyncPlan::default();
-            plan_entry_actions(
-                &original, SyncMode::PathOnly, Some(&remote(false, "e2")),
-                &modified(), Some(&known), false, &mut plan,
-            );
-            let [SyncAction::RenameLocalWithConflict { original: from, renamed },
-                SyncAction::CreatePlaceholderAndInventory { path: restore, .. }] = plan.actions.as_slice()
-            else {
-                panic!("the local copy must be saved before the original is restored");
-            };
-
-            fs::write(renamed, b"older conflict copy").unwrap();
-            assert!(move_no_replace(from, renamed).is_err());
-            assert_eq!(fs::read(from).unwrap(), b"local edits");
-            assert_eq!(fs::read(renamed).unwrap(), b"older conflict copy");
-
-            fs::remove_file(renamed).unwrap();
-            move_no_replace(from, renamed).unwrap();
-            fs::write(restore, b"server edits").unwrap();
-            assert_eq!(fs::read(renamed).unwrap(), b"local edits");
-            assert_eq!(fs::read(restore).unwrap(), b"server edits");
+    fn a_change_the_server_refused_is_kept_as_a_copy() {
+        let refused = UploadState { refused: true, started: false };
+        let (server, mut known) = (remote(false, "e2"), inventory("e1"));
+        for local in [modified(), normal(false)] {
+            let plan = plan_after(refused, Some(&server), &local, Some(&known), false);
+            assert_eq!(kinds(&plan), ["conflict_copy", "create"]);
         }
+        // New on both sides.
+        let plan = plan_after(refused, Some(&server), &normal(false), None, false);
+        assert_eq!(kinds(&plan), ["conflict_copy", "create"]);
+        // Not what has no bytes here, what is in sync, and what the server has the old version of.
+        let online_only_changed = local(false, state(false, true));
+        assert!(plan_after(refused, Some(&server), &online_only_changed, Some(&known), false).actions.is_empty());
+        let plan = plan_after(refused, Some(&server), &hydrated_in_sync(false), Some(&known), false);
+        assert_eq!(kinds(&plan), ["update"]);
+        let plan = plan_after(refused, Some(&remote(false, "e1")), &modified(), Some(&known), false);
+        assert_eq!(kinds(&plan), ["upload"]);
+        let plan = plan_after(refused, None, &modified(), Some(&known), false);
+        assert_eq!(kinds(&plan), ["upload"]);
+        // A conflict an older version left waiting for the user is tried again first.
+        known.conflict_state = Some(crate::inventory::ConflictState::Pending);
+        assert_eq!(kinds(&plan_one(Some(&server), &modified(), Some(&known), false)), ["upload"]);
+    }
+
+    #[test]
+    fn a_file_on_the_server_that_is_not_finished_is_waited_for() {
+        let mut server = remote(false, "e0");
+        server.metadata = Some(HashMap::from([(metadata::UPLOAD_SESSION_ID.to_string(), "s".to_string())]));
+        let known = inventory("e1");
+        let refused = UploadState { refused: true, started: false };
+        for local in [LocalFileInfo::missing(), normal(false), modified(), hydrated_in_sync(false), normal(true)] {
+            for known in [None, Some(&known)] {
+                for read_only in [false, true] {
+                    let plan = plan_after(refused, Some(&server), &local, known, read_only);
+                    assert!(plan.actions.is_empty() && plan.walk_requests.is_empty(), "{local:?}: {plan:?}");
+                }
+            }
+        }
+        // Started by this PC: uploaded again (which removes what is left of it there).
+        let own = UploadState { refused: false, started: true };
+        assert_eq!(kinds(&plan_after(own, Some(&server), &normal(false), None, false)), ["upload"]);
+        assert!(plan_after(own, Some(&server), &LocalFileInfo::missing(), None, false).actions.is_empty());
+        // A finished empty file is a file like any other.
+        server.metadata = None;
+        assert_eq!(kinds(&plan_one(Some(&server), &LocalFileInfo::missing(), None, false)), ["create"]);
     }
 
     #[test]
@@ -2060,10 +2136,8 @@ mod tests {
         assert!(plan_one(Some(&server), &online_only_changed, Some(&known), false)
             .actions
             .is_empty());
-        assert_eq!(kinds(&plan_one(Some(&server), &modified(), Some(&known), true)), ["conflict_copy", "create"]);
-        let mut waiting = inventory("e1");
-        waiting.conflict_state = Some(ConflictState::Pending);
-        assert_eq!(kinds(&plan_one(Some(&server), &modified(), Some(&waiting), false)), ["conflict_copy", "create"]);
+        // Not in a read-only drive.
+        assert!(plan_one(Some(&server), &modified(), Some(&known), true).actions.is_empty());
     }
 
     #[test]

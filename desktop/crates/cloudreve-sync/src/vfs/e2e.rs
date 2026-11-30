@@ -301,6 +301,21 @@ async fn the_drive_reads_and_writes_like_a_folder() {
     let expected: u64 = 11 + 10; // "server edit" and "local edit"
     wait_for("pinned folder loaded", || async { drive.status().pinned_bytes >= expected }).await;
 
+    // Before a removal: a file still open for writing is named, a closed one is waited for.
+    let m = mnt.clone();
+    let mut open = fs(move || std::fs::File::create(m.join("docs/last.txt")).unwrap()).await;
+    let open = fs(move || {
+        open.write_all(b"last").unwrap();
+        open
+    })
+    .await;
+    assert_eq!(drive.finish_uploads().await.unwrap(), ["docs/last.txt"]);
+    fs(move || drop(open)).await;
+    // The kernel reports the close a moment later.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(drive.finish_uploads().await.unwrap().is_empty());
+    assert_eq!(server_bytes(server, "docs/last.txt").await.unwrap(), b"last");
+
     drive.stop();
     assert!(!mounted(&mnt));
     assert_eq!(drive.unsent_count().unwrap(), 0);
@@ -356,9 +371,10 @@ async fn offline_only_cached_files_are_there_and_changes_wait() {
     assert_eq!(mkdir.unwrap_err().raw_os_error(), Some(libc::ENETUNREACH));
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(drive.status().changes_waiting, 1);
+    assert_eq!(drive.finish_uploads().await.unwrap(), ["cached.txt"]);
     drive.stop();
     let kept = setup.home.path().join("kept");
-    assert_eq!(drive.export_unsent(&kept).unwrap(), 1);
+    assert_eq!(drive.export_unsent(&kept, false).unwrap(), 1);
     assert_eq!(std::fs::read_to_string(kept.join("cached.txt")).unwrap(), "edited offline");
 }
 

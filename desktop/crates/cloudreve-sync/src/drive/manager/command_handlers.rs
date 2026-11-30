@@ -92,27 +92,6 @@ impl DriveManager {
                             .send(Err(anyhow::anyhow!("No drive found for path: {:?}", path)));
                     });
                 }
-                ManagerCommand::ResolveConflict {
-                    drive_id,
-                    file_id,
-                    path,
-                    action,
-                } => {
-                    // Fylvo: counted for the updater (activity.rs).
-                    let busy = crate::activity::enter().await;
-                    spawn(async move {
-                        let _busy = busy;
-                        let drive = manager.get_drive(&drive_id).await;
-                        if let Some(drive) = drive {
-                            let result = drive.resolve_conflict(action, file_id, path).await;
-                            if let Err(e) = result {
-                                tracing::error!(target: "drive::manager", error = %e, "Failed to resolve conflict");
-                            }
-                        } else {
-                            tracing::error!(target: "drive::manager", "No drive found for drive_id: {:?}", drive_id);
-                        }
-                    });
-                }
                 ManagerCommand::CopyShareLink { path } => {
                     spawn(async move {
                         match manager.handle_copy_share_link(path).await {

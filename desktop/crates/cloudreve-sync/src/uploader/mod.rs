@@ -16,6 +16,7 @@ pub use error::{UploadError, UploadResult};
 pub use progress::{ProgressCallback, ProgressUpdate};
 pub use session::UploadSession;
 
+use crate::drive::sync_folder::SyncFolder;
 use crate::inventory::InventoryDb;
 use cloudreve_api::{Client as CrClient, api::ExplorerApi};
 use reqwest::Client as HttpClient;
@@ -36,6 +37,8 @@ pub struct UploaderConfig {
     pub retry_max_delay: Duration,
     /// Request timeout for chunk uploads
     pub request_timeout: Duration,
+    /// Fylvo: the sync folder the file is in. Another folder at its path is not read.
+    pub folder: Option<Arc<SyncFolder>>,
 }
 
 impl Default for UploaderConfig {
@@ -45,6 +48,7 @@ impl Default for UploaderConfig {
             retry_base_delay: Duration::from_secs(1),
             retry_max_delay: Duration::from_secs(30),
             request_timeout: Duration::from_secs(60),
+            folder: None,
         }
     }
 }
@@ -145,15 +149,7 @@ impl Uploader {
                     session_id = %session.session_id(),
                     "Found existing upload session, removing it"
                 );
-                if let Err(e) = self.delete_remote_session(&session).await {
-                    warn!(
-                        target: "uploader",
-                        session_id = %session.session_id(),
-                        error = %e,
-                        "Failed to delete remote upload session, will continue with new session"
-                    );
-                }
-                self.cleanup_session(&session).await?;
+                self.remove_session(&session).await?;
                 self.create_session(&params).await?
             }
             None => {
@@ -201,7 +197,7 @@ impl Uploader {
                     error = %e,
                     "Upload failed"
                 );
-                if let Err(e) = self.delete_remote_session(&session).await {
+                if let Err(e) = self.remove_session(&session).await {
                     warn!(
                         target: "uploader",
                         local_path = %params.local_path.display(),
@@ -209,9 +205,7 @@ impl Uploader {
                         "Failed to delete remote upload session"
                     );
                 }
-                // Clean up session from database
-                self.cleanup_session(&session).await?;
-                Err(e.into())
+                Err(e)
             }
         }
     }
@@ -360,20 +354,24 @@ impl Uploader {
         Ok(())
     }
 
-    /// Delete the remote upload session (cancel on server side)
-    pub async fn delete_remote_session(&self, session: &UploadSession) -> UploadResult<()> {
+    /// Cancel an upload session on the server. Fylvo: kept here until the server answered, so
+    /// the next upload of the file removes what is left of it there. The server would else take
+    /// the unfinished file for someone else's.
+    async fn remove_session(&self, session: &UploadSession) -> Result<()> {
         use cloudreve_api::models::explorer::DeleteUploadSessionService;
 
         let request = DeleteUploadSessionService {
             id: session.session_id().to_string(),
             uri: session.remote_uri.clone(),
         };
-
-        self.cr_client
-            .delete_upload_session(&request)
-            .await
-            .map_err(|e| UploadError::SessionDeletionFailed(e.to_string()))?;
-
+        if let Err(e) = self.cr_client.delete_upload_session(&request).await {
+            let e = anyhow::Error::from(e);
+            if crate::tasks::upload::is_temporary(&e) {
+                return Err(e.context("failed to delete the upload session"));
+            }
+            warn!(target: "uploader", session_id = %session.session_id(), error = %e, "The server has no such upload session");
+        }
+        self.cleanup_session(session).await?;
         Ok(())
     }
 }

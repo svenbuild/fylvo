@@ -1,15 +1,16 @@
 use crate::drive::guard::is_under_any_case;
+use crate::drive::sync_folder::SyncFolder;
 use crate::inventory::{InventoryDb, NewTaskRecord, TaskRecord, TaskStatus, TaskUpdate};
 use crate::tasks::download::DownloadTask;
 use crate::tasks::types::{TaskKind, TaskPayload, TaskProgress};
 use crate::tasks::upload::UploadTask;
 use anyhow::{Context, Result, anyhow};
 use cloudreve_api::Client;
-use dashmap::DashMap;
+use dashmap::{DashMap, mapref::entry::Entry};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::{
     Mutex, Notify, Semaphore,
@@ -19,6 +20,9 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
+
+/// How often a transfer looks whether a missing sync folder is back.
+const FOLDER_POLL: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 2000 });
 
 #[derive(Debug, Clone)]
 pub struct TaskQueueConfig {
@@ -37,6 +41,7 @@ pub struct TaskQueue {
     pub inventory: Arc<InventoryDb>,
     pub sync_path: PathBuf,
     pub remote_base: String,
+    pub(crate) folder: Arc<SyncFolder>,
     mount_commands: UnboundedSender<crate::drive::commands::MountCommand>,
     config: TaskQueueConfig,
     semaphore: Arc<Semaphore>,
@@ -54,8 +59,8 @@ pub struct TaskQueue {
     /// Fylvo: cancels a running upload including its chunk workers, which aborting the task
     /// handle alone does not stop.
     cancel_tokens: DashMap<String, CancellationToken>,
-    /// Fylvo: files with an upload waiting to be queued later (see `upload_later`).
-    later: DashMap<String, ()>,
+    /// Fylvo: files with an upload waiting to be queued later, and when (see `upload_later`).
+    later: DashMap<String, (PathBuf, Instant)>,
 }
 
 struct InFlight(Arc<TaskQueue>);
@@ -75,6 +80,7 @@ impl TaskQueue {
         config: TaskQueueConfig,
         sync_path: PathBuf,
         remote_base: String,
+        folder: Arc<SyncFolder>,
         mount_commands: UnboundedSender<crate::drive::commands::MountCommand>,
     ) -> Arc<Self> {
         let drive_id = drive_id.into();
@@ -88,6 +94,7 @@ impl TaskQueue {
             cr_client,
             sync_path,
             remote_base,
+            folder,
             mount_commands,
             config: sanitized_config,
             semaphore: Arc::new(Semaphore::new(max_concurrent)),
@@ -186,27 +193,39 @@ impl TaskQueue {
         )
     }
 
-    pub(crate) async fn finish_uploads_for_removal(&self) -> Result<()> {
-        loop {
-            {
-                let mut closed = self.closed_to_uploads.lock().unwrap();
-                let active = self.list_active_tasks()?.iter().any(|task| task.task_type == "upload");
-                if !active && self.inflight.load(Ordering::SeqCst) == 0 {
-                    if let Some(failed) = self.inventory.unresolved_failures(Some(&self.drive_id))?
-                        .into_iter().find(|task| task.task_type == "upload" && std::path::Path::new(&task.local_path).exists())
-                    {
-                        anyhow::bail!("{}: {}",
-                            t!("removeUploadFailed", "name" => failed.local_path),
-                            failed.error.unwrap_or_default());
-                    }
-                    if self.later.is_empty() {
-                        *closed = true;
-                        return Ok(());
-                    }
-                }
+    /// Uploads queued or running. A running one counts until its retry is in `later`.
+    fn uploads_active(&self) -> Result<bool> {
+        Ok(!self.cancel_tokens.is_empty()
+            || self.list_active_tasks()?.iter().any(|task| task.task_type == TaskKind::Upload.as_str()))
+    }
+
+    /// Fylvo: before the drive is removed: the uploads that wait for a retry are tried now, then
+    /// all are waited for (as long as the sync folder is there and the drive runs).
+    pub(crate) async fn finish_uploads(&self) -> Result<()> {
+        let waiting: Vec<String> = self.later.iter().map(|entry| entry.key().clone()).collect();
+        for key in waiting {
+            if let Some((_, (path, _))) = self.later.remove(&key) {
+                self.enqueue(TaskPayload::upload(path)).await?;
             }
+        }
+        while self.uploads_active()?
+            && self.folder.is_original()
+            && !self.is_shut_down()
+        {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+        Ok(())
+    }
+
+    pub(crate) fn is_shut_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
+    }
+
+    /// Fylvo: take no more uploads, unless one is queued, running or waiting for a retry.
+    pub(crate) fn close_to_uploads(&self) -> Result<bool> {
+        let mut closed = self.closed_to_uploads.lock().unwrap();
+        *closed = !self.uploads_active()? && self.later.is_empty();
+        Ok(*closed)
     }
 
     pub async fn ongoing_progress(&self) -> Vec<TaskProgress> {
@@ -260,6 +279,7 @@ impl TaskQueue {
         self.task_handles.clear();
         self.task_paths.clear();
         self.progress.clear();
+        self.later.clear();
     }
 
     /// Cancel all tasks for a given path or its descendants.
@@ -413,6 +433,11 @@ impl TaskQueue {
     }
 
     async fn execute_task(self: Arc<Self>, task: QueuedTask) {
+        // Fylvo: nothing is read from or written to a folder that took the place of the sync
+        // folder. The task stays pending until that one is back.
+        while !self.folder.is_original() {
+            tokio::time::sleep(FOLDER_POLL).await;
+        }
         // Check if task was cancelled while in the channel queue
         match self.inventory.get_task_status(&task.task_id) {
             Ok(Some(TaskStatus::Cancelled)) => {
@@ -520,10 +545,10 @@ impl TaskQueue {
                     TaskStatus::Running,
                     TaskStatus::Completed,
                 );
-                self.cleanup_task_entry(&task.task_id).await;
                 if matches!(completed, Ok(true)) {
                     self.upload_later(path, delay, busy);
                 }
+                self.cleanup_task_entry(&task.task_id).await;
                 return;
             }
             // Fylvo: stopped by a shutdown: the row stays Running, so the next start resumes it.
@@ -558,25 +583,24 @@ impl TaskQueue {
                     error = ?err,
                     "Task execution failed"
                 );
-                // Fylvo: refused with 40905 while a case rename may be on its way (see
-                // `drive/case.rs`): tried again a little later, a few times. Not after a cancel.
+                // Fylvo: every failed upload is tried again by itself, after a wait that fits the
+                // failure. Refused with 40905 while a case rename may be on its way (see
+                // `drive/case.rs`): a few times only. Not after a cancel.
                 let cancelled = matches!(
                     self.inventory.get_task_status(&task.task_id),
                     Ok(Some(TaskStatus::Cancelled))
                 );
                 let path = &task.payload.local_path;
-                let mut retry = None;
-                let mut conflict = false;
-                if task.payload.kind == TaskKind::Upload && !cancelled {
-                    use crate::tasks::upload;
-                    if upload::is_conflict_error(&err) {
-                        conflict = true;
-                    } else if upload::is_temporary(&err) {
-                        retry = Some(upload::automatic_retry_after(path));
-                    } else if crate::drive::case::is_name_case_taken(&err) {
-                        retry = upload::retry_name_taken_after(path);
+                let failed_upload = task.payload.kind == TaskKind::Upload && !cancelled;
+                let retry = match failed_upload {
+                    false => None,
+                    true if crate::drive::case::is_name_case_taken(&err) => {
+                        crate::tasks::upload::retry_name_taken_after(path)
                     }
-                }
+                    true => Some(crate::tasks::upload::automatic_retry_after(path)),
+                };
+                // The sync keeps both versions, if the server's one is finished.
+                let conflict = failed_upload && crate::tasks::upload::is_conflict_error(&err);
                 if let Err(update_err) = self.inventory.update_task(
                     &task.task_id,
                     TaskUpdate {
@@ -619,28 +643,42 @@ impl TaskQueue {
             info!(target: "tasks::queue", drive = %self.drive_id, path = %path.display(), "Upload skipped, local changes are not sent to the server on this platform");
             return;
         }
-        // One waiting upload per file, however many uploads ask for one meanwhile (on Windows
-        // all spellings of a name are one file).
-        let key = crate::drive::case::disk_key(&path.to_string_lossy());
-        if self.later.insert(key.clone(), ()).is_some() {
+        if delay.is_zero() {
+            let closed = self.closed_to_uploads.lock().unwrap();
+            self.enqueue_again(path, *closed);
             return;
         }
+        // One waiting upload per file, the earliest, however many uploads ask for one meanwhile
+        // (on Windows all spellings of a name are one file).
+        let key = crate::drive::case::disk_key(&path.to_string_lossy());
+        let due = Instant::now() + delay;
+        match self.later.entry(key.clone()) {
+            Entry::Occupied(waiting) if waiting.get().1 <= due => return,
+            Entry::Occupied(mut waiting) => {
+                waiting.insert((path, due));
+            }
+            Entry::Vacant(free) => {
+                free.insert((path, due));
+            }
+        }
+        // A waiting retry counts as work for the updater until it is queued. One far away does
+        // not hold back an update: the next start looks at every file anyway.
+        let busy = (delay <= crate::tasks::upload::RETRY_FAILED_AFTER).then_some(busy);
         let queue = Arc::clone(self);
-        // A waiting retry counts as work for the updater until it is queued.
         tokio::spawn(async move {
             let _busy = busy;
-            if !delay.is_zero() {
-                tokio::time::sleep(delay).await;
-            }
+            tokio::time::sleep(delay).await;
             let closed = queue.closed_to_uploads.lock().unwrap();
-            queue.later.remove(&key);
-            if crate::tasks::upload::permanently_failed(&path) {
-                return;
-            }
-            if let Err(err) = queue.enqueue_locked(TaskPayload::upload(path.clone()), *closed) {
-                warn!(target: "tasks::queue", drive = %queue.drive_id, path = %path.display(), error = %err, "Failed to queue the upload again");
+            if let Some((_, (path, _))) = queue.later.remove_if(&key, |_, (_, at)| *at == due) {
+                queue.enqueue_again(path, *closed);
             }
         });
+    }
+
+    fn enqueue_again(&self, path: PathBuf, closed: bool) {
+        if let Err(err) = self.enqueue_locked(TaskPayload::upload(path.clone()), closed) {
+            warn!(target: "tasks::queue", drive = %self.drive_id, path = %path.display(), error = %err, "Failed to queue the upload again");
+        }
     }
 
     async fn run_placeholder_task(&self, task: &QueuedTask) -> Result<TaskRunState> {
@@ -688,6 +726,7 @@ impl TaskQueue {
                     self.sync_path.clone(),
                     self.remote_base.clone(),
                     Arc::clone(&self.progress),
+                    Arc::clone(&self.folder),
                 )
                 .with_cancel_token(token);
 

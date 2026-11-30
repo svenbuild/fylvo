@@ -741,9 +741,6 @@ impl Mount {
             tracing::debug!(target: "drive::guard", id = %self.id, path = %payload.local_path.display(), "Upload skipped, local changes are not sent to the server on this platform yet");
             return Ok(());
         }
-        if crate::tasks::upload::permanently_failed(&payload.local_path) {
-            return Ok(());
-        }
         if self.is_read_only() {
             self.refuse_read_only_change(&payload.local_path).await;
             return Ok(());

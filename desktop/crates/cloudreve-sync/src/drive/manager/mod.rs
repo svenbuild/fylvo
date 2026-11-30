@@ -5,7 +5,8 @@ mod types;
 pub use types::*;
 
 use crate::drive::commands::ManagerCommand;
-use crate::drive::mounts::{Credentials, DriveConfig, Mount};
+use crate::drive::mounts::{Credentials, DriveConfig, Mount, not_uploaded, unregister_folder};
+use crate::drive::sync_folder::{self, SYNC_FOLDER_ID};
 use crate::EventBroadcaster;
 use crate::inventory::InventoryDb;
 use crate::tasks::TaskProgress;
@@ -20,8 +21,10 @@ use tokio::sync::{Mutex, RwLock, mpsc};
 pub struct DriveManager {
     pub(super) drives: Arc<RwLock<HashMap<String, Arc<Mount>>>>,
     config_dir: PathBuf,
+    /// Fylvo: drives that could not be started, tried again (`retry_unavailable`).
     unavailable: Mutex<HashMap<String, DriveConfig>>,
-    removal_lock: Mutex<()>,
+    /// Fylvo: one drive at a time is started again or removed.
+    changing: Mutex<()>,
     pub(super) inventory: Arc<InventoryDb>,
     pub(super) command_tx: mpsc::UnboundedSender<ManagerCommand>,
     pub(super) command_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<ManagerCommand>>>>,
@@ -49,7 +52,7 @@ impl DriveManager {
         Ok(Self {
             config_dir,
             unavailable: Mutex::new(HashMap::new()),
-            removal_lock: Mutex::new(()),
+            changing: Mutex::new(()),
             drives: Arc::new(RwLock::new(HashMap::new())),
             inventory,
             command_tx,
@@ -96,7 +99,12 @@ impl DriveManager {
             let mut waiting = self.unavailable.lock().await;
             waiting.extend(state.drives.into_iter().map(|config| (config.id.clone(), config)));
         }
+        let _ = self.inventory.delete_expired_upload_sessions();
         self.retry_unavailable(true).await;
+        // With the identities of the sync folders (see `retry_unavailable`).
+        if let Err(e) = self.persist().await {
+            tracing::warn!(target: "drive", error = ?e, "Failed to persist the drives");
+        }
         if self.unavailable.lock().await.is_empty() && self.drives.read().await.is_empty() {
             self.event_broadcaster.no_drive();
         }
@@ -112,16 +120,30 @@ impl DriveManager {
         Ok(())
     }
 
-    async fn retry_unavailable(&self, notify: bool) {
-        let mut waiting = self.unavailable.lock().await;
-        for config in waiting.values().cloned().collect::<Vec<_>>() {
+    /// Fylvo: start the drives that could not be started. `at_start`: a sync folder is the one
+    /// that is there. Later only the one it was before: a folder that takes the place of a
+    /// missing one while the app runs is not synced.
+    async fn retry_unavailable(&self, at_start: bool) {
+        let waiting: Vec<DriveConfig> = self.unavailable.lock().await.values().cloned().collect();
+        for mut config in waiting {
+            let _changing = self.changing.lock().await;
+            if !self.unavailable.lock().await.contains_key(&config.id) {
+                continue; // removed meanwhile
+            }
+            if at_start {
+                if remember_sync_folder(&mut config) {
+                    self.unavailable.lock().await.insert(config.id.clone(), config.clone());
+                }
+            } else if !same_sync_folder(&config) {
+                continue;
+            }
             match self.add_drive(config.clone()).await {
                 Ok(_) => {
-                    waiting.remove(&config.id);
+                    self.unavailable.lock().await.remove(&config.id);
                 }
                 Err(e) => {
                     tracing::warn!(target: "drive", drive_id = %config.id, error = ?e, "Drive unavailable");
-                    if notify {
+                    if at_start {
                         crate::utils::toast::send_warning_toast(
                             &t!("driveLoadFailed"),
                             &t!("driveWillRetry", "name" => config.name),
@@ -132,15 +154,23 @@ impl DriveManager {
         }
     }
 
+    /// Fylvo: the drives that could not be started. One that just started can be in both lists.
+    async fn not_started(&self) -> Vec<DriveConfig> {
+        let waiting: Vec<DriveConfig> = self.unavailable.lock().await.values().cloned().collect();
+        let drives = self.drives.read().await;
+        waiting.into_iter().filter(|config| !drives.contains_key(&config.id)).collect()
+    }
+
     /// Persist drive configurations to disk
     pub async fn persist(&self) -> Result<()> {
         let config_file = self.get_config_file();
         let waiting = self.unavailable.lock().await;
         let write_guard = self.drives.write().await;
+        let not_started = waiting.values().filter(|config| !write_guard.contains_key(&config.id));
 
         tracing::debug!(target: "drive", path = %config_file.display(), count = write_guard.len(), "Persisting drive configurations");
 
-        let mut new_state = DriveState { drives: waiting.values().cloned().collect() };
+        let mut new_state = DriveState { drives: not_started.cloned().collect() };
 
         // Update drive states from underlying mounts
         for (_, mount) in write_guard.iter() {
@@ -178,12 +208,11 @@ impl DriveManager {
 
     /// Add a new drive
     pub async fn add_drive(&self, mut config: DriveConfig) -> Result<String> {
-        if config.mode == crate::DriveMode::Sync {
-            anyhow::ensure!(
-                std::fs::symlink_metadata(&config.sync_path).is_ok_and(|meta| meta.is_dir()),
-                "{}", t!("syncFolderUnavailable")
-            );
-        }
+        // Fylvo: a missing folder would count as everything deleted.
+        anyhow::ensure!(
+            remember_sync_folder(&mut config) || config.mode != crate::DriveMode::Sync,
+            "{}", t!("syncFolderUnavailable")
+        );
         // Fetch favicon if icon_path is not set or doesn't exist
         if config.icon_path.is_none()
             || !config
@@ -284,81 +313,121 @@ impl DriveManager {
     /// Remove a drive by ID
     ///
     /// This will:
-    /// 1. Stop and delete the mount (unregister sync root, cleanup inventory)
-    /// 2. Remove the drive from the manager's drive map
+    /// 1. Wait for its uploads. If files did not reach the server, they are returned and nothing
+    ///    is removed. With `force` (the user's answer to that) it does not wait or ask.
+    /// 2. Stop and delete the mount (unregister sync root, cleanup inventory)
+    /// 3. Remove the drive from the manager's drive map
     ///
     /// Note: The caller is responsible for calling `persist()` after this to save the config.
-    pub async fn remove_drive(&self, id: &str) -> Result<Option<DriveConfig>> {
-        let _removing = self.removal_lock.lock().await;
-        if let Some(config) = self.unavailable.lock().await.remove(id) {
-            return Ok(Some(config));
-        }
+    pub async fn remove_drive(&self, id: &str, force: bool) -> Result<Vec<String>> {
         // Fylvo: counted for the updater until the drive is cleaned up (activity.rs).
         let _busy = crate::activity::enter().await;
-
-        // Fylvo (Linux): a virtual drive keeps the changes that never reached the server. It
-        // stays registered until they are saved; if that fails, removing can be tried again.
-        #[cfg(target_os = "linux")]
-        if let Some(mount) = self.get_drive(id).await {
-            if let Some(vfs) = &mount.vfs {
-                let name = mount.get_config().await.name;
-                // While still mounted: complete changed files (fails offline, nothing removed).
-                vfs.prepare_removal().await?;
-                vfs.finish_uploads_for_removal().await?;
-                // Unmount (no write after this), let running uploads finish, then save the rest.
-                vfs.stop();
-                vfs.wait_idle().await;
-                if vfs.unsent_count()? > 0 {
-                    let folder: String = name
-                        .chars()
-                        .map(|c| if c == '/' || c.is_control() { '_' } else { c })
-                        .collect();
-                    let folder = match folder.trim() {
-                        "" | "." | ".." => "Fylvo".to_string(),
-                        other => other.to_string(),
-                    };
-                    // A new folder each time: an earlier export is never overwritten.
-                    let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
-                    let parent = dirs::home_dir().unwrap_or_default().join("Fylvo not uploaded");
-                    let mut target = parent.join(format!("{folder} {stamp}"));
-                    let mut n = 2;
-                    while target.exists() {
-                        target = parent.join(format!("{folder} {stamp} ({n})"));
-                        n += 1;
-                    }
-                    let saved = vfs.export_unsent(&target).map_err(|e| {
-                        tracing::error!(target: "drive::manager", error = %e, "Failed to save changes not uploaded");
-                        anyhow::anyhow!(
-                            "the changes not uploaded yet could not be saved ({e}); the drive is unmounted until the app starts again"
-                        )
-                    })?;
-                    crate::utils::toast::send_general_text_toast(
-                        &t!("vfsUnsentSavedTitle"),
-                        &t!("vfsUnsentSavedMessage", "count" => saved, "folder" => target.display()),
-                    );
-                }
+        // Not under the lock: the user may remove the drive without waiting any longer.
+        if let Some(mount) = self.get_drive(id).await.filter(|_| !force) {
+            let open = mount.finish_uploads().await?;
+            if !open.is_empty() && self.get_drive(id).await.is_some() {
+                return Ok(open);
             }
         }
 
-        let Some(mount) = self.get_drive(id).await else {
-            return Ok(None);
-        };
-        if !mount.is_virtual() {
-            anyhow::ensure!(mount.sync_folder_available(), "{}", t!("syncFolderUnavailable"));
-            mount.task_queue.finish_uploads_for_removal().await?;
+        let _changing = self.changing.lock().await;
+        let not_started = self.not_started().await.into_iter().find(|config| config.id == id);
+        if let Some(config) = not_started {
+            let open = self.clean_up_unavailable(&config, force)?;
+            if !open.is_empty() {
+                return Ok(open);
+            }
+            self.unavailable.lock().await.remove(id);
+        } else if let Some(mount) = self.get_drive(id).await {
+            #[cfg(target_os = "linux")]
+            if let Some(vfs) = &mount.vfs {
+                self.save_unsent(&mount, vfs, force).await?;
+            }
+            let removed = mount.delete(force).await.context("Failed to delete mount");
+            // Stopped half way: started again like any drive that could not be started.
+            if removed.is_err() {
+                let config = mount.get_config().await;
+                self.unavailable.lock().await.insert(id.to_string(), config);
+            }
+            self.drives.write().await.remove(id);
+            removed?;
+        } else {
+            return Ok(Vec::new());
         }
-        let config = mount.get_config().await;
-        mount.delete().await.context("Failed to delete mount")?;
-        self.drives.write().await.remove(id);
 
         // Broadcast no_drive event if no drives remain
-        if self.drives.read().await.is_empty() {
+        if self.unavailable.lock().await.is_empty() && self.drives.read().await.is_empty() {
             self.event_broadcaster.no_drive();
         }
 
         tracing::info!(target: "drive::manager", drive_id = %id, "Drive removed successfully");
 
-        Ok(Some(config))
+        Ok(Vec::new())
+    }
+
+    /// Fylvo: what `Mount::delete` does, for a drive that is not started. Returns the files that
+    /// did not reach the server, then nothing is cleaned up (unless `force`).
+    fn clean_up_unavailable(&self, config: &DriveConfig, force: bool) -> Result<Vec<String>> {
+        #[cfg(target_os = "linux")]
+        if config.mode == crate::DriveMode::Drive {
+            let drive = crate::vfs::UnmountedDrive::open(crate::vfs::data_dir(&config.id))
+                .and_then(|drive| drive.map(|drive| Ok((drive.unsent()?, drive))).transpose());
+            match drive {
+                Ok(None) => {}
+                Ok(Some((unsent, drive))) => {
+                    if !unsent.is_empty() {
+                        if !force {
+                            return Ok(unsent);
+                        }
+                        let target = unsent_folder(&config.name);
+                        let saved = drive.export_unsent(&target, true)?;
+                        tell_unsent_saved(saved, &target);
+                    }
+                    drive.delete_data(&config.sync_path);
+                }
+                // Not readable: its folder stays as it is.
+                Err(e) if force => {
+                    tracing::error!(target: "drive::manager", drive_id = %config.id, error = ?e, "The store of the removed drive stays");
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if !force && config.mode == crate::DriveMode::Sync {
+            let open = not_uploaded(&self.inventory, &config.id)?;
+            if !open.is_empty() {
+                return Ok(open);
+            }
+        }
+        unregister_folder(config, force)?;
+        self.inventory.nuke_drive(&config.id)?;
+        Ok(Vec::new())
+    }
+
+    /// Fylvo (Linux): a virtual drive keeps the changes that never reached the server. It stays
+    /// registered until they are saved; if that fails, removing can be tried again.
+    #[cfg(target_os = "linux")]
+    async fn save_unsent(&self, mount: &Mount, vfs: &crate::vfs::VirtualDrive, force: bool) -> Result<()> {
+        // While still mounted: complete changed files (fails offline, nothing removed).
+        if let Err(e) = vfs.prepare_removal().await {
+            if !force {
+                return Err(e);
+            }
+            tracing::warn!(target: "drive::manager", error = %e, "Saving changed files as far as they are here");
+        }
+        // Unmount (no write after this), let running uploads finish, then save the rest.
+        vfs.stop();
+        vfs.wait_idle().await;
+        if vfs.unsent_count()? > 0 {
+            let target = unsent_folder(&mount.get_config().await.name);
+            let saved = vfs.export_unsent(&target, force).map_err(|e| {
+                tracing::error!(target: "drive::manager", error = %e, "Failed to save changes not uploaded");
+                anyhow::anyhow!(
+                    "the changes not uploaded yet could not be saved ({e}); the drive is unmounted until the app starts again"
+                )
+            })?;
+            tell_unsent_saved(saved, &target);
+        }
+        Ok(())
     }
 
     /// Fylvo: whether `path` lies inside the folder of a drive or contains one (a new drive
@@ -366,8 +435,12 @@ impl DriveManager {
     pub async fn path_overlaps(&self, path: &Path) -> bool {
         // Also through a symlinked folder: the nearest existing folder is resolved.
         let resolved = resolve_existing(path);
-        let waiting = self.unavailable.lock().await;
-        if waiting.values().any(|other| paths_overlap(&resolved, &resolve_existing(&other.sync_path))) {
+        if self
+            .not_started()
+            .await
+            .iter()
+            .any(|other| paths_overlap(&resolved, &resolve_existing(&other.sync_path)))
+        {
             return true;
         }
         let drives = self.drives.read().await;
@@ -539,7 +612,7 @@ impl DriveManager {
         if !mount.is_virtual() {
             use crate::drive::{commands::MountCommand, sync::SyncMode};
             let root = mount.get_sync_path().await;
-            crate::tasks::upload::reset_upload_failures(&root);
+            crate::tasks::upload::reset_upload_failures(&root, false);
             let _ = mount.command_tx.send(MountCommand::Sync {
                 local_paths: vec![root],
                 mode: SyncMode::FullHierarchy,
@@ -685,11 +758,11 @@ impl DriveManager {
             })
             .collect();
 
-        let active_drives: std::collections::HashSet<&str> = drives.iter().map(|drive| drive.id.as_str()).collect();
-        let failed_task = self.inventory.unresolved_failures(drive_id)?.into_iter().find(|task| {
-            active_drives.contains(task.drive_id.as_str())
-                && (task.task_type != "upload" || Path::new(&task.local_path).exists())
-        });
+        let mut failed = Vec::new();
+        for mount in read_guard.values().filter(|mount| drive_id.is_none_or(|id| mount.id == id)) {
+            failed.extend(mount.unresolved_failures()?);
+        }
+        let failed_task = failed.into_iter().max_by_key(|task| task.updated_at);
 
         Ok(StatusSummary {
             drives,
@@ -789,7 +862,7 @@ impl DriveManager {
 
     /// Get all drives with their status information for the settings UI.
     pub async fn get_drives_info(&self) -> Result<Vec<DriveInfo>> {
-        let waiting = self.unavailable.lock().await;
+        let not_started = self.not_started().await;
         let read_guard = self.drives.read().await;
         let mut drives_info = Vec::with_capacity(read_guard.len());
 
@@ -841,7 +914,7 @@ impl DriveManager {
             });
         }
 
-        for config in waiting.values() {
+        for config in not_started {
             drives_info.push(DriveInfo {
                 id: config.id.clone(),
                 name: config.name.clone(),
@@ -904,6 +977,55 @@ impl DriveManager {
         }
         tracing::info!(target: "drive", "All drives shutdown");
     }
+}
+
+/// Fylvo: note which folder the sync folder is. Returns whether there is one.
+fn remember_sync_folder(config: &mut DriveConfig) -> bool {
+    if config.mode != crate::DriveMode::Sync {
+        return false;
+    }
+    let id = sync_folder::identity(&config.sync_path);
+    id.map(|id| config.extra.insert(SYNC_FOLDER_ID.to_string(), id.into())).is_some()
+}
+
+/// Fylvo: whether the sync folder of a drive that is not started is the one it was before. (A
+/// virtual drive has none.)
+fn same_sync_folder(config: &DriveConfig) -> bool {
+    config.mode != crate::DriveMode::Sync
+        || config.extra.get(SYNC_FOLDER_ID).and_then(|id| id.as_str()).is_some_and(|id| {
+            sync_folder::identity(&config.sync_path).as_deref() == Some(id)
+        })
+}
+
+/// Fylvo (Linux): where the changes of a virtual drive that never reached the server are saved
+/// when it is removed. A new folder each time: an earlier one is never overwritten.
+#[cfg(target_os = "linux")]
+fn unsent_folder(drive: &str) -> PathBuf {
+    let folder: String = drive
+        .chars()
+        .map(|c| if c == '/' || c.is_control() { '_' } else { c })
+        .collect();
+    let folder = match folder.trim() {
+        "" | "." | ".." => "Fylvo".to_string(),
+        other => other.to_string(),
+    };
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
+    let parent = dirs::home_dir().unwrap_or_default().join("Fylvo not uploaded");
+    let mut target = parent.join(format!("{folder} {stamp}"));
+    let mut n = 2;
+    while target.exists() {
+        target = parent.join(format!("{folder} {stamp} ({n})"));
+        n += 1;
+    }
+    target
+}
+
+#[cfg(target_os = "linux")]
+fn tell_unsent_saved(saved: usize, target: &Path) {
+    crate::utils::toast::send_general_text_toast(
+        &t!("vfsUnsentSavedTitle"),
+        &t!("vfsUnsentSavedMessage", "count" => saved, "folder" => target.display()),
+    );
 }
 
 /// Fylvo: `path` with its nearest existing folder resolved (symlinks), the rest appended.
@@ -980,5 +1102,161 @@ impl DriveManager {
                 0
             }
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::inventory::{MetadataEntry, NewTaskRecord, TaskStatus};
+    use crate::tasks::fake_server::FakeServer;
+    use crate::tasks::sync_tests_linux::{config, inventory};
+
+    fn manager(dir: &Path) -> Arc<DriveManager> {
+        let (command_tx, command_rx) = mpsc::unbounded_channel();
+        Arc::new(DriveManager {
+            config_dir: dir.to_path_buf(),
+            unavailable: Default::default(),
+            changing: Default::default(),
+            inventory: inventory(),
+            drives: Default::default(),
+            command_tx,
+            command_rx: Arc::new(Mutex::new(Some(command_rx))),
+            processor_handle: Default::default(),
+            event_broadcaster: Arc::new(EventBroadcaster::new(4)),
+        })
+    }
+
+    fn add_upload(config: &DriveConfig, name: &str, status: TaskStatus) -> String {
+        let path = config.sync_path.join(name).to_str().unwrap().to_string();
+        let mut task = NewTaskRecord::new(uuid::Uuid::new_v4().to_string(), config.id.clone(), "upload", path.clone());
+        task.status = status;
+        inventory().insert_task_if_not_exist(&task).unwrap();
+        path
+    }
+
+    async fn mount(manager: &DriveManager, config: &DriveConfig) -> Arc<Mount> {
+        let mount = Mount::new(config.clone(), inventory(), manager.command_tx.clone()).await;
+        let mount = Arc::new(mount);
+        manager.drives.write().await.insert(config.id.clone(), mount.clone());
+        mount
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_drive_with_failed_uploads_is_removed_when_the_user_says_so() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        let root = dir.path().join("Fylvo");
+        std::fs::create_dir(&root).unwrap();
+        let config = config(&FakeServer::start().await, &root);
+        mount(&manager, &config).await;
+        let failed = add_upload(&config, "a.txt", TaskStatus::Failed);
+        std::fs::write(&failed, "mine").unwrap();
+
+        assert_eq!(manager.remove_drive(&config.id, false).await.unwrap(), [failed.clone()]);
+        assert!(manager.get_drive(&config.id).await.is_some());
+        assert!(manager.remove_drive(&config.id, true).await.unwrap().is_empty());
+        assert!(manager.get_drive(&config.id).await.is_none());
+        assert!(inventory().list_tasks(Some(&config.id), None).unwrap().is_empty());
+        // The files stay.
+        assert_eq!(std::fs::read(&failed).unwrap(), b"mine");
+        assert!(manager.remove_drive(&config.id, false).await.unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_user_need_not_wait_for_uploads_any_longer() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        let root = dir.path().join("Fylvo");
+        std::fs::create_dir(&root).unwrap();
+        let config = config(&FakeServer::start().await, &root);
+        mount(&manager, &config).await;
+        let running = add_upload(&config, "big.bin", TaskStatus::Running);
+        std::fs::write(&running, "mine").unwrap();
+        let (waiting, id) = (manager.clone(), config.id.clone());
+        let waiting = tokio::spawn(async move { waiting.remove_drive(&id, false).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!waiting.is_finished());
+        assert!(manager.remove_drive(&config.id, true).await.unwrap().is_empty());
+        assert!(waiting.await.unwrap().unwrap().is_empty(), "nothing is left to ask about");
+        assert!(manager.get_drive(&config.id).await.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_drive_that_could_not_be_started_is_cleaned_up_as_well() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        let root = dir.path().join("missing");
+        let config = config(&FakeServer::start().await, &root);
+        manager.unavailable.lock().await.insert(config.id.clone(), config.clone());
+        let waiting = add_upload(&config, "a.txt", TaskStatus::Pending);
+        let id = uuid::Uuid::parse_str(&config.id).unwrap();
+        inventory().insert(&MetadataEntry::new(id, waiting.as_str(), false)).unwrap();
+        assert_eq!(inventory().count_for_drive(&config.id).unwrap(), 1);
+
+        assert_eq!(manager.remove_drive(&config.id, false).await.unwrap(), [waiting]);
+        assert!(manager.unavailable.lock().await.contains_key(&config.id));
+        assert!(manager.remove_drive(&config.id, true).await.unwrap().is_empty());
+        assert!(manager.unavailable.lock().await.is_empty());
+        assert_eq!(inventory().count_for_drive(&config.id).unwrap(), 0);
+        assert!(inventory().list_tasks(Some(&config.id), None).unwrap().is_empty());
+        manager.persist().await.unwrap();
+        let saved = std::fs::read_to_string(dir.path().join("drives.json")).unwrap();
+        assert!(!saved.contains(&config.id), "{saved}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_missing_drive_stays_configured_and_only_its_own_folder_brings_it_back() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        let root = dir.path().join("Fylvo");
+        std::fs::create_dir(&root).unwrap();
+        let mut config = config(&FakeServer::start().await, &root);
+        assert!(remember_sync_folder(&mut config));
+        let away = dir.path().join("away");
+        std::fs::rename(&root, &away).unwrap();
+        let state = DriveState { drives: vec![config.clone()] };
+        std::fs::write(dir.path().join("drives.json"), serde_json::to_string(&state).unwrap()).unwrap();
+
+        manager.load().await.unwrap();
+        assert!(manager.drives.read().await.is_empty());
+        manager.persist().await.unwrap();
+        let saved = std::fs::read_to_string(dir.path().join("drives.json")).unwrap();
+        assert!(saved.contains(&config.id), "stays configured: {saved}");
+        let info = manager.get_drives_info().await.unwrap();
+        assert!(matches!(info[0].status, DriveInfoStatus::Unavailable));
+
+        // Another folder at its path is not taken for it, the folder itself is.
+        std::fs::create_dir(&root).unwrap();
+        assert!(!same_sync_folder(&config));
+        manager.retry_unavailable(false).await;
+        assert!(manager.unavailable.lock().await.contains_key(&config.id));
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::rename(&away, &root).unwrap();
+        assert!(same_sync_folder(&config));
+        // (Without a known folder nothing is sure.)
+        config.extra.clear();
+        assert!(!same_sync_folder(&config));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_lists_are_not_held_while_a_drive_is_tried_again() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        let config = config(&FakeServer::start().await, &dir.path().join("missing"));
+        manager.unavailable.lock().await.insert(config.id.clone(), config.clone());
+        let _retrying = manager.changing.lock().await;
+        let lists = async {
+            manager.get_drives_info().await.unwrap();
+            manager.get_status_summary(None).await.unwrap();
+            manager.persist().await.unwrap();
+            manager.path_overlaps(dir.path()).await
+        };
+        assert!(tokio::time::timeout(Duration::from_secs(5), lists).await.unwrap());
     }
 }

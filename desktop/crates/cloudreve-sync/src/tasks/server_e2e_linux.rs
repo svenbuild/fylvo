@@ -362,3 +362,87 @@ async fn linux_folder_to_server() {
     assert_eq!(s.server.content("stay.txt").await.as_deref(), Some("stay"));
     assert!(!other.exists("stay.txt").await);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a local Fylvo server, see the module comment"]
+async fn conflicts_and_unfinished_uploads() {
+    let s = start().await;
+    let copy_of = |name: &str| {
+        let copies: Vec<String> = names(&s.sync)
+            .into_iter()
+            .filter(|n| n.starts_with("__conflict__") && n.ends_with(&format!("_{name}")))
+            .collect();
+        assert!(copies.len() < 2, "{copies:?}");
+        copies.into_iter().next()
+    };
+    let read = |name: &str| std::fs::read_to_string(s.sync.join(name)).unwrap_or_default();
+
+    // Made empty, then written: one file all along.
+    std::fs::write(s.sync.join("new.txt"), "").unwrap();
+    wait_exists(&s, "new.txt").await;
+    wait_for("the empty file tracked", || {
+        LocalFileInfo::from_path(&s.sync.join("new.txt")).is_ok_and(|i| i.in_sync())
+    })
+    .await;
+    std::fs::write(s.sync.join("new.txt"), "text").unwrap();
+    wait_server(&s, "new.txt", Some("text")).await;
+
+    // Another device uploads a file of the same name, and takes its time.
+    let session = s
+        .server
+        .client
+        .create_upload_session(&cloudreve_api::models::explorer::UploadSessionRequest {
+            uri: s.server.uri("busy.txt"),
+            size: 5,
+            policy_id: String::new(),
+            last_modified: None,
+            entity_type: None,
+            metadata: None,
+            mime_type: None,
+            encryption_supported: None,
+            previous: None,
+        })
+        .await
+        .unwrap();
+    std::fs::write(s.sync.join("busy.txt"), "mine").unwrap();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!((read("busy.txt").as_str(), copy_of("busy.txt")), ("mine", None));
+    // Once it is finished, both are kept.
+    s.server.client.upload_chunk(&session.session_id, 0, "other".into()).await.unwrap();
+    wait_for("the other device's file", || read("busy.txt") == "other").await;
+    let copy = copy_of("busy.txt").expect("a copy of what was here");
+    assert_eq!(read(&copy), "mine");
+    wait_server(&s, &copy, Some("mine")).await;
+
+    // Changed on both sides before either knew of the other.
+    std::fs::write(s.sync.join("both.txt"), "one").unwrap();
+    wait_server(&s, "both.txt", Some("one")).await;
+    wait_for("tracked", || {
+        LocalFileInfo::from_path(&s.sync.join("both.txt")).is_ok_and(|i| i.in_sync())
+    })
+    .await;
+    let version = s.server.info("both.txt").await.primary_entity;
+    std::fs::write(s.sync.join("both.txt"), "mine, changed").unwrap();
+    s.server.upload("both.txt", "theirs, changed", version.as_deref()).await.unwrap();
+    wait_for("the server's version", || read("both.txt") == "theirs, changed").await;
+    let copy = copy_of("both.txt").expect("a copy of what was here");
+    assert_eq!(read(&copy), "mine, changed");
+    wait_server(&s, &copy, Some("mine, changed")).await;
+    assert_eq!(s.server.content("both.txt").await.as_deref(), Some("theirs, changed"));
+
+    // The same change on both sides is none.
+    let version = s.server.info("new.txt").await.primary_entity;
+    std::fs::write(s.sync.join("new.txt"), "the same").unwrap();
+    s.server.upload("new.txt", "the same", version.as_deref()).await.unwrap();
+    wait_for("in sync", || LocalFileInfo::from_path(&s.sync.join("new.txt")).is_ok_and(|i| i.in_sync())).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(copy_of("new.txt"), None);
+
+    // The drive goes when asked to, with everything uploaded before.
+    std::fs::write(s.sync.join("last.txt"), "last").unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let id = s._manager.mounts().await[0].id.clone();
+    assert!(s._manager.remove_drive(&id, false).await.unwrap().is_empty());
+    assert_eq!(s.server.content("last.txt").await.as_deref(), Some("last"));
+    assert_eq!(read("last.txt"), "last");
+}

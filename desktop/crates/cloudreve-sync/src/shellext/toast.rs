@@ -1,4 +1,4 @@
-use crate::drive::commands::{ConflictAction, ManagerCommand};
+use crate::drive::{commands::ManagerCommand, sync::SyncMode};
 use crate::drive::manager::DriveManager;
 use crate::inventory::InventoryDb;
 use crate::utils::app::{AppRoot, get_app_root};
@@ -98,35 +98,19 @@ impl ToastActivator {
         inputs
     }
 
-    /// Handle the resolve action for conflict resolution
-    fn handle_resolve_action(&self, inputs: &[ToastInputData], params: &HashMap<String, String>) {
-        // Get the first input data (selection value)
-        if let Some(first_input) = inputs.first() {
-            tracing::info!(
-                key = %first_input.key,
-                value = %first_input.value,
-                ?params,
-                "Handling resolve action"
-            );
-
-            let conflict_action =
-                ConflictAction::from_str(&first_input.value).unwrap_or(ConflictAction::KeepRemote);
-            let command_tx = self.drive_manager.get_command_sender();
-            if let Err(e) = command_tx.send(ManagerCommand::ResolveConflict {
-                drive_id: params.get("drive_id").unwrap_or(&String::new()).to_string(),
-                path: URL_SAFE.decode(params.get("path").unwrap_or(&String::new()).to_string().as_bytes())
-                    .ok()
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
-                    .unwrap_or_default(),
-                file_id: params
-                    .get("file_id")
-                    .unwrap_or(&String::new())
-                    .parse::<i64>()
-                    .unwrap_or(0),
-                action: conflict_action,
-            }) {
-                tracing::error!(error = ?e, "Failed to send ResolveConflict command");
-            }
+    /// A conflict toast of an older version was answered: the sync keeps both versions now.
+    fn handle_resolve_action(&self, params: &HashMap<String, String>) {
+        let path = params
+            .get("path")
+            .and_then(|path| URL_SAFE.decode(path.as_bytes()).ok())
+            .and_then(|bytes| String::from_utf8(bytes).ok());
+        let Some(path) = path else { return };
+        let command_tx = self.drive_manager.get_command_sender();
+        if let Err(e) = command_tx.send(ManagerCommand::SyncNow {
+            paths: vec![path.into()],
+            mode: SyncMode::PathOnly,
+        }) {
+            tracing::error!(error = ?e, "Failed to send SyncNow command");
         }
     }
 
@@ -204,7 +188,7 @@ impl INotificationActivationCallback_Impl for ToastActivator_Impl {
         // Handle different actions
         match toast_action.action.as_str() {
             "resolve" => {
-                self.handle_resolve_action(&inputs, &toast_action.params);
+                self.handle_resolve_action(&toast_action.params);
             }
             "dismiss" => {
                 self.handle_dismiss_action(&toast_action.params);

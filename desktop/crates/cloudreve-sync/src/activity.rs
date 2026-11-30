@@ -110,6 +110,10 @@ pub fn running() -> usize {
     GATE.lock().unwrap_or_else(|e| e.into_inner()).running
 }
 
+/// Held by tests that run sync work, the test of the gate waits for them.
+#[cfg(test)]
+pub(crate) static WORKING_TESTS: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +122,10 @@ mod tests {
     // One test: the gate is global for the process.
     #[tokio::test]
     async fn gate_closes_only_when_idle_and_holds_new_work() {
+        let _alone = WORKING_TESTS.write().await;
+        while running() > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let busy = enter().await;
         assert!(!close_if_idle(|| false), "running work keeps the gate open");
         drop(busy);

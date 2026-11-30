@@ -2,8 +2,6 @@
 //! notification service. Same texts and the same settings as on Windows, without buttons: held
 //! deletions and conflicts are handled in the app window.
 
-use std::path::PathBuf;
-
 use crate::config::ConfigManager;
 
 const APP_NAME: &str = "Fylvo Desktop";
@@ -12,6 +10,9 @@ const ICON: &str = "fylvo-desktop";
 /// Shows a notification. A failure (no notification service, for example in a bare session) is
 /// logged and never stops the caller.
 fn show(title: &str, message: &str, urgent: bool) {
+    if cfg!(test) {
+        return;
+    }
     let mut notification = notify_rust::Notification::new();
     notification
         .appname(APP_NAME)
@@ -64,17 +65,12 @@ pub fn send_token_expiry_toast(_drive_id: &str, title: &str, message: &str) {
 }
 
 /// Send a notification for a file conflict. Respects the notify_file_conflict setting.
-pub fn send_conflict_toast(_drive_id: &str, path: &PathBuf, _inventory_id: i64) {
+pub fn send_conflict_toast(title: &str, message: &str) {
     if let Some(config) = ConfigManager::try_get() {
         if !config.notify_file_conflict() {
             tracing::debug!(target: "toast", "Conflict notification suppressed by config");
             return;
         }
     }
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    show(&t!("conflictToastTitle"), &name, false);
+    show(title, message, false);
 }

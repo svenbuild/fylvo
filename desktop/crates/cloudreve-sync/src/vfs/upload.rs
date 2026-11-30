@@ -2,7 +2,7 @@
 
 use super::drive::{unix, Change, Drive, Node, Remote, ROOT};
 use super::names;
-use crate::tasks::upload::{is_conflict_error, upload_is_current};
+use crate::tasks::upload::{is_conflict_error, same_content, upload_is_current};
 use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, Uploader, UploaderConfig};
 use cloudreve_api::api::ExplorerApi;
 use cloudreve_api::models::explorer::{FileResponse, GetFileInfoService};
@@ -241,7 +241,7 @@ async fn send(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path, size: u
         }
         Err(e) if is_conflict_error(&e) => {
             let info = file_info(drive, &uri).await?;
-            if same_content(drive, &uri, &info, snapshot, size).await {
+            if same_content(&drive.client, &uri, &info, snapshot, size).await.unwrap_or(false) {
                 // A lost answer to our own upload, or the same bytes: no conflict.
                 return Ok(Outcome::Uploaded(info));
             }
@@ -288,25 +288,6 @@ async fn file_info(drive: &Arc<Drive>, uri: &str) -> Result<FileResponse, String
             drive.note_failure(super::drive::errno_of(&e));
             format!("{e}")
         })
-}
-
-/// Whether the server's current file has exactly the bytes of `snapshot`.
-async fn same_content(drive: &Arc<Drive>, uri: &str, info: &FileResponse, snapshot: &std::path::Path, size: u64) -> bool {
-    if info.size.max(0) as u64 != size || size > 64 * 1024 * 1024 {
-        return false;
-    }
-    let mut request = cloudreve_api::models::explorer::FileURLService::default();
-    request.uris.push(uri.to_string());
-    request.entity = info.primary_entity.clone();
-    let Ok(answer) = drive.client.get_file_url(&request).await else { return false };
-    let Some(url) = answer.urls.first() else { return false };
-    let Ok(Ok(response)) = tokio::time::timeout(Duration::from_secs(60), reqwest::get(&url.url)).await else {
-        return false;
-    };
-    let Ok(Ok(server)) = tokio::time::timeout(Duration::from_secs(300), response.bytes()).await else {
-        return false;
-    };
-    std::fs::read(snapshot).is_ok_and(|local| local == server.as_ref())
 }
 
 async fn conflict_copy(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path, size: u64) -> Result<Outcome, String> {

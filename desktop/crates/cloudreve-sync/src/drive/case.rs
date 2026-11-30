@@ -563,7 +563,7 @@ impl Mount {
     /// Each pending task is cancelled only while it is still pending (the queue claims a task
     /// the same way before it starts), so a task either runs and the rename waits, or the
     /// rename goes on and the task never starts. Returns the stopped tasks.
-    async fn stop_tasks_under(&self, path: &Path) -> Result<Vec<(TaskKind, PathBuf)>> {
+    pub(super) async fn stop_tasks_under(&self, path: &Path) -> Result<Vec<(TaskKind, PathBuf)>> {
         let active = self
             .task_queue
             .list_active_tasks()
@@ -603,7 +603,7 @@ impl Mount {
     /// place of `old`; the others are queued unchanged. Downloads of renamed paths are not
     /// queued again: the sync after the rename decides, so a download never runs over a file
     /// changed meanwhile. Ignored paths are left out.
-    async fn queue_tasks_again(&self, tasks: &[(TaskKind, PathBuf)], old: &Path, new: &Path) {
+    pub(super) async fn queue_tasks_again(&self, tasks: &[(TaskKind, PathBuf)], old: &Path, new: &Path) {
         let depth = old.components().count();
         for (kind, path) in tasks {
             let head: PathBuf = path.components().take(depth).collect();

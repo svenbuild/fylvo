@@ -198,31 +198,54 @@ impl InventoryDb {
         }
     }
 
-    pub(crate) fn unresolved_failures(&self, drive_id: Option<&str>) -> Result<Vec<TaskRecord>> {
+    /// Fylvo: the failed tasks of a drive that nothing made up for since: no newer task of the
+    /// same kind for the path (except a cancelled one) and no other one that worked out.
+    pub(crate) fn unresolved_failures(&self, drive_id: &str) -> Result<Vec<TaskRecord>> {
         let mut conn = self.connection()?;
         let rows = diesel::sql_query(
             "SELECT t.* FROM task_queue t
-             WHERE t.status = 'failed' AND (?1 IS NULL OR t.drive_id = ?1)
+             WHERE t.status = 'failed' AND t.drive_id = ?
              AND NOT EXISTS (
                  SELECT 1 FROM task_queue newer
                  WHERE newer.local_path = t.local_path AND newer.drive_id = t.drive_id
-                   AND newer.task_type = t.task_type AND newer.rowid > t.rowid
-                   AND newer.status != 'cancelled'
+                   AND newer.rowid > t.rowid
+                   AND (newer.status = 'completed'
+                        OR (newer.task_type = t.task_type AND newer.status != 'cancelled'))
              )
-             ORDER BY t.updated_at DESC"
-        ).bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(drive_id)
-            .load::<TaskRow>(&mut conn)?;
+             ORDER BY t.updated_at DESC",
+        )
+        .bind::<diesel::sql_types::Text, _>(drive_id)
+        .load::<TaskRow>(&mut conn)
+        .context("Failed to query failed tasks")?;
         rows.into_iter().map(TaskRecord::try_from).collect()
     }
 
-    pub(crate) fn clear_upload_failures(&self, drive: &str, path: &str) -> Result<()> {
+    /// Fylvo: forget the failed tasks of `path`.
+    pub(crate) fn forget_failures(&self, drive: &str, path: &str) -> Result<()> {
         let mut conn = self.connection()?;
-        diesel::delete(task_queue_dsl::task_queue
-            .filter(task_queue_dsl::drive_id.eq(drive))
-            .filter(task_queue_dsl::local_path.eq(path))
-            .filter(task_queue_dsl::task_type.eq("upload"))
-            .filter(task_queue_dsl::status.eq(TaskStatus::Failed.as_str())))
-            .execute(&mut conn)?;
+        diesel::delete(
+            task_queue_dsl::task_queue
+                .filter(task_queue_dsl::drive_id.eq(drive))
+                .filter(task_queue_dsl::local_path.eq(path))
+                .filter(task_queue_dsl::status.eq(TaskStatus::Failed.as_str())),
+        )
+        .execute(&mut conn)
+        .context("Failed to delete failed tasks")?;
+        Ok(())
+    }
+
+    /// Fylvo: forget the downloads that failed before `time` (in seconds).
+    pub(crate) fn forget_failed_downloads(&self, drive: &str, time: i64) -> Result<()> {
+        let mut conn = self.connection()?;
+        diesel::delete(
+            task_queue_dsl::task_queue
+                .filter(task_queue_dsl::drive_id.eq(drive))
+                .filter(task_queue_dsl::task_type.eq("download"))
+                .filter(task_queue_dsl::status.eq(TaskStatus::Failed.as_str()))
+                .filter(task_queue_dsl::updated_at.lt(time)),
+        )
+        .execute(&mut conn)
+        .context("Failed to delete failed downloads")?;
         Ok(())
     }
 
@@ -428,17 +451,42 @@ mod tests {
     use crate::native;
 
     #[test]
-    fn latest_success_clears_the_failure_for_that_transfer() {
+    fn a_failure_counts_until_something_made_up_for_it() {
         let temp = tempfile::tempdir().unwrap();
         let db = InventoryDb::with_path(temp.path().join("test.db")).unwrap();
-        let failed = NewTaskRecord::new("failed", "drive", "upload", "/file");
-        db.insert_task_if_not_exist(&failed).unwrap();
-        db.change_task_status_if("failed", TaskStatus::Pending, TaskStatus::Failed).unwrap();
-        assert_eq!(db.unresolved_failures(Some("drive")).unwrap().len(), 1);
-        let retry = NewTaskRecord::new("retry", "drive", "upload", "/file");
-        db.insert_task_if_not_exist(&retry).unwrap();
-        db.change_task_status_if("retry", TaskStatus::Pending, TaskStatus::Completed).unwrap();
-        assert!(db.unresolved_failures(Some("drive")).unwrap().is_empty());
+        let add = |id: &str, kind: &str, path: &str, status: TaskStatus, at: i64| {
+            let mut task = NewTaskRecord::new(id, "drive", kind, path);
+            task.status = status;
+            task.updated_at = at;
+            assert!(db.insert_task_if_not_exist(&task).unwrap());
+        };
+        let open = || -> Vec<String> {
+            let mut ids: Vec<_> = db.unresolved_failures("drive").unwrap().into_iter().map(|t| t.id).collect();
+            ids.sort();
+            ids
+        };
+        for (name, newer, status) in [
+            ("retried", "upload", TaskStatus::Completed),
+            ("downloaded", "download", TaskStatus::Completed),
+            ("waiting", "upload", TaskStatus::Pending),
+            ("cancelled", "upload", TaskStatus::Cancelled),
+            ("other kind failed", "download", TaskStatus::Failed),
+        ] {
+            add(name, "upload", name, TaskStatus::Failed, 10);
+            add(&format!("{name} 2"), newer, name, status, 20);
+        }
+        assert_eq!(open(), ["cancelled", "other kind failed", "other kind failed 2"]);
+        assert!(db.unresolved_failures("another").unwrap().is_empty());
+        // Downloads that failed before a pass over the whole drive, not the ones of that pass.
+        db.forget_failed_downloads("drive", 20).unwrap();
+        assert_eq!(open().len(), 3);
+        db.forget_failed_downloads("drive", 21).unwrap();
+        assert_eq!(open(), ["cancelled", "other kind failed"]);
+        db.forget_failures("drive", "cancelled").unwrap();
+        assert_eq!(open(), ["other kind failed"]);
+        // A removed drive leaves nothing that would be shown as waiting.
+        db.nuke_drive("drive").unwrap();
+        assert!(db.list_tasks(Some("drive"), None).unwrap().is_empty());
     }
 
     #[test]

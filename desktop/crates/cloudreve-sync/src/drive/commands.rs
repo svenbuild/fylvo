@@ -132,12 +132,6 @@ pub enum ManagerCommand {
         paths: Vec<PathBuf>,
         mode: SyncMode,
     },
-    ResolveConflict {
-        drive_id: String,
-        file_id: i64,
-        path: String,
-        action: ConflictAction,
-    },
     CopyShareLink {
         path: PathBuf,
     },
@@ -158,24 +152,6 @@ pub enum ManagerCommand {
     OpenSyncStatusWindow,
     /// Request to open the settings window in the UI
     OpenSettingsWindow,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConflictAction {
-    KeepRemote,
-    OverwriteRemote,
-    SaveAsNew,
-}
-
-impl ConflictAction {
-    pub fn from_str(action: &str) -> Option<Self> {
-        match action {
-            "keep_remote" => Some(Self::KeepRemote),
-            "overwrite_remote" => Some(Self::OverwriteRemote),
-            "save_as_new" => Some(Self::SaveAsNew),
-            _ => None,
-        }
-    }
 }
 
 /// Fylvo: on Linux a renamed file keeps its row (moved by `rename_path`) and with it its local
@@ -726,24 +702,6 @@ impl Mount {
             }
         }
         Ok(())
-    }
-
-    pub async fn resolve_conflict(
-        &self,
-        _action: ConflictAction,
-        file_id: i64,
-        path: String,
-    ) -> Result<()> {
-        let path = if file_id == 0 {
-            PathBuf::from(path)
-        } else {
-            let row = self.inventory.query_by_id(file_id)?.context("file not found")?;
-            anyhow::ensure!(row.conflict_state.is_some(), "file is not conflicted");
-            PathBuf::from(row.local_path)
-        };
-        let root = self.get_sync_path().await;
-        local_path_to_cr_uri(path.clone(), root, self.get_config().await.remote_path)?;
-        self.sync_paths(vec![path], SyncMode::PathOnly).await
     }
 
     #[cfg(not(target_os = "linux"))]

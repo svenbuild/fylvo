@@ -407,20 +407,32 @@ impl VirtualDrive {
         Ok(())
     }
 
-    pub(crate) async fn finish_uploads_for_removal(&self) -> Result<()> {
-        loop {
-            let status = self.status();
-            if status.changes_waiting == 0 {
-                return Ok(());
+    /// Before a removal: failed uploads are tried once more and all are waited for, as long as
+    /// they can go on. Returns the files that did not reach the server (also those still open
+    /// for writing).
+    pub(crate) async fn finish_uploads(&self) -> Result<Vec<String>> {
+        let drive = &self.drive;
+        for change in drive.tree().nodes.values_mut().filter_map(|node| node.change.as_mut()) {
+            if change.failed.take().is_some() {
+                change.due = Some(std::time::Instant::now());
             }
-            anyhow::ensure!(status.online && status.changes_failed == 0, "{}", t!("removeVirtualUploadFailed"));
-            anyhow::ensure!(
-                !self.drive.tree().nodes.values().any(|node| node.writers > 0 && node.change.is_some()),
-                "{}", t!("removeCloseFiles")
-            );
-            self.drive.upload_wake.notify_one();
+        }
+        while drive.is_online() && !drive.stopping.load(Ordering::SeqCst) {
+            let going_on = {
+                let tree = drive.tree();
+                tree.nodes.iter().any(|(ino, node)| {
+                    node.writers == 0
+                        && node.change.as_ref().is_some_and(|c| !c.local_only && c.failed.is_none())
+                        && tree.path(*ino).is_some()
+                })
+            };
+            if !going_on {
+                break;
+            }
+            drive.upload_wake.notify_one();
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+        unsent(&drive.store)
     }
 
     /// After `stop`: wait (up to a minute) until running uploads are done.
@@ -441,44 +453,19 @@ impl VirtualDrive {
         tree.nodes.get(&ino).map(|n| n.is_dir)
     }
 
-    /// After `stop`: copy the changes that were never uploaded to `target` (temp names left
-    /// out). Returns how many files were saved.
-    pub fn export_unsent(&self, target: &Path) -> Result<usize> {
+    /// After `stop`: copy the changes that were never uploaded to `target` (see
+    /// `export_changes`).
+    pub fn export_unsent(&self, target: &Path, incomplete: bool) -> Result<usize> {
         if !self.drive.stopping.load(Ordering::SeqCst) {
             bail!("the drive is still mounted");
         }
-        let rows = self.drive.store.load_changes()?;
-        let mut saved = 0;
-        for row in rows.iter().filter(|r| r.local_only == 0) {
-            // Gone or no change anymore: an upload finished it.
-            let Some(cell) = self.drive.contents.get(&row.key) else { continue };
-            // Under the gate: no write can be half in the copy.
-            let _gate = cell.gate.write().unwrap_or_else(|e| e.into_inner());
-            let key = {
-                let state = cell.lock();
-                if !state.changed {
-                    continue;
-                }
-                if !state.missing_runs(0, state.remote_len).is_empty() {
-                    bail!("{} is not complete on this computer", row.path);
-                }
-                state.key.clone()
-            };
-            let destination = target.join(&row.path);
-            if let Some(parent) = destination.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::copy(self.drive.contents.path_of(&key), &destination)
-                .with_context(|| format!("save {}", row.path))?;
-            saved += 1;
-        }
-        Ok(saved)
+        export_changes(&self.drive.store, &self.drive.contents, target, incomplete)
     }
 
     /// Number of changes that were never uploaded (temp names left out). An error if the
     /// store cannot say (then nothing may be deleted).
     pub fn unsent_count(&self) -> Result<usize> {
-        Ok(self.drive.store.load_changes()?.iter().filter(|r| r.local_only == 0).count())
+        Ok(unsent(&self.drive.store)?.len())
     }
 
     /// Delete the store of a removed drive (and its place in the file manager's side bar).
@@ -491,6 +478,83 @@ impl VirtualDrive {
     pub fn set_quota(&self, used: u64, total: u64) {
         self.drive.set_quota(used, total);
         let _ = self.drive.store.set_meta("quota", &format!("{used}/{total}"));
+    }
+}
+
+/// The changes that were never uploaded (temp names left out).
+fn unsent(store: &store::Store) -> Result<Vec<String>> {
+    Ok(store.load_changes()?.into_iter().filter(|r| r.local_only == 0).map(|r| r.path).collect())
+}
+
+/// Copy the changes that were never uploaded to `target` (temp names left out). Returns how many
+/// files were saved. A file of which parts were never loaded is refused, or with `incomplete`
+/// saved as it is, under a name that says so.
+fn export_changes(store: &store::Store, contents: &content::Contents, target: &Path, incomplete: bool) -> Result<usize> {
+    let rows = store.load_changes()?;
+    let mut saved = 0;
+    for row in rows.iter().filter(|r| r.local_only == 0) {
+        // Gone or no change anymore: an upload finished it.
+        let Some(cell) = contents.get(&row.key) else { continue };
+        // Under the gate: no write can be half in the copy.
+        let _gate = cell.gate.write().unwrap_or_else(|e| e.into_inner());
+        let (key, complete) = {
+            let state = cell.lock();
+            if !state.changed {
+                continue;
+            }
+            (state.key.clone(), state.is_complete())
+        };
+        let mut destination = target.join(&row.path);
+        if !complete {
+            if !incomplete {
+                bail!("{} is not complete on this computer", row.path);
+            }
+            let mut name = destination.file_name().unwrap_or_default().to_os_string();
+            name.push(".incomplete");
+            destination.set_file_name(name);
+        }
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(contents.path_of(&key), &destination)
+            .with_context(|| format!("save {}", row.path))?;
+        saved += 1;
+    }
+    Ok(saved)
+}
+
+/// The store of a drive that is not mounted, for its removal.
+pub struct UnmountedDrive {
+    data_dir: PathBuf,
+    store: store::Store,
+    contents: content::Contents,
+}
+
+impl UnmountedDrive {
+    /// `None` if the drive has no store in `data_dir` (it was never mounted).
+    pub fn open(data_dir: PathBuf) -> Result<Option<Self>> {
+        if !data_dir.join("index.db").exists() {
+            return Ok(None);
+        }
+        let store = store::Store::open(&data_dir.join("index.db"))?;
+        let (contents, _) = content::Contents::load(data_dir.join("content"), store.load_contents()?)?;
+        Ok(Some(Self { data_dir, store, contents }))
+    }
+
+    /// The changes that were never uploaded.
+    pub fn unsent(&self) -> Result<Vec<String>> {
+        unsent(&self.store)
+    }
+
+    /// See `VirtualDrive::export_unsent`.
+    pub fn export_unsent(&self, target: &Path, incomplete: bool) -> Result<usize> {
+        export_changes(&self.store, &self.contents, target, incomplete)
+    }
+
+    /// Delete the store (and the drive's place in the file manager's side bar).
+    pub fn delete_data(self, mount_point: &Path) {
+        set_bookmark(mount_point, false);
+        let _ = std::fs::remove_dir_all(&self.data_dir);
     }
 }
 
@@ -779,5 +843,58 @@ mod tests {
         let new = dir.path().join("new");
         prepare_mount_point(&new).unwrap();
         assert!(new.is_dir());
+    }
+
+    #[test]
+    fn changes_of_a_drive_that_is_not_mounted_can_be_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("drive");
+        assert!(UnmountedDrive::open(data.clone()).unwrap().is_none());
+        std::fs::create_dir_all(data.join("content")).unwrap();
+        let store = store::Store::open(&data.join("index.db")).unwrap();
+        // Written here; only partly loaded from the server; a temp file; unchanged content.
+        for (path, remote_len, changed, local_only) in
+            [("Docs/new.txt", 0, 1, 0), ("half.bin", 1 << 30, 1, 0), ("~x.tmp", 0, 1, 1), ("cached.txt", 0, 0, 0)]
+        {
+            let key = format!("w-{}", path.replace('/', "-"));
+            std::fs::write(data.join("content").join(&key), path).unwrap();
+            let content = store::ContentRow {
+                key: key.clone(),
+                file_id: String::new(),
+                version: String::new(),
+                remote_len,
+                chunks: Vec::new(),
+                last_used: 0,
+                changed,
+                path: path.into(),
+            };
+            store.save_content(&content).unwrap();
+            if changed == 1 {
+                store
+                    .save_change(&store::ChangeRow {
+                        path: path.into(),
+                        key,
+                        file_id: None,
+                        base: None,
+                        local_only,
+                        open: 0,
+                        size: 0,
+                        mtime: 0,
+                    })
+                    .unwrap();
+            }
+        }
+        drop(store);
+
+        let drive = UnmountedDrive::open(data.clone()).unwrap().unwrap();
+        let mut unsent = drive.unsent().unwrap();
+        unsent.sort();
+        assert_eq!(unsent, ["Docs/new.txt", "half.bin"]);
+        let target = dir.path().join("saved");
+        assert!(drive.export_unsent(&target, false).is_err(), "half.bin is not complete");
+        // The user removes the drive anyway: what is here is kept, and named as incomplete.
+        assert_eq!(drive.export_unsent(&target, true).unwrap(), 2);
+        assert_eq!(std::fs::read(target.join("Docs/new.txt")).unwrap(), b"Docs/new.txt");
+        assert_eq!(std::fs::read(target.join("half.bin.incomplete")).unwrap(), b"half.bin");
     }
 }

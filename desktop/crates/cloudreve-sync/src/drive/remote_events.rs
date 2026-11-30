@@ -10,10 +10,12 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const MAX_RETRY_SECS: u64 = 30;
+/// How often the whole drive is compared while the server's events cannot be received.
+const SYNC_WITHOUT_EVENTS: Duration = Duration::from_secs(10 * 60);
 // The server sends a keep-alive every 30 seconds.
 const EVENT_TIMEOUT: Duration = Duration::from_secs(35);
 
@@ -33,6 +35,7 @@ impl Mount {
     pub async fn process_remote_events(s: Arc<Self>) {
         tracing::info!(target: "drive::remote_events", "Listening to remote events");
         let mut delay = 1;
+        let mut last_sync: Option<Instant> = None;
         // Fylvo: know the rights (read-only shared folder) before the first full sync.
         let _ = tokio::time::timeout(Duration::from_secs(10), s.refresh_capabilities()).await;
         loop {
@@ -53,10 +56,18 @@ impl Mount {
             }
             let wait = retry_delay(&mut delay);
             tokio::time::sleep(wait).await;
-            if wait.as_secs() == MAX_RETRY_SECS && s.sync_folder_available() {
+            let root = s.get_sync_path().await;
+            if let Err(err) = s.recover_sync_folder(&root).await {
+                tracing::warn!(target: "drive::remote_events", error = %err, "Could not resume the sync folder");
+            }
+            if wait.as_secs() == MAX_RETRY_SECS
+                && last_sync.is_none_or(|at| at.elapsed() >= SYNC_WITHOUT_EVENTS)
+                && s.sync_folder_available()
+            {
+                last_sync = Some(Instant::now());
                 // Older servers can still sync when the event endpoint is unavailable.
                 let _ = s.command_tx.send(MountCommand::Sync {
-                    local_paths: vec![s.get_sync_path().await],
+                    local_paths: vec![root],
                     mode: SyncMode::FullHierarchy,
                     user_initiated: false,
                 });
@@ -108,6 +119,7 @@ impl Mount {
                         *delay = 1;
                         self.set_event_push_subscribed(true).await;
                         tracing::info!(target: "drive::remote_events", "Subscribed, starting full sync");
+                        crate::tasks::upload::reset_upload_failures(&sync_path, true);
                         let _ = self.command_tx.send(MountCommand::Sync {
                             local_paths: vec![sync_path.clone()],
                             mode: SyncMode::FullHierarchy,
@@ -369,6 +381,7 @@ impl Mount {
                     path = %local_from_path.display(),
                     "File does not exist locally for delete event, skipping"
                 );
+                self.forget_failures(&local_from_path);
                 continue;
             }
 
