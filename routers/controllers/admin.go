@@ -165,13 +165,7 @@ func AdminClearEntityUrlCache(c *gin.Context) {
 
 // AdminLocalSearchStatus returns how far the search without other services is (Fylvo).
 func AdminLocalSearchStatus(c *gin.Context) {
-	res, err := manager.GetLocalSearchStatus(c, dependency.FromContext(c))
-	if err != nil {
-		c.JSON(200, serializer.Err(c, err))
-		return
-	}
-
-	c.JSON(200, serializer.Response{Data: res})
+	c.JSON(200, serializer.Response{Data: manager.GetLocalSearchStatus(dependency.FromContext(c))})
 }
 
 func AdminCreateStoragePolicyCors(c *gin.Context) {

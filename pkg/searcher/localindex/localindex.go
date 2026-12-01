@@ -86,7 +86,7 @@ func open(dir string) (*Index, error) {
 	}
 
 	path := filepath.Join(dir, fileName)
-	dsn := &url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)" +
+	dsn := &url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=auto_vacuum(incremental)" +
 		"&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-4096)"}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
@@ -246,15 +246,59 @@ func (x *Index) Excerpt(ctx context.Context, id int, query string) (string, erro
 	return excerpt(text, terms(query)), nil
 }
 
-// Stats returns how many files are in the index with their text and how many bytes it takes.
-func (x *Index) Stats(ctx context.Context) (files int, size int64, err error) {
-	if err := x.db.QueryRowContext(ctx, "SELECT count(*) FROM words_docsize").Scan(&files); err != nil {
-		return 0, 0, err
+// shrinkPages is how many pages Shrink works on at a time.
+const shrinkPages = 256
+
+// Shrink does a small part of what gives the space of deleted text back to the disk: it merges the words,
+// which deletes those of the text, and shortens the file. It tells if there is more to do.
+func (x *Index) Shrink(ctx context.Context) (more bool, err error) {
+	conn, err := x.db.Conn(ctx)
+	if err != nil {
+		return false, err
 	}
+	defer conn.Close()
+
+	var before, after, free, left int
+	if err := conn.QueryRowContext(ctx, "SELECT total_changes()").Scan(&before); err != nil {
+		return false, err
+	}
+	if _, err := conn.ExecContext(ctx, "INSERT INTO words (words, rank) VALUES ('merge', ?)", shrinkPages); err != nil {
+		return false, err
+	}
+	if err := conn.QueryRowContext(ctx, "SELECT total_changes()").Scan(&after); err != nil {
+		return false, err
+	}
+	// The command itself is one change.
+	if after-before >= 2 {
+		return true, nil
+	}
+
+	if err := conn.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&free); err != nil || free == 0 {
+		return false, err
+	}
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", shrinkPages)); err != nil {
+		return false, err
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&left); err != nil || left > 0 && left < free {
+		return err == nil, err
+	}
+	// The file gets shorter only now.
+	_, err = conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	return false, err
+}
+
+// Files returns how many files are in the index with their text.
+func (x *Index) Files(ctx context.Context) (files int, err error) {
+	err = x.db.QueryRowContext(ctx, "SELECT count(*) FROM words_docsize").Scan(&files)
+	return files, err
+}
+
+// Size returns how many bytes the index takes.
+func (x *Index) Size() (size int64) {
 	for _, suffix := range []string{"", "-wal"} {
 		if info, err := os.Stat(x.path + suffix); err == nil {
 			size += info.Size()
 		}
 	}
-	return files, size, nil
+	return size
 }

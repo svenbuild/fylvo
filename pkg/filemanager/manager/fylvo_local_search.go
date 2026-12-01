@@ -55,6 +55,10 @@ const (
 	localSearchTries    = 3
 	localSearchMaxIDs   = 10000
 	localSearchMinSpace = 1 << 30
+	// The index may take one part in localSearchShare of the space it and the free space are together.
+	localSearchShare = 4
+	// localSearchReport is how often the status is renewed during the work.
+	localSearchReport = 5 * time.Second
 	// localSearchForget is how many files are taken out of the index at a time.
 	localSearchForget = 20
 
@@ -71,6 +75,7 @@ type (
 		// index is nil while the search is switched off.
 		index   atomic.Pointer[localindex.Index]
 		running atomic.Bool
+		status  atomic.Pointer[LocalSearchStatus]
 		// broken: a search found the index damaged.
 		broken atomic.Bool
 		wake   chan struct{}
@@ -81,10 +86,16 @@ type (
 
 		// Of the loop only.
 		nextFull, notBefore time.Time
-		pause               time.Duration
-		freeSpace           func(dir string) int64
-		open                func(root, path string) (*os.File, error)
-		lstat               func(root, path string) (os.FileInfo, error)
+		// blockedWalk is when a walk last came to its end without all files; reported when the status
+		// was renewed, and worked tells if it has to be.
+		blockedWalk, reported time.Time
+		worked                bool
+		// shrinkable: text may have been deleted since all its space was given back.
+		shrinkable bool
+		pause      time.Duration
+		freeSpace  func(dir string) int64
+		open       func(root, path string) (*os.File, error)
+		lstat      func(root, path string) (os.FileInfo, error)
 		// checking is full while the sources of hits are looked at.
 		checking chan struct{}
 		// stuck is closed when what apart has left behind ends.
@@ -97,6 +108,8 @@ type (
 		Running   bool  `json:"running"`
 		Files     int   `json:"files"`
 		Size      int64 `json:"size"`
+		// Blocked tells why nothing is indexed for now: space, limit or storage.
+		Blocked string `json:"blocked"`
 	}
 )
 
@@ -142,21 +155,39 @@ func FullTextSearchUsable(ctx context.Context, dep dependency.Dep) bool {
 	return s.FTSEnabled(ctx) && (s.FTSIndexType(ctx) != setting.FTSIndexTypeSQLite || localSearchAvailable(dep))
 }
 
-// GetLocalSearchStatus returns the status for the admin area.
-func GetLocalSearchStatus(ctx context.Context, dep dependency.Dep) (*LocalSearchStatus, error) {
-	res := &LocalSearchStatus{Available: localSearchAvailable(dep)}
-	p := theLocalSearch.Load()
-	if p == nil {
-		return res, nil
+// GetLocalSearchStatus returns the status for the admin area, as the loop left it.
+func GetLocalSearchStatus(dep dependency.Dep) *LocalSearchStatus {
+	res := LocalSearchStatus{}
+	if p := theLocalSearch.Load(); p != nil {
+		if s := p.status.Load(); s != nil {
+			res = *s
+		}
+		res.Running = p.running.Load()
 	}
-	x := p.index.Load()
-	if x == nil {
-		return res, nil
+	res.Available = localSearchAvailable(dep)
+	return &res
+}
+
+// report renews the status.
+func (p *localSearch) report(ctx context.Context, x *localindex.Index, err error) error {
+	res := LocalSearchStatus{Size: x.Size()}
+	switch {
+	case errors.Is(err, errNoSpace):
+		res.Blocked = "space"
+	case errors.Is(err, errLimit):
+		res.Blocked = "limit"
+	case errors.Is(err, errStuck):
+		res.Blocked = "storage"
 	}
-	var err error
-	res.Running = p.running.Load()
-	res.Files, res.Size, err = x.Stats(ctx)
-	return res, p.noticed(x, err)
+	if old := p.status.Load(); !p.worked && old != nil && old.Blocked == res.Blocked {
+		return nil
+	}
+	if res.Files, err = x.Files(ctx); err != nil {
+		return err
+	}
+	p.worked, p.reported = false, time.Now()
+	p.status.Store(&res)
+	return nil
 }
 
 // noticed returns the error of a question to the index. One that is damaged is made again soon.
@@ -391,7 +422,7 @@ func (p *localSearch) drop(ctx context.Context) error {
 		return nil
 	}
 	p.close()
-	p.nextFull, p.notBefore = time.Time{}, time.Time{}
+	p.nextFull, p.notBefore, p.blockedWalk = time.Time{}, time.Time{}, time.Time{}
 	p.broken.Store(false)
 	p.mu.Lock()
 	clear(p.touched)
@@ -400,6 +431,7 @@ func (p *localSearch) drop(ctx context.Context) error {
 }
 
 func (p *localSearch) close() {
+	p.status.Store(nil)
 	if x := p.index.Swap(nil); x != nil {
 		if err := x.Close(); err != nil {
 			p.l.Warning("Failed to close the search index: %s", err)
@@ -414,10 +446,33 @@ func (p *localSearch) work(ctx context.Context) error {
 			return err
 		}
 		p.index.Store(x)
+		p.shrinkable = true
 	}
 
+	x := p.index.Load()
+	err := p.follow(ctx, x)
+	if err == nil || blocked(err) {
+		if failed := p.shrink(ctx, x); failed != nil {
+			return failed
+		}
+		if failed := p.report(ctx, x, err); failed != nil {
+			return failed
+		}
+	}
+	return err
+}
+
+// follow has the index follow the files.
+func (p *localSearch) follow(ctx context.Context, x *localindex.Index) error {
 	if !time.Now().Before(p.nextFull) {
+		// As long as nothing can be indexed, a walk a day is enough to take out what is gone.
+		if err := p.room(x); err != nil && time.Since(p.blockedWalk) < localSearchEvery {
+			return err
+		}
 		done, err := p.walk(ctx)
+		if blocked(err) {
+			p.blockedWalk = time.Now()
+		}
 		if err != nil || !done {
 			return err
 		}
@@ -432,14 +487,43 @@ func (p *localSearch) goOn(ctx context.Context) bool {
 	return ctx.Err() == nil && p.enabled(ctx) && !p.dep.SettingProvider().FTSPaused(ctx)
 }
 
-// With these two nothing can be indexed for now, but what is gone is taken out of the index.
+// shrink gives the space of deleted text back, as long as there is nothing else to do.
+func (p *localSearch) shrink(ctx context.Context, x *localindex.Index) error {
+	for p.shrinkable && p.goOn(ctx) && len(p.wake) == 0 {
+		start := time.Now()
+		more, err := x.Shrink(ctx)
+		if err != nil {
+			return err
+		}
+		p.worked, p.shrinkable = p.worked || more, more
+		rest(ctx, start)
+	}
+	return nil
+}
+
+// room tells if files can be indexed.
+func (p *localSearch) room(x *localindex.Index) error {
+	free, size := p.freeSpace(p.dir), x.Size()
+	switch {
+	case p.hangs():
+		return errStuck
+	case free < localSearchMinSpace:
+		return fmt.Errorf("%w: %d MB", errNoSpace, free>>20)
+	case size > (free+size)/localSearchShare:
+		return fmt.Errorf("%w: %d MB", errLimit, size>>20)
+	}
+	return nil
+}
+
+// With these nothing can be indexed for now, but what is gone is taken out of the index.
 var (
 	errNoSpace = errors.New("too little disk space is left")
+	errLimit   = errors.New("the index takes as much space as it may")
 	errStuck   = errors.New("the storage does not answer")
 )
 
 func blocked(err error) bool {
-	return errors.Is(err, errNoSpace) || errors.Is(err, errStuck)
+	return errors.Is(err, errNoSpace) || errors.Is(err, errLimit) || errors.Is(err, errStuck)
 }
 
 // walk compares all files with the index. It returns false when it was stopped before the end.
@@ -501,6 +585,20 @@ func nextPause(pause, took time.Duration) time.Duration {
 	return min(max(2*pause, took), localSearchLongestPause)
 }
 
+// reportDue renews the status now and then.
+func (p *localSearch) reportDue(ctx context.Context, x *localindex.Index, block error) error {
+	if time.Since(p.reported) < localSearchReport {
+		return nil
+	}
+	return p.report(ctx, x, block)
+}
+
+// begin marks the beginning of a piece of work.
+func (p *localSearch) begin() {
+	p.running.Store(true)
+	p.worked, p.shrinkable = true, true
+}
+
 // rest makes the pause after a piece of work, as long as it took. It returns false when the loop has
 // to end.
 func rest(ctx context.Context, start time.Time) bool {
@@ -551,13 +649,13 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		if !p.goOn(ctx) {
 			return 0, false, nil
 		}
-		if free := p.freeSpace(p.dir); free < localSearchMinSpace {
-			block = fmt.Errorf("%w: %d MB", errNoSpace, free>>20)
+		if err := p.room(x); err != nil {
+			block = err
 		}
 		if block != nil {
 			continue
 		}
-		p.running.Store(true)
+		p.begin()
 		start := time.Now()
 		if doc.Version != f.Version {
 			doc.Tries = 0
@@ -565,6 +663,9 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		if err := p.one(ctx, x, f, doc.Tries); blocked(err) {
 			block = err
 		} else if err != nil {
+			return 0, false, err
+		}
+		if err := p.reportDue(ctx, x, block); err != nil {
 			return 0, false, err
 		}
 		if !rest(ctx, start) {
@@ -577,7 +678,7 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		if !p.goOn(ctx) {
 			return 0, false, nil
 		}
-		p.running.Store(true)
+		p.begin()
 		start := time.Now()
 		if err := x.Delete(ctx, ids...); err != nil {
 			return 0, false, err
@@ -593,13 +694,8 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 // be stopped. As long as that lasts nothing else is begun, so there is one such f at most. It must not
 // use the index, which may be gone by then.
 func (p *localSearch) apart(ctx context.Context, f func() error) error {
-	if p.stuck != nil {
-		select {
-		case <-p.stuck:
-			p.stuck = nil
-		default:
-			return errStuck
-		}
+	if p.hangs() {
+		return errStuck
 	}
 
 	res, ended := make(chan error, 1), make(chan struct{})
@@ -625,6 +721,18 @@ func (p *localSearch) apart(ctx context.Context, f func() error) error {
 		p.stuck = ended
 		return errStuck
 	}
+}
+
+// hangs tells if something that apart began has not ended.
+func (p *localSearch) hangs() bool {
+	if p.stuck != nil {
+		select {
+		case <-p.stuck:
+			p.stuck = nil
+		default:
+		}
+	}
+	return p.stuck != nil
 }
 
 // one indexes one file. Errors are those of the index and of a storage that does not answer; a file

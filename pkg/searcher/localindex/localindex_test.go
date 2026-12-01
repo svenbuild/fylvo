@@ -116,11 +116,11 @@ func TestPutReplacesAndDeleteForgets(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, docs, 7)
 	require.Len(t, docs, 1, "the first ones")
-	files, size, err := x.Stats(ctx)
+	files, err := x.Files(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, files)
 	require.FileExists(t, filepath.Join(dir, fileName))
-	require.Positive(t, size)
+	require.Positive(t, x.Size())
 
 	// It is kept between runs, and a broken one is made again.
 	require.NoError(t, x.Close())
@@ -148,6 +148,34 @@ func TestPutReplacesAndDeleteForgets(t *testing.T) {
 	require.NoError(t, Remove(dir))
 	require.NoDirExists(t, dir)
 	require.NoError(t, Remove(dir))
+}
+
+// What is deleted does not take space on the disk for ever, and each step is a small one.
+func TestShrink(t *testing.T) {
+	ctx := context.Background()
+	x, err := Open(filepath.Join(t.TempDir(), "search"))
+	require.NoError(t, err)
+	defer x.Close()
+	ids := make([]int, 40)
+	for i := range ids {
+		ids[i] = i + 1
+		put(t, x, ids[i], 1, strings.Repeat(fmt.Sprint("text ", i, " "), 20000))
+	}
+	size := func() int {
+		_, err := x.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		require.NoError(t, err)
+		return int(x.Size())
+	}
+	full := size()
+	require.NoError(t, x.Delete(ctx, ids...))
+	for more, before := true, full; more; {
+		more, err = x.Shrink(ctx)
+		require.NoError(t, err)
+		after := size()
+		require.Greater(t, after, before-2*shrinkPages*4096)
+		before = after
+	}
+	require.Less(t, size(), full/20, "also the words are gone")
 }
 
 func TestExcerpt(t *testing.T) {

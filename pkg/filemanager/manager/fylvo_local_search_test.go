@@ -256,8 +256,7 @@ func TestLocalSearchIndexesOnlyLocalFiles(t *testing.T) {
 	require.Equal(t, []string{"/fine.txt"}, e.found("entfernt"))
 	require.Equal(t, []string{"/fine.txt"}, e.found("fehlend"))
 	require.Equal(t, 2, e.indexed(), "the broken document is kept as done")
-	status, err := GetLocalSearchStatus(e.ctx, e.dep)
-	require.NoError(t, err)
+	status := GetLocalSearchStatus(e.dep)
 	require.True(t, status.Available)
 	require.Equal(t, 1, status.Files)
 }
@@ -784,8 +783,7 @@ func TestLocalSearchNeedsSQLite(t *testing.T) {
 	e.walk()
 	require.Nil(t, e.p.index.Load())
 	require.NoDirExists(t, e.dir)
-	status, err := GetLocalSearchStatus(e.ctx, e.dep)
-	require.NoError(t, err)
+	status := GetLocalSearchStatus(e.dep)
 	require.False(t, status.Available)
 	// Other index types are not concerned.
 	e.set("fts_index_type", "meilisearch")
@@ -901,9 +899,67 @@ func TestLocalSearchWithoutSpace(t *testing.T) {
 	require.Equal(t, 1, e.indexed(), "what is gone is taken out")
 	require.True(t, e.p.notBefore.After(time.Now()))
 	require.True(t, e.p.nextFull.Before(time.Now()))
+	require.Equal(t, "space", GetLocalSearchStatus(e.dep).Blocked)
+
+	// The walk is not done over and over meanwhile.
+	e.ghosts(100000)
+	e.p.notBefore = time.Time{}
+	e.walk()
+	require.Equal(t, 2, e.indexed())
+	e.p.blockedWalk, e.p.notBefore = time.Now().Add(-localSearchEvery), time.Time{}
+	e.walk()
+	require.Equal(t, 1, e.indexed())
+
+	// The same with an index that takes as much as it may.
+	e.p.notBefore = time.Time{}
+	e.p.freeSpace = func(string) int64 { return localSearchMinSpace }
+	require.NoError(t, e.p.room(e.p.index.Load()))
+	big, err := os.OpenFile(filepath.Join(e.dir, "index.db-wal"), os.O_WRONLY, 0)
+	require.NoError(t, err)
+	info, err := big.Stat()
+	require.NoError(t, err)
+	require.NoError(t, big.Truncate(localSearchMinSpace/2))
+	e.walk()
+	require.Empty(t, e.found("zweiter"))
+	status := GetLocalSearchStatus(e.dep)
+	require.Equal(t, "limit", status.Blocked)
+	require.Equal(t, 1, status.Files)
+	require.NoError(t, big.Truncate(info.Size()))
+	require.NoError(t, big.Close())
 
 	e.p.freeSpace = localindex.FreeSpace
 	e.p.notBefore = time.Time{}
 	e.p.step(e.ctx)
 	require.Len(t, e.found("zweiter"), 1)
+	status = GetLocalSearchStatus(e.dep)
+	require.Empty(t, status.Blocked)
+	require.Equal(t, 2, status.Files)
+}
+
+// The status does not wait for the index or the disk.
+func TestLocalSearchStatusIsFromMemory(t *testing.T) {
+	e := newSearchEnv(t)
+	e.put("a.txt", "erster", nil)
+	e.walk()
+	status := *GetLocalSearchStatus(e.dep)
+	require.Equal(t, 1, status.Files)
+	require.Positive(t, status.Size)
+	require.NoError(t, e.p.index.Load().Close())
+	require.NoError(t, os.RemoveAll(e.dir))
+	require.Equal(t, status, *GetLocalSearchStatus(e.dep))
+}
+
+// What was deleted is given back to the disk when there is nothing else to do.
+func TestLocalSearchShrinks(t *testing.T) {
+	e := newSearchEnv(t)
+	e.walk()
+	text := strings.Repeat("ein langer Text ", 30000)
+	for id := range 20 {
+		require.NoError(t, e.p.index.Load().Put(e.ctx, localindex.Doc{ID: 100000 + id, Version: "1", Done: true}, text))
+	}
+	e.p.worked = true
+	e.p.step(e.ctx)
+	before := GetLocalSearchStatus(e.dep).Size
+	e.walk()
+	require.Less(t, GetLocalSearchStatus(e.dep).Size, before/20)
 }
