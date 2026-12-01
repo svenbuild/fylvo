@@ -1,7 +1,7 @@
 import { Turnstile, TurnstileInstance } from "@marsidev/react-turnstile";
 import { Box, useTheme } from "@mui/material";
 import i18next from "i18next";
-import { useEffect, useRef } from "react";
+import { useEffect, RefObject, useRef } from "react";
 import { useAppSelector } from "../../../redux/hooks.ts";
 import { CaptchaParams } from "./Captcha.tsx";
 
@@ -13,7 +13,7 @@ export interface TurnstileProps {
 const TurnstileCaptcha = ({ onStateChange, generation, ...rest }: TurnstileProps) => {
   const theme = useTheme();
 
-  const captchaRef = useRef<TurnstileInstance>(null);
+  const captchaRef = useRef<TurnstileInstance>() as RefObject<TurnstileInstance>;
   const turnstileKey = useAppSelector((state) => state.siteConfig.basic.config.turnstile_site_id);
 
   const refreshCaptcha = async () => {

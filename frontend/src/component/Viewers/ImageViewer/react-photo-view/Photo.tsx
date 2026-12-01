@@ -139,7 +139,7 @@ export default function Photo({
           loadLivePhoto(file, originalUrl);
         }
       })
-      .catch(() => {
+      .catch((_e) => {
         if (mountedRef.current) {
           onPhotoLoad({
             broken: true,

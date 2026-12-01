@@ -79,6 +79,28 @@ const stepOptions: {
       },
     ],
   ],
+  [(TaskType as Record<string, string>).relocate]: [
+    // Master
+    [
+      queueingStep,
+      {
+        title: "setting.indexingFiles",
+        state: "",
+        description: "setting.indexingFilesDes",
+      },
+      {
+        title: "setting.transferring",
+        state: "transfer",
+        description: "setting.transferringRelocateDes",
+        supportProgress: true,
+      },
+      {
+        title: "setting.committingChanges",
+        state: "finish",
+        description: "setting.relocateFinishing",
+      },
+    ],
+  ],
   [TaskType.extract_archive]: [
     // Master
     [

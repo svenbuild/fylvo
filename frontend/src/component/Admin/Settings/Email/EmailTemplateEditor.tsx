@@ -32,12 +32,18 @@ interface TemplateItem {
 }
 
 interface EmailTemplateEditorProps {
+  templateType: string;
   value: string;
   onChange: (value: string) => void;
   magicVars: MagicVar[];
 }
 
-const EmailTemplateEditor: React.FC<EmailTemplateEditorProps> = ({ value, onChange, magicVars }) => {
+const EmailTemplateEditor: React.FC<EmailTemplateEditorProps> = ({
+  value,
+  onChange,
+  templateType: _templateType,
+  magicVars,
+}) => {
   const theme = useTheme();
   const { t } = useTranslation("dashboard");
   const [templates, setTemplates] = useState<TemplateItem[]>([]);

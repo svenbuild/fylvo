@@ -54,7 +54,7 @@ const FileDirectLinks = () => {
           </TableRow>
         </TableHead>
         <TableBody>
-          {values?.edges?.direct_links?.map((option) => {
+          {values?.edges?.direct_links?.map((option, _index) => {
             const lid = linkId(option.id);
             return (
               <TableRow key={option.id} hover>

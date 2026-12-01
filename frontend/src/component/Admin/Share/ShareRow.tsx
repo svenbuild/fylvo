@@ -170,7 +170,7 @@ const ShareRow = ({
         <NoWrapTypography variant="inherit">{share?.downloads ?? 0}</NoWrapTypography>
       </NoWrapTableCell>
       <NoWrapTableCell>
-        <NoWrapTypography variant="inherit" />
+        <NoWrapTypography variant="inherit">{(share as { price?: number })?.price}</NoWrapTypography>
       </NoWrapTableCell>
       <TableCell>
         <ShareExpires expires={share?.expires} remain_downloads={share?.remain_downloads} />

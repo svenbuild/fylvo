@@ -2048,7 +2048,7 @@ function startBatchGetDirectLinks(files: FileResponse[]): AppThunk<Promise<Direc
     const currentUser = SessionManager.currentUserGroup();
     const batchLimit = currentUser?.direct_link_batch_size ?? 0;
     await dispatch(
-      walk(files, async (children) => {
+      walk(files, async (children, _relativePath) => {
         const childFiles = children.filter((f) => f.type == FileType.file);
         allFiles.push(...childFiles);
         if (allFiles.length > batchLimit) {

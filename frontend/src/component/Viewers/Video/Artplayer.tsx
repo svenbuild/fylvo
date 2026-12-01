@@ -47,8 +47,11 @@ const playM3u8 =
                     loaderResponse.url = url;
                     complete(loaderResponse, stats, successContext, networkDetails);
                   };
-                  const frag = { ...context.frag, relurl: url, _url: url } as unknown as Fragment;
-                  load({ ...context, frag, url }, config, callbacks);
+                  load(
+                    { ...context, frag: { ...context.frag, relurl: url, _url: url } as unknown as Fragment, url },
+                    config,
+                    callbacks,
+                  );
                 });
               } else {
                 load(context, config, callbacks);

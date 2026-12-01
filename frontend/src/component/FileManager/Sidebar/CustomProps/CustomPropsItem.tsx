@@ -50,7 +50,7 @@ export interface PropsContentProps {
   fullSize?: boolean;
 }
 
-const PropsCard = styled(StyledButtonBase)(() => ({
+const PropsCard = styled(StyledButtonBase)(({ theme: _theme }) => ({
   flexDirection: "column",
   alignItems: "flex-start",
   gap: 9,

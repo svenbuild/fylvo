@@ -136,6 +136,7 @@ const EmailTemplates: React.FC = () => {
                       magicVars={template.magicVars || []}
                       value={values[template.key] || "[]"}
                       onChange={(value) => setSettings({ [template.key]: value })}
+                      templateType={template.key}
                     />
                   </Box>
                 </SettingForm>
