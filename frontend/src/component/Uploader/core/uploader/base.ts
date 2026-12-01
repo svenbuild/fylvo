@@ -256,11 +256,7 @@ export default abstract class Base {
     this.subscriber.onError(e);
   }
 
-  // When the last session of a cancelled or failed upload was given up.
-  public static lastCleanup = 0;
-
   protected cancelUploadSession = (): Promise<void> => {
-    Base.lastCleanup = Date.now();
     return new Promise<void>((resolve) => {
       utils.removeResumeCtx(this.task, this.logger);
       if (this.task.session) {

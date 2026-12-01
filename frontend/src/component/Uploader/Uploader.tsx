@@ -128,12 +128,10 @@ const Uploader = () => {
         if (uploadOnly.current && done.length > 0) {
           enqueueSnackbar(t("application:share.dropBoxUploaded", { count: done.length }), { variant: "success" });
         }
-        // A cancelled or failed upload removes its placeholder first, the list is asked for after it.
-        const delay = Math.max(100, Base.lastCleanup + 1000 - Date.now());
         setTimeout(() => {
           dispatch(refreshFileList(0));
           dispatch(updateUserCapacity(0));
-        }, delay);
+        }, 1000);
       },
     });
   }, [enqueueSnackbar, taskAdded, dispatch]);

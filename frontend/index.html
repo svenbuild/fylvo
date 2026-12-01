@@ -123,8 +123,9 @@
           if (location.pathname == "/home") {
             ask("/site/config/explorer");
             const uri = query.get("path") || "cloudreve://my";
-            // Not for searches and connected storages, which cost the server more.
-            if (!session.user.disable_view_sync && /^cloudreve:\/\/(my|trash|shared_with_me)(\/[^?]*)?$/.test(uri)) {
+            // Only when the code is at hand, so the answer is used at once. Not for searches and
+            // connected storages, which cost the server more.
+            if (navigator.serviceWorker?.controller && !session.user.disable_view_sync && /^cloudreve:\/\/(my|trash|shared_with_me)(\/[^?]*)?$/.test(uri)) {
               ask("/file", { uri }, 3000);
             }
           }

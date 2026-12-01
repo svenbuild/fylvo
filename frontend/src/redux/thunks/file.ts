@@ -446,6 +446,7 @@ export function switchSidebarTarget(file?: FileResponse): AppThunk {
 
 // A click opened a folder: the second click of a double click would hit a row of the new listing.
 let folderOpened = false;
+window.addEventListener("click", (e) => (folderOpened = folderOpened && e.detail > 1), true);
 const followsOpening = (e?: React.MouseEvent<HTMLElement>) => !!e && e.detail > 1 && folderOpened;
 
 export function fileClicked(index: number, file: FileResponse, e?: React.MouseEvent<HTMLElement>): AppThunk {
@@ -454,7 +455,6 @@ export function fileClicked(index: number, file: FileResponse, e?: React.MouseEv
       e?.stopPropagation();
       return;
     }
-    folderOpened = false;
     const ctrlKeyPressed = e && (e.ctrlKey || e.metaKey || e.shiftKey);
     const isTrash = file.metadata && file.metadata[Metadata.restore_uri];
     const folderClickAction = SessionManager.getWithFallback(UserSettings.FolderClickAction);
