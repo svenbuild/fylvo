@@ -134,9 +134,11 @@ func (x *Index) Close() error {
 	return x.db.Close()
 }
 
-// Docs returns what is known about the files with an id above after, up to and including to.
-func (x *Index) Docs(ctx context.Context, after, to int) (map[int]Doc, error) {
-	rows, err := x.db.QueryContext(ctx, "SELECT id, owner, version, tries, done FROM docs WHERE id > ? AND id <= ?", after, to)
+// Docs returns what is known about the files with an id above after, up to and including to: of the
+// first ones, as many as the limit.
+func (x *Index) Docs(ctx context.Context, after, to, limit int) (map[int]Doc, error) {
+	rows, err := x.db.QueryContext(ctx, "SELECT id, owner, version, tries, done FROM docs WHERE id > ? AND id <= ? ORDER BY id LIMIT ?",
+		after, to, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -177,19 +179,21 @@ func (x *Index) Put(ctx context.Context, d Doc, text string) error {
 	return tx.Commit()
 }
 
-// Delete forgets a file.
-func (x *Index) Delete(ctx context.Context, id int) error {
+// Delete forgets files.
+func (x *Index) Delete(ctx context.Context, ids ...int) error {
 	tx, err := x.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, "DELETE FROM words WHERE rowid = ?", id); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM docs WHERE id = ?", id); err != nil {
-		return err
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM words WHERE rowid = ?", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM docs WHERE id = ?", id); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

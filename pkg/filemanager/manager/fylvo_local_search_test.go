@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,9 +13,11 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
+	"github.com/cloudreve/Cloudreve/v4/pkg/searcher/localindex"
 	"github.com/cloudreve/Cloudreve/v4/pkg/searcher/textextract"
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 )
 
@@ -77,7 +80,7 @@ func (e *searchEnv) walk() {
 }
 
 func (e *searchEnv) indexed() int {
-	docs, err := e.p.index.Load().Docs(e.ctx, 0, 1<<30)
+	docs, err := e.p.index.Load().Docs(e.ctx, 0, 1<<30, 1<<30)
 	require.NoError(e.t, err)
 	return len(docs)
 }
@@ -187,7 +190,7 @@ func TestLocalSearchPermissions(t *testing.T) {
 	// The database decides, not the index: an entry that claims another owner, or a version that is
 	// not the current one, shows nothing.
 	x := e.p.index.Load()
-	docs, err := x.Docs(e.ctx, 0, 1<<30)
+	docs, err := x.Docs(e.ctx, 0, 1<<30, 1<<30)
 	require.NoError(t, err)
 	doc := docs[file.ID()]
 	doc.Owner = e.member.ID
@@ -251,7 +254,7 @@ func TestLocalSearchOnlyDoesWhatChanged(t *testing.T) {
 
 	// A file that took the server down is left alone after a while, not its next version.
 	x := e.p.index.Load()
-	docs, err := x.Docs(e.ctx, 0, 1<<30)
+	docs, err := x.Docs(e.ctx, 0, 1<<30, 1<<30)
 	require.NoError(t, err)
 	doc := docs[file.ID()]
 	doc.Done, doc.Tries = false, localSearchTries-1
@@ -385,4 +388,88 @@ func TestLocalSearchLeavesTheOtherIndexAlone(t *testing.T) {
 	res, err := m.SearchFullText(e.ctx, "erster", 0)
 	require.NoError(t, err)
 	require.Empty(t, res.Hits)
+}
+
+// ghosts adds entries of files that are gone.
+func (e *searchEnv) ghosts(ids ...int) {
+	for _, id := range ids {
+		require.NoError(e.t, e.p.index.Load().Put(e.ctx, localindex.Doc{ID: id, Owner: e.owner.ID, Version: "1.1.1", Done: true}, "weg"))
+	}
+}
+
+func TestLocalSearchForgetsInBatches(t *testing.T) {
+	e := newSearchEnv(t)
+	e.put("a.txt", "erster", nil)
+	// Folders: their ids are between those of the two files.
+	folders := make([]int, 450)
+	for i := range folders {
+		folder, err := e.client.File.Create().SetName(fmt.Sprint("folder", i)).SetType(int(types.FileTypeFolder)).
+			SetOwnerID(e.owner.ID).Save(e.ctx)
+		require.NoError(t, err)
+		folders[i] = folder.ID
+	}
+	second := e.put("b.txt", "erster", nil)
+	e.walk()
+	require.Equal(t, 2, e.indexed())
+
+	// One step takes out a part only, also of a large gap and behind the last file.
+	e.ghosts(folders...)
+	last, done, err := e.p.batch(e.ctx, 0, math.MaxInt)
+	require.NoError(t, err)
+	require.True(t, done)
+	require.Positive(t, last)
+	require.GreaterOrEqual(t, e.indexed(), 2+250)
+	e.ghosts(lo.Map(folders, func(id, _ int) int { return id + 10000 })...)
+	before := e.indexed()
+	last, done, err = e.p.batch(e.ctx, second.ID(), math.MaxInt)
+	require.NoError(t, err)
+	require.True(t, done)
+	require.Positive(t, last, "there is more")
+	require.Equal(t, before-localSearchBatch, e.indexed())
+
+	// Paused, nothing is taken out, and a pause in the middle has an effect.
+	e.set(inventory.LocalSearchPausedSetting, "1")
+	e.walk()
+	require.Equal(t, before-localSearchBatch, e.indexed())
+	e.set(inventory.LocalSearchPausedSetting, "0")
+	go func() {
+		for e.indexed() == before-localSearchBatch {
+			time.Sleep(time.Millisecond)
+		}
+		e.set(inventory.LocalSearchPausedSetting, "1")
+	}()
+	_, done, err = e.p.batch(e.ctx, 0, math.MaxInt)
+	require.NoError(t, err)
+	require.False(t, done)
+	require.Greater(t, e.indexed(), before-2*localSearchBatch)
+	require.Less(t, e.indexed(), before-localSearchBatch)
+
+	e.set(inventory.LocalSearchPausedSetting, "0")
+
+	// All of it in the end, without touching the files that are there.
+	e.write(second, "nicht gelesen")
+	e.walk()
+	require.Equal(t, 2, e.indexed())
+	require.ElementsMatch(t, []string{"/a.txt", "/b.txt"}, e.found("erster"))
+	require.False(t, e.p.nextFull.Before(time.Now()))
+}
+
+func TestLocalSearchWithoutSpace(t *testing.T) {
+	e := newSearchEnv(t)
+	e.put("a.txt", "erster", nil)
+	e.walk()
+	e.p.freeSpace = func(string) int64 { return localSearchMinSpace - 1 }
+	e.put("b.txt", "zweiter", nil)
+	e.ghosts(1, 100000)
+	e.walk()
+	require.Empty(t, e.found("zweiter"))
+	require.Len(t, e.found("erster"), 1)
+	require.Equal(t, 1, e.indexed(), "what is gone is taken out")
+	require.True(t, e.p.notBefore.After(time.Now()))
+	require.True(t, e.p.nextFull.Before(time.Now()))
+
+	e.p.freeSpace = localindex.FreeSpace
+	e.p.notBefore = time.Time{}
+	e.p.step(e.ctx)
+	require.Len(t, e.found("zweiter"), 1)
 }

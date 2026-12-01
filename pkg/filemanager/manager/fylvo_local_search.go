@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,6 +48,8 @@ const (
 	localSearchTries    = 3
 	localSearchMaxIDs   = 10000
 	localSearchMinSpace = 1 << 30
+	// localSearchForget is how many files are taken out of the index at a time.
+	localSearchForget = 20
 
 	localSearchHits    = 200
 	localSearchPage    = 10
@@ -70,6 +73,7 @@ type (
 
 		// Of the loop only.
 		nextFull, notBefore time.Time
+		freeSpace           func(dir string) int64
 	}
 
 	// LocalSearchStatus is what the admin area shows.
@@ -100,7 +104,7 @@ func StartLocalSearch(ctx context.Context, dep dependency.Dep) <-chan struct{} {
 
 func newLocalSearch(dep dependency.Dep, dir string) *localSearch {
 	return &localSearch{dep: dep, l: dep.Logger().CopyWithPrefix("[LocalSearch]"), dir: dir, wake: make(chan struct{}, 1),
-		touched: map[int]struct{}{}, nextFull: time.Now().Add(localSearchFirstDelay)}
+		touched: map[int]struct{}{}, nextFull: time.Now().Add(localSearchFirstDelay), freeSpace: localindex.FreeSpace}
 }
 
 // localSearchAvailable: with another database than SQLite there is no search without other services.
@@ -326,21 +330,29 @@ func (p *localSearch) goOn(ctx context.Context) bool {
 	return ctx.Err() == nil && p.enabled(ctx) && !p.dep.SettingProvider().FTSPaused(ctx)
 }
 
+// errNoSpace: nothing can be indexed, but what is gone is taken out of the index.
+var errNoSpace = errors.New("too little disk space is left")
+
 // walk compares all files with the index. It returns false when it was stopped before the end.
 func (p *localSearch) walk(ctx context.Context) (bool, error) {
 	after := 0
+	var full error
 	for {
 		last, done, err := p.batch(ctx, after, math.MaxInt)
-		if err != nil || !done {
+		if errors.Is(err, errNoSpace) {
+			full = err
+		} else if err != nil || !done {
 			return false, err
 		}
 		if last == 0 {
-			return true, nil
+			return full == nil, full
 		}
 		after = last
 		// What was just uploaded goes first.
-		if done, err := p.handleTouched(ctx); err != nil || !done {
-			return false, err
+		if full == nil {
+			if done, err := p.handleTouched(ctx); err != nil && !errors.Is(err, errNoSpace) || err == nil && !done {
+				return false, err
+			}
 		}
 		time.Sleep(localSearchBatchPause)
 	}
@@ -368,8 +380,19 @@ func (p *localSearch) handleTouched(ctx context.Context) (bool, error) {
 	}
 }
 
+// rest makes the pause after a piece of work, as long as it took. It returns false when the loop has
+// to end.
+func rest(ctx context.Context, start time.Time) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(max(localSearchMinPause, time.Since(start))):
+		return true
+	}
+}
+
 // batch compares the next files with an id above after, up to and including to, with the index. It
-// returns the highest id it looked at, 0 if there are no more files.
+// returns the highest id up to which it did, 0 if there is nothing behind.
 func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done bool, err error) {
 	if !p.goOn(ctx) {
 		return 0, false, nil
@@ -382,11 +405,17 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 	if last > 0 {
 		to = last
 	}
-	known, err := x.Docs(ctx, after, to)
+	known, err := x.Docs(ctx, after, to, localSearchBatch)
 	if err != nil {
 		return 0, false, err
 	}
+	if len(known) == localSearchBatch {
+		// More may follow. Files behind the last one are not known to be missing in the index.
+		last = slices.Max(lo.Keys(known))
+		files = lo.Filter(files, func(f inventory.SearchableFile, _ int) bool { return f.ID <= last })
+	}
 
+	var full error
 	for _, f := range files {
 		if !textextract.Supports(util.Ext(f.Name)) {
 			continue
@@ -399,8 +428,9 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		if !p.goOn(ctx) {
 			return 0, false, nil
 		}
-		if free := localindex.FreeSpace(p.dir); free < localSearchMinSpace {
-			return 0, false, fmt.Errorf("only %d MB of disk space are left", free>>20)
+		if free := p.freeSpace(p.dir); free < localSearchMinSpace {
+			full = fmt.Errorf("%w: %d MB", errNoSpace, free>>20)
+			continue
 		}
 		p.running.Store(true)
 		start := time.Now()
@@ -410,19 +440,26 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		if err := p.one(ctx, x, f, doc.Tries); err != nil {
 			return 0, false, err
 		}
-		select {
-		case <-ctx.Done():
+		if !rest(ctx, start) {
 			return 0, false, nil
-		case <-time.After(max(localSearchMinPause, time.Since(start))):
 		}
 	}
+
 	// What is left is gone, encrypted or not a file to search in.
-	for id := range known {
-		if err := x.Delete(ctx, id); err != nil {
+	for _, ids := range lo.Chunk(lo.Keys(known), localSearchForget) {
+		if !p.goOn(ctx) {
+			return 0, false, nil
+		}
+		p.running.Store(true)
+		start := time.Now()
+		if err := x.Delete(ctx, ids...); err != nil {
 			return 0, false, err
 		}
+		if !rest(ctx, start) {
+			return 0, false, nil
+		}
 	}
-	return last, true, nil
+	return last, full == nil, full
 }
 
 // one indexes one file. Errors are those of the index; a file that cannot be read is none.
