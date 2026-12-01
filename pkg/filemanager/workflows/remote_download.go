@@ -596,6 +596,12 @@ func (m *RemoteDownloadTask) validateFiles(ctx context.Context, dep dependency.D
 }
 
 func (m *RemoteDownloadTask) Cleanup(ctx context.Context) error {
+	// Fylvo: the queue ends what runs when the server shuts down. Its state stays as it was stored,
+	// the download goes on after the restart.
+	if ctx.Err() != nil {
+		return nil
+	}
+
 	if m.state.Handle != nil {
 		if err := m.d.Cancel(ctx, m.state.Handle); err != nil {
 			m.l.Warning("failed to cancel download task: %s", err)
