@@ -1,0 +1,159 @@
+package localindex
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/require"
+)
+
+const sz = string(rune(0xdf))
+
+func put(t *testing.T, x *Index, id, owner int, text string) {
+	require.NoError(t, x.Put(context.Background(), Doc{ID: id, Owner: owner, Version: fmt.Sprint("v", id), Done: true}, text))
+}
+
+func found(t *testing.T, x *Index, owner int, query string) []int {
+	hits, err := x.Search(context.Background(), owner, query, 100)
+	require.NoError(t, err, query)
+	ids := []int{}
+	for _, h := range hits {
+		ids = append(ids, h.ID)
+	}
+	return ids
+}
+
+func TestGermanWords(t *testing.T) {
+	x, err := Open(filepath.Join(t.TempDir(), "search"))
+	require.NoError(t, err)
+	defer x.Close()
+
+	put(t, x, 1, 1, "Die Stromrechnung der Müller Stra"+sz+"enbau GmbH vom März")
+	put(t, x, 2, 1, "Haftpflichtversicherungsgesellschaft,\nGrö"+sz+"enänderung")
+	put(t, x, 3, 1, "Zeile eins\n  Zeile   zwei mit 50 % und \"Zitat\" und GRÜSSE AUS KÖLN")
+	// As macOS writes umlauts, a ligature and a soft hyphen.
+	put(t, x, 4, 1, "Übergabe der Schlüssel, ﬁnal, Wasser"+string(rune(0xad))+"zähler")
+	put(t, x, 5, 1, "Aktuelle Steuerung erneuert, der Bauer")
+
+	for query, want := range map[string][]int{
+		"rechnung":             {1}, // the middle of a compound
+		"Versicherung":         {2},
+		"stra" + sz + "e":      {1},
+		"STRASSE":              {1},
+		"müller":               {1},
+		"mueller":              {1},
+		"muller":               {1},
+		"Müller Rechnung":      {1},
+		"Müller Gesellschaft":  {}, // every word has to be there
+		"änderung":             {2},
+		"aenderung":            {2},
+		"grösse":               {2},
+		"eins zeile zwei":      {3},
+		`"zeile zwei mit"`:     {3}, // white space does not matter
+		`"zeile mit"`:          {},
+		`zei"lle`:              {},
+		"grüsse":               {3},
+		"gruesse köln":         {3},
+		"übergabe":             {4},
+		"uebergabe":            {4},
+		"final":                {4},
+		"wasserzähler":         {4},
+		"steuerung":            {5}, // "ue" that is no umlaut
+		"euerung":              {5},
+		"bauer":                {5},
+		"ab":                   {}, // too short for the index
+		"ab final":             {4},
+		"":                     {},
+		`" "`:                  {},
+		`AND OR NOT NEAR(`:     {},
+		`final* ^text: {text}`: {},
+		"a' OR 1=1 --":         {},
+	} {
+		require.ElementsMatch(t, want, found(t, x, 1, query), query)
+	}
+	require.Empty(t, found(t, x, 2, "rechnung"), "somebody else's file")
+}
+
+func TestPutReplacesAndDeleteForgets(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "sea rch?%20&#x")
+	x, err := Open(dir)
+	require.NoError(t, err)
+
+	put(t, x, 7, 1, "first version")
+	put(t, x, 7, 1, "second one")
+	require.Empty(t, found(t, x, 1, "first"))
+	require.Equal(t, []int{7}, found(t, x, 1, "second"))
+	put(t, x, 9, 1, "")
+
+	docs, err := x.Docs(ctx, 0, 8)
+	require.NoError(t, err)
+	require.Equal(t, map[int]Doc{7: {ID: 7, Owner: 1, Version: "v7", Done: true}}, docs)
+	files, size, err := x.Stats(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, files)
+	require.FileExists(t, filepath.Join(dir, fileName))
+	require.Positive(t, size)
+
+	// It is kept between runs, and a broken one is made again.
+	require.NoError(t, x.Close())
+	x, err = Open(dir)
+	require.NoError(t, err)
+	require.Equal(t, []int{7}, found(t, x, 1, "second"))
+	require.NoError(t, x.Delete(ctx, 7))
+	require.Empty(t, found(t, x, 1, "second"))
+	require.NoError(t, x.Close())
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, fileName), []byte(strings.Repeat("no database ", 1000)), 0600))
+	x, err = Open(dir)
+	require.NoError(t, err)
+	put(t, x, 7, 1, "made again")
+	require.Equal(t, []int{7}, found(t, x, 1, "again"))
+
+	_, err = x.db.Exec("PRAGMA user_version = 99")
+	require.NoError(t, err)
+	require.NoError(t, x.Close())
+	x, err = Open(dir)
+	require.NoError(t, err)
+	require.Empty(t, found(t, x, 1, "again"), "an index of another version")
+	require.NoError(t, x.Close())
+
+	require.NoError(t, Remove(dir))
+	require.NoDirExists(t, dir)
+	require.NoError(t, Remove(dir))
+}
+
+func TestExcerpt(t *testing.T) {
+	for query, want := range map[string]string{
+		"rechnung müller": "Die Strom<em>rechnung</em> der <em>Müller</em> Stra" + sz + "enbau GmbH",
+		"strasse":         "Die Stromrechnung der Müller <em>Stra" + sz + "e</em>nbau GmbH",
+		"mueller":         "Die Stromrechnung der <em>Müller</em> Stra" + sz + "enbau GmbH",
+	} {
+		require.Equal(t, want, excerpt("Die Stromrechnung\n\tder Müller <em>Stra"+sz+"enbau</em> GmbH", terms(query)), query)
+	}
+	require.Equal(t, "der <em>Schlüssel</em> da", excerpt("der Schlüssel da", terms("schlüssel")))
+
+	long := strings.Repeat("öäü"+sz+" ", 5000) + "Nadel" + strings.Repeat(" öäü"+sz, 5000)
+	got := excerpt(long, terms("nadel"))
+	require.Contains(t, got, "<em>Nadel</em>")
+	require.True(t, strings.HasPrefix(got, "...") && strings.HasSuffix(got, "..."))
+	require.True(t, utf8.ValidString(got))
+	require.Less(t, len(got), 800)
+	require.Equal(t, "nothing here", excerpt("nothing here", terms("nadel")))
+	require.Empty(t, excerpt("", terms("nadel")))
+}
+
+func FuzzExcerpt(f *testing.F) {
+	f.Add("der Schlüssel "+sz+"ﬃ x", "schl")
+	f.Fuzz(func(t *testing.T, text, query string) {
+		folded, pos := fold(text)
+		require.Len(t, pos, len(folded)+1)
+		require.True(t, utf8.ValidString(folded))
+		excerpt(text, terms(query))
+	})
+}
