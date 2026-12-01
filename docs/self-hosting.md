@@ -301,4 +301,5 @@ broken, Fylvo makes it again, also when it finds the damage later. Indexing stop
 1 GB of disk space is free or the index takes more than a quarter of the space that it and the free
 space are together, and for 15 minutes at a time when a storage does not answer. Copies come
 in and the text of deleted files leaves the index within a day, not while indexing is paused. Switching the
-search off deletes the index.
+search off deletes the index. Something in its place that Fylvo has not made, or an index whose very
+beginning is damaged, is neither used nor deleted: the log says so, then delete the folder by hand.

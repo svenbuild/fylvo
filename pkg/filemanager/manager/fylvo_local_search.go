@@ -62,6 +62,8 @@ const (
 	localSearchReport = 5 * time.Second
 	// localSearchForget is how many files are taken out of the index at a time.
 	localSearchForget = 20
+	// localSearchLook is how many sources are looked at for changes at a time.
+	localSearchLook = 20
 
 	localSearchPage    = 10
 	localSearchTimeout = 15 * time.Second
@@ -732,14 +734,17 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		files = lo.Filter(files, func(f inventory.SearchableFile, _ int) bool { return f.ID <= last })
 	}
 
-	var block error
+	changed, block := p.changed(ctx, x, files, known)
+	if block != nil && !blocked(block) {
+		return 0, false, block
+	}
 	for _, f := range files {
 		if !textextract.Supports(util.Ext(f.Name)) {
 			continue
 		}
 		doc, ok := known[f.ID]
 		delete(known, f.ID)
-		if ok && doc.Version == f.Version && doc.Owner == f.OwnerID && (doc.Done || doc.Tries >= localSearchTries) {
+		if ok && doc.Version == f.Version && doc.Owner == f.OwnerID && (doc.Done || doc.Tries >= localSearchTries) && !changed[f.ID] {
 			continue
 		}
 		if !p.goOn(ctx) {
@@ -753,7 +758,7 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		}
 		p.begin()
 		start := time.Now()
-		if doc.Version != f.Version {
+		if doc.Version != f.Version || changed[f.ID] {
 			doc.Tries = 0
 		}
 		if err := p.one(ctx, x, f, doc.Tries); blocked(err) {
@@ -784,6 +789,46 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		}
 	}
 	return last, block == nil, block
+}
+
+// changed returns the files whose source is not the one that was read any more, as that of an imported
+// file can be without a new version. One that is gone is none of them.
+func (p *localSearch) changed(ctx context.Context, x *localindex.Index, files []inventory.SearchableFile, known map[int]localindex.Doc) (map[int]bool, error) {
+	files = lo.Filter(files, func(f inventory.SearchableFile, _ int) bool {
+		return textextract.Supports(util.Ext(f.Name)) && known[f.ID].Version == f.Version
+	})
+	res := map[int]bool{}
+	for _, some := range lo.Chunk(files, localSearchLook) {
+		if !p.goOn(ctx) {
+			return res, nil
+		}
+		if err := p.room(x); err != nil {
+			return res, err
+		}
+		start := time.Now()
+		var ids []int
+		err := p.apart(ctx, func() error {
+			var found []int
+			for _, f := range some {
+				info, err := p.lstat(util.RelativePath(f.Root), util.RelativePath(f.Source))
+				if err == nil && statOf(info) != known[f.ID].Stat {
+					found = append(found, f.ID)
+				}
+			}
+			ids = found
+			return nil
+		})
+		if err != nil {
+			return map[int]bool{}, err
+		}
+		for _, id := range ids {
+			res[id] = true
+		}
+		if !rest(ctx, start) {
+			return res, nil
+		}
+	}
+	return res, nil
 }
 
 // apart runs f, but does not wait for it for ever: reading from a storage that does not answer cannot

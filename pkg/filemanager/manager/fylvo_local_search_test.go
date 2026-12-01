@@ -864,6 +864,48 @@ func TestLocalSearchShowsOnlyWhatWasRead(t *testing.T) {
 	close(answer)
 }
 
+// The walk of the day notices a source that was changed without a new version.
+func TestLocalSearchWalkSeesChangedSources(t *testing.T) {
+	e := newSearchEnv(t)
+	imported := e.put("a.txt", "erster", nil)
+	broken := e.put("b.docx", "kein ZIP", nil)
+	gone := e.put("c.txt", "erster", nil)
+	e.walk()
+	require.Len(t, e.found("erster"), 2)
+	e.write(imported, "ein zweiter")
+	require.NoError(t, os.Remove(util.RelativePath(gone.PrimaryEntity().Source())))
+	doc := e.docs()[broken.ID()]
+	doc.Done, doc.Tries = false, localSearchTries
+	require.NoError(t, e.p.index.Load().Put(e.ctx, doc, ""))
+	e.write(broken, "auch noch kein ZIP")
+	var opened []string
+	e.p.open = func(root, path string) (*os.File, error) {
+		opened = append(opened, filepath.Base(path))
+		return openRegular(root, path)
+	}
+	require.NoError(t, e.client.File.Update().Where(file.Name("doc.txt")).SetName("doc.bin").Exec(e.ctx))
+	e.walk()
+	require.Equal(t, []string{"/a.txt"}, e.found("zweiter"))
+	require.True(t, e.docs()[broken.ID()].Done)
+	require.Contains(t, e.docs(), gone.ID())
+	require.Len(t, opened, 2)
+	e.walk()
+	require.Len(t, opened, 2, "only once")
+
+	// A storage that does not answer.
+	old := localSearchWait
+	localSearchWait = 100 * time.Millisecond
+	defer func() { localSearchWait = old }()
+	answer := make(chan struct{})
+	e.p.lstat = func(string, string) (os.FileInfo, error) { <-answer; return nil, os.ErrNotExist }
+	e.ghosts(100000)
+	e.walk()
+	require.Equal(t, "storage", GetLocalSearchStatus(e.ctx, e.dep).Blocked)
+	require.NotContains(t, e.docs(), 100000)
+	close(answer)
+	<-e.p.stuck
+}
+
 // What lies outside the folder of its storage shares its slot with the device it is on.
 func TestLocalSearchSlots(t *testing.T) {
 	localSearchMounts = filepath.Join(t.TempDir(), "mountinfo")
