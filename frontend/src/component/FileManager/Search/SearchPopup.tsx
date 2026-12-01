@@ -106,6 +106,10 @@ const SearchPopup = () => {
   const [fullTextResults, setFullTextResults] = useState<FullTextSearchResultType[]>([]);
   const [fullTextTotal, setFullTextTotal] = useState(0);
   const [fullTextLoading, setFullTextLoading] = useState(false);
+  // Fylvo: where the next page begins, 0 if there is none. Not every search engine tells it.
+  const [fullTextNext, setFullTextNext] = useState<number>();
+  const fullTextHasMore = fullTextNext === undefined ? fullTextResults.length < fullTextTotal : fullTextNext > 0;
+  const fullTextShown = fullTextResults.length > 0 || fullTextLoading || !!fullTextNext;
 
   const onClose = () => {
     dispatch(setSearchPopup(false));
@@ -113,6 +117,7 @@ const SearchPopup = () => {
     setSearchedKeyword("");
     setFullTextResults([]);
     setFullTextTotal(0);
+    setFullTextNext(undefined);
   };
 
   const open = useAppSelector((state) => state.globalState.searchPopupOpen);
@@ -178,14 +183,17 @@ const SearchPopup = () => {
         setFullTextLoading(true);
         setFullTextResults([]);
         setFullTextTotal(0);
+        setFullTextNext(undefined);
         dispatch(sendFullTextSearch(query))
           .then((res: FullTextSearchResults) => {
             setFullTextResults(res.hits ?? []);
             setFullTextTotal(res.total);
+            setFullTextNext(res.next);
           })
           .catch(() => {
             setFullTextResults([]);
             setFullTextTotal(0);
+            setFullTextNext(undefined);
           })
           .finally(() => {
             setFullTextLoading(false);
@@ -198,6 +206,7 @@ const SearchPopup = () => {
     if (keywords === "" || keywords.length < 2 || !fullTextSearchEnabled || !isLoggedIn) {
       setFullTextResults([]);
       setFullTextTotal(0);
+      setFullTextNext(undefined);
       return;
     }
 
@@ -210,16 +219,17 @@ const SearchPopup = () => {
   const loadMoreFullText = useCallback(() => {
     if (fullTextLoading) return;
     setFullTextLoading(true);
-    dispatch(sendFullTextSearch(keywords, fullTextResults.length))
+    dispatch(sendFullTextSearch(keywords, fullTextNext ?? fullTextResults.length))
       .then((res: FullTextSearchResults) => {
         setFullTextResults((prev) => [...prev, ...(res.hits ?? [])]);
         setFullTextTotal(res.total);
+        setFullTextNext(res.next);
       })
       .catch(() => {})
       .finally(() => {
         setFullTextLoading(false);
       });
-  }, [keywords, fullTextResults.length, fullTextLoading, dispatch]);
+  }, [keywords, fullTextNext, fullTextResults.length, fullTextLoading, dispatch]);
 
   const fullSearchOptions = useMemo(() => {
     if (!open || !keywords) {
@@ -360,8 +370,7 @@ const SearchPopup = () => {
               <SearchSectionLabel>{t("navbar.searchFilesTitle")}</SearchSectionLabel>
               <FullSearchOption keyword={keywords} options={fullSearchOptions} />
               {(nameResults.length > 0 ||
-                fullTextResults.length > 0 ||
-                fullTextLoading ||
+                fullTextShown ||
                 otherTreeResults.length > 0) && <Divider />}
             </>
           )}
@@ -369,16 +378,16 @@ const SearchPopup = () => {
             <>
               <SearchSectionLabel>{t("navbar.filesFound")}</SearchSectionLabel>
               <FuzzySearchResult keyword={keywords} files={nameResults} />
-              {(fullTextResults.length > 0 || fullTextLoading || otherTreeResults.length > 0) && <Divider />}
+              {(fullTextShown || otherTreeResults.length > 0) && <Divider />}
             </>
           )}
-          {fullTextSearchEnabled && isLoggedIn && (fullTextResults.length > 0 || fullTextLoading) && (
+          {fullTextSearchEnabled && isLoggedIn && fullTextShown && (
             <>
               <SearchSectionLabel>{t("navbar.fullTextSearch")}</SearchSectionLabel>
               <FullTextSearchResultList
                 results={fullTextResults}
                 loading={fullTextLoading}
-                hasMore={fullTextResults.length < fullTextTotal}
+                hasMore={fullTextHasMore}
                 onLoadMore={loadMoreFullText}
               />
               {otherTreeResults.length > 0 && <Divider />}

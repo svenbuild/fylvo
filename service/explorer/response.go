@@ -29,6 +29,7 @@ import (
 type FullTextSearchResults struct {
 	Hits  []FullTextSearchResult `json:"hits"`
 	Total int64                  `json:"total"`
+	Next  *int                   `json:"next,omitempty"`
 }
 
 func BuildFullTextSearchResults(ctx context.Context, user *ent.User, hasher hashid.Encoder, results *manager.FullTextSearchResults) *FullTextSearchResults {
@@ -40,6 +41,7 @@ func BuildFullTextSearchResults(ctx context.Context, user *ent.User, hasher hash
 			}
 		}),
 		Total: results.Total,
+		Next:  results.Next,
 	}
 }
 

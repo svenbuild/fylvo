@@ -63,6 +63,9 @@ type server struct {
 	// stopThumbPregen ends the background thumbnail maker, which closes thumbPregenDone (Fylvo).
 	stopThumbPregen context.CancelFunc
 	thumbPregenDone <-chan struct{}
+	// stopLocalSearch ends the indexing of the search, which closes localSearchDone (Fylvo).
+	stopLocalSearch context.CancelFunc
+	localSearchDone <-chan struct{}
 	gate            *gate
 	stopAlerts      context.CancelFunc
 	alertsDone      <-chan struct{}
@@ -155,6 +158,11 @@ func (s *server) Start() error {
 	pregenCtx, stopPregen := context.WithCancel(context.Background())
 	s.stopThumbPregen = stopPregen
 	s.thumbPregenDone = manager.StartThumbPregen(pregenCtx, s.dep)
+
+	// Fylvo: the index of the search without other services.
+	searchCtx, stopSearch := context.WithCancel(context.Background())
+	s.stopLocalSearch = stopSearch
+	s.localSearchDone = manager.StartLocalSearch(searchCtx, s.dep)
 
 	// Start node pool
 	if _, err := s.dep.NodePool(context.Background()); err != nil {
@@ -261,6 +269,17 @@ func (s *server) Close() {
 		select {
 		case <-s.thumbPregenDone:
 		case <-ctx.Done():
+		}
+	}
+
+	if s.stopLocalSearch != nil {
+		s.stopLocalSearch()
+		// It ends at once, and nothing is lost if it does not.
+		select {
+		case <-s.localSearchDone:
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			s.logger.Warning("The indexing did not stop in time.")
 		}
 	}
 

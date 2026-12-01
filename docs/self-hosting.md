@@ -318,3 +318,30 @@ Fylvo checks every connection to a provider and refuses internal addresses. If t
 out through a proxy (`HTTPS_PROXY`), the proxy decides which targets are reachable: Fylvo can
 only check the address and its own name lookup, so the proxy itself has to block internal
 addresses.
+
+## 7. Search in the content of files
+
+An admin switches it on under File system, Full-text search. Fylvo then reads text files, web
+pages, PDFs and documents of Office and LibreOffice on local storage in the background, one after
+the other, and everybody finds their own files by what is in them. Encrypted files and scanned
+pictures are left out, so are PDFs, web pages and office documents above 32 MB. Of a long text the
+first 512 KB count. It needs a Linux server and SQLite as the database, which is the default;
+elsewhere Meilisearch and Tika can be set up instead. Choose the search engine there, then switch
+it on: nothing is chosen by itself. A PDF that takes too much work to read counts as one without
+text until it changes.
+
+Symbolic links are not followed: the folder of the storage (the part of its naming rule before the
+first variable) may be one, the folders in it may not. Of files that were imported from elsewhere no
+folder in the path may be one. Other files are stored and found by name as before. Fylvo needs the
+right to list each of these folders.
+
+The index is in `data/search-index`, apart from the database, and needs about four times as much space as
+the text in the files. It holds that text, so protect it like the files. A hit is shown only while the size and the date of its file on the disk are those
+that were read. A backup does not need it
+(the folder is marked with `CACHEDIR.TAG`): if it is missing, Fylvo makes it again. Indexing stops while less than
+1 GB of disk space is free or the index takes more than a quarter of the space that it and the free
+space are together, and for 15 minutes at a time when a storage does not answer. Copies come
+in and the text of deleted files leaves the index within a day, not while indexing is paused. Switching the
+search off only ends its use: to delete the text in it, wait a minute and delete `data/search-index`
+by hand. If the index is damaged, or something else is in its place, the search is off and the log
+says so: switch it off, delete or move that folder and switch it on again.

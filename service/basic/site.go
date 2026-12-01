@@ -7,6 +7,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/pkg/thumb"
 	"github.com/cloudreve/Cloudreve/v4/service/user"
@@ -56,6 +57,8 @@ type SiteConfig struct {
 	CustomProps          []types.CustomProps        `json:"custom_props,omitempty"`
 	ShowEncryptionStatus bool                       `json:"show_encryption_status,omitempty"`
 	FullTextSearch       bool                       `json:"full_text_search,omitempty"`
+	// Fylvo: by the server itself, which does not mark the files it has indexed.
+	FullTextBuiltIn bool `json:"full_text_search_built_in,omitempty"`
 
 	// Thumbnail section
 	ThumbExts []string `json:"thumb_exts,omitempty"`
@@ -121,7 +124,8 @@ func (s *GetSettingService) GetSiteConfig(c *gin.Context) (*SiteConfig, error) {
 			ThumbnailHeight:      h,
 			CustomProps:          customProps,
 			ShowEncryptionStatus: showEncryptionStatus,
-			FullTextSearch:       settings.FTSEnabled(c),
+			FullTextSearch:       manager.FullTextSearchUsable(c, dep),
+			FullTextBuiltIn:      settings.FTSIndexType(c) == setting.FTSIndexTypeSQLite,
 		}, nil
 	case "emojis":
 		emojis := settings.EmojiPresets(c)

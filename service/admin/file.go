@@ -316,6 +316,7 @@ func (s *UpsertFileService) Update(c *gin.Context) (*GetFileResponse, error) {
 		return nil, serializer.NewError(serializer.CodeDBError, "Failed to commit transaction", err)
 	}
 
+	touchLocalSearch(newFile.ID)
 	if old.Name != newFile.Name {
 		e := adminFileEntry(c, activity.FileRename, newFile)
 		e.Content.OldName = old.Name
@@ -415,6 +416,9 @@ func (s *BatchFileService) Delete(c *gin.Context) error {
 
 	return nil
 }
+
+// touchLocalSearch is a variable for the tests (Fylvo).
+var touchLocalSearch = manager.TouchLocalSearch
 
 // adminFileEntry is an activity log entry about f done by the admin of the request (Fylvo).
 func adminFileEntry(c *gin.Context, typ activity.Type, f *ent.File) activity.Entry {

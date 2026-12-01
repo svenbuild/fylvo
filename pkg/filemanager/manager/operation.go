@@ -132,6 +132,9 @@ func (m *manager) Create(ctx context.Context, path *fs.URI, fileType types.FileT
 
 func (m *manager) Rename(ctx context.Context, path *fs.URI, newName string) (fs.File, error) {
 	file, indexDiff, err := m.fs.Rename(ctx, path, newName)
+	if err == nil {
+		TouchLocalSearch(file.ID())
+	}
 	m.processIndexDiff(ctx, indexDiff)
 	return file, err
 }

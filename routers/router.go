@@ -892,6 +892,8 @@ func InitRouter(dep dependency.Dep) *gin.Engine {
 						controllers.FromJSON[adminsvc.TestSMTPService](adminsvc.TestSMTPParamCtx{}),
 						controllers.AdminSendTestMail,
 					)
+					// Fylvo
+					tool.GET("localSearch", controllers.AdminLocalSearchStatus)
 					tool.DELETE("entityUrlCache",
 						middleware.RequiredScopes(types.ScopeAdminWrite),
 						controllers.AdminClearEntityUrlCache,

@@ -64,6 +64,18 @@ export interface AdminListGroupResponse {
   pagination: PaginationResults;
 }
 
+// Fylvo: the search without other services.
+export interface LocalSearchStatus {
+  available: boolean;
+  // The index type in use, empty if there is none.
+  active: string;
+  // Why nothing is indexed for now: space, limit, storage or empty.
+  blocked: string;
+  running: boolean;
+  files: number;
+  size: number;
+}
+
 export interface FetchWOPIDiscoveryService {
   endpoint: string;
 }

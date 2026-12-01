@@ -1659,9 +1659,9 @@ class FilesViewModel(
     }
 
     /** Fylvo 1.6: one page of the full-text search, as rows and their snippets. */
-    private suspend fun fullTextPage(query: String, offset: Int): Triple<List<FileObject>, Map<String, String>, Long> {
+    private suspend fun fullTextPage(query: String, offset: Int): Triple<List<FileObject>, Map<String, String>, io.github.svenbuild.fylvo.android.api.FullTextResult> {
         val res = repo.fullTextSearch(query, offset)
-        return Triple(res.hits.map { it.file }, res.hits.associate { it.file.path to it.content }, res.total)
+        return Triple(res.hits.map { it.file }, res.hits.associate { it.file.path to it.content }, res)
     }
 
     private fun localKinds(category: Category): Set<FileKind> = when (category) {
@@ -1697,17 +1697,20 @@ class FilesViewModel(
             if (debounceMs > 0) kotlinx.coroutines.delay(debounceMs)
             try {
                 if (uri.startsWith("fulltext:")) {
-                    var (files, snippets, total) = fullTextPage(uri.removePrefix("fulltext:"), 0)
-                    while (files.size < total && wantsMore(rows, files)) {
-                        val page = fullTextPage(uri.removePrefix("fulltext:"), files.size)
+                    var (files, snippets, res) = fullTextPage(uri.removePrefix("fulltext:"), 0)
+                    val total = res.total
+                    while (wantsMore(rows, files)) {
+                        val token = res.nextToken(files.size < total) ?: break
+                        val page = fullTextPage(uri.removePrefix("fulltext:"), token.toIntOrNull() ?: files.size)
                         val more = page.first.filter { f -> files.none { it.path == f.path } }
-                        if (more.isEmpty()) break
+                        res = page.third
+                        if (more.isEmpty() && res.next == null) break
                         files = files + more
                         snippets = snippets + page.second
                     }
                     _state.value = _state.value.copy(
                         searchLoading = false, searchResults = files, searchSnippets = snippets, searchFullTextTotal = total, selected = selectedIn(files),
-                        searchNextToken = if (files.size < total) "more" else null,
+                        searchNextToken = res.nextToken(files.size < total),
                     )
                     prefetchThumbs(files)
                     return@launch
@@ -1750,13 +1753,13 @@ class FilesViewModel(
             try {
                 if (uri.startsWith("fulltext:")) {
                     val shown = _state.value.searchResults
-                    val (files, snippets, total) = fullTextPage(uri.removePrefix("fulltext:"), shown.size)
+                    val (files, snippets, res) = fullTextPage(uri.removePrefix("fulltext:"), token.toIntOrNull() ?: shown.size)
                     if (!sameSearch()) return@launch
                     val all = shown + files.filter { f -> shown.none { it.path == f.path } }
                     _state.value = _state.value.copy(
                         searchLoadingMore = false, searchResults = all,
-                        searchSnippets = _state.value.searchSnippets + snippets, searchFullTextTotal = total,
-                        searchNextToken = if (files.isNotEmpty() && all.size < total) "more" else null,
+                        searchSnippets = _state.value.searchSnippets + snippets, searchFullTextTotal = res.total,
+                        searchNextToken = res.nextToken(files.isNotEmpty() && all.size < res.total),
                     )
                     return@launch
                 }

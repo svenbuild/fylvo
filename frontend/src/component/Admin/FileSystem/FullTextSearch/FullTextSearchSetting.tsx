@@ -1,9 +1,10 @@
 import { BuildOutlined } from "@mui/icons-material";
 import { Box, CircularProgress, Collapse, FormControl, FormControlLabel, Stack, Switch, Tooltip, Typography, useTheme } from "@mui/material";
 import { useSnackbar } from "notistack";
-import { lazy, Suspense, useContext, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sendRebuildFTSIndex } from "../../../../api/api.ts";
+import { getLocalSearchStatus, sendRebuildFTSIndex } from "../../../../api/api.ts";
+import { LocalSearchStatus } from "../../../../api/dashboard.ts";
 import { useAppDispatch } from "../../../../redux/hooks.ts";
 import { confirmOperation } from "../../../../redux/thunks/dialog.ts";
 import { isTrueVal } from "../../../../session/utils.ts";
@@ -13,8 +14,11 @@ import { DenseFilledTextField, SecondaryButton } from "../../../Common/StyledCom
 import SettingForm from "../../../Pages/Setting/SettingForm.tsx";
 import { NoMarginHelperText, SettingSection, SettingSectionContent } from "../../Settings/Settings.tsx";
 import { SettingContext } from "../../Settings/SettingWrapper.tsx";
+import LocalSearchSetting, { LocalSearchIndexType } from "./LocalSearchSetting.tsx";
 
 const MonacoEditor = lazy(() => import("../../../Viewers/CodeViewer/MonacoEditor"));
+
+const StatusInterval = 5000;
 
 const FullTextSearchSetting = () => {
   const { t } = useTranslation("dashboard");
@@ -22,8 +26,22 @@ const FullTextSearchSetting = () => {
   const dispatch = useAppDispatch();
   const { enqueueSnackbar } = useSnackbar();
   const theme = useTheme();
-  const ftsEnabled = isTrueVal(values.fts_enabled);
   const [rebuildLoading, setRebuildLoading] = useState(false);
+
+  // Fylvo: the search without other services, not available everywhere.
+  const [localSearch, setLocalSearch] = useState<LocalSearchStatus>();
+  const builtIn = values.fts_index_type == LocalSearchIndexType;
+  const ftsEnabled = isTrueVal(values.fts_enabled);
+  useEffect(() => {
+    const load = () => {
+      dispatch(getLocalSearchStatus())
+        .then(setLocalSearch)
+        .catch(() => {});
+    };
+    load();
+    const timer = setInterval(() => document.hidden || load(), StatusInterval);
+    return () => clearInterval(timer);
+  }, [dispatch]);
 
   return (
     <Box component={"form"} ref={formRef} onSubmit={(e) => e.preventDefault()}>
@@ -40,22 +58,21 @@ const FullTextSearchSetting = () => {
                   control={
                     <Switch
                       checked={ftsEnabled}
-                      onChange={(e) =>
-                        setSettings({
-                          fts_enabled: e.target.checked ? "1" : "0",
-                        })
-                      }
+                      disabled={!ftsEnabled && builtIn && !localSearch?.available}
+                      onChange={(e) => setSettings({ fts_enabled: e.target.checked ? "1" : "0" })}
                     />
                   }
                   label={t("settings.ftsEnable")}
                 />
-                <NoMarginHelperText>{t("settings.ftsEnableDes")}</NoMarginHelperText>
+                <NoMarginHelperText>{t(builtIn ? "settings.ftsEnableLocalDes" : "settings.ftsEnableDes")}</NoMarginHelperText>
               </FormControl>
             </SettingForm>
           </SettingSectionContent>
         </SettingSection>
 
-        <Collapse in={ftsEnabled} unmountOnExit>
+        {localSearch && <LocalSearchSetting status={localSearch} />}
+
+        <Collapse in={ftsEnabled && !builtIn} unmountOnExit>
           <Stack spacing={5}>
             {/* Indexer (Meilisearch) Section */}
             <SettingSection>

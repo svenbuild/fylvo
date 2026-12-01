@@ -373,6 +373,9 @@ func (m *manager) GetEntitySource(ctx context.Context, entityID int, opts ...fs.
 
 func (l *manager) SetCurrentVersion(ctx context.Context, path *fs.URI, version int) error {
 	indexDiff, err := l.fs.VersionControl(ctx, path, version, false)
+	if err == nil {
+		l.touchLocalSearchAt(ctx, path)
+	}
 
 	l.processIndexDiff(ctx, indexDiff)
 	return err
@@ -423,6 +426,8 @@ func (l *manager) ImportPhysical(ctx context.Context, dst *fs.URI, policyId int,
 		}
 
 		l.onNewEntityUploaded(ctx, uploadSession, d)
+	} else {
+		TouchLocalSearch(uploadSession.FileID)
 	}
 
 	return nil

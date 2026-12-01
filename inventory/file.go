@@ -233,6 +233,10 @@ type FileClient interface {
 	// ListIndexableFiles lists files suitable for FTS indexing, returning up to limit files
 	// with ID strictly greater than afterID. Use afterID=0 to start from the beginning.
 	ListIndexableFiles(ctx context.Context, afterID, limit int) ([]*ent.File, error)
+	// SearchableFiles lists files for the search without other services (Fylvo).
+	SearchableFiles(ctx context.Context, after, to, limit int) (res []SearchableFile, last int, err error)
+	// SearchableFilesByID lists those of the files of an owner that this search may show (Fylvo).
+	SearchableFilesByID(ctx context.Context, ownerID int, ids []int) ([]SearchableFile, error)
 	// CountByTimeRange counts files created in a given time range
 	CountByTimeRange(ctx context.Context, start, end *time.Time) (int, error)
 	// CountEntityByTimeRange counts entities created in a given time range

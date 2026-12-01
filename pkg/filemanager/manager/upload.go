@@ -489,6 +489,7 @@ func (m *manager) onNewEntityUploaded(ctx context.Context, session *fs.UploadSes
 	// Fylvo: a new version gets its thumbnail ahead of time.
 	if session.Props.EntityType == nil || *session.Props.EntityType == types.EntityTypeVersion {
 		WakeThumbPregen()
+		TouchLocalSearch(session.FileID)
 	}
 }
 
