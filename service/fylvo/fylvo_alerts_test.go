@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
+	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/alerts"
+	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/stretchr/testify/require"
 )
@@ -40,8 +42,13 @@ func TestInboxAlerts(t *testing.T) {
 			continue
 		}
 		require.Equal(t, []InboxItem{{Kind: "alert", ID: "disk", At: since, Count: 1}}, list(u, since.Add(-time.Minute), true))
+		c := e.as(u)
+		util.WithValue(c, auth.ScopeContextKey{}, []string{types.ScopeFilesRead})
+		res, err := (&InboxService{Alerts: true}).List(c)
+		require.NoError(t, err)
+		require.Empty(t, res.Items, "an app that may only read files")
 		require.Len(t, list(u, since.Add(time.Minute), true), 1, "for as long as it lasts")
-		res, err := (&InboxService{Alerts: true}).List(e.as(u))
+		res, err = (&InboxService{Alerts: true}).List(e.as(u))
 		require.NoError(t, err)
 		require.Len(t, res.Items, 1, "also in a browser that asks for the first time")
 		res, err = (&InboxService{}).List(e.as(u))

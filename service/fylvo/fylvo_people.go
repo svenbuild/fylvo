@@ -13,6 +13,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
 	"github.com/cloudreve/Cloudreve/v4/pkg/alerts"
+	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
@@ -68,7 +69,8 @@ func (s *InboxService) List(c *gin.Context) (*InboxResponse, error) {
 	res := &InboxResponse{Now: now, Items: []InboxItem{}}
 	dep := dependency.FromContext(c)
 	u := inventory.UserFromContext(c)
-	if s.Alerts && u.Edges.Group.Permissions.Enabled(int(types.GroupPermissionIsAdmin)) {
+	if s.Alerts && u.Edges.Group.Permissions.Enabled(int(types.GroupPermissionIsAdmin)) &&
+		auth.CheckScope(c, types.ScopeAdminRead) == nil {
 		for _, alert := range alerts.Active(c) {
 			res.Items = append(res.Items, InboxItem{Kind: inboxAlert, ID: string(alert.Kind), At: alert.Since, Count: 1})
 		}

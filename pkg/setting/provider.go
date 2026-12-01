@@ -770,6 +770,9 @@ func (s *settingProvider) SiteURL(ctx context.Context) *url.URL {
 		}
 		urls = append(urls, parsedURL)
 	}
+	if len(urls) == 0 {
+		urls = append(urls, &url.URL{Scheme: "http", Host: "localhost"})
+	}
 
 	reqInfo := requestinfo.RequestInfoFromContext(ctx)
 	_, useFirst := ctx.Value(UseFirstSiteUrlCtxKey{}).(bool)

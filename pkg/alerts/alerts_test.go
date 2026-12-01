@@ -287,15 +287,31 @@ func TestWatcher(t *testing.T) {
 	require.Len(t, mail.sent, 4)
 }
 
+func TestWhoIsNoAdminAnyMoreGetsNoMail(t *testing.T) {
+	w, mail, client := newTestWatcher(t)
+	ctx := context.Background()
+	for name, value := range map[string]string{"smtpHost": "mail.fylvo.test", "siteURL": "http://["} {
+		require.NoError(t, w.dep.SettingClient().Set(ctx, map[string]string{name: value}))
+		require.NoError(t, w.dep.KV().Delete(setting.KvSettingPrefix, name))
+	}
+	for _, email := range []string{"admin@fylvo.test", "former@fylvo.test"} {
+		require.NoError(t, client.User.Create().SetEmail(email).SetNick(email).SetStatus(user.StatusActive).SetGroupID(1).Exec(ctx))
+	}
+	require.NoError(t, w.loadRecipients(ctx), "also with an address of the site that is none")
+	require.NoError(t, client.User.Update().Where(user.EmailEQ("former@fylvo.test")).SetGroupID(2).Exec(ctx))
+	w.tell(ctx, Database, Broken, time.Now())
+	require.Len(t, mail.sent, 1)
+	require.Equal(t, "admin@fylvo.test", mail.sent[0].to)
+}
+
 func TestRefusedMailsAreSentLater(t *testing.T) {
-	w, mail, _ := newTestWatcher(t)
+	w, mail, client := newTestWatcher(t)
 	ctx, now := context.Background(), time.Now()
 	require.NoError(t, w.dep.SettingClient().Set(ctx, map[string]string{"smtpHost": "mail.fylvo.test"}))
-	admins := []recipient{{email: "a@fylvo.test"}, {email: "b@fylvo.test"}}
-	restart := func() {
-		w = newWatcher(w.dep)
-		w.recipients = admins
+	for _, email := range []string{"a@fylvo.test", "b@fylvo.test"} {
+		require.NoError(t, client.User.Create().SetEmail(email).SetNick(email).SetStatus(user.StatusActive).SetGroupID(1).Exec(ctx))
 	}
+	restart := func() { w = newWatcher(w.dep) }
 	mail.refuses = true
 	restart()
 	w.tell(ctx, Disk, Broken, now)

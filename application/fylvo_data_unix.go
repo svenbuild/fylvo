@@ -10,8 +10,8 @@ import (
 // writable tells whether files can be written in dir and the disk has room for any, without a
 // write that would wake it.
 func writable(dir string) error {
-	const wOK = 2
-	if err := syscall.Access(dir, wOK); err != nil {
+	const writeAndEnter = 2 | 1
+	if err := syscall.Access(dir, writeAndEnter); err != nil {
 		return err
 	}
 	var s syscall.Statfs_t

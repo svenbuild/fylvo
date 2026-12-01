@@ -231,7 +231,8 @@ func (w *watcher) tell(ctx context.Context, kind Kind, state State, now time.Tim
 	if !email.Configured(w.dep.SettingProvider().SMTP(ctx)) {
 		return
 	}
-	if len(w.recipients) == 0 {
+	// Those known from before are told when the database does not answer.
+	if len(w.recipients) == 0 || w.failingSince.IsZero() {
 		if err := w.loadRecipients(ctx); err != nil {
 			w.l.Warning("Failed to list the admins: %s", err)
 		}
