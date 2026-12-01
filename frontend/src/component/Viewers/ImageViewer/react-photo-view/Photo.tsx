@@ -1,5 +1,5 @@
 import { grey } from "@mui/material/colors";
-import type * as LivePhotosKit from "livephotoskit";
+import * as LivePhotosKit from "livephotoskit";
 import React, { useEffect } from "react";
 import { getFileEntityUrl, getFileInfo } from "../../../../api/api.ts";
 import { EntityType, FileResponse, Metadata } from "../../../../api/explorer.ts";
@@ -153,9 +153,6 @@ export default function Photo({
       return;
     }
 
-    const library = import("livephotoskit");
-    library.catch(() => undefined);
-
     try {
       const fileExtended = await dispatch(
         getFileInfo(
@@ -182,8 +179,7 @@ export default function Photo({
 
       const imgElement = document.getElementById(file.id);
       if (imgElement) {
-        const { Player } = await library;
-        const player = Player(imgElement as HTMLElement);
+        const player = LivePhotosKit.Player(imgElement as HTMLElement);
         playerRef.current = player;
         player.photoSrc = imgUrl;
         player.videoSrc = livePhotoEntityUrl.urls[0].url;

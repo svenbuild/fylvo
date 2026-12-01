@@ -245,7 +245,7 @@ export function send<T = any>(
         dropEarly();
       }
       let resp: { data: Response<T> };
-      if (early?.code === Code.Success) {
+      if (early?.code !== undefined) {
         resp = { data: early };
       } else {
         try {

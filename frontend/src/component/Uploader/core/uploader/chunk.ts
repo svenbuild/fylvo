@@ -133,11 +133,6 @@ export default abstract class Chunk extends Base {
         .then(() => {
           activeCount--;
           this.logger.info(`Chunk [${chunkInfo.index}] completed successfully, active uploads: ${activeCount}`);
-
-          // Start next chunk immediately if available and no error occurred
-          if (!hasError && chunkIndex < chunksToUpload.length) {
-            return startUpload(chunksToUpload[chunkIndex++]);
-          }
         })
         .catch((error) => {
           activeCount--;
@@ -154,14 +149,13 @@ export default abstract class Chunk extends Base {
         });
     };
 
-    // Start initial uploads up to concurrency limit
-    const initialPromises: Promise<void>[] = [];
-    while (chunkIndex < chunksToUpload.length && initialPromises.length < concurrency) {
-      initialPromises.push(startUpload(chunksToUpload[chunkIndex++]));
-    }
-
-    // Wait for all uploads to complete or fail
-    await Promise.allSettled(initialPromises);
+    // Each lane sends one chunk after the other.
+    const lane = async () => {
+      while (!hasError && chunkIndex < chunksToUpload.length) {
+        await startUpload(chunksToUpload[chunkIndex++]);
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, lane));
 
     // Throw error immediately if any chunk failed
     if (firstError) {

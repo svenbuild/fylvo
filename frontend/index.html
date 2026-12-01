@@ -107,12 +107,12 @@
           if (new Date(session.token.access_expires).getTime() < Date.now() + 10 * 60 * 1000) return;
           const token = "Bearer " + session.token.access_token;
           const early = (window.fylvoEarly = {});
-          const ask = (url, params) => {
+          const ask = (url, params, maxAge = 30000) => {
             const entries = Object.entries(params || {});
             const search = entries.length ? "?" + new URLSearchParams(params) : "";
             early[url + JSON.stringify(entries)] = {
               token,
-              expires: Date.now() + 30000,
+              expires: Date.now() + maxAge,
               answer: fetch("/api/v4" + url + search, { headers: { Authorization: token } })
                 .then((res) => res.json())
                 .catch(() => undefined),
@@ -125,7 +125,7 @@
             const uri = query.get("path") || "cloudreve://my";
             // Not for searches and connected storages, which cost the server more.
             if (!session.user.disable_view_sync && /^cloudreve:\/\/(my|trash|shared_with_me)(\/[^?]*)?$/.test(uri)) {
-              ask("/file", { uri });
+              ask("/file", { uri }, 3000);
             }
           }
         } catch (e) {}

@@ -37,7 +37,6 @@ export default defineConfig({
           "**/Editor-*",
           "**/Lightbox-*",
           "**/heic-to-*",
-          "**/livephotoskit-*",
           "**/Artplayer-*",
           "**/AdminBundle-*",
           "**/ImageEditor-*",
