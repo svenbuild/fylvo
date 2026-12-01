@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
+	"github.com/cloudreve/Cloudreve/v4/ent/file"
 	"github.com/cloudreve/Cloudreve/v4/ent/schema"
 	"github.com/cloudreve/Cloudreve/v4/ent/setting"
 )
@@ -31,4 +32,39 @@ func ensureChecksumsSetting(client *ent.Client, ctx context.Context) error {
 		return fmt.Errorf("failed to add the setting of the checksums: %w", err)
 	}
 	return nil
+}
+
+// FolderNames returns the names of the folders that files are in, from the top.
+func FolderNames(ctx context.Context, client *ent.Client, files []int) (map[int][]string, error) {
+	known := map[int]*ent.File{}
+	for ids := files; len(ids) > 0; {
+		found, err := client.File.Query().Where(file.IDIn(ids...)).Select(file.FieldName, file.FieldFileChildren).All(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list folders: %w", err)
+		}
+		ids = nil
+		for _, f := range found {
+			known[f.ID] = f
+		}
+		for _, f := range found {
+			if f.FileChildren != 0 && known[f.FileChildren] == nil {
+				ids = append(ids, f.FileChildren)
+			}
+		}
+	}
+
+	res := map[int][]string{}
+	for _, id := range files {
+		f := known[id]
+		for range len(known) {
+			if f == nil {
+				break
+			}
+			// The topmost one is the account itself.
+			if f = known[f.FileChildren]; f != nil && f.FileChildren != 0 {
+				res[id] = append([]string{f.Name}, res[id]...)
+			}
+		}
+	}
+	return res, nil
 }

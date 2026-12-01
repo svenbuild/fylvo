@@ -77,9 +77,13 @@ func ListDuplicates(c *gin.Context) (*DuplicatesResponse, error) {
 		if err != nil {
 			return nil, serializer.NewError(serializer.CodeDBError, "Failed to list files", err)
 		}
+		folders, err := inventory.FolderNames(ctx, dep.DBClient(), lo.Map(files, func(f inventory.SearchableFile, _ int) int { return f.ID }))
+		if err != nil {
+			return nil, serializer.NewError(serializer.CodeDBError, "Failed to list folders", err)
+		}
 		for _, f := range files {
 			found[checksums.File{ID: f.ID, Version: f.Version}] = SpaceItem{ID: hashid.EncodeFileID(dep.HashIDEncoder(), f.ID), Name: f.Name,
-				Path: root.Join(append(f.Folders, f.Name)...).String()}
+				Path: root.Join(append(folders[f.ID], f.Name)...).String()}
 		}
 		select {
 		case <-time.After(duplicatePause * time.Since(start)):

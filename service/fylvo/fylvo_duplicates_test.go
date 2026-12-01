@@ -2,6 +2,7 @@ package fylvo
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
@@ -33,6 +34,12 @@ func TestDuplicates(t *testing.T) {
 	second := []checksums.File{file(a), file(gone)}
 	// The same size, but another version than the one that was read.
 	changed.Update().SetPrimaryEntity(e.entity(changed, 5, types.EntityTypeVersion).ID).ExecX(e.ctx)
+
+	// The search has no use for the folders, so it does not collect them.
+	found, err := e.dep.FileClient().SearchableFilesByID(e.ctx, e.owner.ID, []int{b.ID})
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	require.NotContains(t, fmt.Sprint(found), "summer")
 
 	calls := 0
 	old := sameContent

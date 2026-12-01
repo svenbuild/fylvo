@@ -31,8 +31,6 @@ type SearchableFile struct {
 	// Root is the folder of the storage, above the parts of it that differ from file to file.
 	Root     string
 	PolicyID int
-	// Folders are those it is in, from the top, only if it was asked for by its id.
-	Folders []string
 	// Version is another one whenever the content is. It also tells files apart that got the same
 	// id, after an older backup of the database was restored.
 	Version string
@@ -63,20 +61,15 @@ func (f *fileClient) SearchableFilesByID(ctx context.Context, ownerID int, ids [
 	if err != nil {
 		return nil, err
 	}
-	files, folders, err := f.withoutTrash(ctx, files)
-	if err != nil {
+	if files, err = f.withoutTrash(ctx, files); err != nil {
 		return nil, err
 	}
-	res, err := f.searchable(ctx, files)
-	for i := range res {
-		res[i].Folders = folders[res[i].ID]
-	}
-	return res, err
+	return f.searchable(ctx, files)
 }
 
-// withoutTrash returns the files whose folders lead up to the one of their owner, and these folders.
-// Those of what is in the trash end before.
-func (f *fileClient) withoutTrash(ctx context.Context, files []*ent.File) ([]*ent.File, map[int][]string, error) {
+// withoutTrash returns the files whose folders lead up to the one of their owner. Those of what is in
+// the trash end before.
+func (f *fileClient) withoutTrash(ctx context.Context, files []*ent.File) ([]*ent.File, error) {
 	above := map[int]*ent.File{}
 	level := files
 	for len(level) > 0 {
@@ -88,26 +81,22 @@ func (f *fileClient) withoutTrash(ctx context.Context, files []*ent.File) ([]*en
 		}
 		var err error
 		if level, err = f.client.File.Query().Where(file.IDIn(ids...)).All(ctx); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for _, folder := range level {
 			above[folder.ID] = folder
 		}
 	}
 
-	folders := map[int][]string{}
 	return lo.Filter(files, func(item *ent.File, _ int) bool {
 		top := item
 		for range len(above) {
 			if next := above[top.FileChildren]; next != nil {
 				top = next
-				if top.FileChildren != 0 {
-					folders[item.ID] = append([]string{top.Name}, folders[item.ID]...)
-				}
 			}
 		}
 		return top != item && top.FileChildren == 0 && top.Name == RootFolderName
-	}), folders, nil
+	}), nil
 }
 
 func (f *fileClient) searchable(ctx context.Context, files []*ent.File) ([]SearchableFile, error) {
