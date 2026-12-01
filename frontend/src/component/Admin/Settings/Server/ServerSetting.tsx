@@ -135,6 +135,18 @@ const ServerSetting = () => {
                 />
                 <NoMarginHelperText>{t("settings.adminAlertsDes")}</NoMarginHelperText>
               </FormControl>
+              <FormControl fullWidth>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={isTrueVal(values.fylvo_checksums_enabled)}
+                      onChange={(e) => setSettings({ fylvo_checksums_enabled: e.target.checked ? "1" : "0" })}
+                    />
+                  }
+                  label={t("settings.checksumsSwitch")}
+                />
+                <NoMarginHelperText>{t("settings.checksumsDes")}</NoMarginHelperText>
+              </FormControl>
             </SettingForm>
           </SettingSectionContent>
         </SettingSection>

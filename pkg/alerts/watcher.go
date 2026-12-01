@@ -14,6 +14,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
+	"github.com/cloudreve/Cloudreve/v4/pkg/checksums"
 	"github.com/cloudreve/Cloudreve/v4/pkg/email"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
@@ -119,6 +120,8 @@ func (w *watcher) check(ctx context.Context, now time.Time) {
 		w.tell(ctx, Disk, diskState(free, total), now)
 	}
 
+	w.tell(ctx, Checksum, w.checksumState(ctx), now)
+
 	failingFor := w.databaseFailing(ctx, now)
 	if ctx.Err() != nil {
 		return
@@ -202,6 +205,21 @@ func (w *watcher) loadRecipients(ctx context.Context) error {
 	settings := w.dep.SettingProvider()
 	w.site, w.url = settings.SiteBasic(ctx).Name, settings.SiteURL(ctx).String()
 	return nil
+}
+
+// checksumState: switched off, nothing is looked after and so nothing is told. An open
+// alert ends with the one write that notes it; after that note writes nothing.
+func (w *watcher) checksumState(ctx context.Context) State {
+	damaged, known := checksums.Damaged()
+	switch {
+	case !w.dep.SettingProvider().ChecksumsEnabled(ctx):
+		return Fine
+	case !known:
+		return Unknown
+	case damaged:
+		return Broken
+	}
+	return Fine
 }
 
 // mailState: after a restart nothing is known until the next mail.

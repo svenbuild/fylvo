@@ -47,6 +47,8 @@ const (
 	Queue    Kind = "queue"
 	Database Kind = "database"
 	Mail     Kind = "mail"
+	// Checksum: a file is damaged, see pkg/checksums.
+	Checksum Kind = "checksum"
 
 	tellAgainAfter = 24 * time.Hour
 	seenEvery      = time.Hour

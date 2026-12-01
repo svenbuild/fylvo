@@ -377,6 +377,8 @@
     "adminAlerts": "Nachrichten an Admins",
     "adminAlertsSwitch": "Admins melden, wenn der Server Hilfe braucht",
     "adminAlertsDes": "Wenn die Festplatte fast voll ist, Hintergrundaufgaben wiederholt fehlschlagen, die Datenbank Fehler meldet oder keine E-Mails verschickt werden können. In der Web-App unter der Glocke und, wenn SMTP eingerichtet ist und der Versand klappt, per E-Mail. Jedes Problem wird einmal gemeldet, bis es gelöst ist.",
+    "checksumsSwitch": "Im Hintergrund nach beschädigten Dateien suchen",
+    "checksumsDes": "Der Server liest langsam alle unverschlüsselten Dateien auf lokalen Speicherrichtlinien und merkt sich ihre Prüfsummen, alle 90 Tage erneut. Hat sich der Inhalt einer Datei geändert, ihre Grösse und ihr Datum aber nicht, bekommen Admins eine Nachricht und das Protokoll nennt die Datei (wenn Nachrichten an Admins an sind). Keine Datei wird geändert oder gelöscht. Konten können dann auch ihre Dateien mit gleichem Inhalt auflisten.",
     "senderName": "Absendername",
     "senderNameDes": "Der Absendername, der in der E-Mail angezeigt wird.",
     "senderAddress": "Absenderadresse",

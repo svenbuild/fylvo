@@ -20,6 +20,8 @@ export interface SpaceResponse extends Record<SpaceList, SpaceItem[]> {
   counting?: boolean;
   // Not all of the trash was read.
   trash_partial?: boolean;
+  // Files with the same content can be listed.
+  duplicates?: boolean;
   calculated_at: string;
   used: number;
   // They add up to what is used.
@@ -29,4 +31,15 @@ export interface SpaceResponse extends Record<SpaceList, SpaceItem[]> {
 // refresh counts anew; otherwise a result of the last minutes is used.
 export function getSpace(refresh: boolean): ThunkResponse<SpaceResponse> {
   return async (dispatch) => dispatch(send("/fylvo/space", { method: "GET", params: { refresh } }, { ...defaultOpts }));
+}
+
+export interface DuplicateGroup {
+  size: number;
+  files: SpaceItem[];
+  // There are more than those.
+  more?: boolean;
+}
+
+export function getDuplicates(): ThunkResponse<{ groups: DuplicateGroup[] }> {
+  return async (dispatch) => dispatch(send("/fylvo/duplicates", { method: "GET" }, { ...defaultOpts }));
 }

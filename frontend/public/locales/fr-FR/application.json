@@ -164,7 +164,8 @@
       "disk": "Le disque contenant le dossier de données du serveur est presque plein",
       "queue": "Des tâches en arrière-plan du serveur échouent sans cesse",
       "database": "La base de données du serveur signale des erreurs",
-      "mail": "Le serveur ne peut pas envoyer d'e-mails"
+      "mail": "Le serveur ne peut pas envoyer d'e-mails",
+      "checksum": "Un fichier stocké sur le serveur est endommagé (voir son journal)"
     }
   },
   "fileManager": {
@@ -1178,7 +1179,11 @@
     "open": "Afficher dans le dossier",
     "openNamed": "Afficher {{name}} dans le dossier",
     "openFolder": "Ouvrir le dossier",
-    "openFolderNamed": "Ouvrir le dossier {{name}}"
+    "openFolderNamed": "Ouvrir le dossier {{name}}",
+    "duplicates": "Fichiers au contenu identique",
+    "duplicatesDes": "Vos propres fichiers, tels que le serveur les a lus en dernier. Rien n'est supprimé ici.",
+    "duplicatesShow": "Afficher les fichiers",
+    "duplicatesMore": "Il y en a d'autres avec ce contenu."
   },
   "activity": {
     "title": "Historique",

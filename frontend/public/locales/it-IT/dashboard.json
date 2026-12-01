@@ -384,6 +384,8 @@
     "adminAlerts": "Messaggi agli amministratori",
     "adminAlertsSwitch": "Avvisa gli amministratori quando il server ha bisogno di aiuto",
     "adminAlertsDes": "Quando il disco è quasi pieno, le attività in background continuano a non riuscire, il database segnala errori o non è possibile inviare email. Il messaggio appare nell'app web sotto la campana e arriva via email se SMTP è configurato e l'invio funziona. Ogni problema viene segnalato una sola volta finché non è risolto.",
+    "checksumsSwitch": "Cerca file danneggiati in background",
+    "checksumsDes": "Il server legge lentamente tutti i file non crittografati delle policy di archiviazione locali e ne conserva i checksum, di nuovo ogni 90 giorni. Se il contenuto di un file è cambiato, ma non la dimensione e la data, gli amministratori ricevono un messaggio e il registro indica il file (se i messaggi agli amministratori sono attivi). Nessun file viene modificato o eliminato. Gli account possono allora anche elencare i propri file con lo stesso contenuto.",
     "senderName": "Nome mittente",
     "senderNameDes": "Il nome del mittente visualizzato nell'email.",
     "senderAddress": "Indirizzo mittente",

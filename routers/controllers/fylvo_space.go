@@ -11,3 +11,9 @@ func FylvoSpace(c *gin.Context) {
 	res, err := service.Get(c)
 	fylvoRespond(c, res, err)
 }
+
+// FylvoDuplicates returns own files with the same content.
+func FylvoDuplicates(c *gin.Context) {
+	res, err := fylvo.ListDuplicates(c)
+	fylvoRespond(c, res, err)
+}

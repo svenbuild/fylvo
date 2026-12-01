@@ -161,7 +161,8 @@
       "disk": "El disco con la carpeta de datos del servidor está casi lleno",
       "queue": "Las tareas en segundo plano del servidor fallan una y otra vez",
       "database": "La base de datos del servidor informa errores",
-      "mail": "El servidor no puede enviar correos electrónicos"
+      "mail": "El servidor no puede enviar correos electrónicos",
+      "checksum": "Un archivo almacenado en el servidor está dañado (consulta su registro)"
     }
   },
   "fileManager": {
@@ -1175,7 +1176,11 @@
     "open": "Mostrar en la carpeta",
     "openNamed": "Mostrar {{name}} en la carpeta",
     "openFolder": "Abrir carpeta",
-    "openFolderNamed": "Abrir la carpeta {{name}}"
+    "openFolderNamed": "Abrir la carpeta {{name}}",
+    "duplicates": "Archivos con el mismo contenido",
+    "duplicatesDes": "Archivos propios tal como el servidor los leyó por última vez. Aquí no se elimina nada.",
+    "duplicatesShow": "Mostrar archivos",
+    "duplicatesMore": "Hay más con este contenido."
   },
   "activity": {
     "title": "Historial",

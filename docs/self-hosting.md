@@ -345,3 +345,12 @@ in and the text of deleted files leaves the index within a day, not while indexi
 search off only ends its use: to delete the text in it, wait a minute and delete `data/search-index`
 by hand. If the index is damaged, or something else is in its place, the search is off and the log
 says so: switch it off, delete or move that folder and switch it on again.
+
+## 8. Find damaged files
+
+An admin switches it on in the settings under Server. Fylvo then reads the unencrypted files on local
+storage policies slowly, keeps their checksums in `data/checksums.db` and reads them again every 90 days.
+If the content of a file changed but not its size and date, admins get a message and the log names the
+file. Nothing is changed or deleted. A file that was restored with other bytes but the same size and date
+is reported once, too. Reading drops the checked file from the page cache of the system. Nothing is
+written while less than 1 GB of disk space is free.

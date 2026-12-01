@@ -67,6 +67,9 @@ func InitializeDBClient(l logging.Logger,
 	if err := ensureAdminAlertsSetting(client, ctx); err != nil {
 		return nil, err
 	}
+	if err := ensureChecksumsSetting(client, ctx); err != nil {
+		return nil, err
+	}
 	if err := upgradeThemes(l, client, ctx); err != nil {
 		return nil, err
 	}

@@ -362,6 +362,28 @@ func TestARestartSolvesNoMailError(t *testing.T) {
 	require.Equal(t, Unknown, w.mailState(ctx))
 }
 
+func TestChecksumState(t *testing.T) {
+	w, _, _ := newTestWatcher(t)
+	ctx := context.Background()
+	require.Equal(t, Fine, w.checksumState(ctx), "switched off")
+	require.NoError(t, w.dep.SettingClient().Set(ctx, map[string]string{inventory.ChecksumsSetting: "1"}))
+	require.NoError(t, w.dep.KV().Delete(setting.KvSettingPrefix, inventory.ChecksumsSetting))
+	require.Equal(t, Unknown, w.checksumState(ctx), "nothing was read yet")
+}
+
+func TestSwitchedOffTheAlertEndsWithOneWrite(t *testing.T) {
+	w, _, _ := newTestWatcher(t)
+	now := time.Now()
+	require.True(t, w.note(Checksum, Broken, now))
+	w.tell(t.Context(), Checksum, w.checksumState(t.Context()), now)
+	require.False(t, w.isOpen(Checksum))
+	require.NoError(t, os.Remove(w.path), "it was written")
+	for range 3 {
+		w.tell(t.Context(), Checksum, w.checksumState(t.Context()), now)
+	}
+	require.NoFileExists(t, w.path, "and is not written again")
+}
+
 func TestMails(t *testing.T) {
 	for _, kind := range []Kind{Disk, Queue, Database, Mail} {
 		for _, german := range []bool{true, false} {

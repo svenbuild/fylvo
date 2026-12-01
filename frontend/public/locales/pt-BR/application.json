@@ -164,7 +164,8 @@
       "disk": "O disco com a pasta de dados do servidor está quase cheio",
       "queue": "As tarefas em segundo plano do servidor falham repetidamente",
       "database": "O banco de dados do servidor relata erros",
-      "mail": "O servidor não consegue enviar e-mails"
+      "mail": "O servidor não consegue enviar e-mails",
+      "checksum": "Um arquivo armazenado no servidor está danificado (veja o log)"
     }
   },
   "fileManager": {
@@ -1178,7 +1179,11 @@
     "open": "Mostrar na pasta",
     "openNamed": "Mostrar {{name}} na pasta",
     "openFolder": "Abrir pasta",
-    "openFolderNamed": "Abrir a pasta {{name}}"
+    "openFolderNamed": "Abrir a pasta {{name}}",
+    "duplicates": "Arquivos com o mesmo conteúdo",
+    "duplicatesDes": "Seus próprios arquivos, como o servidor os leu pela última vez. Nada é excluído aqui.",
+    "duplicatesShow": "Mostrar arquivos",
+    "duplicatesMore": "Há mais com este conteúdo."
   },
   "activity": {
     "title": "Histórico",

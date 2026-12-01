@@ -384,6 +384,8 @@
     "adminAlerts": "Messages aux administrateurs",
     "adminAlertsSwitch": "Avertir les administrateurs quand le serveur a besoin d'aide",
     "adminAlertsDes": "Quand le disque est presque plein, que des tâches en arrière-plan échouent sans cesse, que la base de données signale des erreurs ou que les e-mails ne peuvent pas être envoyés. Affiché dans l'application Web sous la cloche, et par e-mail si SMTP est configuré et que l'envoi fonctionne. Chaque problème est signalé une seule fois jusqu'à ce qu'il soit résolu.",
+    "checksumsSwitch": "Rechercher les fichiers endommagés en arrière-plan",
+    "checksumsDes": "Le serveur lit lentement tous les fichiers non chiffrés des stratégies de stockage locales et conserve leurs sommes de contrôle, à nouveau tous les 90 jours. Si le contenu d'un fichier a changé, mais pas sa taille ni sa date, les administrateurs reçoivent un message et le journal nomme le fichier (si les messages aux administrateurs sont activés). Aucun fichier n'est modifié ni supprimé. Les comptes peuvent alors aussi lister leurs fichiers au contenu identique.",
     "senderName": "Nom de l'expéditeur",
     "senderNameDes": "Le nom de l'expéditeur affiché dans l'e-mail.",
     "senderAddress": "Adresse de l'expéditeur",
