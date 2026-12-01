@@ -89,6 +89,11 @@ func TestCloudreve3DatabaseIsRefused(t *testing.T) {
 	require.NoError(t, open(t, plainDatabase(t, "CREATE TABLE policies (id INTEGER PRIMARY KEY)", "CREATE TABLE settings (id INTEGER PRIMARY KEY)"), ""))
 }
 
+// A prefix with a schema names the tables in it.
+func TestCloudreve3DatabaseInASchemaIsRefused(t *testing.T) {
+	require.ErrorContains(t, open(t, plainDatabase(t, cloudreve3("cd_")...), "main.cd_"), "database of Cloudreve 3")
+}
+
 func TestHealthyDatabaseStartsHoweverItIsNamed(t *testing.T) {
 	util.UseWorkingDir = true
 	t.Cleanup(func() { util.UseWorkingDir = false })

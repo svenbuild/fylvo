@@ -52,8 +52,10 @@ func checkRemoved(db *rawsql.DB, dbType conf.DBType, tablePrefix string) error {
 		if dbType == conf.MySqlDB {
 			q = "`"
 		}
-		policies, _ := query("id", q+tablePrefix+"policies"+q, "1 = 1 LIMIT 1")
-		folders, _ := query("id", q+tablePrefix+"folders"+q, "1 = 1 LIMIT 1")
+		// A prefix can name a schema too ("legacy.cr_").
+		prefix := q + strings.ReplaceAll(tablePrefix, ".", q+"."+q)
+		policies, _ := query("id", prefix+"policies"+q, "1 = 1 LIMIT 1")
+		folders, _ := query("id", prefix+"folders"+q, "1 = 1 LIMIT 1")
 		if len(policies) > 0 && len(folders) > 0 {
 			return fmt.Errorf("this is a database of Cloudreve 3, or its conversion was not finished, and Fylvo can no longer "+
 				"convert it. Files and entries are untouched. Fylvo %s is the last version that can: run its command \"migrate\" until it "+
