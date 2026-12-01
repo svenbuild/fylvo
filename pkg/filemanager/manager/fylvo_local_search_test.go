@@ -2,14 +2,17 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cloudreve/Cloudreve/v4/ent/file"
 	"github.com/cloudreve/Cloudreve/v4/ent/storagepolicy"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
@@ -81,10 +84,14 @@ func (e *searchEnv) walk() {
 	e.p.step(e.ctx)
 }
 
-func (e *searchEnv) indexed() int {
+func (e *searchEnv) docs() map[int]localindex.Doc {
 	docs, err := e.p.index.Load().Docs(e.ctx, 0, 1<<30, 1<<30)
 	require.NoError(e.t, err)
-	return len(docs)
+	return docs
+}
+
+func (e *searchEnv) indexed() int {
+	return len(e.docs())
 }
 
 func (e *searchEnv) found(query string) []string {
@@ -472,6 +479,121 @@ func TestLocalSearchLooksBehindTheTrash(t *testing.T) {
 	for range 6 {
 		require.NoError(t, <-errs)
 	}
+}
+
+// A storage that does not answer holds up neither the loop nor the end of the server.
+func TestLocalSearchIsNotHeldUp(t *testing.T) {
+	// within runs f, which must end by itself.
+	within := func(f func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			f()
+		}()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Fatal("held up")
+		}
+	}
+	for _, where := range []string{"opening", "reading"} {
+		for _, ext := range []string{"txt", "html"} {
+			e := newSearchEnv(t)
+			require.NoError(t, e.client.File.Update().Where(file.Name("doc.txt")).SetName("doc."+ext).Exec(e.ctx))
+			e.put("a."+ext, "erster", nil)
+			e.put("b.txt", "zweiter", nil)
+			answer := make(chan struct{})
+			var opened atomic.Int32
+			e.p.open = func(root, path string) (*os.File, error) {
+				answer := answer
+				if opened.Add(1); where == "opening" {
+					<-answer
+					return nil, errors.New("gone")
+				}
+				// A pipe in which nothing comes is read without an end, as a file of a hanging disk.
+				r, w, err := os.Pipe()
+				if err == nil {
+					go func() {
+						<-answer
+						_ = w.Close()
+					}()
+				}
+				return r, err
+			}
+
+			// The server ends.
+			ctx, cancel := context.WithCancel(e.ctx)
+			go func() {
+				for opened.Load() == 0 {
+					time.Sleep(time.Millisecond)
+				}
+				time.Sleep(100 * time.Millisecond)
+				cancel()
+			}()
+			e.p.nextFull = time.Time{}
+			within(func() { e.p.step(ctx) })
+			for _, doc := range e.docs() {
+				require.Zero(t, doc.Tries, "the file can do nothing for it")
+			}
+			require.Equal(t, where == "reading", e.indexed() == 1)
+
+			// Nothing new is begun before that ends, but the rest of the work is done.
+			close(answer)
+			if e.p.stuck != nil {
+				within(func() { <-e.p.stuck })
+			}
+			answer = make(chan struct{})
+			opened.Store(0)
+			old := localSearchWait
+			localSearchWait = 300 * time.Millisecond
+			e.ghosts(100000)
+			for range 5 {
+				e.p.notBefore = time.Time{}
+				within(e.walk)
+			}
+			localSearchWait = old
+			require.EqualValues(t, 1, opened.Load())
+			require.NotContains(t, e.docs(), 100000)
+			require.True(t, e.p.notBefore.After(time.Now()))
+			require.True(t, e.p.nextFull.Before(time.Now()), "it was no whole walk")
+
+			// When the storage answers again, it goes on.
+			close(answer)
+			within(func() { <-e.p.stuck })
+			e.p.open, e.p.notBefore = openRegular, time.Time{}
+			e.walk()
+			require.Equal(t, []string{"/a." + ext}, e.found("erster"))
+			require.Equal(t, []string{"/b.txt"}, e.found("zweiter"))
+
+			// Switching off has an effect also meanwhile.
+			version := types.EntityTypeVersion
+			e.put("b.txt", "dritter", &version)
+			answer = make(chan struct{})
+			e.p.open = func(string, string) (*os.File, error) {
+				<-answer
+				return nil, errors.New("gone")
+			}
+			localSearchWait = 100 * time.Millisecond
+			within(func() { e.p.step(e.ctx) })
+			localSearchWait = old
+			e.set("fts_enabled", "0")
+			within(func() { e.p.step(e.ctx) })
+			require.NoDirExists(t, e.dir)
+			close(answer)
+			<-e.p.stuck
+		}
+	}
+}
+
+func TestLocalSearchSurvivesAPanic(t *testing.T) {
+	e := newSearchEnv(t)
+	e.put("a.txt", "erster", nil)
+	e.p.open = func(string, string) (*os.File, error) { panic("test") }
+	e.walk()
+	e.p.open = openRegular
+	e.walk()
+	require.Len(t, e.found("erster"), 1)
 }
 
 func TestLocalSearchNeedsSQLite(t *testing.T) {

@@ -229,9 +229,12 @@ func (s *server) Close() {
 
 	if s.stopLocalSearch != nil {
 		s.stopLocalSearch()
+		// It ends at once, and nothing is lost if it does not.
 		select {
 		case <-s.localSearchDone:
 		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			s.logger.Warning("The indexing did not stop in time.")
 		}
 	}
 

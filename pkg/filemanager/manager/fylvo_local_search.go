@@ -76,6 +76,9 @@ type (
 		// Of the loop only.
 		nextFull, notBefore time.Time
 		freeSpace           func(dir string) int64
+		open                func(root, path string) (*os.File, error)
+		// stuck is closed when what apart has left behind ends.
+		stuck chan struct{}
 	}
 
 	// LocalSearchStatus is what the admin area shows.
@@ -89,6 +92,10 @@ type (
 
 // localSearchHits is how many hits are compared with the database at a time. A variable for the tests.
 var localSearchHits = 200
+
+// localSearchWait is how long a file may take to be opened or read: more than a document has to be
+// parsed, so it is the storage that does not answer. A variable for the tests.
+var localSearchWait = 90 * time.Second
 
 var theLocalSearch atomic.Pointer[localSearch]
 
@@ -109,7 +116,7 @@ func StartLocalSearch(ctx context.Context, dep dependency.Dep) <-chan struct{} {
 
 func newLocalSearch(dep dependency.Dep, dir string) *localSearch {
 	return &localSearch{dep: dep, l: dep.Logger().CopyWithPrefix("[LocalSearch]"), dir: dir, wake: make(chan struct{}, 1),
-		touched: map[int]struct{}{}, nextFull: time.Now().Add(localSearchFirstDelay), freeSpace: localindex.FreeSpace}
+		touched: map[int]struct{}{}, nextFull: time.Now().Add(localSearchFirstDelay), freeSpace: localindex.FreeSpace, open: openRegular}
 }
 
 // localSearchAvailable: with another database than SQLite there is no search without other services.
@@ -344,27 +351,34 @@ func (p *localSearch) goOn(ctx context.Context) bool {
 	return ctx.Err() == nil && p.enabled(ctx) && !p.dep.SettingProvider().FTSPaused(ctx)
 }
 
-// errNoSpace: nothing can be indexed, but what is gone is taken out of the index.
-var errNoSpace = errors.New("too little disk space is left")
+// With these two nothing can be indexed for now, but what is gone is taken out of the index.
+var (
+	errNoSpace = errors.New("too little disk space is left")
+	errStuck   = errors.New("the storage does not answer")
+)
+
+func blocked(err error) bool {
+	return errors.Is(err, errNoSpace) || errors.Is(err, errStuck)
+}
 
 // walk compares all files with the index. It returns false when it was stopped before the end.
 func (p *localSearch) walk(ctx context.Context) (bool, error) {
 	after := 0
-	var full error
+	var block error
 	for {
 		last, done, err := p.batch(ctx, after, math.MaxInt)
-		if errors.Is(err, errNoSpace) {
-			full = err
+		if blocked(err) {
+			block = err
 		} else if err != nil || !done {
 			return false, err
 		}
 		if last == 0 {
-			return full == nil, full
+			return block == nil, block
 		}
 		after = last
 		// What was just uploaded goes first.
-		if full == nil {
-			if done, err := p.handleTouched(ctx); err != nil && !errors.Is(err, errNoSpace) || err == nil && !done {
+		if block == nil {
+			if done, err := p.handleTouched(ctx); err != nil && !blocked(err) || err == nil && !done {
 				return false, err
 			}
 		}
@@ -429,7 +443,7 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		files = lo.Filter(files, func(f inventory.SearchableFile, _ int) bool { return f.ID <= last })
 	}
 
-	var full error
+	var block error
 	for _, f := range files {
 		if !textextract.Supports(util.Ext(f.Name)) {
 			continue
@@ -443,7 +457,9 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 			return 0, false, nil
 		}
 		if free := p.freeSpace(p.dir); free < localSearchMinSpace {
-			full = fmt.Errorf("%w: %d MB", errNoSpace, free>>20)
+			block = fmt.Errorf("%w: %d MB", errNoSpace, free>>20)
+		}
+		if block != nil {
 			continue
 		}
 		p.running.Store(true)
@@ -451,7 +467,9 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		if doc.Version != f.Version {
 			doc.Tries = 0
 		}
-		if err := p.one(ctx, x, f, doc.Tries); err != nil {
+		if err := p.one(ctx, x, f, doc.Tries); blocked(err) {
+			block = err
+		} else if err != nil {
 			return 0, false, err
 		}
 		if !rest(ctx, start) {
@@ -473,33 +491,86 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 			return 0, false, nil
 		}
 	}
-	return last, full == nil, full
+	return last, block == nil, block
 }
 
-// one indexes one file. Errors are those of the index; a file that cannot be read is none.
+// apart runs f, but does not wait for it for ever: reading from a storage that does not answer cannot
+// be stopped. As long as that lasts nothing else is begun, so there is one such f at most. It must not
+// use the index, which may be gone by then.
+func (p *localSearch) apart(ctx context.Context, f func() error) error {
+	if p.stuck != nil {
+		select {
+		case <-p.stuck:
+			p.stuck = nil
+		default:
+			return errStuck
+		}
+	}
+
+	res, ended := make(chan error, 1), make(chan struct{})
+	go func() {
+		defer close(ended)
+		defer func() {
+			if e := recover(); e != nil {
+				p.l.Error("Panic: %v\n%s", e, debug.Stack())
+				res <- fmt.Errorf("panic: %v", e)
+			}
+		}()
+		res <- f()
+	}()
+	timeout := time.NewTimer(localSearchWait)
+	defer timeout.Stop()
+	select {
+	case err := <-res:
+		return err
+	case <-ctx.Done():
+		p.stuck = ended
+		return ctx.Err()
+	case <-timeout.C:
+		p.stuck = ended
+		return errStuck
+	}
+}
+
+// one indexes one file. Errors are those of the index and of a storage that does not answer; a file
+// that cannot be read is none.
 func (p *localSearch) one(ctx context.Context, x *localindex.Index, f inventory.SearchableFile, tries int) error {
-	source, err := openRegular(util.RelativePath(f.Root), util.RelativePath(f.Source))
+	var source *os.File
+	err := p.apart(ctx, func() (err error) {
+		source, err = p.open(util.RelativePath(f.Root), util.RelativePath(f.Source))
+		return err
+	})
+	if err != nil && (ctx.Err() != nil || errors.Is(err, errStuck)) {
+		return err
+	}
 	if err != nil {
 		// Tried again with every walk.
 		p.l.Debug("File %d is not there to be indexed: %s", f.ID, err)
 		return nil
 	}
-	defer source.Close()
 
 	// Counted before, so that a file that takes the server down does so a few times only. This also
 	// takes the text of an older version out.
 	doc := localindex.Doc{ID: f.ID, Owner: f.OwnerID, Version: f.Version, Tries: tries + 1}
 	if err := x.Put(ctx, doc, ""); err != nil {
+		_ = source.Close()
 		return err
 	}
-	text, err := textextract.Extract(ctx, util.Ext(f.Name), source)
+	var text string
+	err = p.apart(ctx, func() (err error) {
+		defer source.Close()
+		text, err = textextract.Extract(ctx, util.Ext(f.Name), source)
+		return err
+	})
 	switch {
+	case errors.Is(err, errStuck):
+		return err
 	case err == nil, errors.Is(err, textextract.ErrUnsupported):
 		doc.Done = true
 	case ctx.Err() != nil:
 		// The server ends, the file can do nothing for it.
 		doc.Tries = tries
-		ctx = context.WithoutCancel(ctx)
+		return x.Put(context.WithoutCancel(ctx), doc, "")
 	default:
 		p.l.Debug("The text of file %d could not be read: %s", f.ID, err)
 		text = ""
