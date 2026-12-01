@@ -95,6 +95,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Fylvo: asks for the unlock of the app lock; in the task it was opened from. -->
+        <activity
+            android:name=".LockActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|uiMode" />
+
         <provider
             android:name=".provider.FylvoFileProvider"
             android:authorities="${applicationId}.fileprovider"

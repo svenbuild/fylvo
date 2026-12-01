@@ -31,6 +31,8 @@ class ConnectController(
     /** The list of storages is read again (something may have been saved). */
     private val reload: suspend () -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The app lock: nothing is sent before the unlock ([resume] goes on then). */
+    private val locked: () -> Boolean = { false },
 ) {
     sealed interface Ui {
         data object Idle : Ui
@@ -109,9 +111,9 @@ class ConnectController(
                 if (a.code != null && a.code != link.code) return@withLock
                 // The same link again after a yes whose answer was lost: the same save again (the
                 // server answers the same storage), never a new preview of a used code.
-                if (a.code == link.code && a.yes) return@withLock save(a)
+                if (a.code == link.code && a.yes) return@withLock if (locked()) Unit else save(a)
                 if (!keep(round, a.copy(code = link.code))) return@withLock
-                preview(a.copy(code = link.code))
+                if (!locked()) preview(a.copy(code = link.code))
             }
         }
     }
@@ -146,7 +148,7 @@ class ConnectController(
     suspend fun resume() = lock.withLock {
         // Busy cannot be seen here: every request runs under the lock and sets its end state
         // (also when it is cancelled), so only an open question is left alone.
-        if (_ui.value is Ui.Confirm) return@withLock
+        if (_ui.value is Ui.Confirm || locked()) return@withLock
         val a = current() ?: return@withLock
         when {
             a.code != null && a.yes -> save(a)
