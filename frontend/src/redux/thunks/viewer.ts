@@ -502,7 +502,7 @@ export function saveImage(
     // Fylvo: a copy under a new name in a connected storage replaces nothing.
     const uri = originFileUri.toString();
     const savedImageFile = await dispatch(
-      saveFile(uri, await dataUrlToBytes(data), version, false, false, name != file.name),
+      saveFile(uri, await dataUrlToBytes(data), version, false, false, name != file.name, idOf(file)),
     );
     if (savedImageFile) {
       const {
@@ -664,6 +664,9 @@ function saveCopy(
   };
 }
 
+// idOf is the id of the file a save of file goes into, unknown for a shortcut.
+const idOf = (file: FileResponse) => (getFileLinkedUri(file) == file.path ? file.id : undefined);
+
 export function saveFile(
   uri: string,
   data: any,
@@ -673,6 +676,8 @@ export function saveFile(
   // Fylvo: saved under a name the user chose (as saveAsNew, without asking for it here); in a
   // connected storage that name must be free.
   asNew?: boolean,
+  // Fylvo: the file at uri that is saved. Another one there is not overwritten without asking.
+  fileID?: string,
 ): AppThunk<Promise<FileResponse | undefined>> {
   return async (dispatch, getState): Promise<FileResponse | undefined> => {
     let savedFile: FileResponse | undefined;
@@ -710,6 +715,7 @@ export function saveFile(
             {
               uri: uri,
               previous: version,
+              file_id: saveAsNew || asNew ? undefined : fileID,
               // Fylvo: saving a file of a connected storage never brings back a deleted one
               // (also when "overwrite" sends no version).
               previous_required: inConnectedStorage(uri) ? true : undefined,
@@ -782,7 +788,7 @@ export function savePhotopea(data: ArrayBuffer, file: FileResponse, version?: st
     if (!version) {
       version = file.primary_entity;
     }
-    const savedFile = await dispatch(saveFile(getFileLinkedUri(file), data, version, saveAsNew));
+    const savedFile = await dispatch(saveFile(getFileLinkedUri(file), data, version, saveAsNew, false, false, idOf(file)));
 
     if (savedFile) {
       const {
@@ -814,7 +820,7 @@ export function saveCode(
     if (!version && !isLinkedFile) {
       version = file.primary_entity;
     }
-    const savedFile = await dispatch(saveFile(getFileLinkedUri(file), data, version, saveAsNew));
+    const savedFile = await dispatch(saveFile(getFileLinkedUri(file), data, version, saveAsNew, false, false, idOf(file)));
 
     if (savedFile) {
       const {
@@ -846,7 +852,7 @@ export function saveDrawIO(
     // version saved last.
     const target = getState().globalState.drawIOViewer?.file ?? file;
     const version = inConnectedStorage(target.path) ? target.primary_entity : undefined;
-    const savedFile = await dispatch(saveFile(getFileLinkedUri(target), data, version, saveAsNew, true));
+    const savedFile = await dispatch(saveFile(getFileLinkedUri(target), data, version, saveAsNew, true, false, idOf(target)));
 
     if (savedFile) {
       const {
@@ -878,7 +884,7 @@ export function saveExcalidraw(
     if (!version && !isLinkedFile) {
       version = file.primary_entity;
     }
-    const savedFile = await dispatch(saveFile(getFileLinkedUri(file), data, version, saveAsNew));
+    const savedFile = await dispatch(saveFile(getFileLinkedUri(file), data, version, saveAsNew, false, false, idOf(file)));
 
     if (savedFile) {
       const {
@@ -910,7 +916,7 @@ export function saveMarkdown(
     if (!version && !isLinkedFile) {
       version = file.primary_entity;
     }
-    const savedFile = await dispatch(saveFile(getFileLinkedUri(file), data, version, saveAsNew));
+    const savedFile = await dispatch(saveFile(getFileLinkedUri(file), data, version, saveAsNew, false, false, idOf(file)));
 
     if (savedFile) {
       const {

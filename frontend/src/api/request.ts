@@ -169,7 +169,17 @@ export const Code = {
   ObjectExists: 40004,
   NameCaseTaken: 40905,
   NameTakenBatch: 40909,
+  // Fylvo: something changed under the request / another file is at the address of a listed row
+  Conflict: 409,
+  OtherFile: 40915,
 };
+
+// Fylvo: whether a change was refused because what was listed is not there (any more).
+export const listOutdated = (e: unknown) =>
+  e instanceof AppError &&
+  [e.code, ...Object.values(e.aggregatedError ?? {}).map((inner) => inner.code)].some((code) =>
+    [Code.OtherFile, Code.Conflict, Code.ParentNotExist].includes(code),
+  );
 
 export const CrHeaderPrefix = "X-Cr-";
 export const CrHeaders = {

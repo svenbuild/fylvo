@@ -36,7 +36,7 @@ import {
   StoragePolicy,
   Viewer,
 } from "../../api/explorer.ts";
-import { AppError, Code, Response } from "../../api/request.ts";
+import { AppError, Code, listOutdated, Response } from "../../api/request.ts";
 import {
   DefaultCloseAction,
   UndoAction,
@@ -105,19 +105,19 @@ import {
   selectPath,
 } from "./dialog.ts";
 import { downloadSingleFile } from "./download.ts";
-import { navigateReconcile, navigateToPath, refreshFileList, updateUserCapacity } from "./filemanager.ts";
+import { loadChild, navigateReconcile, navigateToPath, refreshFileList, updateUserCapacity } from "./filemanager.ts";
 import { queueLoadShareInfo } from "./share.ts";
 import { loadSiteConfig } from "./site.ts";
 import { openViewer, openViewers, openWopiViewer } from "./viewer.ts";
 import { loadBlankTemplate } from "../../util/craft.ts";
 import {
   connectedBatchSize,
-  connectedIds,
   ConnectedCode,
   folderEnterable,
   inConnectedStorage,
   inGroups,
   limiter,
+  rowIds,
 } from "../../api/connected.ts";
 import { rowUnsupported } from "../../component/FileManager/Connected/ConnectedMark.tsx";
 import { BusyState, codeOf, ProviderGaveUp, retryBusy } from "../../component/FileManager/Connected/providerRetry.ts";
@@ -642,6 +642,24 @@ export function forceUnlockFiles(tokens: string[]): AppThunk<Promise<void>> {
   };
 }
 
+// Fylvo: after the server refused files because something else is at their addresses now, the list
+// and the folder tree show what is there. Own and shared files only.
+export function showCurrent(index: number, files: FileResponse[], refusal: unknown): AppThunk {
+  return async (dispatch, getState) => {
+    if (!listOutdated(refusal) || files.some((f) => inConnectedStorage(f.path))) {
+      return;
+    }
+    const errors = (refusal as AppError).aggregatedError;
+    const refused = files.map((f) => f.path).filter((p) => files.length == 1 || errors?.[p]);
+    const { tree, path } = getState().fileManager[index];
+    const parents = new Set(refused.filter((p) => tree[p]).map((p) => new CrUri(p).parent().toString()));
+    dispatch(removeTreeCache({ index, value: refused }));
+    // This lists the open folder for both.
+    dispatch(refreshFileList(index));
+    parents.forEach((p) => p != path && dispatch(loadChild(index, p, undefined, true)));
+  };
+}
+
 export function submitRenameFile(index: number, file: FileResponse, newName: string): AppThunk<Promise<boolean>> {
   return async (dispatch, getState) => {
     let newFile: FileResponse | undefined = undefined;
@@ -650,7 +668,7 @@ export function submitRenameFile(index: number, file: FileResponse, newName: str
         sendRenameFile({
           uri: file.path,
           new_name: newName,
-          ids: connectedIds([file]),
+          ids: rowIds([file]),
         }),
       );
     } catch (e) {
@@ -659,6 +677,7 @@ export function submitRenameFile(index: number, file: FileResponse, newName: str
       if (inConnectedStorage(file.path)) {
         dispatch(refreshFileList(index));
       }
+      dispatch(showCurrent(index, [file], e));
       return false;
     }
 
@@ -812,6 +831,7 @@ export function deleteFile(index: number, files: FileResponse[], permanent?: boo
     const connected = files.some((f) => inConnectedStorage(f.path));
     const groups = connected ? inGroups(files, connectedBatchSize) : [files];
     let failed = false;
+    let refusal: unknown;
     for (const [i, group] of groups.entries()) {
       try {
         const request = dispatch(
@@ -819,7 +839,7 @@ export function deleteFile(index: number, files: FileResponse[], permanent?: boo
             uris: group.map((f) => f.path),
             unlink: opt.unlink,
             skip_soft_delete: opt.skip_soft_delete,
-            ids: connectedIds(group),
+            ids: rowIds(group),
           }),
         );
         await (ownTrash && !permanent
@@ -827,11 +847,13 @@ export function deleteFile(index: number, files: FileResponse[], permanent?: boo
           : request);
       } catch (e) {
         failed = true;
+        refusal = e;
         const partialSuccess = e instanceof AppError && e.aggregatedError;
         if (!partialSuccess) {
           if (!connected) {
             dispatch(setFileDeleteModal({ index, value: [false, files, undefined, true] }));
             rememberUndo({ kind: "none" });
+            dispatch(showCurrent(index, files, e));
             return;
           }
           // This group and the ones after it were not deleted.
@@ -872,6 +894,7 @@ export function deleteFile(index: number, files: FileResponse[], permanent?: boo
     if (connected && failed) {
       dispatch(refreshFileList(index));
     }
+    dispatch(showCurrent(index, files, refusal));
 
     dispatch(updateUserCapacity(index));
   };
@@ -1103,6 +1126,7 @@ export function moveFiles(
     }
 
     let success = true;
+    let refusal: unknown;
     let conflict: { choice: ConflictChoice; total: number } | undefined;
     // Fylvo: a connected storage takes at most 100 entries per request, each with its row id,
     // and the destination's id when the list knows it.
@@ -1112,7 +1136,9 @@ export function moveFiles(
     try {
       if (!connected) {
         // All in one request, so none of them replaces another one.
-        conflict = await dispatch(sendMove({ uris: uris(src), dst, copy: isCopy }, isCopy ? there.length : 0));
+        conflict = await dispatch(
+          sendMove({ uris: uris(src), dst, copy: isCopy, ids: rowIds(src) }, isCopy ? there.length : 0),
+        );
       } else {
         await longRunningTaskWithSnackbar(
           (async () => {
@@ -1120,9 +1146,7 @@ export function moveFiles(
             let partial: unknown;
             for (const group of groups) {
               try {
-                await dispatch(
-                  sendMoveFile({ uris: uris(group), dst, copy: isCopy, ids: connectedIds(group, dstFile) }),
-                );
+                await dispatch(sendMoveFile({ uris: uris(group), dst, copy: isCopy, ids: rowIds(group, dstFile) }));
               } catch (e) {
                 if (!(e instanceof AppError && e.aggregatedError)) {
                   throw e;
@@ -1143,6 +1167,7 @@ export function moveFiles(
         return false;
       }
       success = false;
+      refusal = e;
     }
 
     // Fylvo: a move of own or shared files can be undone with Ctrl+Z; a copy, a restore from the
@@ -1179,6 +1204,7 @@ export function moveFiles(
       // Fylvo: part of a move may have happened; the list shows the state at the provider.
       dispatch(refreshFileList(index));
     }
+    dispatch(showCurrent(index, src, refusal));
 
     if (success) {
       addRecentTarget(dst);
@@ -1207,11 +1233,12 @@ export function restoreFile(index: number, src: FileResponse[]): AppThunk {
     let success = true;
     try {
       await longRunningTaskWithSnackbar(
-        dispatch(sendRestoreFile({ uris: src.map((f) => f.path) })),
+        dispatch(sendRestoreFile({ uris: src.map((f) => f.path), ids: rowIds(src) })),
         "application:modals.processingRestoring",
       );
     } catch (e) {
       success = false;
+      dispatch(showCurrent(index, src, e));
     }
 
     if (success) {
@@ -1293,7 +1320,12 @@ export async function longRunningTaskWithSnackbar<T>(
 
 export function patchFileMetadata(index: number, files: FileResponse[], patches: MetadataPatch[]): AppThunk {
   return async (dispatch, _getState) => {
-    await dispatch(sendMetadataPatch({ uris: files.map((f) => f.path), patches }));
+    try {
+      await dispatch(sendMetadataPatch({ uris: files.map((f) => f.path), patches, ids: rowIds(files) }));
+    } catch (e) {
+      dispatch(showCurrent(index, files, e));
+      throw e;
+    }
 
     dispatch(
       fileUpdated({

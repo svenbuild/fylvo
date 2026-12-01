@@ -55,14 +55,11 @@ export const exportFormats = (file: FileResponse) =>
     .map((f) => f.trim())
     .filter((f) => f);
 
-// Fylvo: changes in a connected storage name the rows the user saw: their ids by address.
-// Undefined outside connected storages.
-export const connectedIds = (files: FileResponse[], extra?: FileResponse) => {
-  if (!files.some((f) => inConnectedStorage(f.path))) {
-    return undefined;
-  }
+// Fylvo: changes name the rows the user saw: their ids by address. A connected storage needs them;
+// elsewhere the server refuses a row whose address is another file's now (40915).
+export const rowIds = (files: FileResponse[], extra?: FileResponse) => {
   const ids: { [uri: string]: string } = {};
-  [...files, ...(extra ? [extra] : [])].forEach((f) => (ids[f.path] = f.id));
+  [...files, ...(extra ? [extra] : [])].forEach((f) => f.id && (ids[f.path] = f.id));
   return ids;
 };
 
