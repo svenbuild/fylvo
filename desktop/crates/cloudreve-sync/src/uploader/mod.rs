@@ -377,6 +377,27 @@ impl Uploader {
     /// the next upload of the file removes what is left of it there. The server would else take
     /// the unfinished file for someone else's.
     async fn remove_session(&self, session: &UploadSession) -> Result<()> {
+        self.cancel_session(session).await?;
+        self.cleanup_session(session).await?;
+        Ok(())
+    }
+
+    /// Fylvo: take back what an upload that ended half way (the app was killed, the network went)
+    /// left on the server. One that was finished stays, see `own_upload`.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn take_back(&self, session: &UploadSession) -> Result<()> {
+        if self.is_finished(session).await? {
+            return Ok(());
+        }
+        self.cancel_session(session).await?;
+        // It may have been finished at that moment.
+        if !self.is_finished(session).await? {
+            self.cleanup_session(session).await?;
+        }
+        Ok(())
+    }
+
+    async fn cancel_session(&self, session: &UploadSession) -> Result<()> {
         use cloudreve_api::models::explorer::DeleteUploadSessionService;
 
         let request = DeleteUploadSessionService {
@@ -390,7 +411,6 @@ impl Uploader {
             }
             warn!(target: "uploader", session_id = %session.session_id(), error = %e, "The server has no such upload session");
         }
-        self.cleanup_session(session).await?;
         Ok(())
     }
 }

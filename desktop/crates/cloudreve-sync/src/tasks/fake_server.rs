@@ -40,6 +40,8 @@ pub(crate) struct Inner {
     pub down: HashSet<&'static str>,
     /// Kinds of requests that are carried out, but answered with 503 (`chunk` only).
     pub lost: HashSet<&'static str>,
+    /// Kinds of requests that are never answered (`create` is carried out, `chunk` is not).
+    pub stuck: HashSet<&'static str>,
     /// Uploads are refused with this code.
     pub refuse: Option<i32>,
     /// A program writes to this file while it uploads.
@@ -150,6 +152,12 @@ impl FakeServer {
         format!("s{n}-{}", self.url.rsplit(':').next().unwrap())
     }
 
+    async fn wait_if_stuck(&self, kind: &'static str) {
+        if self.lock().stuck.contains(kind) {
+            std::future::pending::<()>().await;
+        }
+    }
+
     /// Note a request; `Some`: it is not answered.
     fn note(&self, kind: &'static str, what: &str) -> Option<Response> {
         let mut inner = self.lock();
@@ -175,6 +183,7 @@ async fn info(State(server): Shared, Query(params): Params) -> Response {
     if let Some(down) = server.note("info", &name) {
         return down;
     }
+    server.wait_if_stuck("info").await;
     match server.lock().files.get(&name) {
         Some(file) => ok(file_json(&name, file)),
         None => error(40016),
@@ -199,7 +208,13 @@ async fn raw(State(server): Shared, UrlPath(name): UrlPath<String>, headers: axu
     }
 }
 
-async fn create(State(server): Shared, Json(request): Json<Value>) -> Response {
+async fn create(server: Shared, request: Json<Value>) -> Response {
+    let answer = create_now(State(server.0.clone()), request);
+    server.wait_if_stuck("create").await;
+    answer
+}
+
+fn create_now(State(server): Shared, Json(request): Json<Value>) -> Response {
     let name = name_of(request["uri"].as_str().unwrap());
     if let Some(down) = server.note("create", &name) {
         return down;
@@ -253,6 +268,7 @@ async fn chunk(State(server): Shared, UrlPath((session, _)): UrlPath<(String, us
     if let Some(down) = server.note("chunk", &session) {
         return down;
     }
+    server.wait_if_stuck("chunk").await;
     let mut inner = server.lock();
     let Some(file) = inner.files.values_mut().find(|file| file.session.as_deref() == Some(&session)) else {
         return error(40011);

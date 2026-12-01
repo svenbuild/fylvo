@@ -238,6 +238,8 @@ pub(crate) struct Drive {
     /// Folders with a background refresh queued or running (one at a time per folder).
     refreshing: Mutex<std::collections::HashSet<u64>>,
     http: reqwest::Client,
+    /// Tells this run from others (counts of writes start again with each).
+    pub(crate) run: uuid::Uuid,
     uid: u32,
     gid: u32,
 }
@@ -318,6 +320,7 @@ impl Drive {
                 .connect_timeout(Duration::from_secs(10))
                 .build()
                 .unwrap_or_default(),
+            run: uuid::Uuid::new_v4(),
             uid: unsafe { libc::getuid() },
             gid: unsafe { libc::getgid() },
         }

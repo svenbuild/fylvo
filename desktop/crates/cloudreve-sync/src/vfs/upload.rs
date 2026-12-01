@@ -2,10 +2,13 @@
 
 use super::drive::{unix, Change, Drive, Node, Remote, ROOT};
 use super::names;
-use crate::tasks::upload::{is_conflict_error, is_same_file, own_upload, same_content, sent_version, upload_is_current};
+use crate::tasks::upload::{
+    is_conflict_error, is_same_file, is_temporary, own_upload, same_content, sent_version, upload_is_current,
+};
 use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, UploadSession, Uploader, UploaderConfig};
 use cloudreve_api::api::ExplorerApi;
-use cloudreve_api::models::explorer::{FileResponse, GetFileInfoService};
+use cloudreve_api::error::ApiError;
+use cloudreve_api::models::explorer::{metadata, DeleteUploadSessionService, FileResponse, GetFileInfoService};
 use fuser::Errno;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -188,15 +191,66 @@ async fn attempt(drive: &Arc<Drive>, ino: u64) -> Result<(Outcome, u64), String>
     }
     let staging = drive.info.data_dir.join("staging");
     std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
-    let snapshot = staging.join(uuid::Uuid::new_v4().simple().to_string());
+    let key = job.cell.key();
+    let snapshot = staging.join(format!("{key}.{}", uuid::Uuid::new_v4().simple()));
     let (size, writes) = take_snapshot(drive, &job.cell, &snapshot).await?;
     tracing::debug!(target: "vfs", path = %job.path, size, writes, key = %job.cell.key(), file_len = job.cell.len(), "Snapshot taken");
-    // Tells this content from any other of the file. Counts of writes start again with the app.
-    static RUN: std::sync::OnceLock<uuid::Uuid> = std::sync::OnceLock::new();
-    let content = format!("{}:{}:{writes}", RUN.get_or_init(uuid::Uuid::new_v4), job.cell.key());
+    // Tells this content from any other of the file. Counts of writes start again with the drive.
+    let content = format!("{}:{}:{writes}", drive.run, job.cell.key());
     let result = send(drive, &job, &snapshot, size, content).await;
     let _ = std::fs::remove_file(&snapshot);
+    if !matches!(result, Err(_) | Ok(Outcome::Retry(_))) {
+        let _ = std::fs::remove_file(mark_of(drive, &key));
+    }
     Ok((result?, writes))
+}
+
+/// The mark that an upload of this content was begun and its end is not known (the app was
+/// killed). Holds the name of the conflict copy it was making, if it was one.
+fn mark_of(drive: &Drive, key: &str) -> std::path::PathBuf {
+    drive.info.data_dir.join("staging").join(format!("{key}.begun"))
+}
+
+/// Uploads of this content that ended half way would be taken for someone else's file.
+async fn take_back_uploads(drive: &Arc<Drive>, job: &Job, uri: &str) -> Result<(), String> {
+    let staging = drive.info.data_dir.join("staging").join(format!("{}.", job.cell.key()));
+    let sessions = drive.inventory.upload_sessions(&drive.info.id).map_err(|e| format!("{e:#}"))?;
+    for session in sessions {
+        if session.remote_uri != uri && !session.local_path.starts_with(&*staging.to_string_lossy()) {
+            continue;
+        }
+        Uploader::new(drive.client.clone(), drive.inventory.clone(), UploaderConfig::default())
+            .take_back(&session)
+            .await
+            .map_err(|e| failed(drive, e))?;
+    }
+    Ok(())
+}
+
+/// Take back the unfinished upload the server has at `uri`. False if there is none.
+async fn take_back_unfinished(drive: &Arc<Drive>, uri: &str) -> Result<bool, String> {
+    let info = file_info(drive, uri).await?;
+    let Some(id) = info.metadata.and_then(|mut marks| marks.remove(metadata::UPLOAD_SESSION_ID)) else {
+        return Ok(false);
+    };
+    let request = DeleteUploadSessionService { id, uri: uri.to_string() };
+    drive.client.delete_upload_session(&request).await.map_err(|e| failed(drive, e.into()))?;
+    Ok(true)
+}
+
+/// Whether the server refused an upload because a file (or an upload) is there.
+fn is_taken<T>(result: &anyhow::Result<T>) -> bool {
+    result.as_ref().is_err_and(|e| {
+        is_conflict_error(e) || e.chain().any(|c| matches!(c.downcast_ref(), Some(ApiError::LockConflict { .. })))
+    })
+}
+
+/// What a failed request means for the drive, and its text.
+fn failed(drive: &Arc<Drive>, e: anyhow::Error) -> String {
+    if e.chain().any(|c| matches!(c.downcast_ref(), Some(ApiError::RequestError(_)))) {
+        drive.note_failure(Errno::ENETUNREACH);
+    }
+    format!("{e:#}")
 }
 
 /// Copy the content while no write can run (the gate), off the async workers.
@@ -230,11 +284,17 @@ fn copy_file(source: &std::path::Path, target: &std::path::Path) -> std::io::Res
 
 async fn send(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path, size: u64, content: String) -> Result<Outcome, String> {
     let uri = drive.uri_of(&job.path).map_err(|e| format!("{e:?}"))?;
+    take_back_uploads(drive, job, &uri).await?;
     if job.recovered && job.remote.is_some() {
         // Changed and open when the app ended: maybe half written, never over the server file.
         return conflict_copy(drive, job, snapshot, size).await;
     }
-    let result = upload_to(drive, &uri, snapshot, size, job.mtime, job.remote.as_ref(), Some(&content)).await;
+    let mut result = upload_to(drive, &uri, snapshot, size, job.mtime, job.remote.as_ref(), Some(&content)).await;
+    // Killed after the server began the upload and before its answer was noted here.
+    let begun = std::fs::read(mark_of(drive, &job.cell.key())).is_ok_and(|copy| copy.is_empty());
+    if begun && is_taken(&result) && take_back_unfinished(drive, &uri).await? {
+        result = upload_to(drive, &uri, snapshot, size, job.mtime, job.remote.as_ref(), Some(&content)).await;
+    }
     match result {
         Ok(session) => {
             let info = file_info(drive, &uri).await?;
@@ -256,18 +316,14 @@ async fn send(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path, size: u
                 // A lost answer to our own upload, or the same bytes: no conflict.
                 return Ok(Outcome::Uploaded(info));
             }
-            // Other content goes over that version only in the very file the change started from.
-            if own.is_some() && is_same_file(job.remote.as_ref().map(|remote| &remote.id), &info) {
+            // Other content goes over that version only in the very file the change started from
+            // (or the one this upload made; which one that is, is not known if its answer got lost).
+            if own.is_some() && job.remote.as_ref().is_none_or(|remote| is_same_file(Some(&remote.id), &info)) {
                 return Ok(Outcome::Earlier(info));
             }
             conflict_copy(drive, job, snapshot, size).await
         }
-        Err(e) => {
-            if e.chain().any(|c| matches!(c.downcast_ref::<cloudreve_api::error::ApiError>(), Some(cloudreve_api::error::ApiError::RequestError(_)))) {
-                drive.note_failure(Errno::ENETUNREACH);
-            }
-            Ok(Outcome::Retry(format!("{e:#}")))
-        }
+        Err(e) => Ok(Outcome::Retry(failed(drive, e))),
     }
 }
 
@@ -315,17 +371,41 @@ async fn file_info(drive: &Arc<Drive>, uri: &str) -> Result<FileResponse, String
 
 async fn conflict_copy(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path, size: u64) -> Result<Outcome, String> {
     let name = job.path.rsplit('/').next().unwrap_or(&job.path);
-    let copy = names::join(names::parent_of(&job.path), &names::conflict_name(name));
-    let copy_uri = drive.uri_of(&copy).map_err(|e| format!("{e:?}"))?;
-    match upload_to(drive, &copy_uri, snapshot, size, job.mtime, None, None).await {
-        Ok(session) => {
-            forget_session(drive, &session);
-            let uri = drive.uri_of(&job.path).map_err(|e| format!("{e:?}"))?;
-            let info = file_info(drive, &uri).await?;
-            Ok(Outcome::ConflictCopy(info, copy))
+    let mark = mark_of(drive, &job.cell.key());
+    // One whose end is not known goes on under its name, so there are not two of them.
+    let begun = std::fs::read_to_string(&mark).ok().filter(|copy| !copy.is_empty());
+    let at = |copy: &str| {
+        let path = names::join(names::parent_of(&job.path), copy);
+        drive.uri_of(&path).map(|uri| (path, uri)).map_err(|e| format!("{e:?}"))
+    };
+    let (mut copy, mut copy_uri) = at(begun.as_deref().unwrap_or(&names::conflict_name(name)))?;
+    let mut made = false;
+    if begun.is_some() {
+        let request = GetFileInfoService { uri: Some(copy_uri.clone()), id: None, extended: None, folder_summary: None };
+        let there = drive.client.get_file_info(&request).await;
+        match there.map_err(anyhow::Error::from) {
+            Ok(info) if same_content(&drive.client, &copy_uri, &info, snapshot, size).await.map_err(|e| failed(drive, e))? => {
+                if let Some(session) = sent_version(&drive.inventory, &drive.info.id, &info) {
+                    forget_session(drive, &session);
+                }
+                made = true;
+            }
+            // Another content, so not the copy of this one.
+            Ok(_) if !take_back_unfinished(drive, &copy_uri).await? => (copy, copy_uri) = at(&names::conflict_name(name))?,
+            Err(e) if is_temporary(&e) => return Err(failed(drive, e)),
+            _ => {}
         }
-        Err(e) => Ok(Outcome::Retry(format!("conflict copy: {e:#}"))),
     }
+    if !made {
+        let _ = std::fs::write(&mark, copy.rsplit('/').next().unwrap_or(&copy));
+        match upload_to(drive, &copy_uri, snapshot, size, job.mtime, None, None).await {
+            Ok(session) => forget_session(drive, &session),
+            Err(e) => return Ok(Outcome::Retry(format!("conflict copy: {}", failed(drive, e)))),
+        }
+    }
+    let uri = drive.uri_of(&job.path).map_err(|e| format!("{e:?}"))?;
+    let info = file_info(drive, &uri).await?;
+    Ok(Outcome::ConflictCopy(info, copy))
 }
 
 /// The upload is the server's current version: the local copy becomes its cached copy, unless
@@ -440,6 +520,13 @@ pub(crate) fn restore(drive: &Arc<Drive>) {
     // (Their sessions stay: one may have reached the server, see `own_upload`.)
     if let Ok(entries) = std::fs::read_dir(&staging) {
         for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let mark = name.split_once('.').filter(|(key, _)| drive.contents.get(key).is_some()).map(|(key, _)| mark_of(drive, key));
+            match mark {
+                Some(mark) if mark == entry.path() => continue,
+                Some(mark) if !mark.exists() => drop(std::fs::File::create(mark)),
+                _ => {}
+            }
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -521,6 +608,9 @@ fn ensure_folder(drive: &Arc<Drive>, path: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
+#[path = "restart_tests.rs"]
+mod restart_tests;
+#[cfg(test)]
 #[path = "truncate_tests.rs"]
 mod truncate_tests;
 
@@ -533,6 +623,10 @@ pub(super) mod tests {
 
     /// A drive that is not mounted.
     pub(in crate::vfs) async fn drive(url: &str, dir: &std::path::Path) -> Arc<Drive> {
+        drive_with_id(url, dir, uuid::Uuid::new_v4().to_string()).await
+    }
+
+    pub(super) async fn drive_with_id(url: &str, dir: &std::path::Path, id: String) -> Arc<Drive> {
         let client = cloudreve_api::Client::new(cloudreve_api::ClientConfig::new(url));
         let far = "2099-01-01T00:00:00Z".to_string();
         let token = cloudreve_api::models::user::Token {
@@ -545,7 +639,7 @@ pub(super) mod tests {
         let store = Store::open(&dir.join("index.db")).unwrap();
         let (contents, _) = Contents::load(dir.join("content"), store.load_contents().unwrap()).unwrap();
         let info = DriveInfo {
-            id: uuid::Uuid::new_v4().to_string(),
+            id,
             mount_point: dir.join("mount"),
             remote_base: REMOTE.into(),
             instance_url: url.into(),
@@ -564,7 +658,7 @@ pub(super) mod tests {
         drive.tree().add(ROOT, node)
     }
 
-    fn big(letter: &str) -> String {
+    pub(super) fn big(letter: &str) -> String {
         letter.repeat(70 * 1024)
     }
 
