@@ -41,6 +41,9 @@ use std::{
 use tokio::task;
 use uuid::Uuid;
 
+mod error;
+use error::SyncAggregateError;
+
 #[cfg(windows)]
 pub fn cloud_file_to_placeholder(
     file: &FileResponse,
@@ -297,66 +300,6 @@ impl fmt::Debug for SyncPlan {
         Ok(())
     }
 }
-
-#[derive(Debug)]
-struct SyncErrorEntry {
-    path: PathBuf,
-    error: anyhow::Error,
-}
-
-#[derive(Debug)]
-struct SyncAggregateError {
-    context: String,
-    entries: Vec<SyncErrorEntry>,
-}
-
-impl SyncAggregateError {
-    fn new(context: impl Into<String>) -> Self {
-        Self {
-            context: context.into(),
-            entries: Vec::new(),
-        }
-    }
-
-    fn push<E>(&mut self, path: PathBuf, error: E)
-    where
-        E: Into<anyhow::Error>,
-    {
-        self.entries.push(SyncErrorEntry {
-            path,
-            error: error.into(),
-        });
-    }
-
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    fn into_result(self) -> Result<()> {
-        if self.is_empty() {
-            Ok(())
-        } else {
-            Err(self.into())
-        }
-    }
-}
-
-impl fmt::Display for SyncAggregateError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "{} encountered {} error(s):",
-            self.context,
-            self.entries.len()
-        )?;
-        for entry in &self.entries {
-            writeln!(f, "- {}: {}", entry.path.display(), entry.error)?;
-        }
-        Ok(())
-    }
-}
-
-impl std::error::Error for SyncAggregateError {}
 
 // fn local_has_pending_changes(local: &LocalFileInfo, _inventory: Option<&FileMetadata>) -> bool {
 //     !local.is_placeholder() || !local.in_sync() ||
