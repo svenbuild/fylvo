@@ -17,7 +17,6 @@ import (
 
 type Subscriber interface {
 	ID() string
-	Ch() chan *Event
 	Publish(evt Event)
 	Stop()
 	Buffer() []*Event
@@ -28,6 +27,17 @@ type Subscriber interface {
 	// OfflineSince returns when the subscriber went offline.
 	// Returns zero time if the subscriber is online.
 	OfflineSince() time.Time
+}
+
+// Stream is one open connection of a subscriber. Every one gets every event.
+type Stream struct {
+	// Events carries batches of events. It is closed when the client has to come back or the
+	// subscriber is removed.
+	Events <-chan []*Event
+	// Lost is set by the one who reads the stream, before it unsubscribes: a write failed.
+	Lost bool
+
+	ch chan []*Event
 }
 
 const (
@@ -41,7 +51,10 @@ type subscriber struct {
 
 	id  string
 	uid int
-	ch  chan *Event
+	// The open streams
+	streams map[*Stream]struct{}
+	// The client may have missed something.
+	lost bool
 
 	// Online status
 	online       bool
@@ -70,14 +83,13 @@ func newSubscriber(ctx context.Context, id string, userClient inventory.UserClie
 
 	return &subscriber{
 		id:            id,
-		ch:            make(chan *Event, bufSize),
+		streams:       make(map[*Stream]struct{}),
 		userClient:    userClient,
 		fsEventClient: fsEventClient,
 
 		ownerCached:   user,
 		uid:           user.ID,
 		cachedAt:      time.Now(),
-		online:        true,
 		closedCh:      make(chan struct{}),
 		offlineMaxAge: maxAge,
 		debounceDelay: debounceDelay,
@@ -86,10 +98,6 @@ func newSubscriber(ctx context.Context, id string, userClient inventory.UserClie
 
 func (s *subscriber) ID() string {
 	return s.id
-}
-
-func (s *subscriber) Ch() chan *Event {
-	return s.ch
 }
 
 func (s *subscriber) Online() bool {
@@ -173,19 +181,25 @@ func (s *subscriber) flushLocked(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		_ = s.fsEventClient.Create(ctx, owner.ID, uuid.FromStringOrNil(s.id), lo.Map(s.buffer, func(item *Event, index int) string {
+		if err := s.fsEventClient.Create(ctx, owner.ID, uuid.FromStringOrNil(s.id), lo.Map(s.buffer, func(item *Event, index int) string {
 			res, _ := json.Marshal(item)
 			return string(res)
-		})...)
+		})...); err != nil {
+			s.lost = true
+		}
 	} else {
 		// TODO: implement event merging logic here
 		// For now, send all buffered events individually
-		debouncedEvents := DebounceEvents(s.buffer)
-		for _, evt := range debouncedEvents {
-			select {
-			case s.ch <- evt:
-			default:
-				// Non-blocking send; drop if subscriber is slow
+		if debouncedEvents := DebounceEvents(s.buffer); len(debouncedEvents) > 0 {
+			for stream := range s.streams {
+				select {
+				case stream.ch <- debouncedEvents:
+				default:
+					// Takes nothing: dead, or too slow. What waits for it is of no use any more.
+					s.lost = true
+					stream.drop()
+					s.endLocked(stream)
+				}
 			}
 		}
 	}
@@ -210,16 +224,37 @@ func (s *subscriber) Stop() {
 	s.flushLocked(context.Background())
 }
 
-// setOnline marks the subscriber as online and flushes any buffered events.
-func (s *subscriber) setOnline(ctx context.Context) {
+// drop throws away what was not read yet.
+func (s *Stream) drop() {
+	for {
+		select {
+		case <-s.ch:
+		default:
+			return
+		}
+	}
+}
+
+// endLocked ends a stream.
+// Caller must hold s.mu.
+func (s *subscriber) endLocked(stream *Stream) {
+	delete(s.streams, stream)
+	close(stream.ch)
+	if len(s.streams) == 0 {
+		s.online = false
+		s.offlineSince = time.Now()
+	}
+}
+
+// setOnline adds a stream, marks the subscriber as online and flushes any buffered events. It
+// returns false if the client has to start anew.
+func (s *subscriber) setOnline(ctx context.Context) (*Stream, bool) {
 	l := logging.FromContext(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.closed {
-		return
-	}
-
+	// With an older stream still open: nobody knows whether it is dead and what got lost there.
+	s.lost = s.lost || len(s.streams) > 0
 	s.online = true
 	s.ownerCached = nil
 	s.offlineSince = time.Time{}
@@ -228,7 +263,7 @@ func (s *subscriber) setOnline(ctx context.Context) {
 	events, err := s.fsEventClient.TakeBySubscriber(ctx, uuid.FromStringOrNil(s.id), s.uid)
 	if err != nil {
 		l.Error("Failed to get events from inventory: %s", err)
-		return
+		s.lost = true
 	}
 
 	// Append events to buffer
@@ -237,6 +272,7 @@ func (s *subscriber) setOnline(ctx context.Context) {
 		err := json.Unmarshal([]byte(event.Event), &eventParsed)
 		if err != nil {
 			l.Error("Failed to unmarshal event: %s", err)
+			s.lost = true
 			continue
 		}
 		s.buffer = append(s.buffer, &eventParsed)
@@ -249,10 +285,24 @@ func (s *subscriber) setOnline(ctx context.Context) {
 		}
 		s.timer = time.AfterFunc(s.debounceDelay, s.flush)
 	}
+
+	complete := !s.lost
+	s.lost = false
+	return s.addStreamLocked(), complete
 }
 
-// setOffline marks the subscriber as offline.
-func (s *subscriber) setOffline() {
+// addStreamLocked opens a stream.
+// Caller must hold s.mu.
+func (s *subscriber) addStreamLocked() *Stream {
+	ch := make(chan []*Event, bufSize)
+	stream := &Stream{Events: ch, ch: ch}
+	s.streams[stream] = struct{}{}
+	s.online = true
+	return stream
+}
+
+// setOffline ends a stream. Without another one the subscriber is marked as offline.
+func (s *subscriber) setOffline(stream *Stream) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -260,8 +310,16 @@ func (s *subscriber) setOffline() {
 		return
 	}
 
-	s.online = false
-	s.offlineSince = time.Now()
+	if stream.Lost || len(stream.ch) > 0 {
+		s.lost = true
+	}
+	if _, ok := s.streams[stream]; !ok {
+		return
+	}
+	s.endLocked(stream)
+	if s.online {
+		return
+	}
 
 	// Stop the timer, events will be kept in buffer
 	if s.timer != nil {
@@ -293,8 +351,18 @@ func (s *subscriber) close() {
 
 	// Signal close and close the channel
 	close(s.closedCh)
-	close(s.ch)
+	for stream := range s.streams {
+		s.endLocked(stream)
+	}
 	s.buffer = nil
+}
+
+// isLast returns whether no stream but this one is open.
+func (s *subscriber) isLast(stream *Stream) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, open := s.streams[stream]
+	return len(s.streams) == 0 || len(s.streams) == 1 && open
 }
 
 // isClosed returns whether the subscriber is closed.

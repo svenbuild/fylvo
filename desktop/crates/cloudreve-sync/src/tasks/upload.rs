@@ -703,6 +703,20 @@ pub(crate) fn is_temporary(error: &anyhow::Error) -> bool {
     })
 }
 
+/// What the user reads about a failed transfer; all of it is in the log.
+pub(crate) fn failure_text(error: &anyhow::Error) -> String {
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+    let in_use = cfg!(windows)
+        && error.chain().any(|cause| {
+            let io = cause.downcast_ref::<std::io::Error>();
+            matches!(io.and_then(|io| io.raw_os_error()), Some(32 | 33))
+        });
+    match in_use {
+        true => t!("fileInUse").to_string(),
+        false => error.root_cause().to_string(),
+    }
+}
+
 /// Whether the server's file is the start of an upload that is not finished. (A finished empty
 /// file has no such mark, a new version of a file leaves its size.)
 pub(crate) fn upload_unfinished(file: &FileResponse) -> bool {

@@ -2,6 +2,7 @@ package explorer
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/constants"
@@ -98,7 +99,7 @@ func (s *ExplorerEventService) HandleExplorerEventsPush(c *gin.Context) error {
 
 	// Subscribe
 	eventHub := dep.EventHub()
-	rx, resumed, err := eventHub.Subscribe(c, parent.ID(), requestInfo.ClientID)
+	stream, resumed, err := eventHub.Subscribe(c, parent.ID(), requestInfo.ClientID)
 	if err != nil {
 		return serializer.NewError(serializer.CodeInternalSetting, "Failed to subscribe to events", err)
 	}
@@ -109,11 +110,11 @@ func (s *ExplorerEventService) HandleExplorerEventsPush(c *gin.Context) error {
 	// subscribes anew and syncs from scratch.
 	leave := func() {
 		if uri.FileSystem() == constants.FileSystemShare {
-			eventHub.Remove(c, parent.ID(), requestInfo.ClientID)
+			eventHub.Remove(c, parent.ID(), requestInfo.ClientID, stream)
 			return
 		}
 
-		eventHub.Unsubscribe(c, parent.ID(), requestInfo.ClientID)
+		eventHub.Unsubscribe(c, parent.ID(), requestInfo.ClientID, stream)
 	}
 
 	// SSE Headers
@@ -125,40 +126,57 @@ func (s *ExplorerEventService) HandleExplorerEventsPush(c *gin.Context) error {
 	keepAliveTicker := time.NewTicker(30 * time.Second)
 	defer keepAliveTicker.Stop()
 
+	// Fylvo: Flush of gin hides the error.
+	inner := http.NewResponseController(c.Writer)
+	if w, ok := c.Writer.(interface{ Unwrap() http.ResponseWriter }); ok {
+		inner = http.NewResponseController(w.Unwrap())
+	}
+	send := func(name string, data any) error {
+		c.SSEvent(name, data)
+		c.Writer.Flush()
+		err := inner.Flush()
+		if last := c.Errors.Last(); last != nil {
+			err = last
+		}
+		stream.Lost = stream.Lost || err != nil
+		return err
+	}
+
 	if resumed {
-		c.SSEvent("resumed", nil)
-		c.Writer.Flush()
+		_ = send("resumed", nil)
 	} else {
-		c.SSEvent("subscribed", nil)
-		c.Writer.Flush()
+		_ = send("subscribed", nil)
 	}
 
 	for {
 		select {
 		// TODO: close connection after access token expired
 		case <-c.Request.Context().Done():
-			// Server shutdown or request cancelled
+			// Server shutdown or request cancelled. A connection that broke fails here.
+			_ = send("keep-alive", nil)
 			leave()
 			l.Debug("Request context done, unsubscribed from event hub")
 			return nil
 		case <-c.Writer.CloseNotify():
+			_ = send("keep-alive", nil)
 			leave()
 			l.Debug("Unsubscribed from event hub")
 			return nil
-		case evt, ok := <-rx:
+		case events, ok := <-stream.Events:
 			if !ok {
-				// Channel closed, EventHub is shutting down
+				// The client has to come back, or EventHub is shutting down
+				leave()
 				l.Debug("Event hub closed, disconnecting client")
 				return nil
 			}
-			c.SSEvent("event", evt)
-			l.Debug("Event sent: %+v", evt)
-			c.Writer.Flush()
-			if c.Errors.Last() != nil {
-				l.Error("Error occurred: %+v", c.Errors.Last().Error())
-				leave()
-				l.Debug("Unsubscribed from event hub")
-				return nil
+			for _, evt := range events {
+				if err := send("event", evt); err != nil {
+					l.Error("Error occurred: %+v", err)
+					leave()
+					l.Debug("Unsubscribed from event hub")
+					return nil
+				}
+				l.Debug("Event sent: %+v", evt)
 			}
 		case <-keepAliveTicker.C:
 			// Fylvo: access to a share can end while the stream is open (member removed,
@@ -170,8 +188,11 @@ func (s *ExplorerEventService) HandleExplorerEventsPush(c *gin.Context) error {
 				return nil
 			}
 
-			c.SSEvent("keep-alive", nil)
-			c.Writer.Flush()
+			if err := send("keep-alive", nil); err != nil {
+				leave()
+				l.Debug("Failed to send, unsubscribed from event hub: %s", err)
+				return nil
+			}
 		}
 	}
 }

@@ -12,17 +12,17 @@ import (
 
 type (
 	EventHub interface {
-		// Subscribe to a topic and return a channel to receive events.
-		// If a subscriber with the same ID already exists and is offline,
-		// it will be reactivated and any buffered events will be flushed.
-		Subscribe(ctx context.Context, topic int, id string) (chan *Event, bool, error)
-		// Unsubscribe marks the subscriber as offline instead of removing it.
+		// Subscribe to a topic and return a stream to receive events.
+		// If a subscriber with the same ID already exists,
+		// it gets one more stream and any buffered events will be flushed.
+		Subscribe(ctx context.Context, topic int, id string) (*Stream, bool, error)
+		// Unsubscribe ends a stream. After the last one it marks the subscriber as offline instead of removing it.
 		// Buffered events will be kept for when the subscriber reconnects.
 		// Subscribers that remain offline for more than 14 days will be permanently removed.
-		Unsubscribe(ctx context.Context, topic int, id string)
-		// Remove ends a subscription for good. Nothing is collected for a later reconnect,
+		Unsubscribe(ctx context.Context, topic int, id string, stream *Stream)
+		// Remove ends a stream, and with the last one the subscription for good. Nothing is collected for a later reconnect,
 		// and what was collected so far is dropped.
-		Remove(ctx context.Context, topic int, id string)
+		Remove(ctx context.Context, topic int, id string, stream *Stream)
 		// Get subscribers of a topic.
 		GetSubscribers(ctx context.Context, topic int) []Subscriber
 		// Close shuts down the event hub and disconnects all subscribers.
@@ -115,7 +115,7 @@ func (e *eventHub) GetSubscribers(ctx context.Context, topic int) []Subscriber {
 	return subs
 }
 
-func (e *eventHub) Subscribe(ctx context.Context, topic int, id string) (chan *Event, bool, error) {
+func (e *eventHub) Subscribe(ctx context.Context, topic int, id string) (*Stream, bool, error) {
 	l := logging.FromContext(ctx)
 	l.Info("Subscribing to event hub for topic %d with id %s", topic, id)
 
@@ -138,10 +138,10 @@ func (e *eventHub) Subscribe(ctx context.Context, topic int, id string) (chan *E
 			// Subscriber was closed, create a new one
 			delete(subs, id)
 		} else {
-			// Reactivate the offline subscriber
-			l.Info("Reactivating offline subscriber %s for topic %d", id, topic)
-			existingSub.setOnline(ctx)
-			return existingSub.ch, true, nil
+			// Reactivate the subscriber
+			l.Info("Reactivating subscriber %s for topic %d", id, topic)
+			stream, complete := existingSub.setOnline(ctx)
+			return stream, complete, nil
 		}
 	}
 
@@ -151,10 +151,10 @@ func (e *eventHub) Subscribe(ctx context.Context, topic int, id string) (chan *E
 	}
 
 	e.topics[topic][id] = sub
-	return sub.ch, false, nil
+	return sub.addStreamLocked(), false, nil
 }
 
-func (e *eventHub) Unsubscribe(ctx context.Context, topic int, id string) {
+func (e *eventHub) Unsubscribe(ctx context.Context, topic int, id string, stream *Stream) {
 	l := logging.FromContext(ctx)
 	l.Info("Marking subscriber offline for topic %d with id %s", topic, id)
 
@@ -171,14 +171,12 @@ func (e *eventHub) Unsubscribe(ctx context.Context, topic int, id string) {
 	}
 
 	if sub, ok := subs[id]; ok {
-		// Stop debounce timer but keep events in buffer
-		sub.Stop()
 		// Mark as offline instead of deleting
-		sub.setOffline()
+		sub.setOffline(stream)
 	}
 }
 
-func (e *eventHub) Remove(ctx context.Context, topic int, id string) {
+func (e *eventHub) Remove(ctx context.Context, topic int, id string, stream *Stream) {
 	l := logging.FromContext(ctx)
 	l.Info("Removing subscriber for topic %d with id %s", topic, id)
 
@@ -190,9 +188,11 @@ func (e *eventHub) Remove(ctx context.Context, topic int, id string) {
 	}
 
 	subs := e.topics[topic]
-	if sub, ok := subs[id]; ok {
+	if sub, ok := subs[id]; ok && sub.isLast(stream) {
 		sub.close()
 		delete(subs, id)
+	} else if ok {
+		sub.setOffline(stream)
 	}
 
 	if len(subs) == 0 {

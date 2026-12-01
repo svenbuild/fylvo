@@ -72,6 +72,7 @@ export interface PKCESession {
 
 interface AddDriveProps {
   mode?: "add" | "reauthorize";
+  restart: () => void;
 }
 
 function parseDeeplinkUrl(url: string): OAuthCallbackData | null {
@@ -110,7 +111,12 @@ function buildAuthorizeUrl(siteUrl: string, codeChallenge: string, state: string
   return url.toString();
 }
 
-export default function AddDrive({ mode = "add" }: AddDriveProps) {
+export default function AddDrivePage({ mode }: Pick<AddDriveProps, "mode">) {
+  const [round, setRound] = useState(0);
+  return <AddDrive key={round} mode={mode} restart={() => setRound((n) => n + 1)} />;
+}
+
+function AddDrive({ mode = "add", restart }: AddDriveProps) {
   const { t } = useTranslation();
   const { driveId, siteUrl: encodedSiteUrl, driveName: driveNameQuery } = useParams<{ driveId?: string; siteUrl?: string, driveName: string }>();
   const isReauthorize = mode === "reauthorize" && driveId && encodedSiteUrl;
@@ -179,6 +185,21 @@ export default function AddDrive({ mode = "add" }: AddDriveProps) {
       }
     };
   }, [t, isReauthorize]);
+
+  // Asked for again while it is open: what is done gives way to the new page, and an unfinished
+  // page of another drive as well, unless a folder is being chosen there.
+  useEffect(() => {
+    const unlisten = listen<string>("drive-window", ({ payload }) => {
+      const page = payload.slice(payload.indexOf("#"));
+      const other = page.split("?")[0] !== window.location.hash.split("?")[0];
+      const busy = pageState === "final_setup" || pageState === "setting_up";
+      if (pageState === "success" || (other && !busy)) {
+        window.location.hash = page;
+        restart();
+      }
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, [pageState, restart]);
 
   // Fetch site icon when URL changes and is valid
   const handleUrlBlur = () => {
