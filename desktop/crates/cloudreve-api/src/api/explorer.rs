@@ -607,15 +607,16 @@ impl ExplorerApi for Client {
         let url = self.build_url(&format!("/file/upload/{}/{}", session_id, chunk_index));
         let token = self.get_access_token().await?;
 
-        let response = self
+        let mut request = self
             .http_client
             .post(&url)
             .header("Authorization", format!("Bearer {}", token))
             .header("Content-Type", "application/octet-stream")
-            .header("Content-Length", content_length)
-            .body(body)
-            .send()
-            .await?;
+            .header("Content-Length", content_length);
+        if self.config.hide_own_uploads {
+            request = request.header(format!("{}Client-Id", CR_HEADER_PREFIX), &self.config.client_id);
+        }
+        let response = request.body(body).send().await?;
 
         let api_response: crate::error::ApiResponse<()> = response.json().await?;
 

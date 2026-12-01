@@ -68,9 +68,6 @@ pub(crate) struct Listing {
     /// When the server last listed it (`None`: from the store, stale).
     pub fresh_at: Option<Instant>,
     pub children: BTreeMap<String, u64>,
-    /// Counts local changes of the children: a server listing asked for before one of them
-    /// is not applied (it would undo it).
-    pub generation: u64,
     /// False for a folder made up at start to hold a recorded change (never listed): it is
     /// listed before it is answered when the server can be reached.
     pub complete: bool,
@@ -87,8 +84,14 @@ pub(crate) struct Node {
     pub remote: Option<Remote>,
     pub change: Option<Change>,
     pub listing: Option<Listing>,
+    /// Counts changes of the children made here or told by the server: a server listing asked
+    /// for before one of them is not applied (it would undo it, or be taken for new).
+    pub generation: u64,
     pub writers: u32,
     pub uploading: bool,
+    /// When an upload of it ended, and what the server had before: a listing asked for before
+    /// that may show either.
+    pub settled: Option<(Instant, Option<Remote>)>,
     /// A rename or deletion of this node (or a folder above it) runs: no upload starts.
     pub busy: u32,
     /// The content key of the last open (the kernel may keep its page cache if unchanged).
@@ -106,10 +109,36 @@ impl Node {
             remote: None,
             change: None,
             listing: None,
+            generation: 0,
             writers: 0,
             uploading: false,
+            settled: None,
             busy: 0,
             last_key: None,
+        }
+    }
+
+    /// Changed here, or was when a listing was asked for: the listing does not touch it.
+    fn is_ours(&self, asked: Option<Instant>) -> bool {
+        match &self.settled {
+            _ if self.change.is_some() => true,
+            None => self.uploading,
+            Some((at, _)) => asked.map_or(self.uploading, |asked| *at >= asked),
+        }
+    }
+
+    /// Whether a listing asked for before an upload of it ended shows what came after that
+    /// (`row`: what it has at this name).
+    fn is_outdated<'a>(&self, asked: Option<Instant>, row: impl FnOnce() -> Option<&'a Listed>) -> bool {
+        let Some((_, before)) = self.settled.as_ref().filter(|_| self.change.is_none() && self.is_ours(asked)) else {
+            return false;
+        };
+        match row() {
+            Some(row) => {
+                let shown = Some(Remote { id: row.id.clone(), version: row.version.clone() });
+                !row.unfinished && shown != self.remote && shown != *before
+            }
+            None => before.is_some(),
         }
     }
 }
@@ -150,25 +179,31 @@ impl Tree {
         self.next += 1;
         let name = node.name.clone();
         self.nodes.insert(ino, node);
+        self.changed_in(parent);
         if let Some(listing) = self.nodes.get_mut(&parent).and_then(|p| p.listing.as_mut()) {
             listing.children.insert(name, ino);
-            listing.generation += 1;
         }
         ino
     }
 
+    fn changed_in(&mut self, folder: u64) {
+        if let Some(node) = self.nodes.get_mut(&folder) {
+            node.generation += 1;
+        }
+    }
+
     /// Take a node out of its folder (open handles keep it).
-    fn detach(&mut self, ino: u64) {
+    pub(crate) fn detach(&mut self, ino: u64) {
         let Some(node) = self.nodes.get_mut(&ino) else {
             return;
         };
         let (parent, name) = (node.parent, node.name.clone());
         node.parent = 0;
+        self.changed_in(parent);
         if let Some(listing) = self.nodes.get_mut(&parent).and_then(|p| p.listing.as_mut()) {
             if listing.children.get(&name) == Some(&ino) {
                 listing.children.remove(&name);
             }
-            listing.generation += 1;
         }
     }
 
@@ -191,9 +226,9 @@ impl Tree {
             node.parent = parent;
             node.name = name.to_string();
         }
+        self.changed_in(parent);
         if let Some(listing) = self.nodes.get_mut(&parent).and_then(|p| p.listing.as_mut()) {
             listing.children.insert(name.to_string(), ino);
-            listing.generation += 1;
         }
     }
 }
@@ -238,6 +273,8 @@ pub(crate) struct Drive {
     pub pins: Mutex<Vec<String>>,
     pub upload_wake: tokio::sync::Notify,
     pub pin_wake: tokio::sync::Notify,
+    /// The last pass over the pinned folders failed.
+    pub pins_incomplete: AtomicBool,
     quota_used: AtomicU64,
     quota_total: AtomicU64,
     /// Records of changes are written one at a time (an older picture never after a newer).
@@ -245,6 +282,8 @@ pub(crate) struct Drive {
     /// Folders with a background refresh queued or running (one at a time per folder).
     refreshing: Mutex<std::collections::HashSet<u64>>,
     http: reqwest::Client,
+    /// Tells this run from others (counts of writes start again with each).
+    pub(crate) run: uuid::Uuid,
     uid: u32,
     gid: u32,
 }
@@ -318,6 +357,7 @@ impl Drive {
             pins: Mutex::new(pins),
             upload_wake: tokio::sync::Notify::new(),
             pin_wake: tokio::sync::Notify::new(),
+            pins_incomplete: AtomicBool::new(false),
             quota_used: AtomicU64::new(quota_used),
             quota_total: AtomicU64::new(quota_total),
             persist_lock: Mutex::new(()),
@@ -326,6 +366,7 @@ impl Drive {
                 .connect_timeout(Duration::from_secs(10))
                 .build()
                 .unwrap_or_default(),
+            run: uuid::Uuid::new_v4(),
             uid: unsafe { libc::getuid() },
             gid: unsafe { libc::getgid() },
         }
@@ -516,7 +557,10 @@ impl Drive {
         }
         let drive = self.clone();
         self.rt.spawn(async move {
-            let _ = drive.refresh(ino).await;
+            // One that came too late is asked for again at the next access.
+            if drive.list(ino, false).await.is_ok() {
+                drive.prefetch_children(ino);
+            }
             drive.refreshing.lock().unwrap_or_else(|e| e.into_inner()).remove(&ino);
         });
     }
@@ -564,13 +608,24 @@ impl Drive {
                 let path = drive.tree().path(child);
                 let Some(path) = path else { return };
                 if !drive.load_stored_listing(child, &path) {
-                    let _ = drive.refresh_one(child, false).await;
+                    let _ = drive.list(child, false).await;
                 }
             });
         }
     }
 
     async fn refresh_one(self: &Arc<Self>, ino: u64, force: bool) -> Result<(), Errno> {
+        for _ in 0..3 {
+            if self.list(ino, force).await? {
+                return Ok(());
+            }
+        }
+        // Who needs the current state (a deletion) must not take an older one for it.
+        if force { Err(Errno::EBUSY) } else { Ok(()) }
+    }
+
+    /// Ask the server for a listing. False if something changed before it came: not applied.
+    async fn list(self: &Arc<Self>, ino: u64, force: bool) -> Result<bool, Errno> {
         let asked = Instant::now();
         let lock = self.list_lock(ino);
         let _one = lock.lock().await;
@@ -585,9 +640,9 @@ impl Drive {
                 None => false,
             };
             if recent {
-                return Ok(());
+                return Ok(true);
             }
-            (tree.path(ino).ok_or(Errno::ENOENT)?, node.listing.as_ref().map(|l| l.generation))
+            (tree.path(ino).ok_or(Errno::ENOENT)?, node.generation)
         };
         let uri = self.uri_of(&path)?;
         let _slot = self.meta_slots.acquire().await.map_err(|_| Errno::EIO)?;
@@ -623,15 +678,20 @@ impl Drive {
                 self.read_only.store(read_only, Ordering::SeqCst);
             }
         }
-        let rows: Vec<EntryRow> = files.iter().map(Listed::to_row).collect();
-        if !self.apply_listing(ino, files, Some(sent), generation) {
-            tracing::debug!(target: "vfs", path = %path, "A listing came after a local change, asked again later");
-            return Ok(());
+        let mut rows: Vec<EntryRow> = files.iter().map(Listed::to_row).collect();
+        if !self.apply_listing(ino, files, Some(sent), Some(generation)) {
+            tracing::debug!(target: "vfs", path = %path, "A listing came after a change, asked again later");
+            return Ok(false);
+        }
+        // What was uploaded since it was asked for is stored as the tree has it.
+        for node in self.tree().nodes.values().filter(|n| n.parent == ino && n.change.is_none() && n.settled.is_some() && n.is_ours(Some(sent))) {
+            rows.retain(|row| row.name != node.name);
+            rows.extend(Listed::from_node(node).map(|file| file.to_row()));
         }
         if let Err(e) = self.store.save_listing(&path, &rows, now_secs()) {
             tracing::warn!(target: "vfs", error = %e, "Failed to store a listing");
         }
-        Ok(())
+        Ok(true)
     }
 
     fn mark_parent_stale(&self, ino: u64) {
@@ -642,7 +702,7 @@ impl Drive {
         }
     }
 
-    /// Mark the folder at `path` (and its parent) as old, after a server event.
+    /// Mark the folder at `path` (and its parent) as old.
     pub(crate) fn mark_stale(&self, path: &str) {
         let mut tree = self.tree();
         for folder in [path, names::parent_of(path)] {
@@ -654,9 +714,24 @@ impl Drive {
         }
     }
 
+    /// Something at `path` changed on the server: the listings that show it are old, also those
+    /// on their way here.
+    pub(crate) fn changed_at(&self, path: &str) {
+        {
+            let mut tree = self.tree();
+            for folder in [path, names::parent_of(path)] {
+                if let Some(ino) = Self::find(&tree, folder) {
+                    tree.changed_in(ino);
+                }
+            }
+        }
+        self.mark_stale(path);
+    }
+
     pub(crate) fn mark_all_stale(&self) {
         let mut tree = self.tree();
         for node in tree.nodes.values_mut() {
+            node.generation += 1;
             if let Some(listing) = node.listing.as_mut() {
                 listing.fresh_at = None;
             }
@@ -677,22 +752,30 @@ impl Drive {
 
     /// Merge a server listing into the tree. Local changes and files being uploaded keep their
     /// own size and date and are never removed by a listing. `generation`: the folder's
-    /// generation when the listing was asked for (`None`: the folder had no listing); if a
-    /// local change came in between, nothing is applied and `false` returned.
-    fn apply_listing(&self, ino: u64, files: Vec<Listed>, fresh_at: Option<Instant>, generation: Option<u64>) -> bool {
+    /// generation when the listing was asked for (`None`: a stored one, only for a folder
+    /// without a listing). If something changed in between, nothing is applied and `false`
+    /// returned; a folder without a listing takes it, but not as new.
+    fn apply_listing(&self, ino: u64, files: Vec<Listed>, asked: Option<Instant>, generation: Option<u64>) -> bool {
+        let mut fresh_at = asked;
         let mut changed_versions = Vec::new();
         let mut tree = self.tree();
-        let (old, next_generation) = match tree.nodes.get_mut(&ino) {
+        // Newer than an upload that ended meanwhile: which one counts shows the next listing.
+        let newer = tree.nodes.get(&ino).and_then(|n| n.listing.as_ref()).is_some_and(|listing| {
+            listing.children.iter().any(|(name, child)| {
+                let row = || files.iter().find(|file| file.name == *name);
+                tree.nodes.get(child).is_some_and(|node| node.is_outdated(asked, row))
+            })
+        });
+        let old = match tree.nodes.get_mut(&ino) {
             Some(node) => {
-                let current = node.listing.as_ref().map(|l| l.generation);
-                if current.is_some() && current != generation {
+                if newer || generation != Some(node.generation) {
+                    fresh_at = None;
                     if let Some(listing) = node.listing.as_mut() {
                         listing.fresh_at = None;
+                        return false;
                     }
-                    return false;
                 }
-                let generation = current.unwrap_or(0);
-                (node.listing.take().map(|l| l.children).unwrap_or_default(), generation)
+                node.listing.take().map(|l| l.children).unwrap_or_default()
             }
             None => return false,
         };
@@ -700,7 +783,7 @@ impl Drive {
         // server no longer has them: the upload makes them again.
         let mut holding = std::collections::HashSet::new();
         for (child_ino, node) in tree.nodes.iter() {
-            if node.change.is_some() || node.uploading {
+            if node.is_ours(asked) {
                 let mut at = *child_ino;
                 while let Some(n) = tree.nodes.get(&at) {
                     if !holding.insert(at) || at == ROOT || n.parent == 0 {
@@ -715,14 +798,19 @@ impl Drive {
             if names::is_trash_name(&file.name) && ino == ROOT {
                 continue;
             }
-            let existing = old.get(&file.name).copied().filter(|child| {
-                tree.nodes.get(child).is_some_and(|n| n.is_dir == file.is_dir)
-            });
+            let same_kind = |child: &u64| tree.nodes.get(child).is_some_and(|n| n.is_dir == file.is_dir);
+            // A folder in the place of a changed file (or the other way): the local change stays
+            // in sight until its upload made a conflict copy of it.
+            if let Some(child) = old.get(&file.name).filter(|child| holding.contains(child) && !same_kind(child)) {
+                children.insert(file.name, *child);
+                continue;
+            }
+            let existing = old.get(&file.name).copied().filter(same_kind);
             let remote = Remote { id: file.id.clone(), version: file.version.clone() };
             match existing {
                 Some(child) => {
                     let node = tree.nodes.get_mut(&child).expect("child exists");
-                    if node.change.is_none() && !node.uploading {
+                    if !node.is_ours(asked) {
                         if !node.is_dir && node.remote.as_ref() != Some(&remote) {
                             changed_versions.push(child);
                         }
@@ -747,8 +835,7 @@ impl Drive {
                 }
             }
         }
-        // Gone from the server: kept only while it holds a local change or uploads (and the name
-        // is still free; a file replaced by a folder on the server gives way).
+        // Gone from the server: kept only while it holds a local change or uploads.
         for (name, child) in old {
             if children.get(&name) == Some(&child) {
                 continue;
@@ -761,7 +848,7 @@ impl Drive {
             }
         }
         if let Some(node) = tree.nodes.get_mut(&ino) {
-            node.listing = Some(Listing { fresh_at, children, generation: next_generation, complete: true });
+            node.listing = Some(Listing { fresh_at, children, complete: true });
         }
         drop(tree);
         for child in changed_versions {
@@ -796,7 +883,7 @@ impl Drive {
                     .is_some_and(|l| l.fresh_at.is_none_or(|at| at.elapsed() >= FRESH))
         };
         if missing_from_old && !scanner && self.is_online() {
-            let _ = self.refresh_now(parent).await;
+            let _ = self.list(parent, true).await;
         }
         let tree = self.tree();
         let ino = tree.child(parent, name).ok_or(Errno::ENOENT)?;
@@ -889,7 +976,7 @@ impl Drive {
 
     /// The content of a file for reading or writing: its local change, or the cached copy of
     /// its server version. Counted as open.
-    fn cell_for(&self, ino: u64) -> Result<(Arc<Cell>, String), Errno> {
+    pub(crate) fn cell_for(&self, ino: u64) -> Result<(Arc<Cell>, String), Errno> {
         let tree = self.tree();
         let node = tree.nodes.get(&ino).ok_or(Errno::ENOENT)?;
         if node.is_dir {
@@ -1137,7 +1224,9 @@ impl Drive {
             .unwrap_or("")
             .to_string();
         let whole = status == 200 && from == 0 && to == total;
-        if !(status == 206 && content_range_matches(&header, from, to - 1, total)) && !whole {
+        // The server's file is longer than what is still needed of it once it was cut here.
+        let longest = if cell.lock().changed { u64::MAX } else { total };
+        if !(status == 206 && content_range_matches(&header, from, to - 1, total..=longest)) && !whole {
             tracing::warn!(target: "vfs", status, header = %header, "Unexpected answer to a range request");
             return Err(Errno::EIO);
         }
@@ -1255,6 +1344,9 @@ impl Drive {
     /// write is answered. The change starts from the version the cell holds (the one the
     /// program opened), not from what a later listing says.
     fn begin_change(&self, ino: u64, cell: &Arc<Cell>) -> Result<(), Errno> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(Errno::EIO);
+        }
         let old_key = {
             let mut tree = self.tree();
             let path = tree.path(ino).unwrap_or_default();
@@ -1485,6 +1577,10 @@ impl Drive {
         if !handle.write {
             return;
         }
+        // Closed after the end: whether the program was done is not known, its change stays "open".
+        if self.stopping.load(Ordering::SeqCst) {
+            return;
+        }
         let closed = {
             let mut tree = self.tree();
             match tree.nodes.get_mut(&handle.ino) {
@@ -1674,7 +1770,6 @@ impl Drive {
             node.listing = Some(Listing {
                 fresh_at: Some(Instant::now()),
                 children: BTreeMap::new(),
-                generation: 0,
                 complete: true,
             });
             tree.add(parent, node)
@@ -1915,6 +2010,9 @@ impl Drive {
         let _ = self.store.forget_tree(&old_path);
         self.mark_stale(names::parent_of(&old_path));
         self.mark_stale(names::parent_of(&new_path));
+        if self.is_pinned(&new_path) && !self.is_pinned(&old_path) {
+            self.pin_wake.notify_one();
+        }
         Ok(())
     }
 
@@ -2069,6 +2167,8 @@ pub(crate) struct Listed {
     pub mtime: SystemTime,
     pub id: String,
     pub version: String,
+    /// An upload of it was begun and nothing more.
+    unfinished: bool,
 }
 
 impl Listed {
@@ -2081,7 +2181,21 @@ impl Listed {
             mtime: parse_time(&file.updated_at),
             id: file.id.clone(),
             version: file.primary_entity.clone().unwrap_or_default(),
+            unfinished: crate::tasks::upload::upload_unfinished(file),
         }
+    }
+
+    fn from_node(node: &Node) -> Option<Self> {
+        let remote = node.remote.clone()?;
+        Some(Self {
+            name: node.name.clone(),
+            is_dir: node.is_dir,
+            size: node.size,
+            mtime: node.mtime,
+            id: remote.id,
+            version: remote.version,
+            unfinished: false,
+        })
     }
 
     fn from_row(row: EntryRow) -> Self {
@@ -2092,6 +2206,7 @@ impl Listed {
             mtime: from_unix(row.mtime),
             id: row.file_id,
             version: row.version,
+            unfinished: false,
         }
     }
 

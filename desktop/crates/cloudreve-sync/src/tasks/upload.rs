@@ -407,6 +407,7 @@ impl<'a> UploadTask<'a> {
             overwrite: !previous_version.is_empty(),
             previous_version,
             content: self.content(),
+            session_id: None,
             task_id: self.task.task_id.clone(),
             drive_id: self.drive_id.to_string(),
         };

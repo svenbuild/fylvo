@@ -20,6 +20,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+#[path = "e2e_events.rs"]
+mod events;
+
 const MIB: usize = 1024 * 1024;
 
 /// Run blocking file system calls off the runtime (the mount is served by it).
@@ -434,7 +437,7 @@ async fn manual_mount() {
     // SAFETY: runs alone.
     unsafe { std::env::set_var("HOME", &data) };
     let inventory = Arc::new(InventoryDb::with_path(data.join("meta.db")).unwrap());
-    let drive = VirtualDrive::start("manual", &mount_point, &root, &server.url, server.client.clone(), inventory)
+    let drive = VirtualDrive::start("manual", &mount_point, &root, &server.url, events::client(&server).await, inventory)
         .await
         .expect("mount");
     println!("mounted at {}", mount_point.display());

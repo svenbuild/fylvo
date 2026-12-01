@@ -513,6 +513,10 @@ pub struct UploadSessionRequest {
     /// Fylvo: the file to replace; the server refuses (`StaleVersion`) when another one is there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_id: Option<String>,
+    /// Fylvo: the id the session gets (a new v4 UUID). Older servers choose one themselves: the
+    /// one in the answer counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// Metadata key constants
