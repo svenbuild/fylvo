@@ -330,9 +330,9 @@ async fn send(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path, size: u
                 // A lost answer to our own upload, or the same bytes: no conflict.
                 return Ok(Outcome::Uploaded(info));
             }
-            // Other content goes over that version only in the very file the change started from
-            // (or the one this upload made; which one that is, is not known if its answer got lost).
-            if own.is_some() && job.remote.as_ref().is_none_or(|remote| is_same_file(Some(&remote.id), &info)) {
+            // Other content goes over that version only in the very file the change started from.
+            // (Which one a new file became is not known if the answer got lost: a conflict copy.)
+            if own.is_some() && job.remote.as_ref().is_some_and(|remote| is_same_file(Some(&remote.id), &info)) {
                 return Ok(Outcome::Earlier(info));
             }
             conflict_copy(drive, job, snapshot, size).await

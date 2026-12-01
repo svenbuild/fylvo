@@ -92,7 +92,7 @@ async fn an_upload_the_app_was_killed_in_starts_over() {
 async fn an_upload_that_arrived_before_the_app_was_killed_is_no_conflict() {
     let _working = crate::activity::WORKING_TESTS.read().await;
     for named in [true, false] {
-        for (base, text) in [(None, big("a")), (Some("v1"), big("a")), (None, "a".into()), (Some("v1"), "a".into())] {
+        for (base, text) in [(Some("v1"), big("a")), (None, "a".into()), (Some("v1"), "a".into())] {
             let dir = tempfile::tempdir().unwrap();
             let server = FakeServer::start().await;
             server.lock().named = named;
@@ -113,6 +113,26 @@ async fn an_upload_that_arrived_before_the_app_was_killed_is_no_conflict() {
             assert_arrived(&server, &drive, ino, "a.txt", &text);
         }
     }
+}
+
+/// Which file a new one became is not known then: one of another device at that name, even with
+/// the version that arrived (a copy on the server has it too), is never written over.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_file_the_app_was_killed_in_goes_over_no_other_file() {
+    let _working = crate::activity::WORKING_TESTS.read().await;
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let drive = drive(&server.url, dir.path()).await;
+    let ino = changed(&drive, "a.txt", None, &big("a"));
+    let (drive, ino) = killed_at("info", &server, drive, ino).await;
+    server.lock().files.get_mut("a.txt").unwrap().id = "copy".to_string();
+    for _ in 0..2 {
+        upload(&drive, ino).await;
+    }
+    let files = server.lock().files.keys().cloned().collect::<Vec<_>>();
+    assert_eq!(files.len(), 2, "{files:?}");
+    let inner = server.lock();
+    assert_eq!(inner.files["a.txt"].id, "copy");
 }
 
 /// A change that was open when the app was killed goes to one conflict copy.
