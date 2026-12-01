@@ -815,3 +815,58 @@ async fn the_ids_of_many_files_are_read_in_portions() {
     assert_eq!(ids.len(), 999);
     assert_eq!(ids[&format!("{ROOT}/7.txt")], "id-7");
 }
+
+impl Drive {
+    /// With the connection for events, as after a start of the app.
+    async fn listen(&self, resumed: bool) {
+        self.server.lock().resumed = resumed;
+        self.mount.spawn_remote_event_processor(self.mount.clone()).await;
+        let _ = tokio::time::timeout(Duration::from_secs(10), async {
+            while !self.mount.get_status_flags().await.is_event_push_subscribed() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("connected");
+    }
+}
+
+/// Fylvo: the server kept its events, but nobody told it what changed here.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_changed_while_the_app_was_closed_is_uploaded_after_the_start() {
+    let d = Drive::start().await;
+    d.server.put("old.txt", "as it was in sync", "v1");
+    d.write_changed("old.txt", "v1", "changed while closed");
+    d.write("new.txt", "made while closed");
+    d.listen(true).await;
+    wait_for("the new file", || d.server.content("new.txt").as_deref() == Some("made while closed")).await;
+    wait_for("the change", || d.server.content("old.txt").as_deref() == Some("changed while closed")).await;
+    assert_eq!(d.conflict_copy(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_changed_while_the_app_was_closed() {
+    let d = Drive::start().await;
+    d.server.put("a.txt", "theirs, newer", "v2");
+    d.write_changed("a.txt", "v1", "mine");
+    d.listen(true).await;
+    d.both_are_kept("a.txt", "theirs, newer", "mine").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_start_compares_everything() {
+    for resumed in [true, false] {
+        let d = Drive::start().await;
+        d.listen(resumed).await;
+        wait_for("the comparison", || d.requests("list") > 0).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let lists = d.requests("list");
+        // The connection is lost for a moment.
+        let events = d.requests("events");
+        d.server.lock().resumed = true;
+        d.server.lock().streams.clear();
+        wait_for("the next stream", || d.requests("events") > events).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(d.requests("list"), lists, "{resumed}");
+    }
+}

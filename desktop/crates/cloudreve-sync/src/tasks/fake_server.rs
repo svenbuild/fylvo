@@ -6,12 +6,13 @@ use axum::{
     body::Bytes,
     extract::{Path as UrlPath, Query, State},
     http::StatusCode,
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Response, Sse, sse::Event},
     routing::{get, post, put},
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::mpsc::UnboundedSender;
 
 pub(crate) const ROOT: &str = "cloudreve://my/T";
 /// An access token as the client accepts it (it only looks for scopes).
@@ -33,6 +34,9 @@ pub(crate) struct FakeFile {
 
 #[derive(Default)]
 pub(crate) struct Inner {
+    /// The answer to a client that listens for events.
+    pub resumed: bool,
+    pub streams: Vec<UnboundedSender<Event>>,
     /// By name.
     pub files: BTreeMap<String, FakeFile>,
     /// Deleted files, by name.
@@ -115,6 +119,7 @@ impl FakeServer {
             inner: Default::default(),
         };
         let app = Router::new()
+            .route("/api/v4/file/events", get(events))
             .route("/api/v4/file", get(list).delete(delete))
             .route("/api/v4/file/rename", post(rename))
             .route("/api/v4/file/restore", post(restore))
@@ -216,6 +221,19 @@ async fn list(State(server): Shared) -> Response {
         "pagination": { "page": 0, "page_size": 1000 },
         "props": { "max_page_size": 1000, "order_by_options": [], "order_direction_options": [] },
     }))
+}
+
+async fn events(State(server): Shared) -> Response {
+    let mut inner = server.lock();
+    inner.log.push("events".into());
+    let (stream, received) = tokio::sync::mpsc::unbounded_channel();
+    let answer = Event::default().event(if inner.resumed { "resumed" } else { "subscribed" }).data("x");
+    let _ = stream.send(answer);
+    inner.streams.push(stream);
+    Sse::new(futures::stream::unfold(received, |mut received| async move {
+        received.recv().await.map(|event| (Ok::<_, std::convert::Infallible>(event), received))
+    }))
+    .into_response()
 }
 
 async fn info(State(server): Shared, Query(params): Params) -> Response {

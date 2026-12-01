@@ -16,6 +16,9 @@ use std::{
 const MAX_RETRY_SECS: u64 = 30;
 /// How often the whole drive is compared while the server's events cannot be received.
 const SYNC_WITHOUT_EVENTS: Duration = Duration::from_secs(10 * 60);
+/// When the first full sync of an app start begins if the server has kept its events: they come
+/// first (the server collects them for some seconds), so that a move is done as one.
+const START_SYNC_DELAY: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(30) };
 // The server sends a keep-alive every 30 seconds.
 const EVENT_TIMEOUT: Duration = Duration::from_secs(35);
 
@@ -36,6 +39,7 @@ impl Mount {
         tracing::info!(target: "drive::remote_events", "Listening to remote events");
         let mut delay = 1;
         let mut last_sync: Option<Instant> = None;
+        let mut started = false;
         // Fylvo: know the rights (read-only shared folder) before the first full sync.
         let _ = tokio::time::timeout(Duration::from_secs(10), s.refresh_capabilities()).await;
         loop {
@@ -43,7 +47,7 @@ impl Mount {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 continue;
             }
-            let result = s.listen_remote_events(&mut delay).await;
+            let result = s.listen_remote_events(&mut delay, &mut started).await;
             s.set_event_push_subscribed(false).await;
             match result {
                 ListenResult::ReconnectRequired => continue,
@@ -75,7 +79,7 @@ impl Mount {
         }
     }
 
-    async fn listen_remote_events(&self, delay: &mut u64) -> ListenResult {
+    async fn listen_remote_events(&self, delay: &mut u64, started: &mut bool) -> ListenResult {
         let (remote_base, sync_path) = {
             let config = self.config.read().await;
             (config.remote_path.clone(), config.sync_path.clone())
@@ -114,10 +118,25 @@ impl Mount {
                         *delay = 1;
                         self.set_event_push_subscribed(true).await;
                         tracing::debug!(target: "drive::remote_events", "Subscription resumed");
+                        // The server knows what changed there, but not what changed here while
+                        // the app was closed.
+                        if !std::mem::replace(started, true) {
+                            let (commands, root) = (self.command_tx.clone(), sync_path.clone());
+                            tokio::spawn(async move {
+                                tokio::time::sleep(START_SYNC_DELAY).await;
+                                crate::tasks::upload::reset_upload_failures(&root, true);
+                                let _ = commands.send(MountCommand::Sync {
+                                    local_paths: vec![root],
+                                    mode: SyncMode::FullHierarchy,
+                                    user_initiated: false,
+                                });
+                            });
+                        }
                     }
                     FileEvent::Subscribed => {
                         *delay = 1;
                         self.set_event_push_subscribed(true).await;
+                        *started = true;
                         tracing::info!(target: "drive::remote_events", "Subscribed, starting full sync");
                         crate::tasks::upload::reset_upload_failures(&sync_path, true);
                         let _ = self.command_tx.send(MountCommand::Sync {
