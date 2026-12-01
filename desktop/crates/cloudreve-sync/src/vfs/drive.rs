@@ -1309,6 +1309,9 @@ impl Drive {
     /// write is answered. The change starts from the version the cell holds (the one the
     /// program opened), not from what a later listing says.
     fn begin_change(&self, ino: u64, cell: &Arc<Cell>) -> Result<(), Errno> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(Errno::EIO);
+        }
         let old_key = {
             let mut tree = self.tree();
             let path = tree.path(ino).unwrap_or_default();
@@ -1537,6 +1540,10 @@ impl Drive {
         // A file read while open may have passed the limit; it can go now.
         let _ = super::make_room(0);
         if !handle.write {
+            return;
+        }
+        // Closed after the end: whether the program was done is not known, its change stays "open".
+        if self.stopping.load(Ordering::SeqCst) {
             return;
         }
         let closed = {

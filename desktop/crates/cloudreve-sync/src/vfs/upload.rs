@@ -219,7 +219,10 @@ fn mark_of(drive: &Drive, key: &str) -> std::path::PathBuf {
 /// Uploads of this content that ended half way would be taken for someone else's file.
 async fn take_back_uploads(drive: &Arc<Drive>, job: &Job, uri: &str) -> Result<(), String> {
     let staging = drive.info.data_dir.join("staging").join(format!("{}.", job.cell.key()));
-    let sessions = drive.inventory.upload_sessions(&drive.info.id).map_err(|e| format!("{e:#}"))?;
+    let sessions = drive.inventory.upload_sessions(&drive.info.id).unwrap_or_else(|e| {
+        tracing::warn!(target: "vfs", error = %e, "Failed to read the upload sessions");
+        Vec::new()
+    });
     for session in sessions {
         if session.remote_uri != uri && !session.local_path.starts_with(&*staging.to_string_lossy()) {
             continue;
@@ -646,6 +649,9 @@ mod truncate_tests;
 #[cfg(test)]
 #[path = "event_tests.rs"]
 mod event_tests;
+#[cfg(test)]
+#[path = "stop_tests.rs"]
+mod stop_tests;
 
 #[cfg(test)]
 pub(super) mod tests {
