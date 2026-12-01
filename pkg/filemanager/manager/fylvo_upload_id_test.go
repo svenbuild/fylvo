@@ -269,6 +269,32 @@ func TestUploadIDOfManyAtOnce(t *testing.T) {
 	}
 }
 
+// A request that is cut off late (here: while the marks of the upload are saved) leaves no lock behind.
+func TestUploadThatIsCutOffLeavesNoLock(t *testing.T) {
+	e := newStaleEnv(t)
+	version := types.EntityTypeVersion
+	var fail atomic.Bool
+	e.client.Metadata.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if fail.Load() {
+				return nil, context.Canceled
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+
+	for name, entityType := range map[string]*types.EntityType{"/new.txt": nil, "/doc.txt": &version} {
+		target := e.uri("cloudreve://my/Shared" + name)
+		fail.Store(true)
+		_, err := e.named(e.owner, target, newUploadID(), entityType)
+		require.ErrorIs(t, err, context.Canceled)
+		fail.Store(false)
+		_, err = e.named(e.owner, target, newUploadID(), entityType)
+		require.NoError(t, err, name)
+	}
+	requireNothingReserved(t)
+}
+
 // slowFs does something before an upload is prepared.
 type slowFs struct {
 	fs.FileSystem

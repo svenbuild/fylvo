@@ -292,9 +292,6 @@ func (f *DBFS) PrepareUpload(ctx context.Context, req *fs.UploadRequest, opts ..
 	}
 
 	if req.ImportFrom == nil {
-		// If not importing, we can keep the lock
-		lockToken = ls.Exclude(lr, f.user, f.hasher)
-
 		// create metadata to record uploading entity id
 		uploadMetadata := map[string]string{
 			MetadataUploadSessionID: req.Props.UploadSessionID,
@@ -312,6 +309,12 @@ func (f *DBFS) PrepareUpload(ctx context.Context, req *fs.UploadRequest, opts ..
 
 	if err := inventory.CommitWithStorageDiff(ctx, dbTx, f.l, f.userClient); err != nil {
 		return nil, serializer.NewError(serializer.CodeDBError, "Failed to commit file upload preparation", err)
+	}
+
+	if req.ImportFrom == nil {
+		// If not importing, we can keep the lock
+		// Fylvo: only from here on, an upload that failed above must not leave its lock behind.
+		lockToken = ls.Exclude(lr, f.user, f.hasher)
 	}
 
 	session := &fs.UploadSession{
