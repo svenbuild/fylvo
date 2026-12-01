@@ -34,6 +34,8 @@ pub(crate) struct FakeFile {
 pub(crate) struct Inner {
     /// By name.
     pub files: BTreeMap<String, FakeFile>,
+    /// Deleted files, by name.
+    pub trash: BTreeMap<String, FakeFile>,
     /// What was asked for: `create a.txt`, `chunk s1`, `cancel s1`, `share a.txt`.
     pub log: Vec<String>,
     /// Kinds of requests (as in the log) answered with 503.
@@ -101,6 +103,7 @@ impl FakeServer {
         let app = Router::new()
             .route("/api/v4/file", get(list).delete(delete))
             .route("/api/v4/file/rename", post(rename))
+            .route("/api/v4/file/restore", post(restore))
             .route("/api/v4/file/info", get(info))
             .route("/api/v4/file/url", post(file_url))
             .route("/api/v4/file/upload", put(create).delete(cancel))
@@ -176,6 +179,15 @@ async fn list(State(server): Shared) -> Response {
 }
 
 async fn info(State(server): Shared, Query(params): Params) -> Response {
+    if let Some(id) = params.get("id") {
+        let inner = server.lock();
+        let Some((name, file)) = inner.trash.iter().find(|(_, file)| &file.id == id) else {
+            return error(40016);
+        };
+        let mut answer = file_json(name, file);
+        answer["path"] = json!(format!("cloudreve://trash/{id}"));
+        return ok(answer);
+    }
     let name = name_of(&params["uri"]);
     if let Some(down) = server.note("info", &name) {
         return down;
@@ -213,7 +225,10 @@ async fn delete(State(server): Shared, Json(request): Json<Value>) -> Response {
                 errors.insert(uri.to_string(), json!({ "code": code, "msg": "refused" }));
             }
             None => {
-                inner.files.remove(&name_of(uri));
+                let name = name_of(uri);
+                if let Some(file) = inner.files.remove(&name) {
+                    inner.trash.insert(name, file);
+                }
             }
         }
     }
@@ -233,6 +248,19 @@ async fn rename(State(server): Shared, Json(request): Json<Value>) -> Response {
     let answer = ok(file_json(&name, &file));
     inner.files.insert(name, file);
     answer
+}
+
+async fn restore(State(server): Shared, Json(request): Json<Value>) -> Response {
+    let uri = request["uris"][0].as_str().unwrap();
+    if let Some(down) = server.note("restore", uri) {
+        return down;
+    }
+    let mut inner = server.lock();
+    let id = request["ids"][uri].as_str().unwrap().to_string();
+    let name = inner.trash.iter().find(|(_, file)| file.id == id).unwrap().0.clone();
+    let file = inner.trash.remove(&name).unwrap();
+    inner.files.insert(name, file);
+    ok(Value::Null)
 }
 
 async fn file_url(State(server): Shared, Json(request): Json<Value>) -> Response {

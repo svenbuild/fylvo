@@ -583,6 +583,42 @@ pub(super) mod tests {
         assert_eq!(server.finished().len(), 2, "a conflict copy");
     }
 
+    /// a.txt is replaced by another device right after it was checked, and then renamed over b.txt.
+    async fn refused_replace(down: &[&'static str]) -> FakeServer {
+        let dir = tempfile::tempdir().unwrap();
+        let server = FakeServer::start().await;
+        server.put("a.txt", "a", "v1");
+        server.put("b.txt", "b", "v1");
+        let drive = drive(&server.url, dir.path()).await;
+        for name in ["a.txt", "b.txt"] {
+            let mut node = Node::new(ROOT, name, false);
+            node.remote = Some(Remote { id: format!("id-{name}"), version: "v1".into() });
+            drive.tree().add(ROOT, node);
+        }
+        server.lock().replaced_after_info = Some("a.txt".into());
+        server.lock().down.extend(down.iter().copied());
+        let refused = drive.rename(ROOT, "a.txt", ROOT, "b.txt", false, || false).await;
+        assert_eq!(refused, Err(Errno::ENOENT));
+        assert_eq!(server.lock().files["a.txt"].id, "another");
+        server
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_target_of_a_refused_replace_comes_back() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let server = refused_replace(&[]).await;
+        assert_eq!(server.lock().files["b.txt"].id, "id-b.txt");
+        assert!(server.lock().trash.is_empty());
+        assert_eq!(server.lock().log.iter().filter(|line| line.starts_with("restore")).count(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_restore_that_fails_leaves_the_target_in_the_trash() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let server = refused_replace(&["restore"]).await;
+        assert_eq!(server.lock().trash["b.txt"].id, "id-b.txt");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_finished_upload_whose_answer_got_lost_is_no_conflict() {
         let _working = crate::activity::WORKING_TESTS.read().await;

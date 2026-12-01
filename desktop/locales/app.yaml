@@ -509,6 +509,12 @@ otherFileTitle:
 otherFileMessage:
   en-US: "Files or folders were replaced on the server meanwhile, so they were not changed. They are synced again."
   de: "Dateien oder Ordner wurden auf dem Server inzwischen ersetzt und deshalb nicht verändert. Sie werden neu abgeglichen."
+vfsNotRestoredTitle:
+  en-US: "File still in the trash"
+  de: "Datei noch im Papierkorb"
+vfsNotRestoredMessage:
+  en-US: "%{name} was not replaced and could not be restored from the server's trash. Restore it there."
+  de: "%{name} wurde nicht ersetzt und konnte nicht aus dem Papierkorb des Servers wiederhergestellt werden. Bitte dort wiederherstellen."
 heldDeletionBusy:
   en-US: "This deletion is being handled already."
   zh-CN: "此删除正在处理中。"

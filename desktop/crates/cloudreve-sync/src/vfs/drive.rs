@@ -1602,6 +1602,29 @@ impl Drive {
         Ok(uri)
     }
 
+    /// The file at `path` went to the trash for a rename the server then refused: exactly that
+    /// file comes back. In a shared folder it is in the owner's trash and stays there.
+    async fn put_back(self: &Arc<Self>, path: &str, remote: &Remote) {
+        if !self.info.remote_base.starts_with("cloudreve://my") || remote.id.is_empty() {
+            return;
+        }
+        let by_id = GetFileInfoService { uri: None, id: Some(remote.id.clone()), extended: None, folder_summary: None };
+        let restored = match self.client.get_file_info(&by_id).await {
+            Ok(info) if info.path.starts_with("cloudreve://trash") => {
+                let ids = remote.ids(&info.path);
+                self.client.restore_files(&DeleteFileService { ids, uris: vec![info.path], unlink: None, skip_soft_delete: None }).await
+            }
+            // Someone else restored it already.
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = restored {
+            tracing::warn!(target: "vfs", path = %path, error = %e, "A replaced file could not be restored from the trash");
+            crate::utils::toast::send_warning_toast(&t!("vfsNotRestoredTitle"), &t!("vfsNotRestoredMessage", "name" => path));
+        }
+        self.mark_stale(names::parent_of(path));
+    }
+
     /// Wait (up to `limit`) until no upload of `ino` or a node below it runs.
     async fn wait_for_upload(&self, ino: u64, limit: Duration) -> Result<(), Errno> {
         let until = Instant::now() + limit;
@@ -1851,6 +1874,9 @@ impl Drive {
             self.mark_stale(names::parent_of(&old_path));
             self.mark_stale(names::parent_of(&new_path));
             let errno = self.api_failed(&e);
+            if let (Some(target_remote), true) = (target_remote, e.is_other_file()) {
+                self.put_back(&new_path, target_remote).await;
+            }
             if errno == Errno::EEXIST && may_retry && replaced.is_none() && !no_replace {
                 return Err(RETRY_RENAME);
             }
