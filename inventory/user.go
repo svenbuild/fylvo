@@ -245,6 +245,11 @@ func (c *userClient) Delete(ctx context.Context, uid int) error {
 func (c *userClient) ApplyStorageDiff(ctx context.Context, diffs StorageDiff) error {
 	ae := serializer.NewAggregateError()
 	for uid, diff := range diffs {
+		// Fylvo: an upload that reserved its size leaves 0. Writing that would cost one more commit.
+		if diff == 0 {
+			continue
+		}
+
 		err := runWithDeadlockRetry(func() error {
 			return c.client.User.Update().Where(user.ID(uid)).AddStorage(diff).Exec(ctx)
 		})
