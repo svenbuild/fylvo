@@ -47,8 +47,8 @@ func (f *fileClient) SearchableFiles(ctx context.Context, after, to, limit int) 
 	return res, files[len(files)-1].ID, err
 }
 
-// SearchableFilesByID returns those of the files with the given ids that belong to the owner and are
-// searchable.
+// SearchableFilesByID returns those of the files with the given ids that belong to the owner, are
+// searchable and not in the trash.
 func (f *fileClient) SearchableFilesByID(ctx context.Context, ownerID int, ids []int) ([]SearchableFile, error) {
 	files, err := f.client.File.Query().
 		Where(file.Type(int(types.FileTypeFile)), file.OwnerID(ownerID), file.IDIn(ids...)).
@@ -56,7 +56,42 @@ func (f *fileClient) SearchableFilesByID(ctx context.Context, ownerID int, ids [
 	if err != nil {
 		return nil, err
 	}
+	if files, err = f.withoutTrash(ctx, files); err != nil {
+		return nil, err
+	}
 	return f.searchable(ctx, files)
+}
+
+// withoutTrash returns the files whose folders lead up to the one of their owner. Those of what is in
+// the trash end before.
+func (f *fileClient) withoutTrash(ctx context.Context, files []*ent.File) ([]*ent.File, error) {
+	above := map[int]*ent.File{}
+	level := files
+	for len(level) > 0 {
+		ids := lo.Uniq(lo.FilterMap(level, func(item *ent.File, _ int) (int, bool) {
+			return item.FileChildren, item.FileChildren != 0 && above[item.FileChildren] == nil
+		}))
+		if len(ids) == 0 {
+			break
+		}
+		var err error
+		if level, err = f.client.File.Query().Where(file.IDIn(ids...)).All(ctx); err != nil {
+			return nil, err
+		}
+		for _, folder := range level {
+			above[folder.ID] = folder
+		}
+	}
+
+	return lo.Filter(files, func(item *ent.File, _ int) bool {
+		top := item
+		for range len(above) {
+			if next := above[top.FileChildren]; next != nil {
+				top = next
+			}
+		}
+		return top != item && top.FileChildren == 0 && top.Name == RootFolderName
+	}), nil
 }
 
 func (f *fileClient) searchable(ctx context.Context, files []*ent.File) ([]SearchableFile, error) {

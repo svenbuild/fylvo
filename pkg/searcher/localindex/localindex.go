@@ -198,29 +198,40 @@ func (x *Index) Delete(ctx context.Context, ids ...int) error {
 	return tx.Commit()
 }
 
-// Search returns the files of an owner that hold every word of the query, the best first.
-func (x *Index) Search(ctx context.Context, owner int, query string, limit int) ([]Hit, error) {
+// Search gives the files of an owner that hold every word of the query to each, the best first and
+// as many at a time as size, until it wants no more. It must not use the index.
+func (x *Index) Search(ctx context.Context, owner int, query string, size int, each func([]Hit) (more bool, err error)) error {
 	match := matchOf(query)
 	if match == "" {
-		return nil, nil
+		return nil
 	}
 
 	rows, err := x.db.QueryContext(ctx, "SELECT d.id, d.version FROM words JOIN docs d ON d.id = words.rowid "+
-		"WHERE words MATCH ? AND d.owner = ? ORDER BY words.rank LIMIT ?", match, owner, limit)
+		"WHERE words MATCH ? AND d.owner = ? ORDER BY words.rank", match, owner)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 
-	var res []Hit
+	var hits []Hit
 	for rows.Next() {
 		var h Hit
 		if err := rows.Scan(&h.ID, &h.Version); err != nil {
-			return nil, err
+			return err
 		}
-		res = append(res, h)
+		if hits = append(hits, h); len(hits) < size {
+			continue
+		}
+		if more, err := each(hits); err != nil || !more {
+			return err
+		}
+		hits = hits[:0]
 	}
-	return res, rows.Err()
+	if err := rows.Err(); err != nil || len(hits) == 0 {
+		return err
+	}
+	_, err = each(hits)
+	return err
 }
 
 // Excerpt returns the part of a file's text around the first word found, with <em> around the words.

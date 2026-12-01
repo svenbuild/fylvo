@@ -19,12 +19,13 @@ func put(t *testing.T, x *Index, id, owner int, text string) {
 }
 
 func found(t *testing.T, x *Index, owner int, query string) []int {
-	hits, err := x.Search(context.Background(), owner, query, 100)
-	require.NoError(t, err, query)
 	ids := []int{}
-	for _, h := range hits {
-		ids = append(ids, h.ID)
-	}
+	require.NoError(t, x.Search(context.Background(), owner, query, 2, func(hits []Hit) (bool, error) {
+		for _, h := range hits {
+			ids = append(ids, h.ID)
+		}
+		return true, nil
+	}), query)
 	return ids
 }
 

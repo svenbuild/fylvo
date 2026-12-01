@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -343,6 +344,9 @@ func TestLocalSearchPages(t *testing.T) {
 		e.put(fmt.Sprintf("%d.txt", i), "gemeinsam", nil)
 	}
 	e.walk()
+	old := localSearchHits
+	localSearchHits = 5
+	t.Cleanup(func() { localSearchHits = old })
 	m := NewFileManager(e.dep, e.reload(e.owner))
 	require.NoError(t, m.Delete(e.ctx, []*fs.URI{e.uri("cloudreve://my/0.txt"), e.uri("cloudreve://my/7.txt")}))
 	seen := map[int]bool{}
@@ -362,6 +366,61 @@ func TestLocalSearchPages(t *testing.T) {
 	res, err := m.SearchFullText(e.ctx, "gemeinsam", 1000)
 	require.NoError(t, err)
 	require.Empty(t, res.Hits)
+}
+
+// Hits that may not be shown do not take the place of those that may.
+func TestLocalSearchLooksBehindTheTrash(t *testing.T) {
+	old := localSearchHits
+	localSearchHits = 5
+	t.Cleanup(func() { localSearchHits = old })
+	e := newSearchEnv(t)
+	m := NewFileManager(e.dep, e.reload(e.owner))
+	for i := range 6 {
+		e.put(fmt.Sprintf("old/sub/%d.txt", i), "nadel", nil)
+		e.put(fmt.Sprintf("%d.txt", i), "nadel", nil)
+	}
+	e.put("live.txt", "nadel "+strings.Repeat("und andere Wörter ", 200), nil)
+	e.walk()
+
+	// In the trash itself and in a folder there.
+	var uris []*fs.URI
+	for i := range 6 {
+		uris = append(uris, e.uri(fmt.Sprintf("cloudreve://my/%d.txt", i)))
+	}
+	require.NoError(t, m.Delete(e.ctx, append(uris, e.uri("cloudreve://my/old"))))
+	require.Equal(t, []string{"/live.txt"}, e.found("nadel"))
+
+	// Old versions.
+	for i := range 6 {
+		file := e.put(fmt.Sprintf("new%d.txt", i), "anders", nil)
+		require.NoError(t, e.p.index.Load().Put(e.ctx, localindex.Doc{ID: file.ID(), Owner: e.owner.ID, Version: "1.1.1", Done: true}, "nadel"))
+	}
+	require.Equal(t, []string{"/live.txt"}, e.found("nadel"))
+
+	// Restored, they are found without being indexed again.
+	_, list, err := e.fs(e.owner).List(e.ctx, e.uri("cloudreve://trash"), fs.WithPageSize(10))
+	require.NoError(t, err)
+	for _, file := range list.Files {
+		require.NoError(t, e.fs(e.owner).Restore(e.ctx, file.Uri(false)))
+	}
+	res, err := m.SearchFullText(e.ctx, "nadel", 10)
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 3)
+	require.EqualValues(t, 13, res.Total)
+
+	// As many searches at once as the index has connections, and more.
+	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+	defer cancel()
+	errs := make(chan error)
+	for range 6 {
+		go func() {
+			_, err := m.SearchFullText(ctx, "nadel", 0)
+			errs <- err
+		}()
+	}
+	for range 6 {
+		require.NoError(t, <-errs)
+	}
 }
 
 func TestLocalSearchNeedsSQLite(t *testing.T) {

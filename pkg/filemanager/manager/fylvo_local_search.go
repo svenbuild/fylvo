@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -51,7 +52,6 @@ const (
 	// localSearchForget is how many files are taken out of the index at a time.
 	localSearchForget = 20
 
-	localSearchHits    = 200
 	localSearchPage    = 10
 	localSearchTimeout = 15 * time.Second
 )
@@ -84,6 +84,9 @@ type (
 		Size      int64 `json:"size"`
 	}
 )
+
+// localSearchHits is how many hits are compared with the database at a time. A variable for the tests.
+var localSearchHits = 200
 
 var theLocalSearch atomic.Pointer[localSearch]
 
@@ -181,33 +184,42 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 
 	ctx, cancel := context.WithTimeout(ctx, localSearchTimeout)
 	defer cancel()
-	hits, err := x.Search(ctx, m.user.ID, query, localSearchHits)
-	if err != nil || len(hits) == 0 {
-		return &FullTextSearchResults{}, err
-	}
-	files, err := m.dep.FileClient().SearchableFilesByID(ctx, m.user.ID, lo.Map(hits, func(h localindex.Hit, _ int) int { return h.ID }))
-	if err != nil {
-		return nil, fmt.Errorf("failed to get the files found: %w", err)
-	}
-	versions := lo.SliceToMap(files, func(f inventory.SearchableFile) (int, string) { return f.ID, f.Version })
 
 	// The total is as high as it has to be for the next page: what is behind it is not looked at.
 	res := &FullTextSearchResults{}
-	for _, hit := range hits {
-		if versions[hit.ID] != hit.Version {
-			continue
+	var page []int
+	err := x.Search(ctx, m.user.ID, query, localSearchHits, func(hits []localindex.Hit) (bool, error) {
+		files, err := m.dep.FileClient().SearchableFilesByID(ctx, m.user.ID, lo.Map(hits, func(h localindex.Hit, _ int) int { return h.ID }))
+		if err != nil {
+			return false, fmt.Errorf("failed to get the files found: %w", err)
 		}
-		file, err := m.TraverseFile(ctx, hit.ID)
+		versions := lo.SliceToMap(files, func(f inventory.SearchableFile) (int, string) { return f.ID, f.Version })
+		for _, hit := range hits {
+			if versions[hit.ID] != hit.Version {
+				continue
+			}
+			if res.Total++; res.Total <= int64(offset) {
+				continue
+			}
+			if len(page) == localSearchPage {
+				return false, nil
+			}
+			page = append(page, hit.ID)
+		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range page {
+		file, err := m.TraverseFile(ctx, id)
 		if err != nil || file.InTrashBin() {
 			continue
 		}
-		if res.Total++; res.Total <= int64(offset) {
+		content, err := x.Excerpt(ctx, id, query)
+		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
-		if len(res.Hits) == localSearchPage {
-			break
-		}
-		content, err := x.Excerpt(ctx, hit.ID, query)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get the text found: %w", err)
 		}
