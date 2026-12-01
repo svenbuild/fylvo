@@ -1,6 +1,9 @@
 package io.github.svenbuild.fylvo.android.provider
 
+import android.app.AuthenticationRequiredException
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Point
@@ -14,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import io.github.svenbuild.fylvo.android.FylvoApp
+import io.github.svenbuild.fylvo.android.MainActivity
 import io.github.svenbuild.fylvo.android.R
 import io.github.svenbuild.fylvo.android.api.FileObject
 import io.github.svenbuild.fylvo.android.data.FileRepository
@@ -37,7 +41,25 @@ class FylvoDocumentsProvider : DocumentsProvider() {
     private val repo: FileRepository
         get() = (context!!.applicationContext as FylvoApp).fileRepository
 
+    private val app: FylvoApp
+        get() = context!!.applicationContext as FylvoApp
+
     private val ioScope = Dispatchers.IO
+
+    /** Fylvo: with the app locked nothing is delivered; the system (its Files app) offers to open Fylvo. */
+    private fun requireUnlocked() {
+        if (!app.appLock.isLocked()) return
+        val open = PendingIntent.getActivity(
+            context, 0, Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN), PendingIntent.FLAG_IMMUTABLE,
+        )
+        throw AuthenticationRequiredException(Exception("Fylvo is locked"), open)
+    }
+
+    /** Asked again before anything is delivered: [read] may wait for the server. */
+    private inline fun <T> unlocked(read: () -> T): T {
+        requireUnlocked()
+        return read().also { requireUnlocked() }
+    }
 
     override fun onCreate(): Boolean = true
 
@@ -79,8 +101,7 @@ class FylvoDocumentsProvider : DocumentsProvider() {
             }
             return cursor
         }
-        val obj = findObject(documentId)
-        cursor.addFileRow(obj)
+        cursor.addFileRow(unlocked { findObject(documentId) })
         return cursor
     }
 
@@ -90,14 +111,14 @@ class FylvoDocumentsProvider : DocumentsProvider() {
         sortOrder: String?,
     ): Cursor {
         val cursor = MatrixCursor(projection ?: DEFAULT_DOC_COLUMNS)
-        runBlocking(ioScope) {
+        unlocked { runBlocking(ioScope) {
             var token: String? = null
             do {
                 val page = repo.list(parentDocumentId, token)
                 page.files.forEach { cursor.addFileRow(it) }
                 token = page.pagination.nextToken
             } while (token != null)
-        }
+        } }
         return cursor
     }
 
@@ -105,9 +126,9 @@ class FylvoDocumentsProvider : DocumentsProvider() {
         val cursor = MatrixCursor(projection ?: DEFAULT_DOC_COLUMNS)
         // Name filter on the listing API; the full-text endpoint is off on stock servers.
         val encoded = java.net.URLEncoder.encode(query, "UTF-8").replace("+", "%20")
-        val files = runBlocking(ioScope) {
+        val files = unlocked { runBlocking(ioScope) {
             runCatching { repo.list("${CrUri.MY_PREFIX}?name=$encoded&case_folding").files }.getOrDefault(emptyList())
-        }
+        } }
         files.forEach { cursor.addFileRow(it) }
         return cursor
     }
@@ -123,7 +144,7 @@ class FylvoDocumentsProvider : DocumentsProvider() {
         // Fylvo: a file kept offline is served from its copy on this phone (also without a connection);
         // a file edited on the phone from its working copy (read-only here as well).
         val app = context!!.applicationContext as FylvoApp
-        val local = runBlocking(ioScope) { app.offlineEdits.localCopy(documentId, online = true) } ?: fetchToCache(documentId)
+        val local = unlocked { runBlocking(ioScope) { app.offlineEdits.localCopy(documentId, online = true) } ?: fetchToCache(documentId) }
         return ParcelFileDescriptor.open(local, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
@@ -132,6 +153,7 @@ class FylvoDocumentsProvider : DocumentsProvider() {
         sizeHint: Point?,
         signal: CancellationSignal?,
     ): android.content.res.AssetFileDescriptor {
+        if (app.appLock.isLocked()) throw FileNotFoundException("Fylvo is locked")
         // Fylvo: any failure (network, a busy server) is "no thumbnail" for the system, never a crash.
         val local = try {
             runBlocking(ioScope) {
@@ -144,16 +166,19 @@ class FylvoDocumentsProvider : DocumentsProvider() {
         } catch (e: Exception) {
             throw FileNotFoundException("No thumbnail: ${e.javaClass.simpleName}")
         }
+        if (app.appLock.isLocked()) throw FileNotFoundException("Fylvo is locked")
         val pfd = ParcelFileDescriptor.open(local, ParcelFileDescriptor.MODE_READ_ONLY)
         return android.content.res.AssetFileDescriptor(pfd, 0, local.length())
     }
 
     override fun deleteDocument(documentId: String) {
+        requireUnlocked()
         runBlocking(ioScope) { repo.delete(listOf(documentId)) }
         notifyChange(documentId)
     }
 
     override fun renameDocument(documentId: String, displayName: String): String {
+        requireUnlocked()
         runBlocking(ioScope) { repo.rename(documentId, displayName) }
         val newId = CrUri.join(CrUri.parent(documentId), displayName)
         notifyChange(documentId)
