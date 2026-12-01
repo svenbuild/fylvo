@@ -305,6 +305,8 @@ type (
 		// Fylvo: PreviousRequired makes the upload fail when there is no file to replace,
 		// instead of creating it new (see dbfs/fylvo_upload_previous.go).
 		PreviousRequired bool
+		// Fylvo: ExpectedFileID is the file to replace. 0 replaces whatever file is there.
+		ExpectedFileID int
 		// EntityType is the type of the entity to be created. If not set, a new file will be created
 		// with a default version entity. This will be set in update request for existing files.
 		EntityType          *types.EntityType

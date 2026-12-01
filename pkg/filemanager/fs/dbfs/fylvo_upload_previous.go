@@ -60,7 +60,9 @@ func (f *DBFS) recheckUploadTarget(ctx context.Context, navigator Navigator, pro
 		return nil, fs.ErrModified.WithError(errors.New("the file was removed before lock acquisition"))
 	}
 
-	if current.ID() != read.ID() || current.Type() != types.FileTypeFile {
+	// A copy has the same version, so the file itself is compared when the client named it.
+	otherFile := props.ExpectedFileID != 0 && current.ID() != props.ExpectedFileID
+	if otherFile || current.ID() != read.ID() || current.Type() != types.FileTypeFile {
 		return nil, fs.ErrStaleVersion
 	}
 

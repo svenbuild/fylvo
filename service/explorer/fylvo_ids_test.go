@@ -1,6 +1,9 @@
 package explorer
 
 import (
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
@@ -110,4 +113,43 @@ func TestRestoreByIDs(t *testing.T) {
 	refused := e.call("restore", `{"uris":["`+inTrash+`"],"ids":{"`+inTrash+`":"`+other+`"}}`)
 	require.Equal(t, serializer.CodeOtherFile, refused.AggregatedError.(map[string]serializer.Response)[inTrash].Code)
 	require.Zero(t, e.call("restore", `{"uris":["`+inTrash+`"],"ids":{"`+inTrash+`":"`+id+`"}}`).Code)
+}
+
+func TestDeletionsByVersion(t *testing.T) {
+	e := newConnectedEnv(t)
+	a, b := "cloudreve://my/a.txt", "cloudreve://my/b.txt"
+	e.create(a)
+	e.create(b)
+	file, err := manager.NewFileManager(e.dep, e.alex).Get(e.ctx, mustURI(t, a))
+	require.NoError(t, err)
+	version := hashid.EncodeEntityID(e.dep.HashIDEncoder(), file.PrimaryEntityID())
+	for _, wrong := range []string{"nonsense", hashid.EncodeEntityID(e.dep.HashIDEncoder(), file.PrimaryEntityID()+1)} {
+		e.create(b + wrong)
+		res := e.call("delete", `{"uris":["`+a+`","`+b+wrong+`"],"versions":{"`+a+`":"`+wrong+`"}}`)
+		require.Len(t, res.AggregatedError, 1)
+		require.Equal(t, serializer.CodeStaleVersion, res.AggregatedError.(map[string]serializer.Response)[a].Code)
+	}
+	require.Zero(t, e.call("delete", `{"uris":["`+b+`"],"versions":{"`+b+`":""}}`).Code)
+	require.Zero(t, e.call("delete", `{"uris":["`+a+`"],"versions":{"`+a+`":"`+version+`"}}`).Code)
+}
+
+func TestSavesSendTheFileID(t *testing.T) {
+	e := newConnectedEnv(t)
+	a := "cloudreve://my/a.txt"
+	old := e.create(a)
+	require.Zero(t, e.call("rename", `{"uri":"`+a+`","new_name":"old.txt"}`).Code)
+	e.create(a)
+	requireStale := func(err error) { require.Equal(t, serializer.CodeStaleVersion, serializer.Err(e.ctx, err).Code) }
+
+	create := &CreateUploadSessionService{}
+	require.NoError(t, binding.JSON.BindBody([]byte(`{"uri":"`+a+`","size":1,"entity_type":"version","file_id":"`+old+`"}`), create))
+	_, err := create.Create(e.as(e.alex))
+	requireStale(err)
+
+	c := e.as(e.alex)
+	c.Request = httptest.NewRequest("PUT", "/?file_id="+old+"&uri="+url.QueryEscape(a), strings.NewReader("x")).WithContext(c.Request.Context())
+	update := &FileUpdateService{}
+	require.NoError(t, c.ShouldBindQuery(update))
+	_, err = update.PutContent(c, nil)
+	requireStale(err)
 }

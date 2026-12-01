@@ -6,6 +6,7 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
+	"github.com/samber/lo"
 )
 
 // Fylvo: a change can name the file it means. An address with an expected id stands for that
@@ -16,7 +17,10 @@ import (
 // ErrOtherFile is the answer for an address another file took since the client listed it.
 var ErrOtherFile = serializer.NewError(serializer.CodeOtherFile, "Another file is at this address now", nil)
 
-type expectedIDsCtx struct{}
+type (
+	expectedIDsCtx      struct{}
+	expectedVersionsCtx struct{}
+)
 
 // ExpectedIDs are the ids of files by the address they are expected at.
 type ExpectedIDs map[string]int
@@ -39,6 +43,12 @@ func expectedKey(uri *fs.URI) string {
 // of metadata only touches the files expected at their addresses.
 func WithExpectedIDs(ctx context.Context, ids ExpectedIDs) context.Context {
 	return context.WithValue(ctx, expectedIDsCtx{}, ids)
+}
+
+// WithExpectedVersions returns a context in which a deletion only takes the files that have the
+// expected version (the id of their entity), by address. Another one is refused with 40076.
+func WithExpectedVersions(ctx context.Context, versions ExpectedIDs) context.Context {
+	return context.WithValue(ctx, expectedVersionsCtx{}, versions)
 }
 
 func expectedIDs(ctx context.Context) ExpectedIDs {
@@ -67,6 +77,41 @@ func (c changedFiles) Error() string {
 	return "files have been modified before lock acquisition"
 }
 
+// staleAddresses are the addresses of files that have another version than the expected one.
+type staleAddresses []*fs.URI
+
+func (s staleAddresses) Error() string {
+	return "files have another version now"
+}
+
+// checkVersions reads the files with an expected version again, under their locks: a version
+// saved before the lock is seen, one saved later needs the lock. What was refused before is left out.
+func (f *DBFS) checkVersions(ctx context.Context, path []*fs.URI, refused *serializer.AggregateError, capabilities ...NavigatorCapability) error {
+	versions, _ := ctx.Value(expectedVersionsCtx{}).(ExpectedIDs)
+	var stale staleAddresses
+	for _, p := range path {
+		version, ok := versions[expectedKey(p)]
+		if _, done := refused.Raw()[p.String()]; !ok || done {
+			continue
+		}
+		navigator, err := f.getNavigator(ctx, p, capabilities...)
+		if err != nil {
+			return err
+		}
+		file, err := f.getExpectedFile(ctx, navigator, p)
+		if err != nil {
+			return err
+		}
+		if file.PrimaryEntityID() != version {
+			stale = append(stale, p)
+		}
+	}
+	if len(stale) > 0 {
+		return stale
+	}
+	return nil
+}
+
 // refuseChanged takes the addresses out of path whose expected file err names as changed.
 func refuseChanged(ctx context.Context, path []*fs.URI, err error) (rest, refused []*fs.URI) {
 	var changed changedFiles
@@ -90,6 +135,13 @@ func eachExpected(ctx context.Context, path []*fs.URI, run func(path []*fs.URI) 
 		rest, refused := refuseChanged(ctx, path, err)
 		for _, p := range refused {
 			ae.Add(p.String(), ErrOtherFile)
+		}
+		var stale staleAddresses
+		if errors.As(err, &stale) {
+			rest, refused = lo.Without(path, stale...), stale
+			for _, p := range stale {
+				ae.Add(p.String(), fs.ErrStaleVersion)
+			}
 		}
 		if len(refused) > 0 && len(rest) > 0 {
 			path = rest

@@ -34,6 +34,8 @@ type (
 		Previous            string            `json:"previous" form:"previous"`
 		// Fylvo: fail with 40904 instead of creating the file when there is none to replace.
 		PreviousRequired bool `json:"previous_required" form:"previous_required"`
+		// Fylvo: the id of the file to replace, see fs.UploadProps.
+		FileID string `json:"file_id"`
 	}
 )
 
@@ -79,6 +81,7 @@ func (service *CreateUploadSessionService) Create(c context.Context) (*UploadSes
 
 			PreviousVersion:        service.Previous,
 			PreviousRequired:       service.PreviousRequired,
+			ExpectedFileID:         expectedFileID(service.FileID, hasher),
 			MimeType:               service.MimeType,
 			Metadata:               service.Metadata,
 			EntityType:             entityType,

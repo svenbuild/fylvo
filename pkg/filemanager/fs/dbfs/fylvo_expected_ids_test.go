@@ -404,3 +404,123 @@ func TestExpectedIDsByAddress(t *testing.T) {
 	require.NotEqual(t, expectedKey(e.uri("cloudreve://a@share/doc.txt")), expectedKey(e.uri("cloudreve://b@share/doc.txt")))
 	require.Equal(t, expectedKey(e.uri("cloudreve://a:pw@share/doc.txt")), expectedKey(e.uri("cloudreve://a@share/doc.txt")))
 }
+
+// expectingVersions returns ctx with the versions of files as a client listed them.
+func (e *sharedFolderEnv) expectingVersions(ctx context.Context, raws ...string) context.Context {
+	versions := ExpectedIDs{}
+	for _, raw := range raws {
+		file, err := e.as(e.owner).Get(e.ctx, e.uri(raw), WithFileEntities())
+		require.NoError(e.t, err)
+		versions.Expect(e.uri(raw), file.PrimaryEntityID())
+	}
+	return WithExpectedVersions(ctx, versions)
+}
+
+// A version saved before the deletion has its lock is never taken along, whatever the order.
+func TestDeletionsTakeOnlyTheVersionTheyName(t *testing.T) {
+	version := types.EntityTypeVersion
+	for _, name := range []string{"trash", "delete"} {
+		for _, order := range [][]string{{expDoc, expOther}, {expOther, expDoc}} {
+			for _, between := range []bool{false, true} {
+				t.Run(fmt.Sprint(name, order, between), func(t *testing.T) {
+					e := newSharedFolderEnv(t)
+					e.upload(e.as(e.owner), expOther, 1)
+					ids := e.expecting(map[string]int{expDoc: e.id(expDoc), expOther: e.id(expOther)})
+					ctx := e.expectingVersions(ids, expDoc, expOther)
+					save := func() { require.NoError(t, e.tryUploadVersion(e.as(e.owner), e.uri(expDoc), 20, &version)) }
+					f := e.as(e.owner)
+					if between {
+						f = e.asInterleaved(e.owner, "doc.txt", save)
+					} else {
+						save()
+					}
+					saved := ""
+					if !between {
+						saved = e.version(expDoc)
+					}
+					var failed *serializer.AggregateError
+					require.ErrorAs(t, changes[name](ctx, f, []*fs.URI{e.uri(order[0]), e.uri(order[1])}), &failed)
+					require.Len(t, failed.Raw(), 1)
+					requireCode(t, failed.Raw()[expDoc], serializer.CodeStaleVersion)
+					e.requireMissing(expOther)
+					require.NotZero(t, e.id(expDoc))
+					if !between {
+						require.Equal(t, saved, e.version(expDoc))
+					}
+					// The version that is there now, also without an id, and no lock is left.
+					require.NoError(t, changes[name](e.expectingVersions(e.ctx, expDoc), e.as(e.owner), []*fs.URI{e.uri(expDoc)}))
+					e.requireMissing(expDoc)
+				})
+			}
+		}
+	}
+}
+
+// The file is told apart first: another file has another version too.
+func TestVersionsComeAfterIDs(t *testing.T) {
+	e := newSharedFolderEnv(t)
+	ids := e.expecting(map[string]int{expDoc: e.id(expDoc)})
+	ctx := e.expectingVersions(ids, expDoc)
+	e.upload(e.as(e.owner), expOther, 1)
+	// A file that is gone is told as before, too.
+	gone := "cloudreve://my/Shared/gone.txt"
+	e.upload(e.as(e.owner), gone, 1)
+	ctx = e.expectingVersions(ctx, expDoc, gone)
+	e.remove(false, gone)
+	e.replace("renamed")
+	var failed *serializer.AggregateError
+	require.ErrorAs(t, e.as(e.owner).SoftDelete(ctx, e.uri(expDoc), e.uri(gone), e.uri(expOther)), &failed)
+	require.Len(t, failed.Raw(), 2)
+	requireCode(t, failed.Raw()[gone], serializer.CodeParentNotExist)
+	requireCode(t, failed.Raw()[expDoc], serializer.CodeOtherFile)
+	e.requireMissing(expOther)
+}
+
+// In a share the version of the owner's file counts.
+func TestDeletionsInAShareNameTheVersion(t *testing.T) {
+	e := newSharedFolderEnv(t)
+	doc := e.shared("/doc.txt")
+	file, err := e.as(e.owner).Get(e.ctx, e.uri(expDoc), WithFileEntities())
+	require.NoError(t, err)
+	wrong, right := ExpectedIDs{}, ExpectedIDs{}
+	wrong.Expect(doc, file.PrimaryEntityID()+1)
+	right.Expect(doc, file.PrimaryEntityID())
+	var failed *serializer.AggregateError
+	require.ErrorAs(t, e.as(e.editor).SoftDelete(WithExpectedVersions(e.ctx, wrong), doc), &failed)
+	requireCode(t, failed.Raw()[doc.String()], serializer.CodeStaleVersion)
+	require.NoError(t, e.as(e.editor).SoftDelete(WithExpectedVersions(e.ctx, right), doc))
+	e.requireMissing(expDoc)
+}
+
+// A copy has the version of its source, so a save also names the file it replaces.
+func TestSavesNameTheirFile(t *testing.T) {
+	e := newSharedFolderEnv(t)
+	save := func(id int, previous string) error {
+		version := types.EntityTypeVersion
+		session, err := e.as(e.owner).PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
+			Uri: e.uri(expDoc), Size: 30, UploadSessionID: fmt.Sprint(time.Now().UnixNano()), ExpireAt: time.Now().Add(time.Hour),
+			EntityType: &version, PreviousVersion: previous, PreviousRequired: previous != "", ExpectedFileID: id,
+		}})
+		if err == nil {
+			_, err = e.as(e.owner).CompleteUpload(e.ctx, session)
+		}
+		return err
+	}
+	id, previous := e.id(expDoc), e.version(expDoc)
+	owner := e.as(e.owner)
+	require.NoError(t, e.moveOrCopy(owner, []string{expDoc}, "cloudreve://my/Private", true))
+	require.NoError(t, e.rename(owner, expDoc, "before.txt"))
+	require.NoError(t, e.moveOrCopy(owner, []string{"cloudreve://my/Private/doc.txt"}, "cloudreve://my/Shared", false))
+	require.Equal(t, previous, e.version(expDoc), "the copy has the same version")
+	require.NotEqual(t, id, e.id(expDoc))
+
+	now := e.state(expDoc)
+	requireCode(t, save(id, previous), serializer.CodeStaleVersion)
+	requireCode(t, save(id, ""), serializer.CodeStaleVersion)
+	requireCode(t, save(-1, ""), serializer.CodeStaleVersion)
+	require.Equal(t, now, e.state(expDoc))
+	require.NoError(t, save(e.id(expDoc), previous))
+	require.NoError(t, save(e.id(expDoc), ""))
+	// A client that names no file, as before.
+	require.NoError(t, save(0, e.version(expDoc)))
+}

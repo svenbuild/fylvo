@@ -328,6 +328,9 @@ func (f *DBFS) softDelete(ctx context.Context, path ...*fs.URI) error {
 	if err != nil {
 		return err
 	}
+	if err := f.checkVersions(ctx, path, ae, NavigatorCapabilitySoftDelete); err != nil {
+		return err
+	}
 
 	// Fylvo: taken before, the trash renames the files and drops their folder.
 	trashed := lo.Map(targets, func(target *File, _ int) activity.Entry {
@@ -447,6 +450,9 @@ func (f *DBFS) delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([
 	ls, err := f.acquireByPath(ctx, -1, f.user, false, fs.LockApp(fs.ApplicationDelete), lockTargets...)
 	defer func() { _ = f.Release(ctx, ls) }()
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := f.checkVersions(ctx, path, ae, NavigatorCapabilityDeleteFile, NavigatorCapabilityLockFile); err != nil {
 		return nil, nil, err
 	}
 

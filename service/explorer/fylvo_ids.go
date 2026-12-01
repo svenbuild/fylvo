@@ -17,17 +17,33 @@ func (ids connectedIDs) expected(c *gin.Context, hasher hashid.Encoder) context.
 		return c
 	}
 
+	return dbfs.WithExpectedIDs(c, ids.decode(hasher, hashid.FileID))
+}
+
+func (ids connectedIDs) decode(hasher hashid.Encoder, kind int) dbfs.ExpectedIDs {
 	expected := make(dbfs.ExpectedIDs, len(ids))
 	for raw, hashed := range ids {
 		uri, err := fs.NewUriFromString(raw)
 		if err != nil || hashed == "" {
 			continue
 		}
-		id, err := hasher.Decode(hashed, hashid.FileID)
-		if err != nil {
-			id = -1 // no file has it
-		}
-		expected.Expect(uri, id)
+		expected.Expect(uri, decodeID(hashed, hasher, kind))
 	}
-	return dbfs.WithExpectedIDs(c, expected)
+	return expected
+}
+
+// expectedFileID is the id of the file a save replaces, 0 when the client named none.
+func expectedFileID(hashed string, hasher hashid.Encoder) int {
+	if hashed == "" {
+		return 0
+	}
+	return decodeID(hashed, hasher, hashid.FileID)
+}
+
+func decodeID(hashed string, hasher hashid.Encoder, kind int) int {
+	id, err := hasher.Decode(hashed, kind)
+	if err != nil {
+		return -1 // nothing has it
+	}
+	return id
 }

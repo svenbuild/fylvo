@@ -130,6 +130,7 @@ func (f *DBFS) PrepareUpload(ctx context.Context, req *fs.UploadRequest, opts ..
 		req.Props.Uri = free
 		req.Props.EntityType = nil
 		req.Props.PreviousVersion = ""
+		req.Props.ExpectedFileID = 0
 		return f.PrepareUpload(ctx, req, opts...)
 	}
 
@@ -161,7 +162,7 @@ func (f *DBFS) PrepareUpload(ctx context.Context, req *fs.UploadRequest, opts ..
 	defer func() { _ = f.Release(ctx, ls) }()
 	ctx = fs.LockSessionToContext(ctx, ls)
 	// Fylvo: a conditional update is checked against the file as it is under the lock.
-	if fileExisted && req.Props.PreviousVersion != "" {
+	if fileExisted && (req.Props.PreviousVersion != "" || req.Props.ExpectedFileID != 0) {
 		current, recheckErr := f.recheckUploadTarget(ctx, navigator, req.Props, ancestor, err)
 		if recheckErr != nil {
 			return nil, recheckErr

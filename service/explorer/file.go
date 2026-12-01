@@ -372,6 +372,8 @@ type (
 		Previous string `form:"previous"`
 		// Fylvo: fail with 40904 instead of creating the file when there is none to replace.
 		PreviousRequired bool `form:"previous_required"`
+		// Fylvo: the id of the file to replace, see fs.UploadProps.
+		FileID string `form:"file_id"`
 	}
 )
 
@@ -408,6 +410,7 @@ func (service *FileUpdateService) PutContent(c *gin.Context, ls fs.LockSession) 
 			Uri:              uri,
 			PreviousVersion:  service.Previous,
 			PreviousRequired: service.PreviousRequired,
+			ExpectedFileID:   expectedFileID(service.FileID, dep.HashIDEncoder()),
 			Size:             fileSize,
 		},
 		File: rc,
@@ -653,6 +656,9 @@ type (
 		SkipSoftDelete bool     `json:"skip_soft_delete"`
 		// Ids are the ids of the rows as last listed, by address (Fylvo), see connectedIDs.
 		Ids connectedIDs `json:"ids"`
+		// Versions are the primary entities of files as last listed, by address (Fylvo), see
+		// dbfs.WithExpectedVersions. Not for connected storages.
+		Versions connectedIDs `json:"versions"`
 	}
 )
 
@@ -685,7 +691,8 @@ func (s *DeleteFileService) Delete(c *gin.Context) error {
 	}
 
 	// Delete file
-	if err = m.Delete(s.Ids.expected(c, dep.HashIDEncoder()), uris, fs.WithUnlinkOnly(s.UnlinkOnly), fs.WithSkipSoftDelete(s.SkipSoftDelete)); err != nil {
+	ctx := dbfs.WithExpectedVersions(s.Ids.expected(c, dep.HashIDEncoder()), s.Versions.decode(dep.HashIDEncoder(), hashid.EntityID))
+	if err = m.Delete(ctx, uris, fs.WithUnlinkOnly(s.UnlinkOnly), fs.WithSkipSoftDelete(s.SkipSoftDelete)); err != nil {
 		return fmt.Errorf("failed to delete file: %w", err)
 	}
 
