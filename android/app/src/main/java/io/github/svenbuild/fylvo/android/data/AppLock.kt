@@ -79,9 +79,22 @@ class AppLock(context: Context, private val now: () -> Long = SystemClock::elaps
         _delay.value = ms
     }
 
+    /** Whether to offer the lock once: after an update, never on a new installation. */
+    fun offered(context: Context): Boolean {
+        if (prefs.getBoolean(OFFER_SEEN, false)) return false
+        val app = context.packageManager.getPackageInfo(context.packageName, 0)
+        if (app.firstInstallTime == app.lastUpdateTime) offerSeen()
+        return app.firstInstallTime != app.lastUpdateTime && !_enabled.value && available(context)
+    }
+
+    fun offerSeen() {
+        prefs.edit().putBoolean(OFFER_SEEN, true).commit()
+    }
+
     companion object {
         private const val ON = "on"
         private const val DELAY = "delay"
+        private const val OFFER_SEEN = "offer_seen"
 
         /** At once, 1 minute, 5 minutes. */
         val DELAYS = listOf(0L, 60_000L, 300_000L)

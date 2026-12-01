@@ -16,4 +16,7 @@
     <string name="app_lock_unlock">Unlock</string>
     <string name="app_lock_prompt">Unlock Fylvo</string>
     <string name="app_lock_prompt_off">Turn off the app lock</string>
+    <string name="app_lock_offer">Do you want to protect Fylvo with your fingerprint, face or the phone\'s PIN?</string>
+    <string name="app_lock_offer_yes">Set up</string>
+    <string name="app_lock_offer_no">Not now</string>
 </resources>

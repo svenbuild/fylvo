@@ -16,4 +16,7 @@
     <string name="app_lock_unlock">Entsperren</string>
     <string name="app_lock_prompt">Fylvo entsperren</string>
     <string name="app_lock_prompt_off">App-Sperre ausschalten</string>
+    <string name="app_lock_offer">Möchtest du Fylvo mit Fingerabdruck, Gesicht oder der PIN des Handys schützen?</string>
+    <string name="app_lock_offer_yes">Einrichten</string>
+    <string name="app_lock_offer_no">Nicht jetzt</string>
 </resources>

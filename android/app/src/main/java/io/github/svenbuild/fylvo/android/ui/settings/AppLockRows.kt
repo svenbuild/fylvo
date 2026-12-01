@@ -27,6 +27,38 @@ import io.github.svenbuild.fylvo.android.LockActivity
 import io.github.svenbuild.fylvo.android.R
 import io.github.svenbuild.fylvo.android.data.AppLock
 
+/** Switches the lock on or off after the unlock. */
+@Composable
+private fun rememberLockSwitch(lock: AppLock): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == Activity.RESULT_OK) lock.setEnabled(!lock.enabled.value)
+    }
+    return { launcher.launch(Intent(context, LockActivity::class.java)) }
+}
+
+/** Fylvo: offers the lock once after the update. It stays composed while the unlock is asked for. */
+@Composable
+fun AppLockOffer(lock: AppLock, show: Boolean, onSeen: () -> Unit) {
+    val switch = rememberLockSwitch(lock)
+    fun seen() {
+        lock.offerSeen()
+        onSeen()
+    }
+    if (show) AlertDialog(
+        onDismissRequest = ::seen,
+        title = { Text(stringResource(R.string.app_lock)) },
+        text = { Text(stringResource(R.string.app_lock_offer)) },
+        confirmButton = {
+            TextButton(onClick = {
+                seen()
+                switch()
+            }) { Text(stringResource(R.string.app_lock_offer_yes)) }
+        },
+        dismissButton = { TextButton(onClick = ::seen) { Text(stringResource(R.string.app_lock_offer_no)) } },
+    )
+}
+
 /** Fylvo: Account: the app lock and when it locks. Switching it on or off needs the unlock (on: so nobody is locked out). */
 @Composable
 fun AppLockRows(lock: AppLock) {
@@ -35,9 +67,7 @@ fun AppLockRows(lock: AppLock) {
     val delay by lock.delay.collectAsState()
     var noScreenLock by remember { mutableStateOf(false) }
     var chooseDelay by remember { mutableStateOf(false) }
-    val switch = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (it.resultCode == Activity.RESULT_OK) lock.setEnabled(!lock.enabled.value)
-    }
+    val switch = rememberLockSwitch(lock)
 
     SwitchRow(
         title = stringResource(R.string.app_lock),
@@ -46,7 +76,7 @@ fun AppLockRows(lock: AppLock) {
         onCheckedChange = { want ->
             when {
                 want && !AppLock.available(context) -> noScreenLock = true
-                else -> switch.launch(Intent(context, LockActivity::class.java))
+                else -> switch()
             }
         },
     )

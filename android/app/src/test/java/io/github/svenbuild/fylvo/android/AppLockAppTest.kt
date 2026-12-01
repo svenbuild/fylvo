@@ -400,4 +400,128 @@ class AppLockAppTest {
         val later = newProcess().apply { restore() }
         assertEquals(listOf("f1"), later.state.value.favorites?.files?.map { it.id })
     }
+
+    // ---- the offer after the update -----------------------------------------------------------------
+
+    private val ordinary = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    private fun updated(yes: Boolean = true) = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).run {
+        firstInstallTime = 1
+        lastUpdateTime = if (yes) 2 else 1
+    }
+    private fun begin(intent: Intent = ordinary, state: android.os.Bundle? = null): ActivityController<MainActivity> {
+        val main = Robolectric.buildActivity(MainActivity::class.java, intent).also { built += it }
+        if (state == null) main.setup() else main.setup(state)
+        idle(400)
+        return main
+    }
+    private fun offer() = shown("Not now")
+    private fun ActivityController<MainActivity>.end() = pause().stop().destroy().also { idle(100) }
+
+    @Test fun afterTheUpdateTheLockIsOfferedOnce() {
+        updated()
+        begin().apply { waitUntil("offer") { offer() } }.also { tap("Not now") }.end()
+        assertFalse(app.appLock.enabled.value)
+        assertFalse("a new process", AppLock(app).offered(app))
+        begin()
+        assertFalse(offer())
+    }
+
+    @Test fun theOfferSetsUpTheLockAfterTheUnlock() {
+        updated()
+        val main = begin()
+        waitUntil("offer") { offer() }
+        tap("Set up")
+        assertFalse(offer())
+        assertFalse("not before the unlock", app.appLock.enabled.value)
+        main.answerLockScreen(Activity.RESULT_OK)
+        assertTrue(app.appLock.enabled.value)
+    }
+
+    @Test fun setUpWithoutTheUnlockCountsAsSeen() {
+        updated()
+        val main = begin()
+        waitUntil("offer") { offer() }
+        tap("Set up")
+        main.answerLockScreen(Activity.RESULT_CANCELED)
+        assertFalse(app.appLock.enabled.value)
+        assertFalse(AppLock(app).offered(app))
+    }
+
+    @Test fun backCountsAsSeen() {
+        updated()
+        begin()
+        waitUntil("offer") { offer() }
+        assertTrue(AppLock(app).offered(app))
+        val dismiss = windows().last { roots(it).isNotEmpty() && roots(it).any { r -> r.semanticsOwner.getAllSemanticsNodes(true).any { n -> "Not now" in n.text() } } }
+        val back = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK)
+        dismiss.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
+        dismiss.dispatchKeyEvent(back)
+        idle(300)
+        assertFalse(offer())
+        assertFalse(AppLock(app).offered(app))
+    }
+
+    @Test fun aNewInstallationIsNotOfferedTheLockAlsoAfterAnUpdate() {
+        updated(false)
+        begin().end()
+        assertFalse(offer())
+        updated()
+        begin()
+        assertFalse(offer())
+    }
+
+    @Test fun openedWithSomethingToDoTheOfferWaitsForTheNextStart() {
+        updated()
+        val share = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "text")
+        listOf(share, Intent("io.github.svenbuild.fylvo.android.action.SEARCH"), Intent(Intent.ACTION_VIEW, android.net.Uri.parse("fylvo://connected")), Intent(Intent.ACTION_MAIN)).forEach {
+            begin(it).end()
+            assertFalse("$it", offer())
+        }
+        val main = begin()
+        waitUntil("offer") { offer() }
+        main.newIntent(Intent("io.github.svenbuild.fylvo.android.action.SEARCH"))
+        idle(300)
+        assertFalse("a widget meanwhile", offer())
+        main.end()
+        begin()
+        waitUntil("the next start") { offer() }
+    }
+
+    @Test fun theOfferSurvivesARebuiltScreen() {
+        updated()
+        val state = android.os.Bundle()
+        val main = begin()
+        waitUntil("offer") { offer() }
+        main.pause().saveInstanceState(state).stop().destroy()
+        idle(100)
+        begin(state = state)
+        waitUntil("again") { offer() }
+    }
+
+    @Test fun withTheLockOnNothingIsOffered() {
+        updated()
+        app.appLock.entered()
+        app.appLock.setEnabled(true)
+        begin()
+        waitUntil("the files") { shown("a.bin") }
+        assertFalse(offer())
+    }
+
+    @Test fun signedOutNothingIsOffered() {
+        updated()
+        runBlocking { app.sessionManager.clear() }
+        begin()
+        assertFalse(offer())
+        assertTrue("later", AppLock(app).offered(app))
+    }
+
+    // The framework of the tests always takes the PIN on later versions.
+    @Config(sdk = [28], application = FylvoApp::class)
+    @Test fun withoutAScreenLockNothingIsOffered() {
+        updated()
+        screenLock(false)
+        begin()
+        waitUntil("the files") { shown("a.bin") }
+        assertFalse(offer())
+    }
 }

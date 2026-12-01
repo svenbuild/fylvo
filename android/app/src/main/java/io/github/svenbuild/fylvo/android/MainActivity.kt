@@ -52,6 +52,9 @@ class MainActivity : AppCompatActivity() {
     /** Fylvo: nothing is built before the first unlock; later locks keep the screens (LockActivity lies over them). */
     private var opened by mutableStateOf(false)
     private var hidden = false
+    /** Opened from the launcher, with nothing to do: the app lock may be offered. */
+    private var ordinary = false
+    private var offerLock by mutableStateOf(false)
     /** The request of a shortcut, the widget or a link that came last. */
     private var asked: Intent? = null
 
@@ -80,7 +83,12 @@ class MainActivity : AppCompatActivity() {
         if (shared != null && nothingWaits) {
             handleShareIntent(Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, shared))
         }
-        setContent { if (opened) App() }
+        ordinary = savedInstanceState?.getBoolean(ORDINARY) ?: (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER))
+        lifecycleScope.launch {
+            val due = withContext(Dispatchers.IO) { lock.offered(this@MainActivity) }
+            offerLock = due && ordinary
+        }
+        setContent { if (opened) App(offerLock) { ordinary = false; offerLock = false } }
     }
 
     override fun onStart() {
@@ -117,6 +125,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(ORDINARY, ordinary)
         outState.putBoolean(SHARE_WAITS, IncomingQueue.waiting != null)
         // Fylvo: the saved state has room for a limited number only.
         val shared = (IncomingQueue.pending.value as? Incoming.Share)?.uris?.takeIf { lock.isLocked() && it.size <= 500 }
@@ -144,6 +153,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Something to do comes first: the offer waits for the next start.
+        if (intent.action != Intent.ACTION_MAIN) {
+            ordinary = false
+            offerLock = false
+        }
         handleShareIntent(intent)
     }
 
@@ -225,6 +239,7 @@ class MainActivity : AppCompatActivity() {
 /** Fylvo: coming back to the app asks for news at most this often. */
 private const val INBOX_STALE_MS = 60_000L
 private const val SHARE_WAITS = "share_waits"
+private const val ORDINARY = "ordinary"
 private const val SHARE_LOCKED = "share_locked"
 private const val REQUEST_LOCKED = "request_locked"
 
@@ -268,7 +283,7 @@ private class ShownSession : ViewModel() {
 }
 
 @Composable
-fun App() {
+fun App(offerLock: Boolean, onLockOfferSeen: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as FylvoApp
     val factory = remember { AppViewModelFactory(app) }
@@ -359,6 +374,7 @@ fun App() {
             // Fylvo: the cached customisation is read first, so the screen does not flicker.
             true -> if (prefsState.restored && settled) {
                 FilesScreen(viewModel = viewModel(factory = factory))
+                io.github.svenbuild.fylvo.android.ui.settings.AppLockOffer(app.appLock, offerLock, onLockOfferSeen)
             }
         }
       }
