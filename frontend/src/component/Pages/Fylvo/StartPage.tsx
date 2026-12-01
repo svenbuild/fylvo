@@ -157,7 +157,7 @@ const TagsBlock = () => {
 // The storage summary has its own title.
 const StorageBlock = () => (
   <Box sx={{ mb: 3, maxWidth: 360 }}>
-    <StorageSummary />
+    <StorageSummary link />
   </Box>
 );
 

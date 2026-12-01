@@ -35,7 +35,7 @@ const DrawerContent = () => {
           <>
             <TreeNavigation scrollRef={scrollRef} hideWithDrawer={!isMobile} />
             <PageNavigation />
-            {user && <StorageSummary />}
+            {user && <StorageSummary link />}
           </>
         )}
         {isDashboard && <AdminPageNavigation />}
