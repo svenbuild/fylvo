@@ -34,22 +34,9 @@ const StorageAndUploadSection = () => {
     return PolicyPropsMap[values.type];
   }, [values.type]);
 
-  const showPreallocate = useMemo(() => {
-    return values.type === PolicyType.local || values.type === PolicyType.remote;
-  }, [values.type]);
+  const showPreallocate = values.type === PolicyType.local;
 
-  const showChunkConcurrency = useMemo(() => {
-    return (
-      values.type === PolicyType.s3 ||
-      values.type === PolicyType.local ||
-      values.type === PolicyType.remote ||
-      values.type === PolicyType.ks3 ||
-      values.type === PolicyType.cos ||
-      values.type === PolicyType.obs ||
-      values.type === PolicyType.oss ||
-      values.type === PolicyType.qiniu
-    );
-  }, [values.type]);
+  const showChunkConcurrency = values.type === PolicyType.s3 || values.type === PolicyType.local;
 
   const onDirNameChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -200,15 +187,6 @@ const StorageAndUploadSection = () => {
     [setPolicy],
   );
 
-  const onAcceleratedDomainUploadChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      setPolicy((p: StoragePolicy) => ({
-        ...p,
-        settings: { ...p.settings, qiniu_upload_cdn: e.target.checked ? true : undefined },
-      }));
-    },
-    [setPolicy],
-  );
 
   const onChunkConcurrencyChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -330,25 +308,23 @@ const StorageAndUploadSection = () => {
             <NoMarginHelperText>{t("policy.fileNameRegexDes")}</NoMarginHelperText>
           </FormControl>
         </SettingForm>
-        {values.type !== PolicyType.upyun && (
-          <SettingForm title={t("policy.chunkSize")} lgWidth={5}>
-            <FormControl fullWidth>
-              <SizeInput
-                min={policyProps.chunkSizeMin ?? 0}
-                max={policyProps.chunkSizeMax ?? 0}
-                allowZero={!policyProps.chunkSizeMin}
-                variant={"outlined"}
-                value={values.settings?.chunk_size ?? 0}
-                onChange={onChunkSizeChange}
-              />
-              <NoMarginHelperText>
-                {t("policy.chunkSizeDesSuffix", {
-                  prefix: t(policyProps.chunkSizeDes ?? ""),
-                })}
-              </NoMarginHelperText>
-            </FormControl>
-          </SettingForm>
-        )}
+        <SettingForm title={t("policy.chunkSize")} lgWidth={5}>
+          <FormControl fullWidth>
+            <SizeInput
+              min={policyProps.chunkSizeMin ?? 0}
+              max={policyProps.chunkSizeMax ?? 0}
+              allowZero={!policyProps.chunkSizeMin}
+              variant={"outlined"}
+              value={values.settings?.chunk_size ?? 0}
+              onChange={onChunkSizeChange}
+            />
+            <NoMarginHelperText>
+              {t("policy.chunkSizeDesSuffix", {
+                prefix: t(policyProps.chunkSizeDes ?? ""),
+              })}
+            </NoMarginHelperText>
+          </FormControl>
+        </SettingForm>
         {showPreallocate && (
           <SettingForm lgWidth={5}>
             <FormControl fullWidth>
@@ -357,30 +333,6 @@ const StorageAndUploadSection = () => {
                 label={t("policy.preallocate")}
               />
               <NoMarginHelperText>{t("policy.preallocateDes")}</NoMarginHelperText>
-            </FormControl>
-          </SettingForm>
-        )}
-        {values.type === PolicyType.qiniu && (
-          <SettingForm lgWidth={5}>
-            <FormControl fullWidth>
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={values.settings?.qiniu_upload_cdn ?? false}
-                    onChange={onAcceleratedDomainUploadChange}
-                  />
-                }
-                label={t("policy.acceleratedDomainUpload")}
-              />
-              <NoMarginHelperText>
-                <Trans
-                  i18nKey="policy.acceleratedDomainUploadDes"
-                  ns="dashboard"
-                  components={[
-                    <Link target="_blank" href="https://developer.qiniu.com/kodo/12656/transfer-acceleration" />,
-                  ]}
-                />
-              </NoMarginHelperText>
             </FormControl>
           </SettingForm>
         )}
@@ -417,9 +369,7 @@ const StorageAndUploadSection = () => {
             </SettingForm>
             <SettingForm title={t("policy.uploadTrafficDiagram")} lgWidth={5}>
               <TrafficDiagram
-                internalEndpoint={!!values.settings?.server_side_endpoint}
                 variant="upload"
-                storageNodeTitle={t("policy.node")}
                 proxyed={values.settings?.relay}
               />
             </SettingForm>

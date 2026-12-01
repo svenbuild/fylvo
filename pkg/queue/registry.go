@@ -3,7 +3,7 @@ package queue
 import "sync"
 
 type (
-	// TaskRegistry is used in slave node to track in-memory stateful tasks.
+	// TaskRegistry tracks in-memory stateful tasks.
 	TaskRegistry interface {
 		// NextID returns the next available Task ID.
 		NextID() int

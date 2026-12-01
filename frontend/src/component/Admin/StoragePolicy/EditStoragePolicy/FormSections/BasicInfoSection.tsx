@@ -4,7 +4,6 @@ import {
   Collapse,
   FormControl,
   FormControlLabel,
-  Link,
   ListItemText,
   SelectChangeEvent,
   Typography,
@@ -12,7 +11,6 @@ import {
 import { useSnackbar } from "notistack";
 import { useCallback, useContext, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { Link as RouterLink } from "react-router-dom";
 import { createStoragePolicyCors, getOneDriveDriverRoot } from "../../../../../api/api";
 import { StoragePolicy } from "../../../../../api/dashboard";
 import { PolicyType } from "../../../../../api/explorer";
@@ -23,7 +21,6 @@ import { SquareMenuItem } from "../../../../FileManager/ContextMenu/ContextMenu"
 import SettingForm from "../../../../Pages/Setting/SettingForm";
 import { Code } from "../../../../Common/Code.tsx";
 import { EndpointInput } from "../../../Common/EndpointInput";
-import NodeSelectionInput from "../../../Common/NodeSelectionInput";
 import { NoMarginHelperText, SettingSection, SettingSectionContent } from "../../../Settings/Settings";
 import { PolicyPropsMap } from "../../StoragePolicySetting";
 import GraphEndpointSelection from "../../Wizards/OneDrive/GraphEndpointSelection";
@@ -59,13 +56,6 @@ const BasicInfoSection = () => {
     [setPolicy],
   );
 
-  const onNodeChange = useCallback(
-    (value: number) => {
-      setPolicy((p: StoragePolicy) => ({ ...p, node_id: value > 0 ? value : undefined }));
-    },
-    [setPolicy],
-  );
-
   const onBucketNameChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setPolicy((p: StoragePolicy) => ({ ...p, bucket_name: e.target.value }));
@@ -73,31 +63,7 @@ const BasicInfoSection = () => {
     [setPolicy],
   );
 
-  const showBucket = useMemo(() => {
-    return (
-      values.type === PolicyType.oss ||
-      values.type === PolicyType.cos ||
-      values.type === PolicyType.obs ||
-      values.type === PolicyType.qiniu ||
-      values.type === PolicyType.s3 ||
-      values.type === PolicyType.ks3 ||
-      values.type === PolicyType.upyun
-    );
-  }, [values.type]);
-
-  const showEndpoint = useMemo(() => {
-    return values.type === PolicyType.cos || values.type === PolicyType.obs || values.type === PolicyType.s3;
-  }, [values.type]);
-
-  const showCors = useMemo(() => {
-    return (
-      values.type === PolicyType.oss ||
-      values.type === PolicyType.cos ||
-      values.type === PolicyType.obs ||
-      values.type === PolicyType.s3 ||
-      values.type === PolicyType.ks3
-    );
-  }, [values.type]);
+  const isS3 = values.type === PolicyType.s3;
 
   const policyProps = useMemo(() => {
     return PolicyPropsMap[values.type];
@@ -113,26 +79,6 @@ const BasicInfoSection = () => {
   const onEndpointChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setPolicy((p: StoragePolicy) => ({ ...p, server: e.target.value }));
-    },
-    [setPolicy],
-  );
-
-  const onIntranetEndpointChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      setPolicy((p: StoragePolicy) => ({
-        ...p,
-        settings: { ...p.settings, server_side_endpoint: e.target.value ? e.target.value : undefined },
-      }));
-    },
-    [setPolicy],
-  );
-
-  const onUseCnameChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      setPolicy((p: StoragePolicy) => ({
-        ...p,
-        settings: { ...p.settings, use_cname: e.target.checked ? true : undefined },
-      }));
     },
     [setPolicy],
   );
@@ -270,15 +216,6 @@ const BasicInfoSection = () => {
     [setPolicy],
   );
 
-  const onTokenChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      setPolicy((p: StoragePolicy) => ({
-        ...p,
-        settings: { ...p.settings, token: e.target.value ? e.target.value : undefined },
-      }));
-    },
-    [setPolicy],
-  );
   return (
     <SettingSection>
       <Typography variant="h6" gutterBottom>
@@ -291,128 +228,48 @@ const BasicInfoSection = () => {
             <NoMarginHelperText>{t("policy.policyName")}</NoMarginHelperText>
           </FormControl>
         </SettingForm>
-        {showBucket && (
+        {isS3 && (
           <>
             <SettingForm title={t(policyProps.bucketName ?? "")} lgWidth={5}>
               <DenseFilledTextField fullWidth required value={values.bucket_name} onChange={onBucketNameChange} />
-              <NoMarginHelperText>{policyProps.bucketNameDes}</NoMarginHelperText>
             </SettingForm>
             <SettingForm title={t(policyProps.bucketType ?? "")} lgWidth={5}>
               <FormControl fullWidth>
-                <BucketACLInput
-                  phraseVariant={values.type}
-                  value={values.is_private ?? false}
-                  onChange={onBucketTypeChange}
-                />
+                <BucketACLInput value={values.is_private ?? false} onChange={onBucketTypeChange} />
                 <NoMarginHelperText>{t("policy.bucketTypeDes")}</NoMarginHelperText>
               </FormControl>
             </SettingForm>
-            {values.type === PolicyType.upyun && (
-              <Collapse in={values.is_private}>
-                <SettingForm title={t("policy.upyunTokenSecret")} lgWidth={5}>
-                  <DenseFilledTextField fullWidth required value={values.settings?.token} onChange={onTokenChange} />
-                  <NoMarginHelperText>{t("policy.upyunTokenSecretDes")}</NoMarginHelperText>
-                </SettingForm>
-              </Collapse>
-            )}
-            {showEndpoint && (
-              <SettingForm title={t(policyProps.endpointName ?? "")} lgWidth={5}>
-                <EndpointInput
-                  fullWidth
-                  enforceProtocol
-                  required
-                  value={values.server}
-                  onChange={onEndpointChange}
-                  variant={"outlined"}
-                  enforcePrefix={!policyProps.endpointNotEnforcePrefix}
-                />
-                <NoMarginHelperText>{policyProps.endpointDes}</NoMarginHelperText>
-                {values.type == PolicyType.obs && (
-                  <>
-                    <FormControlLabel
-                      slotProps={{
-                        typography: {
-                          variant: "body2",
-                        },
-                      }}
-                      control={
-                        <Checkbox
-                          size={"small"}
-                          checked={values.settings?.use_cname ?? false}
-                          onChange={onUseCnameChange}
-                        />
-                      }
-                      label={t("policy.thisIsACustomDomain")}
-                    />
-                    <NoMarginHelperText>{t("policy.thisIsACustomDomainDes")}</NoMarginHelperText>
-                  </>
-                )}
-                {(values.type === PolicyType.s3 || values.type === PolicyType.ks3) && (
-                  <>
-                    <FormControlLabel
-                      sx={{ mt: 1, mb: -1 }}
-                      slotProps={{
-                        typography: {
-                          variant: "body2",
-                        },
-                      }}
-                      control={
-                        <Checkbox
-                          size={"small"}
-                          checked={values.settings?.s3_path_style ?? false}
-                          onChange={onS3ForcePathStyleChange}
-                        />
-                      }
-                      label={t("policy.usePathEndpoint")}
-                    />
-                    <NoMarginHelperText>
-                      <Trans
-                        i18nKey={
-                          values.type === PolicyType.s3 ? "policy.s3EndpointPathStyle" : "policy.ks3EndpointPathStyle"
-                        }
-                        ns="dashboard"
-                        components={[<Code />]}
-                      />
-                    </NoMarginHelperText>
-                  </>
-                )}
-              </SettingForm>
-            )}
-            {values.type === PolicyType.oss && (
-              <>
-                <SettingForm title={t("policy.endpoint")} lgWidth={5}>
-                  <DenseFilledTextField fullWidth required value={values.server} onChange={onEndpointChange} />
-                  <NoMarginHelperText>
-                    <Trans i18nKey="policy.ossEndpointDes" ns="dashboard" components={[<Code />, <Code />, <Code />]} />
-                  </NoMarginHelperText>
-                  <FormControlLabel
-                    sx={{ mt: 1, mb: -1 }}
-                    slotProps={{
-                      typography: {
-                        variant: "body2",
-                      },
-                    }}
-                    control={
-                      <Checkbox
-                        size={"small"}
-                        checked={values.settings?.use_cname ?? false}
-                        onChange={onUseCnameChange}
-                      />
-                    }
-                    label={t("policy.thisIsACustomDomain")}
+            <SettingForm title={t(policyProps.endpointName ?? "")} lgWidth={5}>
+              <EndpointInput
+                fullWidth
+                enforceProtocol
+                required
+                value={values.server}
+                onChange={onEndpointChange}
+                variant={"outlined"}
+                enforcePrefix
+              />
+              <NoMarginHelperText>{policyProps.endpointDes}</NoMarginHelperText>
+              <FormControlLabel
+                sx={{ mt: 1, mb: -1 }}
+                slotProps={{
+                  typography: {
+                    variant: "body2",
+                  },
+                }}
+                control={
+                  <Checkbox
+                    size={"small"}
+                    checked={values.settings?.s3_path_style ?? false}
+                    onChange={onS3ForcePathStyleChange}
                   />
-                  <NoMarginHelperText>{t("policy.thisIsACustomDomainDes")}</NoMarginHelperText>
-                </SettingForm>
-                <SettingForm title={t("policy.intranetEndPoint")} lgWidth={5}>
-                  <DenseFilledTextField
-                    fullWidth
-                    value={values.settings?.server_side_endpoint}
-                    onChange={onIntranetEndpointChange}
-                  />
-                  <NoMarginHelperText>{t("policy.ossLANEndpointDes")}</NoMarginHelperText>
-                </SettingForm>
-              </>
-            )}
+                }
+                label={t("policy.usePathEndpoint")}
+              />
+              <NoMarginHelperText>
+                <Trans i18nKey="policy.s3EndpointPathStyle" ns="dashboard" components={[<Code />]} />
+              </NoMarginHelperText>
+            </SettingForm>
             {policyProps.regionCode && (
               <SettingForm title={t(policyProps.regionCode ?? "")} lgWidth={5}>
                 <DenseFilledTextField fullWidth required value={values.settings?.region} onChange={onS3RegionChange} />
@@ -436,27 +293,14 @@ const BasicInfoSection = () => {
                   value={values.secret_key}
                   onChange={onSecretKeyChange}
                 />
-                <NoMarginHelperText>{policyProps.credentialDes}</NoMarginHelperText>
               </FormControl>
             </SettingForm>
           </>
         )}
-        {values.type === PolicyType.remote && (
-          <SettingForm title={t("policy.node")} lgWidth={5}>
-            <NodeSelectionInput fullWidth required value={values.node_id ?? 0} onChange={onNodeChange} />
-            <NoMarginHelperText>
-              <Trans
-                i18nKey="policy.nodeDes"
-                ns="dashboard"
-                components={[<Link component={RouterLink} to="/admin/node" />]}
-              />
-            </NoMarginHelperText>
-          </SettingForm>
-        )}
-        {showCors && (
+        {isS3 && (
           <SettingForm title={t("policy.corsSettingStep")} lgWidth={5}>
             <FormControl fullWidth>
-              <BucketCorsTable exposedHeaders={policyProps.corsExposedHeaders} />
+              <BucketCorsTable />
               <NoMarginHelperText>{t("policy.ossCORSDes")}</NoMarginHelperText>
             </FormControl>
             <SecondaryButton
@@ -470,7 +314,7 @@ const BasicInfoSection = () => {
             </SecondaryButton>
           </SettingForm>
         )}
-        {(values.type === PolicyType.s3 || values.type === PolicyType.ks3) && (
+        {isS3 && (
           <SettingForm title={t("policy.batchDeleteSize")} lgWidth={5}>
             <DenseFilledTextField
               fullWidth

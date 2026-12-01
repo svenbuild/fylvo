@@ -7,13 +7,9 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/middleware"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster"
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
-	"github.com/cloudreve/Cloudreve/v4/pkg/downloader/slave"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/cloudreve/Cloudreve/v4/pkg/webdav"
 	"github.com/cloudreve/Cloudreve/v4/routers/controllers"
@@ -21,7 +17,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/service/basic"
 	"github.com/cloudreve/Cloudreve/v4/service/explorer"
 	fylvosvc "github.com/cloudreve/Cloudreve/v4/service/fylvo"
-	"github.com/cloudreve/Cloudreve/v4/service/node"
 	"github.com/cloudreve/Cloudreve/v4/service/oauth"
 	fylvosetting "github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/service/setting"
@@ -32,18 +27,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// InitRouter initializes the router
-func InitRouter(dep dependency.Dep) *gin.Engine {
-	l := dep.Logger()
-	if dep.ConfigProvider().System().Mode == conf.MasterMode {
-		l.Info("Current running mode: Master.")
-		return initMasterRouter(dep)
-	}
-
-	l.Info("Current running mode: Slave.")
-	return initSlaveRouter(dep)
-}
-
 func newGinEngine(dep dependency.Dep) *gin.Engine {
 	r := gin.New()
 	r.ContextWithFallback = true
@@ -51,140 +34,12 @@ func newGinEngine(dep dependency.Dep) *gin.Engine {
 	trustProxies(r, dep.Logger(), dep.ConfigProvider().System().ProxyHeader)
 	r.Use(securityHeaders())
 	r.Use(middleware.InitializeHandling(dep))
-	if dep.ConfigProvider().System().Mode == conf.SlaveMode {
-		r.Use(middleware.InitializeHandlingSlave())
-	}
 	r.Use(middleware.Logging())
 	return r
 }
 
-func initSlaveFileRouter(v4 *gin.RouterGroup) {
-	// Upload related, no signature required under this router group
-	upload := v4.Group("upload")
-	{
-		// upload part
-		upload.POST(":sessionId",
-			controllers.FromUri[explorer.UploadService](explorer.UploadParameterCtx{}),
-			controllers.SlaveUpload,
-		)
-		// create upload session
-		upload.PUT("",
-			controllers.FromJSON[explorer.SlaveCreateUploadSessionService](explorer.SlaveCreateUploadSessionParamCtx{}),
-			controllers.SlaveGetUploadSession,
-		)
-		// delete upload session
-		upload.DELETE(":sessionId",
-			controllers.FromUri[explorer.SlaveDeleteUploadSessionService](explorer.SlaveDeleteUploadSessionParamCtx{}),
-			controllers.SlaveDeleteUploadSession)
-	}
-	file := v4.Group("file")
-	{
-		// Get entity content for preview/download
-		file.GET("content/:nodeId/:src/:speed/:name",
-			middleware.Sandbox(),
-			controllers.FromUri[explorer.EntityDownloadService](explorer.EntityDownloadParameterCtx{}),
-			controllers.SlaveServeEntity,
-		)
-		file.HEAD("content/:nodeId/:src/:speed/:name",
-			controllers.FromUri[explorer.EntityDownloadService](explorer.EntityDownloadParameterCtx{}),
-			controllers.SlaveServeEntity,
-		)
-		// Get media metadata
-		file.GET("meta/:src/:ext",
-			controllers.FromUri[explorer.SlaveMetaService](explorer.SlaveMetaParamCtx{}),
-			controllers.SlaveMeta,
-		)
-		// Get thumbnail
-		file.GET("thumb/:src/:ext",
-			controllers.FromUri[explorer.SlaveThumbService](explorer.SlaveThumbParamCtx{}),
-			controllers.SlaveThumb,
-		)
-		// delete file
-		file.DELETE("",
-			controllers.FromJSON[explorer.SlaveDeleteFileService](explorer.SlaveDeleteFileParamCtx{}),
-			controllers.SlaveDelete)
-		// list files
-		file.GET("list",
-			controllers.FromQuery[explorer.SlaveListService](explorer.SlaveListParamCtx{}),
-			controllers.SlaveList,
-		)
-	}
-}
-
-// initSlaveRouter initializes routes for slave mode
-func initSlaveRouter(dep dependency.Dep) *gin.Engine {
-	r := newGinEngine(dep)
-	// CORS related
-	initCORS(dep.Logger(), dep.ConfigProvider(), r)
-	v4 := r.Group(constants.APIPrefix + "/slave")
-	// auth middleware
-	v4.Use(middleware.SignRequired(dep.GeneralAuth()))
-	// disable caching
-	v4.Use(middleware.CacheControl())
-
-	/*
-		routes
-	*/
-	{
-		// Ping
-		v4.POST("ping",
-			controllers.FromJSON[adminsvc.SlavePingService](adminsvc.SlavePingParameterCtx{}),
-			controllers.SlavePing,
-		)
-		// // test the Aria2 RPC connection
-		// v4.POST("ping/aria2", controllers.AdminTestAria2)
-		initSlaveFileRouter(v4)
-
-		// offline download
-		download := v4.Group("download")
-		{
-			// create offline download task
-			download.POST("task",
-				controllers.FromJSON[slave.CreateSlaveDownload](node.CreateSlaveDownloadTaskParamCtx{}),
-				middleware.PrepareSlaveDownloader(dep, node.CreateSlaveDownloadTaskParamCtx{}),
-				controllers.SlaveDownloadTaskCreate)
-			// get task status
-			download.POST("status",
-				controllers.FromJSON[slave.GetSlaveDownload](node.GetSlaveDownloadTaskParamCtx{}),
-				middleware.PrepareSlaveDownloader(dep, node.GetSlaveDownloadTaskParamCtx{}),
-				controllers.SlaveDownloadTaskStatus)
-			// cancel offline download task
-			download.POST("cancel",
-				controllers.FromJSON[slave.CancelSlaveDownload](node.CancelSlaveDownloadTaskParamCtx{}),
-				middleware.PrepareSlaveDownloader(dep, node.CancelSlaveDownloadTaskParamCtx{}),
-				controllers.SlaveCancelDownloadTask)
-			// select task files
-			download.POST("select",
-				controllers.FromJSON[slave.SetSlaveFilesToDownload](node.SelectSlaveDownloadFilesParamCtx{}),
-				middleware.PrepareSlaveDownloader(dep, node.SelectSlaveDownloadFilesParamCtx{}),
-				controllers.SlaveSelectFilesToDownload)
-			// test downloader connection
-			download.POST("test",
-				controllers.FromJSON[slave.TestSlaveDownload](node.TestSlaveDownloadParamCtx{}),
-				middleware.PrepareSlaveDownloader(dep, node.TestSlaveDownloadParamCtx{}),
-				controllers.SlaveTestDownloader,
-			)
-		}
-
-		// async tasks
-		task := v4.Group("task")
-		{
-			task.PUT("",
-				controllers.FromJSON[cluster.CreateSlaveTask](node.CreateSlaveTaskParamCtx{}),
-				controllers.SlaveCreateTask)
-			task.GET(":id",
-				controllers.FromUri[node.GetSlaveTaskService](node.GetSlaveTaskParamCtx{}),
-				controllers.SlaveGetTask)
-			task.POST("cleanup",
-				controllers.FromJSON[cluster.FolderCleanup](node.FolderCleanupParamCtx{}),
-				controllers.SlaveCleanupFolder)
-		}
-	}
-	return r
-}
-
 // initCORS initializes the CORS config
-func initCORS(l logging.Logger, config conf.ConfigProvider, router *gin.Engine) {
+func initCORS(config conf.ConfigProvider, router *gin.Engine) {
 	c := config.Cors()
 	if c.AllowOrigins[0] != "UNSET" {
 		router.Use(cors.New(cors.Config{
@@ -194,20 +49,14 @@ func initCORS(l logging.Logger, config conf.ConfigProvider, router *gin.Engine) 
 			AllowCredentials: c.AllowCredentials,
 			ExposeHeaders:    c.ExposeHeaders,
 		}))
-		return
-	}
-
-	// warning when CORS is not enabled in slave mode
-	if config.System().Mode == conf.SlaveMode {
-		l.Warning("You are running Fylvo as slave node, if you are using slave storage policy, please enable CORS feature in config file, otherwise file cannot be uploaded from Master basic.")
 	}
 }
 
-// initMasterRouter initializes routes for master mode
-func initMasterRouter(dep dependency.Dep) *gin.Engine {
+// InitRouter initializes the router
+func InitRouter(dep dependency.Dep) *gin.Engine {
 	r := newGinEngine(dep)
 	// CORS related
-	initCORS(dep.Logger(), dep.ConfigProvider(), r) // Done
+	initCORS(dep.ConfigProvider(), r) // Done
 
 	/*
 		static resources
@@ -480,38 +329,6 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 			}
 		}
 
-		// Receive calls from slave node
-		slave := v4.Group("slave")
-		slave.Use(
-			middleware.SlaveRPCSignRequired(),
-		)
-		{
-			initSlaveFileRouter(slave)
-			// Get credential
-			slave.GET("credential/:id",
-				controllers.FromUri[node.OauthCredentialService](node.OauthCredentialParamCtx{}),
-				controllers.SlaveGetCredential)
-			statelessUpload := slave.Group("statelessUpload")
-			{
-				// Prepare upload
-				statelessUpload.PUT("prepare",
-					controllers.FromJSON[fs.StatelessPrepareUploadService](node.StatelessPrepareUploadParamCtx{}),
-					controllers.StatelessPrepareUpload)
-				// Complete upload
-				statelessUpload.POST("complete",
-					controllers.FromJSON[fs.StatelessCompleteUploadService](node.StatelessCompleteUploadParamCtx{}),
-					controllers.StatelessCompleteUpload)
-				// On upload failed
-				statelessUpload.POST("failed",
-					controllers.FromJSON[fs.StatelessOnUploadFailedService](node.StatelessOnUploadFailedParamCtx{}),
-					controllers.StatelessOnUploadFailed)
-				// Create file
-				statelessUpload.POST("create",
-					controllers.FromJSON[fs.StatelessCreateFileService](node.StatelessCreateFileParamCtx{}),
-					controllers.StatelessCreateFile)
-			}
-		}
-
 		// Fylvo: the simulated provider of development builds (see pkg/connected/dev.go).
 		// In an ordinary build there is none, and nothing is served here.
 		if simulated := connected.DevHandler(); simulated != nil {
@@ -531,35 +348,13 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 		// callback endpoints
 		callback := v4.Group("callback")
 		{
-			// remote policy upload callback
-			callback.POST(
-				"remote/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeRemote),
-				middleware.RemoteCallbackAuth(),
-				controllers.ProcessCallback(http.StatusOK, false),
-			)
-			// OSS callback
-			callback.POST(
-				"oss/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeOss),
-				middleware.OSSCallbackAuth(),
-				controllers.OSSCallbackValidate,
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
-			// Upyun policy upload callback
-			callback.POST(
-				"upyun/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeUpyun),
-				controllers.UpyunCallbackAuth,
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
 			onedrive := callback.Group("onedrive")
 			{
 				// file upload finished
 				onedrive.POST(
 					":sessionID/:key",
 					middleware.UseUploadSession(types.PolicyTypeOd),
-					controllers.ProcessCallback(http.StatusOK, false),
+					controllers.ProcessCallback(http.StatusOK),
 				)
 			}
 			// Google Drive related
@@ -571,36 +366,11 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 					controllers.GoogleDriveOAuth,
 				)
 			}
-			// Tencent Cloud COS policy upload callback
-			callback.GET(
-				"cos/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeCos),
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
 			// AWS S3 policy upload callback
 			callback.GET(
 				"s3/:sessionID/:key",
 				middleware.UseUploadSession(types.PolicyTypeS3),
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
-			// Kingsoft ks3 policy upload callback
-			callback.GET(
-				"ks3/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeKs3),
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
-			// Huawei OBS upload callback
-			callback.POST(
-				"obs/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeObs),
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
-			// Qiniu callback
-			callback.POST(
-				"qiniu/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeQiniu),
-				controllers.QiniuCallbackValidate,
-				controllers.ProcessCallback(http.StatusBadRequest, true),
+				controllers.ProcessCallback(http.StatusBadRequest),
 			)
 		}
 
@@ -1226,40 +996,19 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 					)
 				}
 
+				// the node of this server: its downloader and what tasks may do
 				node := admin.Group("node")
 				{
-					node.POST("",
-						controllers.FromJSON[adminsvc.AdminListService](adminsvc.AdminListServiceParamsCtx{}),
-						controllers.AdminListNodes,
-					)
-					node.GET(":id",
-						controllers.FromUri[adminsvc.SingleNodeService](adminsvc.SingleNodeParamCtx{}),
-						controllers.AdminGetNode,
-					)
-					node.POST("test",
-						middleware.RequiredScopes(types.ScopeAdminWrite),
-						controllers.FromJSON[adminsvc.TestNodeService](adminsvc.TestNodeParamCtx{}),
-						controllers.AdminTestSlave,
-					)
-					node.POST("test/downloader",
-						controllers.FromJSON[adminsvc.TestNodeDownloaderService](adminsvc.TestNodeDownloaderParamCtx{}),
-						middleware.RequiredScopes(types.ScopeAdminWrite),
-						controllers.AdminTestDownloader,
-					)
+					node.GET("", controllers.AdminGetNode)
 					node.PUT("",
 						middleware.RequiredScopes(types.ScopeAdminWrite),
-						controllers.FromJSON[adminsvc.UpsertNodeService](adminsvc.UpsertNodeParamCtx{}),
-						controllers.AdminCreateNode,
-					)
-					node.PUT(":id",
-						middleware.RequiredScopes(types.ScopeAdminWrite),
-						controllers.FromJSON[adminsvc.UpsertNodeService](adminsvc.UpsertNodeParamCtx{}),
+						controllers.FromJSON[adminsvc.NodeService](adminsvc.NodeParamCtx{}),
 						controllers.AdminUpdateNode,
 					)
-					node.DELETE(":id",
+					node.POST("test/downloader",
 						middleware.RequiredScopes(types.ScopeAdminWrite),
-						controllers.FromUri[adminsvc.SingleNodeService](adminsvc.SingleNodeParamCtx{}),
-						controllers.AdminDeleteNode,
+						controllers.FromJSON[adminsvc.NodeService](adminsvc.NodeParamCtx{}),
+						controllers.AdminTestDownloader,
 					)
 				}
 

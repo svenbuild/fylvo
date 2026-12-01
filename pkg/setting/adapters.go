@@ -7,7 +7,6 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
-	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/samber/lo"
 )
@@ -38,14 +37,6 @@ func NewKvSettingStore(c cache.Driver, next SettingStoreAdapter) SettingStoreAda
 	return &kvSettingStore{
 		kv:   c,
 		next: next,
-	}
-}
-
-// NewConfSettingStore creates an adapter using static config overwrite. Only string type value is supported.
-func NewConfSettingStore(c conf.ConfigProvider, next SettingStoreAdapter) SettingStoreAdapter {
-	return &staticSettingStore{
-		settings: c.OptionOverwrite(),
-		next:     next,
 	}
 }
 

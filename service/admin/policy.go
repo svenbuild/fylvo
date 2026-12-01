@@ -4,29 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
+	"slices"
 	"strconv"
-	"strings"
-	"time"
 
-	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cluster/routes"
 	"github.com/cloudreve/Cloudreve/v4/pkg/credmanager"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver/cos"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver/ks3"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver/obs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver/onedrive"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver/oss"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver/s3"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 
-	"github.com/cloudreve/Cloudreve/v4/pkg/request"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/gin-gonic/gin"
 )
@@ -35,20 +26,6 @@ import (
 type PathTestService struct {
 	Path string `json:"path" binding:"required"`
 }
-
-// SlaveTestService slave test service
-type SlaveTestService struct {
-	Secret string `json:"secret" binding:"required"`
-	Server string `json:"server" binding:"required"`
-}
-
-type (
-	SlavePingParameterCtx struct{}
-	// SlavePingService ping slave node
-	SlavePingService struct {
-		Callback string `json:"callback" binding:"required"`
-	}
-)
 
 // AddPolicyService storage policy add service
 type AddPolicyService struct {
@@ -98,75 +75,6 @@ func (service *SingleStoragePolicyService) Delete(c *gin.Context) error {
 	}
 
 	return nil
-}
-
-// Test responds to ping on the slave
-func (service *SlavePingService) Test(c *gin.Context) error {
-	master, err := url.Parse(service.Callback)
-	if err != nil {
-		return serializer.NewError(serializer.CodeParamErr, "Failed to parse callback url", err)
-	}
-
-	dep := dependency.FromContext(c)
-	r := dep.RequestClient()
-	res, err := r.Request(
-		"GET",
-		routes.MasterPingUrl(master).String(),
-		nil,
-		request.WithContext(c),
-		request.WithLogger(logging.FromContext(c)),
-		request.WithCorrelationID(),
-		request.WithTimeout(time.Duration(10)*time.Second),
-	).DecodeResponse()
-
-	if err != nil {
-		return serializer.NewError(serializer.CodeSlavePingMaster, err.Error(), nil)
-	}
-
-	version := constants.BackendVersion
-
-	if strings.TrimSuffix(res.Data.(string), "-pro") != version {
-		return serializer.NewError(serializer.CodeVersionMismatch, "Master: "+res.Data.(string)+", Slave: "+version, nil)
-	}
-
-	return nil
-}
-
-// Test tests slave communication
-func (service *SlaveTestService) Test() serializer.Response {
-	//slave, err := url.Parse(service.Server)
-	//if err != nil {
-	//	return serializer.ParamErrDeprecated("Failed to parse slave node server URL: "+err.Error(), nil)
-	//}
-	//
-	//controller, _ := url.Parse("/api/v3/slave/ping")
-	//
-	//// request body
-	//body := map[string]string{
-	//	"callback": model.GetSiteURL().String(),
-	//}
-	//bodyByte, _ := json.Marshal(body)
-	//
-	//r := request.NewClientDeprecated()
-	//res, err := r.Request(
-	//	"POST",
-	//	slave.ResolveReference(controller).String(),
-	//	bytes.NewReader(bodyByte),
-	//	request.WithTimeout(time.Duration(10)*time.Second),
-	//	request.WithCredential(
-	//		auth.HMACAuth{SecretKey: []byte(service.Secret)},
-	//		int64(model.GetIntSetting("slave_api_timeout", 60)),
-	//	),
-	//).DecodeResponse()
-	//if err != nil {
-	//	return serializer.ParamErrDeprecated("Failed to connect to slave node: "+err.Error(), nil)
-	//}
-	//
-	//if res.Code != 0 {
-	//	return serializer.ParamErrDeprecated("Successfully connected to slave node, but slave returns: "+res.Msg, nil)
-	//}
-
-	return serializer.Response{}
 }
 
 // Test tests the local path
@@ -261,6 +169,10 @@ func (service *CreateStoragePolicyService) Create(c *gin.Context) (*GetStoragePo
 	dep := dependency.FromContext(c)
 	storagePolicyClient := dep.StoragePolicyClient()
 
+	if !slices.Contains(types.PolicyTypes, service.Policy.Type) {
+		return nil, serializer.NewError(serializer.CodeParamErr, "Unsupported policy type", nil)
+	}
+
 	if service.Policy.Type == types.PolicyTypeLocal {
 		service.Policy.DirNameRule = util.DataPath("uploads/{uid}/{path}")
 	}
@@ -292,6 +204,10 @@ func (service *UpdateStoragePolicyService) Update(c *gin.Context) (*GetStoragePo
 	idInt, err := strconv.Atoi(id)
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeParamErr, "Invalid ID", err)
+	}
+
+	if !slices.Contains(types.PolicyTypes, service.Policy.Type) {
+		return nil, serializer.NewError(serializer.CodeParamErr, "Unsupported policy type", nil)
 	}
 
 	service.Policy.ID = idInt
@@ -328,29 +244,6 @@ func (service *CreateStoragePolicyCorsService) Create(c *gin.Context) error {
 	dep := dependency.FromContext(c)
 
 	switch service.Policy.Type {
-	case types.PolicyTypeOss:
-		handler, err := oss.New(c, service.Policy, dep.SettingProvider(), dep.ConfigProvider(), dep.Logger(), dep.MimeDetector(c))
-		if err != nil {
-			return serializer.NewError(serializer.CodeDBError, "Failed to create oss driver", err)
-		}
-		if err := handler.CORS(); err != nil {
-			return serializer.NewError(serializer.CodeInternalSetting, "Failed to create cors: "+err.Error(), err)
-		}
-
-		return nil
-
-	case types.PolicyTypeCos:
-		handler, err := cos.New(c, service.Policy, dep.SettingProvider(), dep.ConfigProvider(), dep.Logger(), dep.MimeDetector(c))
-		if err != nil {
-			return serializer.NewError(serializer.CodeDBError, "Failed to create cos driver", err)
-		}
-
-		if err := handler.CORS(); err != nil {
-			return serializer.NewError(serializer.CodeInternalSetting, "Failed to create cors: "+err.Error(), err)
-		}
-
-		return nil
-
 	case types.PolicyTypeS3:
 		handler, err := s3.New(c, service.Policy, dep.SettingProvider(), dep.ConfigProvider(), dep.Logger(), dep.MimeDetector(c))
 		if err != nil {
@@ -363,28 +256,6 @@ func (service *CreateStoragePolicyCorsService) Create(c *gin.Context) error {
 
 		return nil
 
-	case types.PolicyTypeKs3:
-		handler, err := ks3.New(c, service.Policy, dep.SettingProvider(), dep.ConfigProvider(), dep.Logger(), dep.MimeDetector(c))
-		if err != nil {
-			return serializer.NewError(serializer.CodeDBError, "Failed to create ks3 driver", err)
-		}
-
-		if err := handler.CORS(); err != nil {
-			return serializer.NewError(serializer.CodeInternalSetting, "Failed to create cors: "+err.Error(), err)
-		}
-
-		return nil
-	case types.PolicyTypeObs:
-		handler, err := obs.New(c, service.Policy, dep.SettingProvider(), dep.ConfigProvider(), dep.Logger(), dep.MimeDetector(c))
-		if err != nil {
-			return serializer.NewError(serializer.CodeDBError, "Failed to create obs driver", err)
-		}
-
-		if err := handler.CORS(); err != nil {
-			return serializer.NewError(serializer.CodeInternalSetting, "Failed to create cors: "+err.Error(), err)
-		}
-
-		return nil
 	default:
 		return serializer.NewError(serializer.CodeParamErr, "Unsupported policy type", nil)
 	}

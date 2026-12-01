@@ -106,14 +106,6 @@ func (m *manager) Create(ctx context.Context, path *fs.URI, fileType types.FileT
 		opt.Apply(o)
 	}
 
-	if m.stateless {
-		return nil, o.Node.CreateFile(ctx, &fs.StatelessCreateFileService{
-			Path:   path.String(),
-			Type:   fileType,
-			UserID: o.StatelessUserID,
-		})
-	}
-
 	isSymbolic := false
 	if o.Metadata != nil {
 		_, err := m.validateMetadata(ctx, lo.MapToSlice(o.Metadata, func(key string, value string) fs.MetadataPatch {

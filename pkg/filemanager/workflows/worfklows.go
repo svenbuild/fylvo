@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path"
 	"strconv"
-	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
@@ -15,39 +14,27 @@ import (
 )
 
 const (
-	TaskTempPath                 = "fm_workflows"
-	slaveProgressRefreshInterval = 5 * time.Second
+	TaskTempPath = "fm_workflows"
 )
 
 type NodeState struct {
 	NodeID int `json:"node_id"`
-
-	progress queue.Progresses
 }
 
 // allocateNode allocates a node for the task.
-func allocateNode(ctx context.Context, dep dependency.Dep, state *NodeState, capability types.NodeCapability) (cluster.Node, error) {
+func allocateNode(ctx context.Context, dep dependency.Dep, state *NodeState, capability types.NodeCapability) (*cluster.Node, error) {
 	np, err := dep.NodePool(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get node pool: %w", err)
 	}
 
-	node, err := np.Get(ctx, capability, state.NodeID)
+	node, err := np.Get(ctx, capability)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get node: %w", err)
 	}
 
 	state.NodeID = node.ID()
 	return node, nil
-}
-
-// prepareSlaveTaskCtx prepares the context for the slave task.
-func prepareSlaveTaskCtx(ctx context.Context, props *types.SlaveTaskProps) context.Context {
-	ctx = context.WithValue(ctx, cluster.SlaveNodeIDCtx{}, strconv.Itoa(props.NodeID))
-	ctx = context.WithValue(ctx, cluster.MasterSiteUrlCtx{}, props.MasterSiteURl)
-	ctx = context.WithValue(ctx, cluster.MasterSiteVersionCtx{}, props.MasterSiteVersion)
-	ctx = context.WithValue(ctx, cluster.MasterSiteIDCtx{}, props.MasterSiteID)
-	return ctx
 }
 
 func prepareTempFolder(ctx context.Context, dep dependency.Dep, t queue.Task) (string, error) {

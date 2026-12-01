@@ -28,8 +28,6 @@ import Person from "../../Icons/Person.tsx";
 import PersonOutlined from "../../Icons/PersonOutlined.tsx";
 import PhoneLaptop from "../../Icons/PhoneLaptop.tsx";
 import PhoneLaptopOutlined from "../../Icons/PhoneLaptopOutlined.tsx";
-import Server from "../../Icons/Server.tsx";
-import ServerFilled from "../../Icons/ServerFilled.tsx";
 import Setting from "../../Icons/Setting.tsx";
 import SettingsOutlined from "../../Icons/SettingsOutlined.tsx";
 import ShareAndroid from "../../Icons/ShareAndroid.tsx";
@@ -125,8 +123,8 @@ AdminNavigationItems = [
     path: "/admin/policy",
   },
   {
-    label: "dashboard:nav.nodes",
-    icon: [ServerFilled, Server],
+    label: "application:navbar.remoteDownload",
+    icon: [CloudDownload, CloudDownloadOutlined],
     path: "/admin/node",
   },
   {

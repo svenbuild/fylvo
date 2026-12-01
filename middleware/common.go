@@ -13,7 +13,6 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth/requestinfo"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/request"
@@ -105,24 +104,8 @@ func InitializeHandling(dep dependency.Dep) gin.HandlerFunc {
 		ctx = context.WithValue(ctx, logging.CorrelationIDCtx{}, cid)
 		ctx = context.WithValue(ctx, requestinfo.RequestInfoCtx{}, reqInfo)
 		ctx = context.WithValue(ctx, logging.LoggerCtx{}, l)
-		if id := c.Param("nodeId"); id != "" {
-			ctx = context.WithValue(ctx, cluster.SlaveNodeIDCtx{}, id)
-		} else {
-			ctx = context.WithValue(ctx, cluster.SlaveNodeIDCtx{}, c.GetHeader(request.SlaveNodeIDHeader))
-		}
 		c.Request = c.Request.WithContext(ctx)
 
-		c.Next()
-	}
-}
-
-// InitializeHandlingSlave retrieves coll correlation ID and other metadata from request header
-func InitializeHandlingSlave() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		ctx := context.WithValue(c.Request.Context(), cluster.MasterSiteIDCtx{}, c.GetHeader(request.SiteIDHeader))
-		ctx = context.WithValue(ctx, cluster.MasterSiteUrlCtx{}, c.GetHeader(request.SiteURLHeader))
-		ctx = context.WithValue(ctx, cluster.MasterSiteVersionCtx{}, c.GetHeader(request.SiteVersionHeader))
-		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
 }

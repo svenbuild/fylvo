@@ -32,7 +32,6 @@ type GetTaskResponse struct {
 	UserHashID string         `json:"user_hash_id,omitempty"`
 	TaskHashID string         `json:"task_hash_id,omitempty"`
 	Summary    *queue.Summary `json:"summary,omitempty"`
-	Node       *ent.Node      `json:"node,omitempty"`
 }
 
 type ListEntityResponse struct {
@@ -70,10 +69,6 @@ type GetUserResponse struct {
 	Capacity     *fs.Capacity `json:"capacity,omitempty"`
 }
 
-type GetNodeResponse struct {
-	*ent.Node
-}
-
 type GetGroupResponse struct {
 	*ent.Group
 	TotalUsers int `json:"total_users"`
@@ -88,11 +83,6 @@ type GetStoragePolicyResponse struct {
 	*ent.StoragePolicy
 	EntitiesCount int `json:"entities_count,omitempty"`
 	EntitiesSize  int `json:"entities_size,omitempty"`
-}
-
-type ListNodeResponse struct {
-	Pagination *inventory.PaginationResults `json:"pagination"`
-	Nodes      []*ent.Node                  `json:"nodes"`
 }
 
 type ListPolicyResponse struct {

@@ -69,34 +69,6 @@ func BuildPasskey(passkey *ent.Passkey) Passkey {
 	}
 }
 
-// Node option for handling workflows.
-type Node struct {
-	ID           string              `json:"id"`
-	Name         string              `json:"name"`
-	Type         string              `json:"type"`
-	Capabilities *boolset.BooleanSet `json:"capabilities"`
-}
-
-// BuildNodes serialize a list of nodes.
-func BuildNodes(nodes []*ent.Node, idEncoder hashid.Encoder) []*Node {
-	res := make([]*Node, 0, len(nodes))
-	for _, v := range nodes {
-		res = append(res, BuildNode(v, idEncoder))
-	}
-
-	return res
-}
-
-// BuildNode serialize a node.
-func BuildNode(node *ent.Node, idEncoder hashid.Encoder) *Node {
-	return &Node{
-		ID:           hashid.EncodeNodeID(idEncoder, node.ID),
-		Name:         node.Name,
-		Type:         string(node.Type),
-		Capabilities: node.Capabilities,
-	}
-}
-
 // BuiltinLoginResponse response for a successful login for builtin auth provider.
 type BuiltinLoginResponse struct {
 	User  User       `json:"user"`

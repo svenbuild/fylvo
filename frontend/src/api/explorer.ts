@@ -111,15 +111,8 @@ export interface ShareMember {
 
 export enum PolicyType {
   local = "local",
-  remote = "remote",
-  oss = "oss",
-  qiniu = "qiniu",
   onedrive = "onedrive",
-  cos = "cos",
-  upyun = "upyun",
   s3 = "s3",
-  ks3 = "ks3",
-  obs = "obs",
   load_balance = "load_balance",
 }
 
@@ -550,15 +543,12 @@ export interface UploadCredential {
   credential: string;
   uploadID: string;
   callback: string;
-  ak: string;
-  keyTime: string;
   path: string;
   completeURL: string;
   storage_policy?: StoragePolicy;
   uri: string;
   callback_secret: string;
   mime_type?: string;
-  upload_policy?: string;
   encrypt_metadata?: EncryptMetadata;
 }
 

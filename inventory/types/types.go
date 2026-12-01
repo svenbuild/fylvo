@@ -79,8 +79,6 @@ type (
 
 	// PolicySetting non-public storage policy properties
 	PolicySetting struct {
-		// Upyun access token
-		Token string `json:"token"`
 		// allowed file extensions
 		FileType []string `json:"file_type"`
 		// IsFileTypeDenyList Whether above list is a deny list.
@@ -101,8 +99,6 @@ type (
 		OdDriver string `json:"od_driver,omitempty"`
 		// Region region code
 		Region string `json:"region,omitempty"`
-		// ServerSideEndpoint endpoint used for server-side requests, falls back to the Policy.Server field when empty
-		ServerSideEndpoint string `json:"server_side_endpoint,omitempty"`
 		// part size for multipart uploads
 		ChunkSize int64 `json:"chunk_size,omitempty"`
 		// API request limit per second to the storage backend
@@ -134,12 +130,6 @@ type (
 		S3DeleteBatchSize int `json:"s3_delete_batch_size,omitempty"`
 		// StreamSaver whether to use stream saver to download file in Web.
 		StreamSaver bool `json:"stream_saver,omitempty"`
-		// UseCname whether to use CNAME for endpoint (OSS).
-		UseCname bool `json:"use_cname,omitempty"`
-		// CDN domain does not need to be signed.
-		SourceAuth bool `json:"source_auth,omitempty"`
-		// QiniuUploadCdn whether to use CDN for Qiniu upload.
-		QiniuUploadCdn bool `json:"qiniu_upload_cdn,omitempty"`
 		// ChunkConcurrency the number of chunks to upload concurrently.
 		ChunkConcurrency int `json:"chunk_concurrency,omitempty"`
 		// Whether to enable file encryption.
@@ -200,19 +190,11 @@ type (
 	}
 
 	TaskPublicState struct {
-		Error            string          `json:"error,omitempty"`
-		ErrorHistory     []string        `json:"error_history,omitempty"`
-		ExecutedDuration time.Duration   `json:"executed_duration,omitempty"`
-		RetryCount       int             `json:"retry_count,omitempty"`
-		ResumeTime       int64           `json:"resume_time,omitempty"`
-		SlaveTaskProps   *SlaveTaskProps `json:"slave_task_props,omitempty"`
-	}
-
-	SlaveTaskProps struct {
-		NodeID            int    `json:"node_id,omitempty"`
-		MasterSiteURl     string `json:"master_site_u_rl,omitempty"`
-		MasterSiteID      string `json:"master_site_id,omitempty"`
-		MasterSiteVersion string `json:"master_site_version,omitempty"`
+		Error            string        `json:"error,omitempty"`
+		ErrorHistory     []string      `json:"error_history,omitempty"`
+		ExecutedDuration time.Duration `json:"executed_duration,omitempty"`
+		RetryCount       int           `json:"retry_count,omitempty"`
+		ResumeTime       int64         `json:"resume_time,omitempty"`
 	}
 
 	EntityProps struct {
@@ -365,17 +347,13 @@ const (
 )
 
 const (
-	PolicyTypeLocal  = "local"
-	PolicyTypeQiniu  = "qiniu"
-	PolicyTypeUpyun  = "upyun"
-	PolicyTypeOss    = "oss"
-	PolicyTypeCos    = "cos"
-	PolicyTypeS3     = "s3"
-	PolicyTypeKs3    = "ks3"
-	PolicyTypeOd     = "onedrive"
-	PolicyTypeRemote = "remote"
-	PolicyTypeObs    = "obs"
+	PolicyTypeLocal = "local"
+	PolicyTypeS3    = "s3"
+	PolicyTypeOd    = "onedrive"
 )
+
+// PolicyTypes are the storage policies that can be created.
+var PolicyTypes = []string{PolicyTypeLocal, PolicyTypeS3, PolicyTypeOd}
 
 const (
 	DownloaderProviderAria2       = DownloaderProvider("aria2")

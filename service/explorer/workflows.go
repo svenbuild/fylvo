@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
-	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/task"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
@@ -170,7 +169,7 @@ func (service *DownloadWorkflowService) CreateDownloadTask(c *gin.Context) ([]*T
 	}
 
 	return lo.Map(tasks, func(item queue.Task, index int) *TaskResponse {
-		return BuildTaskResponse(item, nil, hasher)
+		return BuildTaskResponse(item, hasher)
 	}), ae.Aggregate()
 }
 
@@ -226,7 +225,7 @@ func (service *ArchiveWorkflowService) CreateExtractTask(c *gin.Context) (*TaskR
 		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to queue task", err)
 	}
 
-	return BuildTaskResponse(t, nil, hasher), nil
+	return BuildTaskResponse(t, hasher), nil
 }
 
 // CreateCompressTask Create task to create an archive file
@@ -276,7 +275,7 @@ func (service *ArchiveWorkflowService) CreateCompressTask(c *gin.Context) (*Task
 		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to queue task", err)
 	}
 
-	return BuildTaskResponse(t, nil, hasher), nil
+	return BuildTaskResponse(t, hasher), nil
 }
 
 type (
@@ -331,7 +330,7 @@ func (service *ImportWorkflowService) CreateImportTask(c *gin.Context) (*TaskRes
 		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to queue task", err)
 	}
 
-	return BuildTaskResponse(t, nil, hasher), nil
+	return BuildTaskResponse(t, hasher), nil
 }
 
 type (
@@ -377,33 +376,17 @@ func (service *ListTaskService) ListTasks(c *gin.Context) (*TaskListResponse, er
 	}
 
 	tasks := make([]queue.Task, 0, len(res.Tasks))
-	nodeMap := make(map[int]*ent.Node)
 	for _, t := range res.Tasks {
 		task, err := queue.NewTaskFromModel(t)
 		if err != nil {
 			return nil, serializer.NewError(serializer.CodeDBError, "Failed to parse task", err)
 		}
 
-		summary := task.Summarize(hasher)
-		if summary != nil && summary.NodeID > 0 {
-			if _, ok := nodeMap[summary.NodeID]; !ok {
-				nodeMap[summary.NodeID] = nil
-			}
-		}
 		tasks = append(tasks, task)
 	}
 
-	// Get nodes
-	nodes, err := dep.NodeClient().ListActiveNodes(c, lo.Keys(nodeMap))
-	if err != nil {
-		return nil, serializer.NewError(serializer.CodeDBError, "Failed to query nodes", err)
-	}
-	for _, n := range nodes {
-		nodeMap[n.ID] = n
-	}
-
 	// Build response
-	return BuildTaskListResponse(tasks, res, nodeMap, hasher), nil
+	return BuildTaskListResponse(tasks, res, hasher), nil
 }
 
 func TaskPhaseProgress(c *gin.Context, taskID int) (queue.Progresses, error) {
@@ -502,5 +485,5 @@ func (service *RebuildFTSIndexWorkflowService) CreateRebuildFTSIndexTask(c *gin.
 		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to queue task", err)
 	}
 
-	return BuildTaskResponse(t, nil, hasher), nil
+	return BuildTaskResponse(t, hasher), nil
 }

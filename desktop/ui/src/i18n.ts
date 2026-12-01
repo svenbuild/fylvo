@@ -3,19 +3,14 @@ import { initReactI18next } from "react-i18next";
 import Backend from "i18next-http-backend";
 import LanguageDetector from "i18next-browser-languagedetector";
 
-const supportedLngs = ['en-US', 'zh-CN', 'zh-TW', 'ja', 'de', 'fr', 'es', 'ko', 'ru', 'pl', 'it'];
+const supportedLngs = ['en-US', 'de', 'fr', 'es', 'pl', 'it'];
 
-// Fylvo: Windows reports regional languages such as "de-CH", "en-GB" or "zh-HK". Use the
-// supported language with the same base ("de", "en-US"), Chinese by its script.
+// Fylvo: Windows reports regional languages such as "de-CH" or "en-GB". Use the supported
+// language with the same base ("de", "en-US"), and English if there is none.
 export function toSupportedLanguage(lng: string): string {
   const parts = lng.toLowerCase().split(/[-_]/);
-  if (parts[0] === "zh") {
-    // An explicit script wins over the region ("zh-Hans-HK" is simplified).
-    if (parts.includes("hans")) return "zh-CN";
-    return parts.some((p) => ["hant", "tw", "hk", "mo"].includes(p)) ? "zh-TW" : "zh-CN";
-  }
   const exact = supportedLngs.find((code) => code.toLowerCase() === lng.toLowerCase());
-  return exact ?? supportedLngs.find((code) => code.split("-")[0] === parts[0]) ?? lng;
+  return exact ?? supportedLngs.find((code) => code.split("-")[0] === parts[0]) ?? "en-US";
 }
 
 i18n
@@ -56,18 +51,6 @@ export const languages = [
     displayName: "English",
   },
   {
-    code: "zh-CN",
-    displayName: "简体中文",
-  },
-  {
-    code: "zh-TW",
-    displayName: "繁體中文",
-  },
-  {
-    code: "ja",
-    displayName: "日本語",
-  },
-  {
     code: "de",
     displayName: "Deutsch",
   },
@@ -78,14 +61,6 @@ export const languages = [
   {
     code: "es",
     displayName: "Español",
-  },
-  {
-    code: "ko",
-    displayName: "한국어",
-  },
-  {
-    code: "ru",
-    displayName: "Русский",
   },
   {
     code: "pl",

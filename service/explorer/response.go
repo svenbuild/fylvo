@@ -91,7 +91,6 @@ type TaskResponse struct {
 	ID           string         `json:"id"`
 	Status       string         `json:"status"`
 	Type         string         `json:"type"`
-	Node         *user.Node     `json:"node,omitempty"`
 	Summary      *queue.Summary `json:"summary,omitempty"`
 	Error        string         `json:"error,omitempty"`
 	ErrorHistory []string       `json:"error_history,omitempty"`
@@ -105,24 +104,16 @@ type TaskListResponse struct {
 	Pagination *inventory.PaginationResults `json:"pagination"`
 }
 
-func BuildTaskListResponse(tasks []queue.Task, res *inventory.ListTaskResult, nodeMap map[int]*ent.Node, hasher hashid.Encoder) *TaskListResponse {
+func BuildTaskListResponse(tasks []queue.Task, res *inventory.ListTaskResult, hasher hashid.Encoder) *TaskListResponse {
 	return &TaskListResponse{
 		Pagination: res.PaginationResults,
 		Tasks: lo.Map(tasks, func(t queue.Task, index int) TaskResponse {
-			var (
-				node *ent.Node
-				s    = t.Summarize(hasher)
-			)
-
-			if s.NodeID > 0 {
-				node = nodeMap[s.NodeID]
-			}
-			return *BuildTaskResponse(t, node, hasher)
+			return *BuildTaskResponse(t, hasher)
 		}),
 	}
 }
 
-func BuildTaskResponse(task queue.Task, node *ent.Node, hasher hashid.Encoder) *TaskResponse {
+func BuildTaskResponse(task queue.Task, hasher hashid.Encoder) *TaskResponse {
 	model := task.Model()
 	t := &TaskResponse{
 		Status:    string(task.Status()),
@@ -140,10 +131,6 @@ func BuildTaskResponse(task queue.Task, node *ent.Node, hasher hashid.Encoder) *
 		RetryCount: model.PublicState.RetryCount,
 	}
 
-	if node != nil {
-		t.Node = user.BuildNode(node, hasher)
-	}
-
 	return t
 }
 
@@ -154,14 +141,10 @@ type UploadSessionResponse struct {
 	Expires         int64                  `json:"expires"`    // upload credential expiry time, Unix timestamp
 	UploadURLs      []string               `json:"upload_urls,omitempty"`
 	Credential      string                 `json:"credential,omitempty"`
-	AccessKey       string                 `json:"ak,omitempty"`
-	KeyTime         string                 `json:"keyTime,omitempty"` // validity period used by COS
 	CompleteURL     string                 `json:"completeURL,omitempty"`
 	StoragePolicy   *StoragePolicy         `json:"storage_policy,omitempty"`
 	Uri             string                 `json:"uri"`
 	CallbackSecret  string                 `json:"callback_secret"`
-	MimeType        string                 `json:"mime_type,omitempty"`
-	UploadPolicy    string                 `json:"upload_policy,omitempty"`
 	EncryptMetadata *types.EncryptMetadata `json:"encrypt_metadata,omitempty"`
 	// Fylvo: the hashed id of the entity this upload creates; see fs.UploadCredential.
 	EntityID string `json:"entity_id,omitempty"`
@@ -179,8 +162,6 @@ func BuildUploadSessionResponse(session *fs.UploadCredential, hasher hashid.Enco
 		UploadID:        session.UploadID,
 		StoragePolicy:   BuildStoragePolicy(session.StoragePolicy, hasher),
 		CallbackSecret:  session.CallbackSecret,
-		MimeType:        session.MimeType,
-		UploadPolicy:    session.UploadPolicy,
 		EncryptMetadata: session.EncryptMetadata,
 		EntityID:        session.EntityID,
 	}

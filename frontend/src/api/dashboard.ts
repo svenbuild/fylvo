@@ -117,39 +117,18 @@ export interface StoragePolicy extends CommonMixin {
   dir_name_rule?: string;
   file_name_rule?: string;
   settings?: PolicySetting;
-  node_id?: number;
   edges: {
     users?: User[];
     groups?: GroupEnt[];
-    node?: Node;
   };
   entities_count?: number;
   entities_size?: number;
   hash_id?: string;
 }
 
-export enum NodeType {
-  master = "master",
-  slave = "slave",
-}
-
-export interface ListNodeResponse {
-  nodes: Node[];
-  pagination: PaginationResults;
-}
-
 export interface Node extends CommonMixin {
-  name?: string;
-  status?: NodeStatus;
-  type?: NodeType;
-  server?: string;
-  slave_key?: string;
   capabilities?: string;
-  weight?: number;
   settings?: NodeSetting;
-  edges: {
-    storage_policy?: StoragePolicy[];
-  };
 }
 
 export enum DownloaderProvider {
@@ -187,13 +166,7 @@ export interface NodeSetting {
   url_validation?: URLValidationSetting;
 }
 
-export enum NodeStatus {
-  active = "active",
-  suspended = "suspended",
-}
-
 export interface PolicySetting {
-  token?: string;
   file_type?: string[];
   is_file_type_deny_list?: boolean;
   file_regexp?: string;
@@ -204,7 +177,6 @@ export interface PolicySetting {
   internal_proxy?: boolean;
   od_driver?: string;
   region?: string;
-  server_side_endpoint?: string;
   chunk_size?: number;
   tps_limit?: number;
   tps_limit_burst?: number;
@@ -220,9 +192,6 @@ export interface PolicySetting {
   native_media_processing?: boolean;
   s3_delete_batch_size?: number;
   stream_saver?: boolean;
-  use_cname?: boolean;
-  source_auth?: boolean;
-  qiniu_upload_cdn?: boolean;
   chunk_concurrency?: number;
   encryption?: boolean;
 }
@@ -328,13 +297,9 @@ export interface UpsertGroupService {
   group: GroupEnt;
 }
 
-export interface TestNodeService {
+export interface NodeService {
   node: Node;
 }
-
-export interface TestNodeDownloaderService extends TestNodeService {}
-
-export interface UpsertNodeService extends TestNodeService {}
 
 export interface ListUserResponse {
   users: User[];
@@ -443,14 +408,6 @@ export interface TaskPublicState {
   executed_duration?: number;
   retry_count?: number;
   resume_time?: number;
-  slave_task_props?: SlaveTaskProps;
-}
-
-export interface SlaveTaskProps {
-  node_id?: number;
-  master_site_url?: string;
-  master_site_id?: string;
-  master_site_version?: string;
 }
 
 export interface Task extends CommonMixin {

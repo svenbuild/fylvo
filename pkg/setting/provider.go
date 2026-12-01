@@ -68,8 +68,6 @@ type (
 		UploadSessionTTL(ctx context.Context) time.Duration
 		// MaxOnlineEditSize returns the maximum size of online editing.
 		MaxOnlineEditSize(ctx context.Context) int64
-		// SlaveRequestSignTTL returns the TTL of slave request signature.
-		SlaveRequestSignTTL(ctx context.Context) int
 		// ChunkRetryLimit returns the maximum number of chunk retries.
 		ChunkRetryLimit(ctx context.Context) int
 		// UseChunkBuffer returns true if chunk buffer is enabled.
@@ -118,8 +116,6 @@ type (
 		TempPath(ctx context.Context) string
 		// ThumbEntitySuffix returns the suffix of entity thumbnails.
 		ThumbEntitySuffix(ctx context.Context) string
-		// ThumbSlaveSidecarSuffix returns the suffix of slave sidecar thumbnails.
-		ThumbSlaveSidecarSuffix(ctx context.Context) string
 		// ThumbGCAfterGen returns true if force GC is invoked after thumb generation.
 		ThumbGCAfterGen(ctx context.Context) bool
 		// ThumbPregenEnabled returns true if missing thumbnails are made in the background (Fylvo).
@@ -535,10 +531,6 @@ func (s *settingProvider) ThumbEntitySuffix(ctx context.Context) string {
 	return s.getString(ctx, "thumb_entity_suffix", "{blob_path}/{blob_name}._thumb")
 }
 
-func (s *settingProvider) ThumbSlaveSidecarSuffix(ctx context.Context) string {
-	return s.getString(ctx, "thumb_slave_sidecar_suffix", "._thumb_sidecar")
-}
-
 func (s *settingProvider) ThumbGCAfterGen(ctx context.Context) bool {
 	return s.getBoolean(ctx, "thumb_gc_after_gen", false)
 }
@@ -671,10 +663,6 @@ func (s *settingProvider) UseChunkBuffer(ctx context.Context) bool {
 
 func (s *settingProvider) ChunkRetryLimit(ctx context.Context) int {
 	return s.getInt(ctx, "chunk_retries", 3)
-}
-
-func (s *settingProvider) SlaveRequestSignTTL(ctx context.Context) int {
-	return s.getInt(ctx, "slave_api_timeout", 60)
 }
 
 func (s *settingProvider) MaxOnlineEditSize(ctx context.Context) int64 {

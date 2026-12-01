@@ -35,7 +35,8 @@ type SysMode string
 
 var (
 	MasterMode SysMode = "master"
-	SlaveMode  SysMode = "slave"
+	// SlaveMode is no longer supported, see NewIniConfigProvider.
+	SlaveMode SysMode = "slave"
 )
 
 // System is the general system config
@@ -60,13 +61,6 @@ type SSL struct {
 type Unix struct {
 	Listen string
 	Perm   uint32
-}
-
-// Slave settings for running as a slave storage node
-type Slave struct {
-	Secret          string `validate:"omitempty,gte=64"`
-	CallbackTimeout int    `validate:"omitempty,gte=1"`
-	SignatureTTL    int    `validate:"omitempty,gte=1"`
 }
 
 // Redis config
@@ -130,12 +124,6 @@ var CORSConfig = &Cors{
 	Secure:           false,
 }
 
-// SlaveConfig slave settings
-var SlaveConfig = &Slave{
-	CallbackTimeout: 20,
-	SignatureTTL:    600,
-}
-
 var SSLConfig = &SSL{
 	Listen:   ":443",
 	CertPath: "",
@@ -145,8 +133,6 @@ var SSLConfig = &SSL{
 var UnixConfig = &Unix{
 	Listen: "",
 }
-
-var OptionOverwrite = map[string]interface{}{}
 
 // Fylvo: new installations keep their database in fylvo.db. Installations from before the rename
 // have cloudreve.db and keep using it, also when a fylvo.db appeared next to it (for example from a

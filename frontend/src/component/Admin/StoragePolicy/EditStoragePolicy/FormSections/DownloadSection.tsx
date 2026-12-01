@@ -53,16 +53,6 @@ const DownloadSection = () => {
     [setPolicy],
   );
 
-  const onSkipSignChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      setPolicy((p: StoragePolicy) => ({
-        ...p,
-        settings: { ...p.settings, source_auth: e.target.checked ? true : undefined },
-      }));
-    },
-    [setPolicy],
-  );
-
   return (
     <SettingSection>
       <Typography variant="h6" gutterBottom>
@@ -79,7 +69,6 @@ const DownloadSection = () => {
               }}
               control={
                 <Checkbox
-                  disabled={values.type === PolicyType.upyun || values.type === PolicyType.qiniu}
                   size={"small"}
                   checked={values.settings?.custom_proxy ?? false}
                   onChange={onDownloadCdnChange}
@@ -98,26 +87,6 @@ const DownloadSection = () => {
                   onChange={onProxyServerChange}
                 />
                 <NoMarginHelperText>{t("policy.downloadCdnDes")}</NoMarginHelperText>
-                {values.type == PolicyType.cos && values.is_private && (
-                  <FormControl fullWidth>
-                    <FormControlLabel
-                      slotProps={{
-                        typography: {
-                          variant: "body2",
-                        },
-                      }}
-                      control={
-                        <Checkbox
-                          size={"small"}
-                          checked={values.settings?.source_auth ?? false}
-                          onChange={onSkipSignChange}
-                        />
-                      }
-                      label={t("policy.skipSign")}
-                    />
-                    <NoMarginHelperText>{t("policy.skipSignDes")}</NoMarginHelperText>
-                  </FormControl>
-                )}
               </Box>
             </Collapse>
           </FormControl>
@@ -152,11 +121,8 @@ const DownloadSection = () => {
           <SettingForm lgWidth={5} title={t("policy.downloadTrafficDiagram")}>
             <TrafficDiagram
               variant="download"
-              internalEndpoint={!!values.settings?.server_side_endpoint}
               cdn={values.settings?.custom_proxy}
               proxyed={values.settings?.internal_proxy}
-              proxyNodeTitle={values.type === PolicyType.qiniu ? t("policy.cdnOrCustomDomain") : undefined}
-              storageNodeTitle={t("policy.node")}
             />
           </SettingForm>
         )}

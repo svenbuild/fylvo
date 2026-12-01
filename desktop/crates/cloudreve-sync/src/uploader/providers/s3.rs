@@ -1,6 +1,4 @@
-//! S3-like storage provider implementations
-//!
-//! Supports: OSS, COS, S3, KS3, OBS
+//! S3 storage provider implementation
 
 use crate::uploader::chunk::{ChunkInfo, ChunkProgress};
 use crate::uploader::session::UploadSession;
@@ -14,7 +12,7 @@ use std::io;
 use std::sync::Arc;
 use tracing::debug;
 
-/// Upload chunk to S3/KS3 using generic stream
+/// Upload chunk to S3 using generic stream
 pub async fn upload_chunk_s3_generic<S>(
     http_client: &HttpClient,
     chunk: &ChunkInfo,
@@ -69,82 +67,7 @@ where
     Ok(etag)
 }
 
-/// Upload chunk to OSS with generic stream
-pub async fn upload_chunk_oss_generic<S>(
-    http_client: &HttpClient,
-    chunk: &ChunkInfo,
-    stream: S,
-    session: &UploadSession,
-) -> Result<Option<String>>
-where
-    S: Stream<Item = Result<Bytes, io::Error>> + Send + Sync + Unpin + 'static,
-{
-    // OSS uses the same mechanism as S3
-    upload_chunk_s3_generic(http_client, chunk, stream, session).await
-}
-
-/// Upload chunk to COS with generic stream
-pub async fn upload_chunk_cos_generic<S>(
-    http_client: &HttpClient,
-    chunk: &ChunkInfo,
-    stream: S,
-    session: &UploadSession,
-) -> Result<Option<String>>
-where
-    S: Stream<Item = Result<Bytes, io::Error>> + Send + Sync + Unpin + 'static,
-{
-    // COS uses the same mechanism as S3
-    upload_chunk_s3_generic(http_client, chunk, stream, session).await
-}
-
-/// Upload chunk to OBS with generic stream
-pub async fn upload_chunk_obs_generic<S>(
-    http_client: &HttpClient,
-    chunk: &ChunkInfo,
-    stream: S,
-    session: &UploadSession,
-) -> Result<Option<String>>
-where
-    S: Stream<Item = Result<Bytes, io::Error>> + Send + Sync + Unpin + 'static,
-{
-    // OBS uses the same mechanism as S3
-    upload_chunk_s3_generic(http_client, chunk, stream, session).await
-}
-
-/// Complete multipart upload for OSS (uses x-oss-complete-all header)
-pub async fn complete_upload_oss(http_client: &HttpClient, session: &UploadSession) -> Result<()> {
-    let url = session.complete_url();
-
-    debug!(
-        target: "uploader::s3",
-        url = %url,
-        "Completing OSS multipart upload"
-    );
-
-    let response = http_client
-        .post(url)
-        .header("Content-Type", "application/octet-stream")
-        .header("Content-Length", "0")
-        .header("x-oss-forbid-overwrite", "true")
-        .header("x-oss-complete-all", "yes")
-        .send()
-        .await
-        .context("failed to complete OSS upload")?;
-
-    super::check_temporary_http_error(&response)?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        bail!(
-            "failed to complete OSS upload: {}",
-            format_s3_error(status.as_u16(), &body)
-        );
-    }
-
-    Ok(())
-}
-
-/// Complete multipart upload for S3-like providers (S3, KS3, COS)
+/// Complete multipart upload for S3-like providers
 pub async fn complete_upload_s3like(
     http_client: &HttpClient,
     session: &UploadSession,
@@ -158,17 +81,10 @@ pub async fn complete_upload_s3like(
         "Completing S3-like multipart upload"
     );
 
-    let mut request = http_client
+    let response = http_client
         .post(url)
         .header("Content-Type", "application/octet-stream")
-        .body(body);
-
-    // Add COS-specific header if needed
-    if session.policy_type() == crate::uploader::providers::PolicyType::Cos {
-        request = request.header("x-cos-forbid-overwrite", "true");
-    }
-
-    let response = request
+        .body(body)
         .send()
         .await
         .context("failed to complete S3-like upload")?;
@@ -179,51 +95,6 @@ pub async fn complete_upload_s3like(
         let body = response.text().await.unwrap_or_default();
         bail!(
             "failed to complete S3-like upload: {}",
-            format_s3_error(status.as_u16(), &body)
-        );
-    }
-
-    Ok(())
-}
-
-/// Complete multipart upload for OBS
-pub async fn complete_upload_obs(http_client: &HttpClient, session: &UploadSession) -> Result<()> {
-    let url = session.complete_url();
-    let body = build_complete_multipart_xml(&session.chunk_progress);
-
-    debug!(
-        target: "uploader::s3",
-        url = %url,
-        "Completing OBS multipart upload"
-    );
-
-    let response = http_client
-        .post(url)
-        .header("Content-Type", "application/octet-stream")
-        .body(body)
-        .send()
-        .await
-        .context("failed to complete OBS upload")?;
-
-    super::check_temporary_http_error(&response)?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-
-        // OBS may return JSON or XML errors
-        if body.starts_with('{') {
-            #[derive(serde::Deserialize)]
-            struct ObsError {
-                message: String,
-                code: String,
-            }
-            if let Ok(err) = serde_json::from_str::<ObsError>(&body) {
-                bail!("OBS error ({}): {}", err.code, err.message);
-            }
-        }
-
-        bail!(
-            "failed to complete OBS upload: {}",
             format_s3_error(status.as_u16(), &body)
         );
     }

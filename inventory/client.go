@@ -149,6 +149,11 @@ func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client,
 		db.SetConnMaxLifetime(time.Second * 30)
 	}
 
+	if err := checkRemoved(db, confDBType, dbConfig.TablePrefix); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
 	driverOpt := ent.Driver(client)
 
 	// Enable verbose logging for debug mode.

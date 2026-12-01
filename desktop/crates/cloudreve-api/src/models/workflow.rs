@@ -39,8 +39,6 @@ pub struct TaskResponse {
     #[serde(rename = "type")]
     pub task_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub node: Option<NodeSummary>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<TaskSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -123,31 +121,11 @@ pub struct DownloadTaskFile {
     pub selected: bool,
 }
 
-/// Node summary
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NodeSummary {
-    pub id: String,
-    pub name: String,
-    #[serde(rename = "type")]
-    pub node_type: NodeTypes,
-    pub capabilities: String,
-}
-
-/// Node types
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum NodeTypes {
-    Master,
-    Slave,
-}
-
 /// Archive workflow service
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArchiveWorkflowService {
     pub src: Vec<String>,
     pub dst: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub preferred_node_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encoding: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,8 +149,6 @@ pub struct DownloadWorkflowService {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub src_file: Option<String>,
     pub dst: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub preferred_node_id: Option<String>,
 }
 
 /// Import workflow service
@@ -224,12 +200,4 @@ pub struct SetDownloadFilesService {
 pub struct SetFileToDownloadArgs {
     pub index: i32,
     pub download: bool,
-}
-
-/// Node capability constants
-pub mod node_capability {
-    pub const NONE: i32 = 0;
-    pub const CREATE_ARCHIVE: i32 = 1;
-    pub const EXTRACT_ARCHIVE: i32 = 2;
-    pub const REMOTE_DOWNLOAD: i32 = 3;
 }

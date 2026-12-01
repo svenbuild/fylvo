@@ -78,6 +78,8 @@ func (s *server) Start() error {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	// Fylvo: before the cache, reading its file deletes it. A database that is refused leaves both.
+	s.dbClient = s.dep.DBClient()
 	s.kv = s.dep.KV()
 	// delete all cached settings
 	_ = s.kv.Delete(setting.KvSettingPrefix)
@@ -86,65 +88,60 @@ func (s *server) Start() error {
 	}
 
 	// TODO: make sure redis is connected in dep before user traffic.
-	if s.config.System().Mode == conf.MasterMode {
-		s.dbClient = s.dep.DBClient()
-		// TODO: make sure all dep is initialized before server start.
-		s.dep.LockSystem()
-		// Fylvo: the activity log writer, before any request can record.
-		s.activity = activity.Start(inventory.NewActivityClient(s.dbClient), s.logger)
+	// TODO: make sure all dep is initialized before server start.
+	s.dep.LockSystem()
+	// Fylvo: the activity log writer, before any request can record.
+	s.activity = activity.Start(inventory.NewActivityClient(s.dbClient), s.logger)
 
-		// Initialize OneDrive credentials
-		credentials, err := onedrive.RetrieveOneDriveCredentials(context.Background(), s.dep.StoragePolicyClient())
-		if err != nil {
-			return fmt.Errorf("faield to retrieve OneDrive credentials for CredManager: %w", err)
-		}
-		if err := s.dep.CredManager().Upsert(context.Background(), credentials...); err != nil {
-			return fmt.Errorf("failed to upsert OneDrive credentials to CredManager: %w", err)
-		}
-		crontab.Register(setting.CronTypeOauthCredRefresh, func(ctx context.Context) {
-			dep := dependency.FromContext(ctx)
-			cred := dep.CredManager()
-			cred.RefreshAll(ctx)
-		})
+	// Initialize OneDrive credentials
+	credentials, err := onedrive.RetrieveOneDriveCredentials(context.Background(), s.dep.StoragePolicyClient())
+	if err != nil {
+		return fmt.Errorf("faield to retrieve OneDrive credentials for CredManager: %w", err)
+	}
+	if err := s.dep.CredManager().Upsert(context.Background(), credentials...); err != nil {
+		return fmt.Errorf("failed to upsert OneDrive credentials to CredManager: %w", err)
+	}
+	crontab.Register(setting.CronTypeOauthCredRefresh, func(ctx context.Context) {
+		dep := dependency.FromContext(ctx)
+		cred := dep.CredManager()
+		cred.RefreshAll(ctx)
+	})
 
-		// Initialize email queue before user traffic starts.
-		_ = s.dep.EmailClient(context.Background())
+	// Initialize email queue before user traffic starts.
+	_ = s.dep.EmailClient(context.Background())
 
-		// Fylvo: archive tasks that finished before they forgot their passwords at the end.
-		if err := workflows.ForgetArchiveSecrets(context.Background(), s.dep.DBClient()); err != nil {
-			s.logger.Warning("Failed to clear the passwords of finished archive tasks: %s", err)
-		}
+	// Fylvo: archive tasks that finished before they forgot their passwords at the end.
+	if err := workflows.ForgetArchiveSecrets(context.Background(), s.dep.DBClient()); err != nil {
+		s.logger.Warning("Failed to clear the passwords of finished archive tasks: %s", err)
+	}
 
-		// Start all queues
-		s.dep.MediaMetaQueue(context.Background()).Start()
-		s.dep.EntityRecycleQueue(context.Background()).Start()
-		s.dep.IoIntenseQueue(context.Background()).Start()
-		s.dep.RemoteDownloadQueue(context.Background()).Start()
+	// Start all queues
+	s.dep.MediaMetaQueue(context.Background()).Start()
+	s.dep.EntityRecycleQueue(context.Background()).Start()
+	s.dep.IoIntenseQueue(context.Background()).Start()
+	s.dep.RemoteDownloadQueue(context.Background()).Start()
 
-		// Start cron jobs
-		c, err := crontab.NewCron(context.Background(), s.dep)
-		if err != nil {
-			return err
-		}
-		c.Start()
-		s.cron = c
+	// Start cron jobs
+	c, err := crontab.NewCron(context.Background(), s.dep)
+	if err != nil {
+		return err
+	}
+	c.Start()
+	s.cron = c
 
-		// Fylvo: what is kept of previews of connected storages is tidied up now, not
-		// when the first one is asked for: leftovers of a crash, of connections that
-		// ended meanwhile, and of a cache that was switched off.
-		go connected.For(s.dep).TidyThumbnails()
+	// Fylvo: what is kept of previews of connected storages is tidied up now, not
+	// when the first one is asked for: leftovers of a crash, of connections that
+	// ended meanwhile, and of a cache that was switched off.
+	go connected.For(s.dep).TidyThumbnails()
 
-		// Fylvo: thumbnails made ahead of time.
-		pregenCtx, stopPregen := context.WithCancel(context.Background())
-		s.stopThumbPregen = stopPregen
-		s.thumbPregenDone = manager.StartThumbPregen(pregenCtx, s.dep)
+	// Fylvo: thumbnails made ahead of time.
+	pregenCtx, stopPregen := context.WithCancel(context.Background())
+	s.stopThumbPregen = stopPregen
+	s.thumbPregenDone = manager.StartThumbPregen(pregenCtx, s.dep)
 
-		// Start node pool
-		if _, err := s.dep.NodePool(context.Background()); err != nil {
-			return err
-		}
-	} else {
-		s.dep.SlaveQueue(context.Background()).Start()
+	// Start node pool
+	if _, err := s.dep.NodePool(context.Background()); err != nil {
+		return err
 	}
 	s.dep.ThumbQueue(context.Background()).Start()
 

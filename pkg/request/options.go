@@ -2,7 +2,6 @@ package request
 
 import (
 	"context"
-	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"net/http"
 	"net/url"
@@ -18,15 +17,9 @@ type Option interface {
 type options struct {
 	timeout           time.Duration
 	header            http.Header
-	sign              auth.Auth
-	signTTL           int64
 	ctx               context.Context
 	contentLength     int64
-	masterMeta        bool
-	siteID            string
-	siteURL           string
 	endpoint          *url.URL
-	slaveNodeID       int
 	tpsLimiterToken   string
 	tps               float64
 	tpsBurst          int
@@ -78,16 +71,6 @@ func WithContext(c context.Context) Option {
 	})
 }
 
-// WithCredential signs the request
-func WithCredential(instance auth.Auth, ttl int64) Option {
-	return optionFunc(func(o *options) {
-		o.sign = instance
-		if ttl > 0 {
-			o.signTTL = ttl
-		}
-	})
-}
-
 // WithHeader sets the request header
 func WithHeader(header http.Header) Option {
 	return optionFunc(func(o *options) {
@@ -111,22 +94,6 @@ func WithoutHeader(header []string) Option {
 func WithContentLength(s int64) Option {
 	return optionFunc(func(o *options) {
 		o.contentLength = s
-	})
-}
-
-// WithMasterMeta sends master info with the request
-func WithMasterMeta(siteID string, siteURL string) Option {
-	return optionFunc(func(o *options) {
-		o.masterMeta = true
-		o.siteID = siteID
-		o.siteURL = siteURL
-	})
-}
-
-// WithSlaveMeta set slave node ID in master's request header
-func WithSlaveMeta(s int) Option {
-	return optionFunc(func(o *options) {
-		o.slaveNodeID = s
 	})
 }
 

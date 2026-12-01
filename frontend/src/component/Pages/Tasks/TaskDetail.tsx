@@ -69,7 +69,6 @@ const TaskDetail = ({ task, downloading }: TaskDetailProps) => {
           taskStatus={task.status}
           taskType={task.type}
           summary={task.summary}
-          node={task.node}
         />
         <Divider />
       </Stack>

@@ -1,93 +1,22 @@
 package controllers
 
 import (
-	"fmt"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver/upyun"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/cloudreve/Cloudreve/v4/service/callback"
 	"github.com/gin-gonic/gin"
-	"github.com/qiniu/go-sdk/v7/auth/qbox"
 )
 
 // RemoteCallback process callback request to complete upload
-func ProcessCallback(failedStatusCode int, generalResp bool) gin.HandlerFunc {
+func ProcessCallback(failedStatusCode int) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		err := callback.ProcessCallback(c)
 		if err != nil {
-			if generalResp {
-				c.JSON(failedStatusCode, serializer.GeneralUploadCallbackFailed{Error: err.Error()})
-			} else {
-				c.JSON(failedStatusCode, serializer.Err(c, err))
-			}
+			c.JSON(failedStatusCode, serializer.Err(c, err))
 			return
 		}
 
 		c.JSON(200, serializer.Response{})
 	}
-}
-
-// QiniuCallbackAuth verifies the Qiniu callback signature
-func QiniuCallbackValidate(c *gin.Context) {
-	session := c.MustGet(manager.UploadSessionCtx).(*fs.UploadSession)
-
-	// verify that the callback comes from qiniu
-	mac := qbox.NewMac(session.Policy.AccessKey, session.Policy.SecretKey)
-	ok, err := mac.VerifyCallback(c.Request)
-	if err != nil {
-		util.Log().Debug("Failed to verify callback request: %s", err)
-		c.JSON(401, serializer.GeneralUploadCallbackFailed{Error: "Failed to verify callback request."})
-		c.Abort()
-		return
-	}
-
-	if !ok {
-		c.JSON(401, serializer.GeneralUploadCallbackFailed{Error: "Invalid signature."})
-		c.Abort()
-		return
-	}
-
-	c.Next()
-}
-
-// OSSCallbackValidate handles the Aliyun OSS upload callback
-func OSSCallbackValidate(c *gin.Context) {
-	var callbackBody callback.UploadCallbackService
-	if err := c.ShouldBindJSON(&callbackBody); err == nil {
-		uploadSession := c.MustGet(manager.UploadSessionCtx).(*fs.UploadSession)
-		if uploadSession.Props.Size != callbackBody.Size {
-			l := logging.FromContext(c)
-			l.Error("Callback validate failed: size mismatch, expected: %d, actual:%d", uploadSession.Props.Size, callbackBody.Size)
-			c.JSON(401,
-				serializer.GeneralUploadCallbackFailed{
-					Error: fmt.Sprintf("size mismatch"),
-				})
-			c.Abort()
-			return
-		}
-
-		c.Next()
-	} else {
-		c.JSON(401, ErrorResponse(err))
-		c.Abort()
-	}
-}
-
-// UpyunCallbackAuth verifies the Upyun callback signature
-func UpyunCallbackAuth(c *gin.Context) {
-	uploadSession := c.MustGet(manager.UploadSessionCtx).(*fs.UploadSession)
-	l := logging.FromContext(c)
-	if err := upyun.ValidateCallback(c, uploadSession); err != nil {
-		l.Error("Failed to verify callback request: %s", err)
-
-		c.AbortWithStatusJSON(401, serializer.GeneralUploadCallbackFailed{Error: "Failed to verify callback request."})
-		return
-	}
-
-	c.Next()
 }
 
 // OneDriveOAuth handles the OneDrive authorization callback

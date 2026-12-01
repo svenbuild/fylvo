@@ -64,20 +64,6 @@ const AdvancedOptionsSection = () => {
           />
           <NoMarginHelperText>{t("settings.uploadSessionDes")}</NoMarginHelperText>
         </SettingForm>
-        <SettingForm title={t("settings.slaveAPIExpiration")} lgWidth={5}>
-          <DenseFilledTextField
-            type="number"
-            inputProps={{ min: 1, setp: 1 }}
-            value={values.slave_api_timeout}
-            onChange={(e) =>
-              setSettings({
-                slave_api_timeout: e.target.value,
-              })
-            }
-            required
-          />
-          <NoMarginHelperText>{t("settings.slaveAPIExpirationDes")}</NoMarginHelperText>
-        </SettingForm>
         <SettingForm title={t("settings.folderPropsTimeout")} lgWidth={5}>
           <DenseFilledTextField
             type="number"

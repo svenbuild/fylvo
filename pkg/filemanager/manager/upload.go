@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"sync"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent/task"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/lock"
@@ -124,7 +122,7 @@ func (m *manager) CreateUploadSession(ctx context.Context, req *fs.UploadRequest
 		}
 	}
 
-	d, err := m.GetStorageDriver(ctx, m.CastStoragePolicyOnSlave(ctx, uploadSession.Policy))
+	d, err := m.GetStorageDriver(ctx, uploadSession.Policy)
 	if err != nil {
 		m.OnUploadFailed(ctx, uploadSession)
 		return nil, err
@@ -133,7 +131,7 @@ func (m *manager) CreateUploadSession(ctx context.Context, req *fs.UploadRequest
 	uploadSession.ChunkSize = uploadSession.Policy.Settings.ChunkSize
 	// Create upload credential for underlying storage driver
 	credential := &fs.UploadCredential{}
-	unrelayed := !uploadSession.Policy.Settings.Relay || m.stateless
+	unrelayed := !uploadSession.Policy.Settings.Relay
 	if unrelayed {
 		credential, err = d.Token(ctx, uploadSession, req)
 		if err != nil {
@@ -227,7 +225,7 @@ func (m *manager) PrepareUpload(ctx context.Context, req *fs.UploadRequest, opts
 }
 
 func (m *manager) Upload(ctx context.Context, req *fs.UploadRequest, policy *ent.StoragePolicy, session *fs.UploadSession) error {
-	d, err := m.GetStorageDriver(ctx, m.CastStoragePolicyOnSlave(ctx, policy))
+	d, err := m.GetStorageDriver(ctx, policy)
 	if err != nil {
 		return err
 	}
@@ -272,9 +270,8 @@ func (m *manager) MarkChunkUploaded(ctx context.Context, session *fs.UploadSessi
 	defer mu.Unlock()
 
 	// Reload the session from KV so we observe progress recorded by concurrent
-	// chunk uploads for the same session. On slave nodes m.kv is the in-process
-	// MemoStore, on master it is either MemoStore or RedisStore; both are read
-	// through the same interface here.
+	// chunk uploads for the same session. m.kv is either MemoStore or RedisStore; both are
+	// read through the same interface here.
 	raw, ok := m.kv.Get(UploadSessionCachePrefix + sessionID)
 	if !ok {
 		// Session already completed or cancelled elsewhere. Nothing to do —
@@ -323,27 +320,18 @@ func (m *manager) CancelUploadSession(ctx context.Context, path *fs.URI, session
 		session = &sessionTyped
 	}
 
-	if !m.stateless {
-		if err := m.removeUploadPlaceholder(ctx, path, sessionID, session); err != nil {
-			return err
-		}
+	if err := m.removeUploadPlaceholder(ctx, path, sessionID, session); err != nil {
+		return err
 	}
 
 	if session != nil {
-		ctx = context.WithValue(ctx, cluster.SlaveNodeIDCtx{}, strconv.Itoa(session.Policy.NodeID))
-		d, err := m.GetStorageDriver(ctx, m.CastStoragePolicyOnSlave(ctx, session.Policy))
+		d, err := m.GetStorageDriver(ctx, session.Policy)
 		if err != nil {
 			return fmt.Errorf("failed to get storage driver: %w", err)
 		}
 
-		if m.stateless {
-			if _, err = d.Delete(ctx, session.Props.SavePath); err != nil {
-				return fmt.Errorf("failed to delete file: %w", err)
-			}
-		} else {
-			if err = d.CancelToken(ctx, session); err != nil {
-				return fmt.Errorf("failed to cancel upload session: %w", err)
-			}
+		if err = d.CancelToken(ctx, session); err != nil {
+			return fmt.Errorf("failed to cancel upload session: %w", err)
 		}
 
 		m.kv.Delete(UploadSessionCachePrefix, session.Props.UploadSessionID)
@@ -387,7 +375,7 @@ func (m *manager) removeUploadPlaceholder(ctx context.Context, path *fs.URI, ses
 }
 
 func (m *manager) CompleteUpload(ctx context.Context, session *fs.UploadSession) (fs.File, error) {
-	d, err := m.GetStorageDriver(ctx, m.CastStoragePolicyOnSlave(ctx, session.Policy))
+	d, err := m.GetStorageDriver(ctx, session.Policy)
 	if err != nil {
 		return nil, err
 	}
@@ -438,10 +426,6 @@ func (m *manager) Update(ctx context.Context, req *fs.UploadRequest, opts ...fs.
 	// Sever side supported encryption algorithms
 	req.Props.EncryptionSupported = []types.Cipher{types.CipherAES256CTR}
 
-	if m.stateless {
-		return m.updateStateless(ctx, req, o)
-	}
-
 	// Prepare for upload
 	uploadSession, err := m.fs.PrepareUpload(ctx, req)
 	if err != nil {
@@ -467,83 +451,31 @@ func (m *manager) OnUploadFailed(ctx context.Context, session *fs.UploadSession)
 	if session != nil && session.Props != nil {
 		defer releaseUploadSessionLock(session.Props.UploadSessionID)
 	}
-	if !m.stateless {
-		// Fylvo: the same clean-up as when the uploader cancels. It holds the lock of the
-		// upload until the placeholder is gone, and removes it only if it is still there.
-		if session.NewFileCreated || !session.Importing {
-			if err := m.removeUploadPlaceholder(ctx, session.Props.Uri, session.Props.UploadSessionID, session); err != nil {
-				m.l.Warning("OnUploadFailed hook failed to remove the placeholder: %s", err)
-			}
-		}
-
-		// Usually released above already; not if nothing was left to remove.
-		if session.LockToken != "" {
-			if err := m.Unlock(ctx, session.LockToken); err != nil && !errors.Is(err, lock.ErrNoSuchLock) {
-				m.l.Warning("OnUploadFailed hook failed to unlock: %s", err)
-			}
-		}
-	} else {
-		d, err := m.GetStorageDriver(ctx, m.CastStoragePolicyOnSlave(ctx, session.Policy))
-		if err != nil {
-			m.l.Warning("OnUploadFailed hook failed: %s", err)
-		}
-
-		if failed, err := d.Delete(ctx, session.Props.SavePath); err != nil {
-			m.l.Warning("OnUploadFailed hook failed to remove uploaded file: %s, failed file: %v", err, failed)
+	// Fylvo: the same clean-up as when the uploader cancels. It holds the lock of the
+	// upload until the placeholder is gone, and removes it only if it is still there.
+	if session.NewFileCreated || !session.Importing {
+		if err := m.removeUploadPlaceholder(ctx, session.Props.Uri, session.Props.UploadSessionID, session); err != nil {
+			m.l.Warning("OnUploadFailed hook failed to remove the placeholder: %s", err)
 		}
 	}
-}
 
-// similar to Update, but expected to be executed on slave node.
-func (m *manager) updateStateless(ctx context.Context, req *fs.UploadRequest, o *fs.FsOption) (fs.File, error) {
-	// Prepare for upload
-	res, err := o.Node.PrepareUpload(ctx, &fs.StatelessPrepareUploadService{
-		UploadRequest: req,
-		UserID:        o.StatelessUserID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("faield to prepare uplaod: %w", err)
-	}
-
-	req.Props = res.Req.Props
-	if err := m.Upload(ctx, req, res.Session.Policy, res.Session); err != nil {
-		if err := o.Node.OnUploadFailed(ctx, &fs.StatelessOnUploadFailedService{
-			UploadSession: res.Session,
-			UserID:        o.StatelessUserID,
-		}); err != nil {
-			m.l.Warning("Failed to call stateless OnUploadFailed: %s", err)
+	// Usually released above already; not if nothing was left to remove.
+	if session.LockToken != "" {
+		if err := m.Unlock(ctx, session.LockToken); err != nil && !errors.Is(err, lock.ErrNoSuchLock) {
+			m.l.Warning("OnUploadFailed hook failed to unlock: %s", err)
 		}
-		return nil, fmt.Errorf("failed to upload new entity: %w", err)
 	}
-
-	err = o.Node.CompleteUpload(ctx, &fs.StatelessCompleteUploadService{
-		UploadSession: res.Session,
-		UserID:        o.StatelessUserID,
-	})
-	if err != nil {
-		if err := o.Node.OnUploadFailed(ctx, &fs.StatelessOnUploadFailedService{
-			UploadSession: res.Session,
-			UserID:        o.StatelessUserID,
-		}); err != nil {
-			m.l.Warning("Failed to call stateless OnUploadFailed: %s", err)
-		}
-		return nil, fmt.Errorf("failed to complete update: %w", err)
-	}
-
-	return nil, nil
 }
 
 func (m *manager) onNewEntityUploaded(ctx context.Context, session *fs.UploadSession, d driver.Handler) {
-	if !m.stateless {
-		uri, owner := m.ownerSide(ctx, session)
-		// Submit media meta task for new entity
-		m.mediaMetaForNewEntity(ctx, session, d, uri, owner)
-		// Submit full text index task for new entity
-		m.fullTextIndexForNewEntity(ctx, session, uri, owner)
-		// Fylvo: a new version gets its thumbnail ahead of time.
-		if session.Props.EntityType == nil || *session.Props.EntityType == types.EntityTypeVersion {
-			WakeThumbPregen()
-		}
+	uri, owner := m.ownerSide(ctx, session)
+	// Submit media meta task for new entity
+	m.mediaMetaForNewEntity(ctx, session, d, uri, owner)
+	// Submit full text index task for new entity
+	m.fullTextIndexForNewEntity(ctx, session, uri, owner)
+	// Fylvo: a new version gets its thumbnail ahead of time.
+	if session.Props.EntityType == nil || *session.Props.EntityType == types.EntityTypeVersion {
+		WakeThumbPregen()
 	}
 }
 

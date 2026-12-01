@@ -28,15 +28,6 @@ func NewError(code int, msg string, err error) AppError {
 	}
 }
 
-// NewErrorFromResponse builds an error from serializer.Response
-func NewErrorFromResponse(resp *Response) AppError {
-	return AppError{
-		Code:     resp.Code,
-		Msg:      resp.Msg,
-		RawError: errors.New(resp.Error),
-	}
-}
-
 // WithError wraps a standard library error into the app error
 func (err *AppError) WithError(raw error) AppError {
 	return AppError{
@@ -169,8 +160,6 @@ const (
 	CodeFileNotFound = 40044
 	// failed to list files
 	CodeListFilesError = 40045
-	// illegal operation on a system node
-	CodeInvalidActionOnSystemNode = 40046
 	// failed to create file system
 	CodeCreateFSError = 40047
 	// failed to create task
@@ -197,10 +186,6 @@ const (
 	CodeShareLinkNotFound = 40058
 	// cannot save your own share
 	CodeSaveOwnShare = 40059
-	// slave node cannot send callback requests to the master
-	CodeSlavePingMaster = 40060
-	// app version mismatch
-	CodeVersionMismatch = 40061
 	// not enough credits
 	CodeInsufficientCredit = 40062
 	// user group conflict
@@ -249,8 +234,6 @@ const (
 	CodeManagedAccountMinimumOpenID = 40084
 	// CodeAmountTooSmall amount too small
 	CodeAmountTooSmall = 40085
-	// CodeNodeUsedByStoragePolicy node used by storage policy
-	CodeNodeUsedByStoragePolicy = 40086
 	// CodeAnonymouseAccessDenied anonymous users cannot access the share
 	CodeAnonymouseAccessDenied = 40088
 	// CodeInsufficientScope OAuth token scope insufficient
