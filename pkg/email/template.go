@@ -166,20 +166,21 @@ func (c ActivationContext) templateData() map[string]any {
 	}
 }
 
-// Fylvo: an account may still have a language that Fylvo no longer has. It gets English, as in the web app.
+// Fylvo: an account may still have a language that Fylvo no longer has. It gets English, when there is an English template.
 var removedLanguage = regexp.MustCompile(`(?i)^(ar|ja|ko|ru|zh)\b`)
 
 func selectTemplate(templates []setting.EmailTemplate, u *ent.User) setting.EmailTemplate {
 	selected := templates[0]
 	if u != nil {
-		language := u.Settings.Language
-		if removedLanguage.MatchString(language) {
-			language = "en-US"
-		}
 		for _, t := range templates {
-			if strings.EqualFold(t.Language, language) {
+			if strings.EqualFold(t.Language, u.Settings.Language) {
 				selected = t
 				break
+			}
+		}
+		for _, t := range templates {
+			if removedLanguage.MatchString(u.Settings.Language) && strings.EqualFold(t.Language, "en-US") {
+				return t
 			}
 		}
 	}

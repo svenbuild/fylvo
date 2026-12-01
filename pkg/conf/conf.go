@@ -78,7 +78,7 @@ func NewIniConfigProvider(configPath string, l logging.Logger) (ConfigProvider, 
 	}
 
 	if provider.system.Mode == SlaveMode {
-		return nil, fmt.Errorf("%q says Mode = slave, which Fylvo no longer supports. Nothing was changed. "+
+		return nil, fmt.Errorf("%q says Mode = slave, which Fylvo no longer supports. Files and entries are untouched. "+
 			"Fylvo %s is the last version that can run as a slave node", configPath, constants.LastVersionWithRemoved)
 	}
 

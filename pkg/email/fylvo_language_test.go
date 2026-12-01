@@ -18,6 +18,11 @@ func TestRemovedLanguageGetsEnglishMails(t *testing.T) {
 		old = append(old, setting.EmailTemplate{Language: language})
 	}
 
+	// Without an English template as before: the own one, else the first.
+	own := &ent.User{Settings: &types.UserSetting{Language: "zh-CN"}}
+	require.Equal(t, "zh-CN", selectTemplate([]setting.EmailTemplate{{Language: "de-DE"}, {Language: "zh-CN"}}, own).Language)
+	require.Equal(t, "de-DE", selectTemplate([]setting.EmailTemplate{{Language: "de-DE"}, {Language: "ja-JP"}}, own).Language)
+
 	settings := setting.NewProvider(setting.NewDbDefaultStore(nil))
 	for _, templates := range [][]setting.EmailTemplate{settings.ResetEmailTemplate(t.Context()), settings.ActivationEmailTemplate(t.Context()), old} {
 		language := func(chosen string) string {

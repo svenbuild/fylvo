@@ -185,6 +185,8 @@ The image tag `1` in `docker-compose.yml` follows all 1.x releases. A new major 
 announced in the [release notes](https://github.com/svenbuild/fylvo/releases) with the steps it
 needs; you switch to it by changing the tag. With office, add `--profile office` to both commands.
 
+If you are converting from Cloudreve 3, finish the conversion with 1.2.0 and check it before updating.
+
 ## 5. Connect the apps
 
 Download the apps from the [releases](https://github.com/svenbuild/fylvo/releases). When you sign

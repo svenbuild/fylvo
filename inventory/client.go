@@ -90,12 +90,6 @@ func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client,
 	if confDBType != conf.SQLiteDB && confDBType != conf.MySqlDB && confDBType != conf.PostgresDB {
 		return nil, fmt.Errorf("unsupported database type: %s", confDBType)
 	}
-	if confDBType == conf.SQLiteDB && dbConfig.DatabaseURL == "" {
-		if err := checkRemovedSQLite(util.RelativePath(dbConfig.DBFile), dbConfig.TablePrefix); err != nil {
-			return nil, err
-		}
-	}
-
 	// If Database connection string provided, use it directly.
 	if dbConfig.DatabaseURL != "" {
 		l.Info("Connect to database with connection string")
@@ -142,12 +136,8 @@ func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client,
 		}
 
 	}
-	db := client.DB()
-	if err := checkRemoved(db, confDBType, dbConfig.TablePrefix); err != nil {
-		return nil, err
-	}
-
 	// Set connection pool
+	db := client.DB()
 	db.SetMaxIdleConns(50)
 	if confDBType == "sqlite" || confDBType == "UNSET" {
 		db.SetMaxOpenConns(1)
@@ -157,6 +147,11 @@ func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client,
 	} else {
 		db.SetMaxOpenConns(100)
 		db.SetConnMaxLifetime(time.Second * 30)
+	}
+
+	if err := checkRemoved(db, confDBType, dbConfig.TablePrefix); err != nil {
+		_ = db.Close()
+		return nil, err
 	}
 
 	driverOpt := ent.Driver(client)
