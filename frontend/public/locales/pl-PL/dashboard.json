@@ -384,6 +384,8 @@
     "adminAlerts": "Wiadomości do administratorów",
     "adminAlertsSwitch": "Powiadamiaj administratorów, gdy serwer potrzebuje pomocy",
     "adminAlertsDes": "Gdy dysk jest prawie pełny, zadania w tle wciąż kończą się niepowodzeniem, baza danych zgłasza błędy lub nie można wysyłać wiadomości e-mail. Pokazywane w aplikacji internetowej pod dzwonkiem, a także wysyłane e-mailem, jeśli skonfigurowano SMTP i wysyłanie działa. Każdy problem jest zgłaszany tylko raz, dopóki nie zostanie rozwiązany.",
+    "checksumsSwitch": "Szukaj uszkodzonych plików w tle",
+    "checksumsDes": "Serwer powoli odczytuje wszystkie niezaszyfrowane pliki w lokalnych politykach przechowywania i zapamiętuje ich sumy kontrolne, ponownie co 90 dni. Jeśli zmieniła się treść pliku, ale nie jego rozmiar i data, administratorzy otrzymują wiadomość, a dziennik podaje plik (jeśli wiadomości do administratorów są włączone). Żaden plik nie jest zmieniany ani usuwany. Konta mogą wtedy także wyświetlić listę swoich plików o tej samej treści.",
     "senderName": "Nazwa nadawcy",
     "senderNameDes": "Nazwa nadawcy wyświetlana w e-mailu.",
     "senderAddress": "Adres nadawcy",

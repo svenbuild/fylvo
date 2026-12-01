@@ -384,6 +384,8 @@
     "adminAlerts": "Mensajes a los administradores",
     "adminAlertsSwitch": "Avisar a los administradores cuando el servidor necesite ayuda",
     "adminAlertsDes": "Cuando el disco está casi lleno, las tareas en segundo plano fallan una y otra vez, la base de datos informa errores o no se pueden enviar correos electrónicos. Se muestra en la aplicación web bajo la campana, y por correo electrónico si SMTP está configurado y el envío funciona. Cada problema se comunica una sola vez hasta que se resuelve.",
+    "checksumsSwitch": "Buscar archivos dañados en segundo plano",
+    "checksumsDes": "El servidor lee lentamente todos los archivos sin cifrar de las políticas de almacenamiento locales y guarda sus sumas de verificación, de nuevo cada 90 días. Si el contenido de un archivo cambió, pero no su tamaño ni su fecha, los administradores reciben un mensaje y el registro nombra el archivo (si los mensajes a los administradores están activados). No se modifica ni se elimina ningún archivo. Las cuentas también pueden entonces listar sus archivos con el mismo contenido.",
     "senderName": "Nombre del remitente",
     "senderNameDes": "El nombre del remitente mostrado en el correo electrónico.",
     "senderAddress": "Dirección del remitente",

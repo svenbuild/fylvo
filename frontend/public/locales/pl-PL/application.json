@@ -161,7 +161,8 @@
       "disk": "Dysk z folderem danych serwera jest prawie pełny",
       "queue": "Zadania w tle serwera wciąż kończą się niepowodzeniem",
       "database": "Baza danych serwera zgłasza błędy",
-      "mail": "Serwer nie może wysyłać wiadomości e-mail"
+      "mail": "Serwer nie może wysyłać wiadomości e-mail",
+      "checksum": "Plik zapisany na serwerze jest uszkodzony (zobacz dziennik serwera)"
     }
   },
   "fileManager": {
@@ -1116,7 +1117,11 @@
     "open": "Pokaż w folderze",
     "openNamed": "Pokaż {{name}} w folderze",
     "openFolder": "Otwórz folder",
-    "openFolderNamed": "Otwórz folder {{name}}"
+    "openFolderNamed": "Otwórz folder {{name}}",
+    "duplicates": "Pliki o tej samej treści",
+    "duplicatesDes": "Własne pliki w stanie z ostatniego odczytu przez serwer. Nic nie jest tu usuwane.",
+    "duplicatesShow": "Pokaż pliki",
+    "duplicatesMore": "Jest więcej plików o tej treści."
   },
   "activity": {
     "title": "Historia",

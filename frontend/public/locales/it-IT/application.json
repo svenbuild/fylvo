@@ -164,7 +164,8 @@
       "disk": "Il disco con la cartella dati del server è quasi pieno",
       "queue": "Le attività in background del server continuano a non riuscire",
       "database": "Il database del server segnala errori",
-      "mail": "Il server non riesce a inviare email"
+      "mail": "Il server non riesce a inviare email",
+      "checksum": "Un file archiviato sul server è danneggiato (vedi il registro)"
     }
   },
   "fileManager": {
@@ -1178,7 +1179,11 @@
     "open": "Mostra nella cartella",
     "openNamed": "Mostra {{name}} nella cartella",
     "openFolder": "Apri cartella",
-    "openFolderNamed": "Apri la cartella {{name}}"
+    "openFolderNamed": "Apri la cartella {{name}}",
+    "duplicates": "File con lo stesso contenuto",
+    "duplicatesDes": "I tuoi file, come il server li ha letti l'ultima volta. Qui non viene eliminato nulla.",
+    "duplicatesShow": "Mostra file",
+    "duplicatesMore": "Ce ne sono altri con questo contenuto."
   },
   "activity": {
     "title": "Cronologia",
