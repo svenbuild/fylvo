@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Account, APP, launch, png, sleep, startServer, uri } from "../e2e/lib.mjs";
+import { Account, APP, launch, png, sleep, startServer, Tab, uri } from "../e2e/lib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => (args.includes("--" + name) ? args[args.indexOf("--" + name) + 1] : fallback);
@@ -143,12 +143,9 @@ async function measure(program, dir) {
     const name = `upload-${Date.now()}.txt`;
     const file = path.join(work, name);
     fs.writeFileSync(file, "x");
-    await page.mouse.click(1000, 780, { button: "right" });
-    await page.waitForFunction(`(${textShown})("Upload files")`, { polling: 50 });
-    // The menu grows into its place.
-    await sleep(500);
-    const item = await click(page, "Upload files");
-    const [chooser] = await Promise.all([page.waitForFileChooser(), item()]);
+    // Opened like in the browser tests: the menu item must stand still and nothing may cover it.
+    const tab = Object.assign(new Tab(), { page });
+    const [chooser] = await Promise.all([page.waitForFileChooser(), tab.background("Upload files")]);
     // The file shows up before it is there. It counts when the list that was loaded after the upload is shown.
     let uploaded = false;
     const listed = (r) => {
