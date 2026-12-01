@@ -223,6 +223,7 @@ async fn an_upload_of_this_pc_that_was_never_finished_is_taken_up_again() {
         overwrite: false,
         content: None,
         previous_version: String::new(),
+        session_id: None,
         task_id: "t".into(),
         drive_id: d.mount.id.clone(),
     };
@@ -241,6 +242,56 @@ async fn an_upload_of_this_pc_that_was_never_finished_is_taken_up_again() {
     wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
     assert_eq!(d.names(), ["a.txt"]);
     assert!(session().is_none());
+}
+
+/// The server began an upload, its answer got lost: the sync takes it back and starts over.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_whose_begin_was_not_answered_is_taken_up_again() {
+    for base in [None, Some("v1")] {
+        let d = Drive::start().await;
+        d.server.lock().named = true;
+        let a = match base {
+            Some(version) => {
+                d.server.put("a.txt", "as it was in sync", version);
+                d.write_changed("a.txt", version, "mine, changed")
+            }
+            None => d.write("a.txt", "mine, changed"),
+        };
+        d.server.lock().lost.insert("create");
+        let uploader = Uploader::new(d.mount.cr_client.clone(), inventory(), UploaderConfig::default());
+        let previous_version = base.unwrap_or_default().to_string();
+        let params = UploadParams { overwrite: base.is_some(), previous_version, ..d.params(&a) };
+        assert!(uploader.upload(params, NoProgress).await.is_err());
+        let session = || inventory().get_upload_session_by_path(a.to_str().unwrap()).unwrap();
+        let id = session().unwrap().session_id().to_string();
+
+        d.server.lock().lost.clear();
+        d.sync().await.unwrap();
+        wait_for("the upload", || d.server.content("a.txt").as_deref() == Some("mine, changed")).await;
+        wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
+        assert_eq!(d.names(), ["a.txt"]);
+        assert_eq!(d.server.finished(), ["a.txt"]);
+        let cancels: Vec<String> = d.server.lock().log.iter().filter(|l| l.starts_with("cancel")).cloned().collect();
+        assert_eq!(cancels, [format!("cancel {id}")]);
+        wait_for("the session forgotten", || session().is_none()).await;
+    }
+}
+
+/// A begin that never reached the server, while another device uploads there: that is left alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_of_another_device_is_not_taken_back() {
+    let d = Drive::start().await;
+    d.server.lock().named = true;
+    let a = d.write("a.txt", "mine");
+    d.server.lock().down.insert("create");
+    let uploader = Uploader::new(d.mount.cr_client.clone(), inventory(), UploaderConfig::default());
+    assert!(uploader.upload(d.params(&a), NoProgress).await.is_err());
+    d.server.lock().down.clear();
+    d.server.put_unfinished("a.txt", "other", 5);
+    assert!(uploader.upload(d.params(&a), NoProgress).await.is_err());
+    assert!(!d.server.lock().log.contains(&"cancel other".to_string()));
+    assert_eq!(d.server.lock().files["a.txt"].session.as_deref(), Some("other"));
+    assert!(inventory().get_upload_session_by_path(a.to_str().unwrap()).unwrap().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -333,6 +384,7 @@ async fn nothing_is_uploaded_from_a_folder_that_took_the_place_of_the_sync_folde
         overwrite: true,
         content: None,
         previous_version: "v1".into(),
+        session_id: None,
         task_id: "t".into(),
         drive_id: d.mount.id.clone(),
     };
@@ -461,6 +513,7 @@ impl Drive {
             overwrite: false,
             content: LocalStamp::of_path(path).map(|stamp| stamp.encode()),
             previous_version: String::new(),
+            session_id: None,
             task_id: "t".into(),
             drive_id: self.mount.id.clone(),
         }

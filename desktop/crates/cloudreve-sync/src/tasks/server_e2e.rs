@@ -169,6 +169,7 @@ impl Server {
             overwrite: previous.is_some(),
             content: None,
             previous_version: previous.unwrap_or_default().to_string(),
+            session_id: None,
             task_id: uuid::Uuid::new_v4().to_string(),
             drive_id: uuid::Uuid::nil().to_string(),
         };

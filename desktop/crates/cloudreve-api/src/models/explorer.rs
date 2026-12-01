@@ -508,6 +508,10 @@ pub struct UploadSessionRequest {
     pub encryption_supported: Option<Vec<EncryptionCipher>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
+    /// Fylvo: the id the session gets (a new v4 UUID). Older servers choose one themselves: the
+    /// one in the answer counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// Metadata key constants

@@ -72,6 +72,8 @@ pub struct UploadParams {
     pub previous_version: String,
     /// Fylvo: what tells the content that is sent from any other content of the file.
     pub content: Option<String>,
+    /// Fylvo (Linux): the id the upload session gets, if the caller needs to know it before.
+    pub session_id: Option<String>,
     /// Task ID for linking with task queue
     pub task_id: String,
     /// Drive ID
@@ -281,7 +283,11 @@ impl Uploader {
     async fn create_session(&self, params: &UploadParams) -> Result<UploadSession> {
         use cloudreve_api::models::explorer::UploadSessionRequest;
 
+        // Fylvo (Linux): this PC names the session, so it can take back one whose answer got lost.
+        let session_id = cfg!(target_os = "linux")
+            .then(|| params.session_id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string()));
         let request = UploadSessionRequest {
+            session_id: session_id.clone(),
             uri: params.remote_uri.clone(),
             size: params.file_size as i64,
             policy_id: "".to_string(),
@@ -307,6 +313,15 @@ impl Uploader {
             .cr_client
             .create_upload_session(&request)
             .await
+            .inspect_err(|e| {
+                // Fylvo: the server may have begun it all the same.
+                if let Some(id) = session_id.filter(|_| is_without_answer(e)) {
+                    let session = UploadSession::unanswered(params, id);
+                    if let Err(e) = self.inventory.insert_upload_session(&session) {
+                        warn!(target: "uploader", error = %e, "Failed to note an upload without an answer");
+                    }
+                }
+            })
             .context("failed to create upload session")?;
 
         debug!(
@@ -406,11 +421,34 @@ impl Uploader {
         };
         if let Err(e) = self.cr_client.delete_upload_session(&request).await {
             let e = anyhow::Error::from(e);
-            if crate::tasks::upload::is_temporary(&e) {
+            // Whether there is one that was never answered, only the server knows. What it refuses
+            // then is not ours (an older server chose another id): the upload goes on without.
+            let is_over = session.is_unanswered() && is_refusal(&e);
+            if crate::tasks::upload::is_temporary(&e) && !is_over {
                 return Err(e.context("failed to delete the upload session"));
             }
             warn!(target: "uploader", session_id = %session.session_id(), error = %e, "The server has no such upload session");
         }
         Ok(())
     }
+}
+
+/// Fylvo: whether a request may have reached the server without its answer reaching this PC.
+fn is_without_answer(error: &cloudreve_api::error::ApiError) -> bool {
+    use cloudreve_api::error::ApiError;
+    match error {
+        ApiError::RequestError(e) => !e.is_connect() && !e.is_builder(),
+        ApiError::JsonError(_) => true,
+        _ => false,
+    }
+}
+
+/// Fylvo: whether the server answered that it does not do it (not that it cannot now).
+fn is_refusal(error: &anyhow::Error) -> bool {
+    use cloudreve_api::error::ApiError;
+    error.chain().any(|cause| match cause.downcast_ref() {
+        Some(ApiError::LockConflict { .. }) => true,
+        Some(ApiError::ApiError { code, .. }) => (40000..50000).contains(code),
+        _ => false,
+    })
 }

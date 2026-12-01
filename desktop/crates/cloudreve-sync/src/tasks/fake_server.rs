@@ -39,8 +39,13 @@ pub(crate) struct Inner {
     pub log: Vec<String>,
     /// Kinds of requests (as in the log) answered with 503.
     pub down: HashSet<&'static str>,
-    /// Kinds of requests that are carried out, but answered with 503 (`chunk` only).
+    /// Kinds of requests that are carried out, but answered with 503 (`chunk` and `create`).
     pub lost: HashSet<&'static str>,
+    /// Clients may choose the ids of their upload sessions, each once (older servers: not).
+    pub named: bool,
+    used: HashSet<String>,
+    /// A cancel is refused: the file is locked (an older server, asked for an id it does not know).
+    pub locked: bool,
     /// Kinds of requests that are never answered (`create` is carried out, `chunk` is not).
     pub stuck: HashSet<&'static str>,
     /// Kinds of requests whose answer waits until they are taken out (`list` as it was when asked).
@@ -251,7 +256,12 @@ fn create_now(State(server): Shared, Json(request): Json<Value>) -> Response {
         return error(code);
     }
     inner.count += 1;
-    let session = server.session(inner.count);
+    let session = match request["session_id"].as_str().filter(|_| inner.named) {
+        Some(id) if !inner.used.insert(id.to_string()) => return error(409),
+        Some(id) => id.to_string(),
+        None => server.session(inner.count),
+    };
+    let lost = inner.lost.contains("create");
     let size = request["size"].as_u64().unwrap() as usize;
     match inner.files.get_mut(&name) {
         Some(file) if file.folder || request["entity_type"].is_null() => return error(40004),
@@ -272,6 +282,9 @@ fn create_now(State(server): Shared, Json(request): Json<Value>) -> Response {
             };
             inner.files.insert(name.clone(), file);
         }
+    }
+    if lost {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     ok(json!({
         "session_id": session, "expires": 4_000_000_000i64, "chunk_size": 0,
@@ -330,6 +343,7 @@ async fn cancel(State(server): Shared, Json(request): Json<Value>) -> Response {
     let mut inner = server.lock();
     let name = inner.files.iter().find(|(_, f)| f.session.as_deref() == Some(&session)).map(|(n, _)| n.clone());
     match name {
+        None if inner.locked => return error(40073),
         None => return error(404),
         Some(name) if inner.files[&name].version == NO_VERSION => {
             inner.files.remove(&name);

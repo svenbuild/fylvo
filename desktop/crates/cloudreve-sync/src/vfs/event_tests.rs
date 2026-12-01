@@ -259,6 +259,7 @@ async fn the_drive_names_itself_when_it_sends_content() {
             overwrite: false,
             previous_version: String::new(),
             content: None,
+            session_id: None,
             task_id: uuid::Uuid::new_v4().to_string(),
             drive_id: config.id.clone(),
         };

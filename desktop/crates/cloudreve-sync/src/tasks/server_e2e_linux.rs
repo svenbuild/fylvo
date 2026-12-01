@@ -415,6 +415,7 @@ async fn conflicts_and_unfinished_uploads() {
             mime_type: None,
             encryption_supported: None,
             previous: None,
+            session_id: None,
         })
         .await
         .unwrap();
