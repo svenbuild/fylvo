@@ -446,15 +446,19 @@ export function switchSidebarTarget(file?: FileResponse): AppThunk {
 
 // A click opened a folder: the second click of a double click would hit a row of the new listing.
 let folderOpened = false;
-window.addEventListener("click", (e) => (folderOpened = folderOpened && e.detail > 1), true);
-const followsOpening = (e?: React.MouseEvent<HTMLElement>) => !!e && e.detail > 1 && folderOpened;
+const guardOpening = (e: MouseEvent) => {
+  if (e.type == "click" && e.detail < 2) {
+    folderOpened = false;
+  } else if (folderOpened && (e.target as Element).closest?.("[data-fm-index]")) {
+    e.stopPropagation();
+    e.preventDefault();
+  }
+};
+window.addEventListener("click", guardOpening, true);
+window.addEventListener("dblclick", guardOpening, true);
 
 export function fileClicked(index: number, file: FileResponse, e?: React.MouseEvent<HTMLElement>): AppThunk {
   return async (dispatch, _getState) => {
-    if (followsOpening(e)) {
-      e?.stopPropagation();
-      return;
-    }
     const ctrlKeyPressed = e && (e.ctrlKey || e.metaKey || e.shiftKey);
     const isTrash = file.metadata && file.metadata[Metadata.restore_uri];
     const folderClickAction = SessionManager.getWithFallback(UserSettings.FolderClickAction);
@@ -479,9 +483,6 @@ export function fileClicked(index: number, file: FileResponse, e?: React.MouseEv
 
 export function fileDoubleClicked(index: number, file: FileResponse, e?: React.MouseEvent<HTMLElement>): AppThunk {
   return async (dispatch, _getState) => {
-    if (followsOpening(e)) {
-      return;
-    }
     const actionOpt = getActionOpt([file], Viewers);
     if (actionOpt.showOpenAtProvider) {
       dispatch(openAtProvider(index, file));
@@ -507,10 +508,6 @@ export function fileDoubleClicked(index: number, file: FileResponse, e?: React.M
 
 export function fileIconClicked(index: number, file: FileResponse, e?: React.MouseEvent<HTMLElement>): AppThunk {
   return async (dispatch, _getState) => {
-    if (followsOpening(e)) {
-      e?.stopPropagation();
-      return;
-    }
     if (e) {
       e.stopPropagation();
       if (!e.shiftKey) {

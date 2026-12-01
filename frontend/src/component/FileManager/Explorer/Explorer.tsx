@@ -64,10 +64,26 @@ const Explorer = () => {
     dispatch(loadSiteConfig("explorer"));
   }, []);
 
+  // A folder loaded again stays as it is for a moment: on a fast server it is never taken away, and
+  // the place in it is kept.
+  const path = useAppSelector((state) => state.fileManager[fmIndex].path);
+  const shownPath = React.useRef<string | undefined>(undefined);
+  const reloading = loading && shownPath.current === path;
+  const [waited, setWaited] = React.useState(false);
+  useEffect(() => {
+    if (!loading) {
+      shownPath.current = path;
+    }
+    setWaited(false);
+    const timer = reloading ? setTimeout(() => setWaited(true), 150) : undefined;
+    return () => clearTimeout(timer);
+  }, [loading, path]);
+  const showLoading = loading && (!reloading || waited);
+
   const index = useMemo(() => {
     if (showError) {
       return ExplorerPage.Error;
-    } else if (loading || explorerConfigLoading == ConfigLoadState.NotLoaded) {
+    } else if (showLoading || explorerConfigLoading == ConfigLoadState.NotLoaded) {
       return ExplorerPage.Loading;
     } else {
       if (files?.length === 0) {
@@ -89,7 +105,7 @@ const Explorer = () => {
           return ExplorerPage.GridView;
       }
     }
-  }, [loading, showError, explorerConfigLoading, singleFileView, fmIndex, files?.length, layout]);
+  }, [showLoading, showError, explorerConfigLoading, singleFileView, fmIndex, files?.length, layout]);
 
   const enableAreaSelection = index == ExplorerPage.GridView;
 

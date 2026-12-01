@@ -155,7 +155,7 @@ export default abstract class Chunk extends Base {
         await startUpload(chunksToUpload[chunkIndex++]);
       }
     };
-    await Promise.all(Array.from({ length: concurrency }, lane));
+    await Promise.all(Array.from({ length: Math.min(concurrency, chunksToUpload.length) }, lane));
 
     // Throw error immediately if any chunk failed
     if (firstError) {

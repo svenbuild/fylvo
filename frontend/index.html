@@ -112,12 +112,11 @@
               token,
               expires: Date.now() + 30000,
               answer: fetch("/api/v4" + url, { headers: { Authorization: token } })
-                .then((res) => res.json())
+                .then((res) => (res.ok ? res.json() : undefined))
                 .catch(() => undefined),
             };
           };
           ask("/site/config/basic");
-          ask("/fylvo/prefs");
           if (location.pathname == "/home") {
             ask("/site/config/explorer");
           }
