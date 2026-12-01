@@ -283,7 +283,7 @@ func TestLocalSearchMakesADamagedIndexAgain(t *testing.T) {
 		_, err = f.WriteAt(bytes.Repeat([]byte{0xee}, size), int64(page-1)*int64(size))
 		require.NoError(t, err)
 		require.NoError(t, f.Close())
-		x, err := localindex.Open(e.dir)
+		x, err := localindex.Open(e.dir, "")
 		require.NoError(t, err)
 		e.p.index.Store(x)
 		require.True(t, e.p.nextFull.After(time.Now()))
@@ -512,9 +512,48 @@ func TestLocalSearchMakesABrokenIndexAgain(t *testing.T) {
 	e.put("a.txt", "erster", nil)
 	e.walk()
 	e.p.close()
-	require.NoError(t, os.WriteFile(filepath.Join(e.dir, "index.db"), []byte("this is no database, it is something else"), 0600))
+	raw, err := os.ReadFile(filepath.Join(e.dir, "index.db"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(e.dir, "index.db"), append(raw[:100], bytes.Repeat([]byte("x"), 8000)...), 0600))
 	e.walk()
 	require.Len(t, e.found("erster"), 1)
+}
+
+// Never switched on, nothing is looked for, also not where an index would be.
+func TestLocalSearchTouchesNothingUnlessOn(t *testing.T) {
+	e := newSearchEnv(t)
+	e.walk()
+	e.p.close()
+	index := filepath.Join(e.dir, "index.db")
+	old := time.Unix(1, 0)
+	require.NoError(t, os.Chtimes(index, old, old))
+	e.set("fts_enabled", "0")
+	e.set("fts_index_type", "meilisearch")
+	e.p = newLocalSearch(e.dep, e.dir)
+	e.p.step(e.ctx)
+	require.FileExists(t, index)
+
+	// Chosen before and left behind: it is deleted.
+	e.set("fts_index_type", "sqlite")
+	e.p.step(e.ctx)
+	require.NoDirExists(t, e.dir)
+}
+
+// Something else in the place of the index stays, switched on and off.
+func TestLocalSearchLeavesForeignFiles(t *testing.T) {
+	e := newSearchEnv(t)
+	require.NoError(t, os.Mkdir(e.dir, 0700))
+	index := filepath.Join(e.dir, "index.db")
+	require.NoError(t, os.WriteFile(index, []byte("mine"), 0600))
+	e.walk()
+	e.set("fts_enabled", "0")
+	e.p.step(e.ctx)
+	raw, err := os.ReadFile(index)
+	require.NoError(t, err)
+	require.Equal(t, "mine", string(raw))
+	files, err := os.ReadDir(e.dir)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
 }
 
 func TestLocalSearchPages(t *testing.T) {

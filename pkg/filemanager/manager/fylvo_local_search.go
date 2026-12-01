@@ -93,10 +93,12 @@ type (
 		worked                bool
 		// shrinkable: text may have been deleted since all its space was given back.
 		shrinkable bool
-		pause      time.Duration
-		freeSpace  func(dir string) int64
-		open       func(root, path string) (*os.File, error)
-		lstat      func(root, path string) (os.FileInfo, error)
+		// opened: there can be an index since this run; dropped: it was deleted after that.
+		opened, dropped bool
+		pause           time.Duration
+		freeSpace       func(dir string) int64
+		open            func(root, path string) (*os.File, error)
+		lstat           func(root, path string) (os.FileInfo, error)
 		// checking is full while the sources of hits are looked at.
 		checking chan struct{}
 		// stuck is closed when what apart has left behind ends.
@@ -128,7 +130,7 @@ var theLocalSearch atomic.Pointer[localSearch]
 // StartLocalSearch starts the background loop. It ends with ctx; the returned channel is closed when
 // it has ended.
 func StartLocalSearch(ctx context.Context, dep dependency.Dep) <-chan struct{} {
-	p := newLocalSearch(dep, util.DataPath("search-index"))
+	p := newLocalSearch(dep, filepath.Join(util.RelativePath(util.DataFolder), "search-index"))
 	ctx = dep.ForkWithLogger(ctx, p.l)
 	ctx = context.WithValue(ctx, logging.LoggerCtx{}, p.l)
 	theLocalSearch.Store(p)
@@ -404,10 +406,20 @@ func (p *localSearch) step(ctx context.Context) {
 func (p *localSearch) remake() {
 	p.l.Warning("The search index is damaged and is made again.")
 	p.close()
-	if err := localindex.Remove(p.dir); err != nil {
+	if err := localindex.Remove(p.dir, mainDatabase(p.dep)); err != nil {
 		p.l.Warning("Failed to delete the damaged search index: %s", err)
 	}
 	p.nextFull, p.notBefore = time.Time{}, time.Now().Add(localSearchSoon)
+}
+
+// mainDatabase returns the file of the database of Fylvo.
+func mainDatabase(dep dependency.Dep) string {
+	c := dep.ConfigProvider().Database()
+	if c.DatabaseURL == "" {
+		return util.RelativePath(c.DBFile)
+	}
+	path, _, _ := strings.Cut(strings.TrimPrefix(c.DatabaseURL, "file:"), "?")
+	return path
 }
 
 func (p *localSearch) enabled(ctx context.Context) bool {
@@ -418,7 +430,8 @@ func (p *localSearch) enabled(ctx context.Context) bool {
 // drop deletes the index after the search was switched off. The settings are asked for again: one
 // that could not be read looks like one that is off.
 func (p *localSearch) drop(ctx context.Context) error {
-	if p.index.Load() == nil && !util.Exists(p.dir) {
+	// Only an index that can be there is looked for: never switched on, no file is touched.
+	if p.index.Load() == nil && !p.opened && p.dep.SettingProvider().FTSIndexType(ctx) != setting.FTSIndexTypeSQLite || p.dropped {
 		return nil
 	}
 	values, err := p.dep.SettingClient().Gets(ctx, []string{"fts_enabled", "fts_index_type"})
@@ -435,7 +448,9 @@ func (p *localSearch) drop(ctx context.Context) error {
 	p.mu.Lock()
 	clear(p.touched)
 	p.mu.Unlock()
-	return localindex.Remove(p.dir)
+	err = localindex.Remove(p.dir, mainDatabase(p.dep))
+	p.dropped = err == nil || errors.Is(err, localindex.ErrForeign)
+	return err
 }
 
 func (p *localSearch) close() {
@@ -448,8 +463,9 @@ func (p *localSearch) close() {
 }
 
 func (p *localSearch) work(ctx context.Context) error {
+	p.opened, p.dropped = true, false
 	if p.index.Load() == nil {
-		x, err := localindex.Open(p.dir)
+		x, err := localindex.Open(p.dir, mainDatabase(p.dep))
 		if err != nil {
 			return err
 		}

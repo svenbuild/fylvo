@@ -2,6 +2,8 @@ package localindex
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,7 +32,7 @@ func found(t *testing.T, x *Index, owner int, query string) []int {
 }
 
 func TestGermanWords(t *testing.T) {
-	x, err := Open(filepath.Join(t.TempDir(), "search"))
+	x, err := Open(filepath.Join(t.TempDir(), "search"), "")
 	require.NoError(t, err)
 	defer x.Close()
 
@@ -100,7 +102,7 @@ func TestGermanWords(t *testing.T) {
 func TestPutReplacesAndDeleteForgets(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "sea rch?%20&#x")
-	x, err := Open(dir)
+	x, err := Open(dir, mainDB(t))
 	require.NoError(t, err)
 
 	put(t, x, 7, 1, "first version")
@@ -124,15 +126,19 @@ func TestPutReplacesAndDeleteForgets(t *testing.T) {
 
 	// It is kept between runs, and a broken one is made again.
 	require.NoError(t, x.Close())
-	x, err = Open(dir)
+	x, err = Open(dir, mainDB(t))
 	require.NoError(t, err)
 	require.Equal(t, []int{7}, found(t, x, 1, "second"))
 	require.NoError(t, x.Delete(ctx, 7))
 	require.Empty(t, found(t, x, 1, "second"))
 	require.NoError(t, x.Close())
 
-	require.NoError(t, os.WriteFile(filepath.Join(dir, fileName), []byte(strings.Repeat("no database ", 1000)), 0600))
-	x, err = Open(dir)
+	broken, err := os.OpenFile(filepath.Join(dir, fileName), os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = broken.WriteAt([]byte(strings.Repeat("no database ", 1000)), 100)
+	require.NoError(t, err)
+	require.NoError(t, broken.Close())
+	x, err = Open(dir, mainDB(t))
 	require.NoError(t, err)
 	put(t, x, 7, 1, "made again")
 	require.Equal(t, []int{7}, found(t, x, 1, "again"))
@@ -140,20 +146,20 @@ func TestPutReplacesAndDeleteForgets(t *testing.T) {
 	_, err = x.db.Exec("PRAGMA user_version = 99")
 	require.NoError(t, err)
 	require.NoError(t, x.Close())
-	x, err = Open(dir)
+	x, err = Open(dir, mainDB(t))
 	require.NoError(t, err)
 	require.Empty(t, found(t, x, 1, "again"), "an index of another version")
 	require.NoError(t, x.Close())
 
-	require.NoError(t, Remove(dir))
+	require.NoError(t, Remove(dir, ""))
 	require.NoDirExists(t, dir)
-	require.NoError(t, Remove(dir))
+	require.NoError(t, Remove(dir, ""))
 }
 
 // What is deleted does not take space on the disk for ever, and each step is a small one.
 func TestShrink(t *testing.T) {
 	ctx := context.Background()
-	x, err := Open(filepath.Join(t.TempDir(), "search"))
+	x, err := Open(filepath.Join(t.TempDir(), "search"), "")
 	require.NoError(t, err)
 	defer x.Close()
 	ids := make([]int, 40)
@@ -176,6 +182,80 @@ func TestShrink(t *testing.T) {
 		before = after
 	}
 	require.Less(t, size(), full/20, "also the words are gone")
+}
+
+func mainDB(t *testing.T) string {
+	path := filepath.Join(t.TempDir(), "main.db")
+	require.NoError(t, os.WriteFile(path, []byte("main"), 0600))
+	return path
+}
+
+// Only what was made here is used or deleted, whatever the path says.
+func TestForeignFilesStay(t *testing.T) {
+	for name, prepare := range map[string]func(dir, index, main string) error{
+		"another file": func(_, index, _ string) error { return os.WriteFile(index, []byte(strings.Repeat("x", 5000)), 0600) },
+		"another database": func(_, index, _ string) error {
+			db, err := sql.Open("sqlite", index)
+			require.NoError(t, err)
+			_, err = db.Exec("CREATE TABLE users (id)")
+			require.NoError(t, err)
+			return db.Close()
+		},
+		"link":      func(_, index, main string) error { return os.Symlink(main, index) },
+		"hard link": func(_, index, main string) error { return os.Link(main, index) },
+		"log":       func(_, index, _ string) error { return os.WriteFile(index+"-wal", []byte("x"), 0600) },
+		"folder": func(dir, _, main string) error {
+			if err := os.Remove(dir); err != nil {
+				return err
+			}
+			other := filepath.Join(filepath.Dir(dir), "other")
+			x, err := Open(other, "")
+			if err != nil {
+				return err
+			}
+			_ = x.Close()
+			return os.Symlink(other, dir)
+		},
+	} {
+		// The main database even carries the mark, so that the other checks are what stops it.
+		ours := filepath.Join(t.TempDir(), "ours")
+		x, err := Open(ours, "")
+		require.NoError(t, err)
+		require.NoError(t, x.Close())
+		main := filepath.Join(ours, fileName)
+		dir := filepath.Join(t.TempDir(), "search")
+		require.NoError(t, os.Mkdir(dir, 0700))
+		require.NoError(t, prepare(dir, filepath.Join(dir, fileName), main), name)
+		state := func() string {
+			var all strings.Builder
+			for _, d := range []string{dir, ours} {
+				files, err := os.ReadDir(d)
+				require.NoError(t, err)
+				for _, f := range files {
+					raw, _ := os.ReadFile(filepath.Join(d, f.Name()))
+					fmt.Fprintf(&all, "%s %x\n", f.Name(), sha256.Sum256(raw))
+				}
+			}
+			return all.String()
+		}
+		before := state()
+		require.ErrorIs(t, Remove(dir, main), ErrForeign, name)
+		_, err = Open(dir, main)
+		require.ErrorIs(t, err, ErrForeign, name)
+		require.Equal(t, before, state(), name)
+	}
+
+	// Its own index, but a file for backup programs that somebody else wrote.
+	dir := filepath.Join(t.TempDir(), "search")
+	require.NoError(t, os.Mkdir(dir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, cacheTag), []byte("mine"), 0600))
+	x, err := Open(dir, "")
+	require.NoError(t, err)
+	require.NoError(t, x.Close())
+	require.NoError(t, Remove(dir, ""))
+	raw, err := os.ReadFile(filepath.Join(dir, cacheTag))
+	require.NoError(t, err)
+	require.Equal(t, "mine", string(raw))
 }
 
 func TestExcerpt(t *testing.T) {

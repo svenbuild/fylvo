@@ -9,8 +9,10 @@ package localindex
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,6 +24,8 @@ import (
 const (
 	fileName      = "index.db"
 	cacheTag      = "CACHEDIR.TAG"
+	cacheTagText  = "Signature: 8a477f597d28d172789f06886806bc55\n"
+	applicationID = 0x46594c56 // FYLV
 	schemaVersion = 2
 )
 
@@ -57,16 +61,88 @@ type (
 	}
 )
 
-// Open opens the index in dir and makes it if it is missing, broken or from another version.
-func Open(dir string) (*Index, error) {
-	x, err := open(dir)
+// Open opens the index in dir and makes it if it is missing, broken or from another version. main is the
+// database of Fylvo, see owned.
+func Open(dir, main string) (*Index, error) {
+	x, err := open(dir, main)
 	if err == nil || !IsBroken(err) {
 		return x, err
 	}
-	if err := Remove(dir); err != nil {
+	if err := Remove(dir, main); err != nil {
 		return nil, err
 	}
-	return open(dir)
+	return open(dir, main)
+}
+
+// ErrForeign: what lies where the index should be is not known to be one. It is neither used nor deleted.
+var ErrForeign = errors.New("this is not the search index of Fylvo")
+
+// owned tells if dir holds an index that was made here: regular files in a folder that is no link, with
+// applicationID in the head of the database, and none of them is the main database under another name.
+// What is on the way or cannot be told is ErrForeign.
+func owned(dir, main string) (bool, error) {
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("%w: %s", ErrForeign, dir)
+	}
+	mainInfo, _ := os.Stat(main)
+	there := map[string]int64{}
+	for _, name := range []string{fileName, fileName + "-wal", fileName + "-shm"} {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() || mainInfo != nil && os.SameFile(info, mainInfo) {
+			return false, fmt.Errorf("%w: %s", ErrForeign, filepath.Join(dir, name))
+		}
+		there[name] = info.Size()
+	}
+	if size, ok := there[fileName]; size == 0 {
+		if len(there) > 1 || len(there) == 1 && !ok {
+			return false, fmt.Errorf("%w: %s", ErrForeign, dir)
+		}
+		return false, nil
+	}
+
+	f, err := os.Open(filepath.Join(dir, fileName))
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	head := make([]byte, 72)
+	if _, err := io.ReadFull(f, head); err != nil || string(head[:16]) != "SQLite format 3\x00" ||
+		binary.BigEndian.Uint32(head[68:]) != applicationID {
+		return false, fmt.Errorf("%w: %s", ErrForeign, f.Name())
+	}
+	return true, nil
+}
+
+// makeEmpty makes an empty database with applicationID, at once and before anything else is in it.
+func makeEmpty(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	dsn := &url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: "_pragma=journal_mode(memory)"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = db.Exec(fmt.Sprintf("PRAGMA auto_vacuum=incremental; PRAGMA application_id=%d", applicationID))
+	return err
 }
 
 // FreeSpace returns how many bytes can still be written to the disk of dir. It is nil where that is not
@@ -75,8 +151,12 @@ var FreeSpace func(dir string) int64
 
 var errSchema = errors.New("index of another version")
 
-func open(dir string) (*Index, error) {
+func open(dir, main string) (*Index, error) {
 	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	exists, err := owned(dir, main)
 	if err != nil {
 		return nil, err
 	}
@@ -85,12 +165,24 @@ func open(dir string) (*Index, error) {
 	}
 
 	// Backup programs leave folders with this file out if they are told to.
-	if err := os.WriteFile(filepath.Join(dir, cacheTag), []byte("Signature: 8a477f597d28d172789f06886806bc55\n"), 0600); err != nil {
+	tag, err := os.OpenFile(filepath.Join(dir, cacheTag), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err == nil {
+		_, err = tag.WriteString(cacheTagText)
+		if closed := tag.Close(); err == nil {
+			err = closed
+		}
+	}
+	if err != nil && !os.IsExist(err) {
 		return nil, err
 	}
 
 	path := filepath.Join(dir, fileName)
-	dsn := &url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=auto_vacuum(incremental)" +
+	if !exists {
+		if err := makeEmpty(path); err != nil {
+			return nil, err
+		}
+	}
+	dsn := &url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)" +
 		"&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-4096)"}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
@@ -116,9 +208,17 @@ func open(dir string) (*Index, error) {
 	return &Index{db: db, path: path}, nil
 }
 
-// Remove deletes the index in dir. The folder stays if it holds anything else.
-func Remove(dir string) error {
-	for _, name := range []string{fileName + "-wal", fileName + "-shm", fileName, cacheTag} {
+// Remove deletes the index in dir, if it is one, see owned. The folder stays if it holds anything else.
+func Remove(dir, main string) error {
+	if exists, err := owned(dir, main); err != nil || !exists {
+		return err
+	}
+	if tag, err := os.ReadFile(filepath.Join(dir, cacheTag)); err == nil && string(tag) == cacheTagText {
+		if err := os.Remove(filepath.Join(dir, cacheTag)); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{fileName + "-wal", fileName + "-shm", fileName} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
