@@ -18,23 +18,33 @@ import LocalSearchSetting, { LocalSearchIndexType } from "./LocalSearchSetting.t
 
 const MonacoEditor = lazy(() => import("../../../Viewers/CodeViewer/MonacoEditor"));
 
+const StatusInterval = 5000;
+
 const FullTextSearchSetting = () => {
   const { t } = useTranslation("dashboard");
   const { setSettings, values, formRef } = useContext(SettingContext);
   const dispatch = useAppDispatch();
   const { enqueueSnackbar } = useSnackbar();
   const theme = useTheme();
-  const ftsEnabled = isTrueVal(values.fts_enabled);
   const [rebuildLoading, setRebuildLoading] = useState(false);
 
-  // Fylvo: the search without other services, not available with every database.
+  // Fylvo: the search without other services, not available with every database. Chosen and not
+  // available means that there is no search.
   const [localSearch, setLocalSearch] = useState<LocalSearchStatus>();
-  const builtIn = values.fts_index_type == LocalSearchIndexType && localSearch?.available !== false;
+  const builtIn = values.fts_index_type == LocalSearchIndexType;
+  const ftsEnabled = isTrueVal(values.fts_enabled) && !(builtIn && localSearch?.available === false);
   useEffect(() => {
-    dispatch(getLocalSearchStatus())
-      .then(setLocalSearch)
-      .catch(() => {});
-  }, [dispatch]);
+    const load = () => {
+      dispatch(getLocalSearchStatus())
+        .then(setLocalSearch)
+        .catch(() => {});
+    };
+    load();
+    if (ftsEnabled && builtIn) {
+      const timer = setInterval(() => document.hidden || load(), StatusInterval);
+      return () => clearInterval(timer);
+    }
+  }, [dispatch, ftsEnabled, builtIn]);
 
   const switchOn = (): { [key: string]: string } => {
     if (localSearch?.available && !values.fts_meilisearch_endpoint) {
@@ -65,7 +75,7 @@ const FullTextSearchSetting = () => {
                   }
                   label={t("settings.ftsEnable")}
                 />
-                <NoMarginHelperText>{t("settings.ftsEnableDes")}</NoMarginHelperText>
+                <NoMarginHelperText>{t(localSearch?.available ? "settings.ftsEnableLocalDes" : "settings.ftsEnableDes")}</NoMarginHelperText>
               </FormControl>
             </SettingForm>
           </SettingSectionContent>
