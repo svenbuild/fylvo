@@ -142,7 +142,7 @@ internal fun FileList(
                 actions = rememberActions(actionsFor(file)),
                 swipe = rememberSwipe(swipeFor(file)),
                 subtitle = if (state.inTrash) {
-                    trashSubtitle.format(formatDate(file.updatedAt), file.restoreUri?.let { CrUri.displayName(it) } ?: unknown)
+                    trashSubtitle.format(formatDate(file.updatedAt), file.restoreUri?.let { CrUri.parentDisplayName(it) } ?: unknown)
                 } else {
                     fileSubtitle(file)
                 },

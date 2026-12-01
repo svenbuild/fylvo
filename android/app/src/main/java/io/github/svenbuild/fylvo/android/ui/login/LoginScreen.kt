@@ -81,6 +81,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.svenbuild.fylvo.android.R
+import io.github.svenbuild.fylvo.android.util.UiText
 
 /**
  * Sign-in in the same visual language as the file browser: soft filled
@@ -145,6 +146,9 @@ private fun PasswordStep(state: LoginUiState, viewModel: LoginViewModel) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     var showPassword by remember { mutableStateOf(false) }
+    val passwordFocus = remember { FocusRequester() }
+    val wrongPassword = (state.error as? UiText.Res)?.id == R.string.login_wrong_password
+    LaunchedEffect(wrongPassword) { if (wrongPassword) runCatching { passwordFocus.requestFocus() } }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -180,6 +184,7 @@ private fun PasswordStep(state: LoginUiState, viewModel: LoginViewModel) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); viewModel.login() }),
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                modifier = Modifier.focusRequester(passwordFocus),
                 trailing = {
                     IconButton(onClick = { showPassword = !showPassword }) {
                         Icon(
