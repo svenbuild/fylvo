@@ -79,7 +79,7 @@ class TextRepository(
         }
         val svc = if (Connected.isConnected(uri)) api.editService() else api.service()
         val body = encode(text, bom).toRequestBody(OCTET)
-        return svc.putContent(uri, previous.ifEmpty { null }, if (previous.isEmpty()) null else true, body, tag).unwrap()
+        return svc.putContent(uri, previous.ifEmpty { null }, if (previous.isEmpty()) null else true, fileId, body, tag).unwrap()
     }
 
     /**

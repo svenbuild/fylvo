@@ -4,11 +4,13 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import io.github.svenbuild.fylvo.android.R
 import io.github.svenbuild.fylvo.android.api.ApiClient
 import io.github.svenbuild.fylvo.android.api.ApiResponse
 import io.github.svenbuild.fylvo.android.api.FavoritesAddRequest
 import io.github.svenbuild.fylvo.android.api.FavoritesList
 import io.github.svenbuild.fylvo.android.api.FavoritesRemoveRequest
+import io.github.svenbuild.fylvo.android.api.FileObject
 import io.github.svenbuild.fylvo.android.api.FylvoPrefs
 import io.github.svenbuild.fylvo.android.api.MetadataPatch
 import io.github.svenbuild.fylvo.android.api.MetadataPatchRequest
@@ -17,6 +19,9 @@ import io.github.svenbuild.fylvo.android.api.TagInfo
 import io.github.svenbuild.fylvo.android.api.ViewPatchRequest
 import io.github.svenbuild.fylvo.android.data.ApiException
 import io.github.svenbuild.fylvo.android.data.SessionManager
+import io.github.svenbuild.fylvo.android.util.Connected
+import io.github.svenbuild.fylvo.android.util.ErrorText
+import io.github.svenbuild.fylvo.android.util.localized
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,7 +73,7 @@ sealed interface Outcome<out T> {
     /** HTTP 404 or an envelope 404: the server does not have the route. */
     data object Missing : Outcome<Nothing>
     /** The server refused the request with a message (e.g. 40001 for an invalid value). */
-    data class Refused(val code: Int, val message: String) : Outcome<Nothing>
+    data class Refused(val code: Int, val message: String, val innerCodes: List<Int> = emptyList()) : Outcome<Nothing>
     /** Network trouble, server error, unreadable answer, or the session ended meanwhile. */
     data object Failed : Outcome<Nothing>
 }
@@ -86,7 +91,7 @@ internal fun <T> outcomeOf(response: Response<ApiResponse<T>>, emptyOk: Boolean 
         }
         ApiException.CODE_LOGIN_REQUIRED -> throw ApiException(body.code, body.msg)
         404 -> Outcome.Missing
-        else -> Outcome.Refused(body.code, body.msg)
+        else -> Outcome.Refused(body.code, body.msg, body.innerCodes)
     }
 }
 
@@ -363,16 +368,19 @@ class AccountPrefsRepository(
 
     // ---- metadata and view -----------------------------------------------------
 
-    /** Sets or removes metadata of [uris]; reloads the tags afterwards. */
-    suspend fun patchMetadata(uris: List<String>, patches: List<MetadataPatch>): String? = queued("") { tag ->
-        when (val outcome = call(tag, emptyOk = true) { api.service().patchMetadata(MetadataPatchRequest(uris, patches), tag) }) {
+    /** Sets or removes metadata of [files]; reloads the tags afterwards. */
+    suspend fun patchMetadata(files: List<FileObject>, patches: List<MetadataPatch>): String? = queued("") { tag ->
+        val request = MetadataPatchRequest(files.map { it.path }, patches, Connected.idsOf(files).ifEmpty { null })
+        when (val outcome = call(tag, emptyOk = true) { api.service().patchMetadata(request, tag) }) {
             is Outcome.Found -> {
                 val tags = (call(tag) { api.service().tags(tag) } as? Outcome.Found)?.value
                 if (tags != null && session.isCurrent(tag)) _state.update { it.copy(tags = tags) }
                 saveCache(tag, accountKey())
                 null
             }
-            is Outcome.Refused -> outcome.message
+            is Outcome.Refused ->
+                if (ErrorText.CODE_OTHER_FILE in outcome.innerCodes) context.localized().getString(R.string.error_other_file)
+                else outcome.message
             else -> ""
         }
     }

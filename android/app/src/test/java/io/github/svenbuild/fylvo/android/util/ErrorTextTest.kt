@@ -55,6 +55,8 @@ class ErrorTextTest {
         val r = decodeApiResponse(json, serializer<Unit>(), """{"code":40905,"msg":"A file with the same name in different case already exists","data":null}""")
         assertEquals(R.string.error_name_case_taken, idOf(ErrorText.of(ApiException(r.code, r.msg, r.innerCodes))))
         assertEquals(R.string.error_name_case_taken, idFor(40081, inner = listOf(40905)))
+        assertEquals(R.string.error_other_file, idFor(40915))
+        assertEquals(R.string.error_other_file, idFor(40081, inner = listOf(40915)))
     }
 
     @Test

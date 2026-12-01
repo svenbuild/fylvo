@@ -41,7 +41,7 @@ class FolderBackupTest {
         override suspend fun namesIn(folder: String) = files.filter { !it.trashed && CrUri.parent(it.path) == folder }.map { CrUri.fileName(it.path) }.toSet()
         override suspend fun sameContent(remote: FileObject, local: File) = at(remote.path)!!.bytes == local.readText()
         override suspend fun cancel(sessionId: String, uri: String): Int? { cancelled += sessionId; open.remove(sessionId); return 0 }
-        override suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, onSession: (String, String, String) -> Unit) {
+        override suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, fileId: String, onSession: (String, String, String) -> Unit) {
             if (offline) throw IOException()
             refuse[name]?.let { throw ApiException(it, "refused") }
             val path = CrUri.join(folder, name)
@@ -50,6 +50,8 @@ class FolderBackupTest {
             if (previous.isEmpty() && there != null) throw ApiException(ApiException.CODE_OBJECT_EXISTS, "exists")
             if (previous.isNotEmpty() && there == null) throw ApiException(40904, "gone")
             if (previous.isNotEmpty() && there!!.entity != previous) throw ApiException(40076, "stale")
+            // As the server does: never over another file, also when it has the same version.
+            if (previous.isNotEmpty()) assertEquals(there!!.id, fileId) else assertEquals("", fileId)
             val entity = "e${++n}"
             onSession("s$n", path, entity)
             if (there == null) files += Stored("f$n", path, entity, file.readText())

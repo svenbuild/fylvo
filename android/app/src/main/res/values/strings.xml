@@ -311,6 +311,7 @@
     <string name="error_locked_upload">This file is being uploaded or edited right now. Please try again later. Unfinished uploads are removed automatically after 48 hours.</string>
     <string name="error_not_found">This file or folder no longer exists. Please refresh the list.</string>
     <string name="error_exists">A file or folder with this name already exists here.</string>
+    <string name="error_other_file">Some items were replaced in the meantime and were left as they are. The list is up to date now.</string>
     <string name="error_name_case_taken">A file or folder with the same name in different upper and lower case already exists here.</string>
     <string name="error_quota">There is not enough storage space left.</string>
     <string name="error_permission">You don\'t have permission to do this.</string>

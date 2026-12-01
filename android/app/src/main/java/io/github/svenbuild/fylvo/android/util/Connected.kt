@@ -69,9 +69,12 @@ object Connected {
 
     private fun writable(file: FileObject, bit: Int): Boolean = !isUnusable(file) && Permissions.enabled(file.capability, bit)
 
-    /** The `ids` the server needs for rename, move and delete: listed path to row id. */
+    /**
+     * The `ids` of a change: listed path to row id. The server changes exactly these rows, or
+     * refuses one whose address is another file's now (40915). Required in a connected storage.
+     */
     fun idsOf(rows: Collection<FileObject>): Map<String, String> =
-        rows.filter { isConnected(it.path) && it.id.isNotEmpty() }.associate { it.path to it.id }
+        rows.filter { it.id.isNotEmpty() }.associate { it.path to it.id }
 
     /** At most this many addresses go into one request. */
     const val BATCH_LIMIT = 100
