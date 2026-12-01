@@ -46,6 +46,8 @@ class TextEditorViewModel(
     private val drafts: DraftStore,
     /** The account drafts belong to (a hash). */
     private val accountHash: suspend () -> String,
+    /** Ends the session the server no longer accepts; the app returns to the sign-in. */
+    private val onSessionExpired: suspend () -> Unit,
     /** A working copy of the offline editing is open for this file (then the app does not save). */
     private val hasWorkingCopy: (FileObject) -> Boolean,
 ) : ViewModel() {
@@ -67,6 +69,8 @@ class TextEditorViewModel(
         val unsavedNew: Boolean = false,
         val conflict: Conflict? = null,
         val message: UiText? = null,
+        /** The sign-in expired, the app is on its way to it: the text is kept and does not change any more. */
+        val expired: Boolean = false,
         /** True once something was saved (the list behind is refreshed on close). */
         val wroteSomething: Boolean = false,
     )
@@ -146,7 +150,7 @@ class TextEditorViewModel(
         } catch (ex: kotlinx.coroutines.CancellationException) {
             throw ex
         } catch (ex: Exception) {
-            if (edit !== e) return
+            if (edit !== e || signInAgain(e, ex)) return
             // The file cannot be read, its unsaved text can.
             if (draft != null) {
                 e.fileId = draft.fileId
@@ -258,11 +262,31 @@ class TextEditorViewModel(
         job = null
         draftJob?.cancel()
         draftJob = null
-        edit?.let(::dropDraft)
+        // One that was not shown yet, or waits for the sign-in, was not discarded.
+        edit?.takeUnless { _state.value.loading || _state.value.expired }?.let(::dropDraft)
         edit = null
         opened = null
         text.setTextAndPlaceCursorAtEnd("")
         _state.value = State(target = null, loading = false)
+    }
+
+    /**
+     * After an expired sign-in back to it, once the unsaved text is written as a draft. False: the
+     * sign-in did not expire, or the text cannot be kept (then the editor stays with it).
+     */
+    private suspend fun signInAgain(e: Edit, ex: Exception): Boolean {
+        // The request for the text's address answers it as the reason of one file.
+        val refused = ex is ApiException && ApiException.CODE_LOGIN_REQUIRED in ex.innerCodes + ex.code
+        if (!refused || !texts.signInExpired(e.tag)) return false
+        _state.update { it.copy(expired = true) }
+        keepDraft()
+        val content = text.text.toString()
+        if (content != _state.value.saved && drafts.list(e.account).none { it.key == e.draftKey && it.text == content }) {
+            _state.update { it.copy(expired = false) }
+            return false
+        }
+        onSessionExpired()
+        return true
     }
 
     fun dismissConflict() = _state.update { it.copy(conflict = null) }
@@ -304,7 +328,7 @@ class TextEditorViewModel(
             } catch (ex: kotlinx.coroutines.CancellationException) {
                 throw ex
             } catch (ex: ApiException) {
-                if (edit !== e) return@launch
+                if (edit !== e || signInAgain(e, ex)) return@launch
                 val conflict = when {
                     ex.code == TextRepository.CODE_STALE -> Conflict.CHANGED
                     ex.code == TextRepository.CODE_GONE -> Conflict.GONE
@@ -317,7 +341,7 @@ class TextEditorViewModel(
             } catch (ex: Exception) {
                 if (edit === e) _state.update { it.copy(message = userError(ex)) }
             } finally {
-                if (edit === e) _state.update { it.copy(saving = false) }
+                if (edit === e) _state.update { it.copy(saving = it.expired) }
             }
         }
     }

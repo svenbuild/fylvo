@@ -142,6 +142,17 @@ class TextRepository(
         throw last ?: ApiException(ApiException.CODE_OBJECT_EXISTS, "No free name")
     }
 
+    /** Whether this server refuses the sign-in (another host, such as an upload's storage, answers 401 too). */
+    suspend fun signInExpired(tag: SessionTag): Boolean = try {
+        ensure(tag)
+        files.folderInfo(CrUri.MY_PREFIX)
+        false
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        (e as? ApiException)?.code == ApiException.CODE_LOGIN_REQUIRED
+    }
+
     companion object {
         /** The largest file the app edits (a bigger text makes the editor slow on a phone). */
         const val MAX_BYTES = 256L * 1024

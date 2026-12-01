@@ -79,9 +79,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -231,7 +233,7 @@ fun FilesScreen(
     val groupArchive = accountState.group(Permissions.GROUP_ARCHIVE)
     // Fylvo 1.6: the text editor; its view model keeps the text when the phone is turned.
     val editor = androidx.lifecycle.viewmodel.compose.viewModel(key = "text-editor") {
-        io.github.svenbuild.fylvo.android.ui.editor.TextEditorViewModel(app.texts, app.sessionManager, app.drafts, prefsRepo::accountHash) { f -> viewModel.state.value.editOf(f) != null }
+        io.github.svenbuild.fylvo.android.ui.editor.TextEditorViewModel(app.texts, app.sessionManager, app.drafts, prefsRepo::accountHash, { app.endSession(expired = true) }) { f -> viewModel.state.value.editOf(f) != null }
     }
     val editorState by editor.state.collectAsState()
     /** Fylvo 1.6: "New text file" / "New Markdown note" asks for a name first. */
@@ -292,6 +294,7 @@ fun FilesScreen(
 
     var pendingUpload by remember { mutableStateOf<PendingUpload?>(null) }
     val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
 
     /** Fylvo: the folder an upload was started in; kept when Android recreates the app behind the picker. */
     var uploadTarget by rememberSaveable { mutableStateOf<String?>(null) }
@@ -465,6 +468,8 @@ fun FilesScreen(
 
     /** In-app viewer for media, PDFs and text; everything else goes to the system. */
     fun openFile(file: FileObject, alone: Boolean = false) {
+        // The keyboard of the search would stay over the file.
+        focusManager.clearFocus()
         // Fylvo: an unfinished upload has no content yet; its sheet says so.
         if (file.isUploading) {
             sheetTarget = file
@@ -1251,6 +1256,9 @@ fun FilesScreen(
     var leftDraft by remember { mutableStateOf<io.github.svenbuild.fylvo.android.data.Draft?>(null) }
     LaunchedEffect(Unit) { leftDraft = runCatching { editor.leftDrafts().firstOrNull() }.getOrNull() }
     leftDraft?.let { draft ->
+        // Not "Discard", which would come first.
+        val firstFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
         AlertDialog(
             onDismissRequest = { leftDraft = null },
             title = { Text(stringResource(R.string.editor_draft_title)) },
@@ -1267,7 +1275,7 @@ fun FilesScreen(
                         )
                         editor.open(target)
                     }
-                }) { Text(stringResource(R.string.editor_keep_editing)) }
+                }, modifier = Modifier.focusRequester(firstFocus)) { Text(stringResource(R.string.editor_keep_editing)) }
             },
             dismissButton = {
                 TextButton(onClick = { leftDraft = null; editor.discardDraft(draft) }) {

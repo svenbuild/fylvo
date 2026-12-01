@@ -38,6 +38,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -106,6 +108,7 @@ fun TextEditorScreen(viewModel: TextEditorViewModel, onClose: (wroteSomething: B
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Scaffold(
+            modifier = Modifier.imePadding(),
             topBar = {
                 TopAppBar(
                     title = { Text(shown.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -132,7 +135,7 @@ fun TextEditorScreen(viewModel: TextEditorViewModel, onClose: (wroteSomething: B
             },
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            Box(Modifier.fillMaxSize().padding(padding)) {
                 when {
                     state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     state.loadError != null -> Text(
@@ -143,6 +146,7 @@ fun TextEditorScreen(viewModel: TextEditorViewModel, onClose: (wroteSomething: B
                     preview && markdown -> MarkdownPreview(viewModel.text.text.toString())
                     else -> BasicTextField(
                         state = viewModel.text,
+                        readOnly = state.expired,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(
                             color = MaterialTheme.colorScheme.onSurface,
                             fontFamily = if (code) FontFamily.Monospace else MaterialTheme.typography.bodyLarge.fontFamily,
@@ -156,6 +160,9 @@ fun TextEditorScreen(viewModel: TextEditorViewModel, onClose: (wroteSomething: B
     }
 
     if (askLeave) {
+        // Not "Discard", which would come first.
+        val firstFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
         AlertDialog(
             onDismissRequest = { askLeave = false },
             title = { Text(stringResource(R.string.editor_unsaved_title)) },
@@ -168,7 +175,7 @@ fun TextEditorScreen(viewModel: TextEditorViewModel, onClose: (wroteSomething: B
                     TextButton(enabled = !state.saving, onClick = { askLeave = false; onClose(state.wroteSomething) }) {
                         Text(stringResource(R.string.editor_discard), color = MaterialTheme.colorScheme.error)
                     }
-                    TextButton(onClick = { askLeave = false }) { Text(stringResource(R.string.editor_keep_editing)) }
+                    TextButton(onClick = { askLeave = false }, modifier = Modifier.focusRequester(firstFocus)) { Text(stringResource(R.string.editor_keep_editing)) }
                 }
             },
         )
