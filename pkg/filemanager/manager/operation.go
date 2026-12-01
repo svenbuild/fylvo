@@ -145,13 +145,10 @@ func (m *manager) Rename(ctx context.Context, path *fs.URI, newName string) (fs.
 }
 
 func (m *manager) MoveOrCopy(ctx context.Context, src []*fs.URI, dst *fs.URI, isCopy bool, opts ...fs.Option) error {
+	// Fylvo: a batch of which some were refused has changed the others.
 	indexDiff, err := m.fs.MoveOrCopy(ctx, src, dst, isCopy, opts...)
-	if err != nil {
-		return err
-	}
-
 	m.processIndexDiff(ctx, indexDiff)
-	return nil
+	return err
 }
 
 func (m *manager) SoftDelete(ctx context.Context, path ...*fs.URI) error {
@@ -208,10 +205,8 @@ func (m *manager) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option)
 		return m.SoftDelete(ctx, path...)
 	}
 
-	staleEntities, indexDiff, err := m.fs.Delete(ctx, path, fs.WithUnlinkOnly(o.UnlinkOnly), fs.WithSysSkipSoftDelete(o.SysSkipSoftDelete))
-	if err != nil {
-		return err
-	}
+	// Fylvo: a batch of which some were refused has deleted the others.
+	staleEntities, indexDiff, deleteErr := m.fs.Delete(ctx, path, fs.WithUnlinkOnly(o.UnlinkOnly), fs.WithSysSkipSoftDelete(o.SysSkipSoftDelete))
 
 	m.l.Debug("New stale entities: %v", staleEntities)
 
@@ -234,7 +229,7 @@ func (m *manager) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option)
 		m.processIndexDiff(ctx, indexDiff)
 	}
 
-	return nil
+	return deleteErr
 }
 
 func (m *manager) Walk(ctx context.Context, path *fs.URI, depth int, f fs.WalkFunc, opts ...fs.Option) error {
