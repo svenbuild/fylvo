@@ -124,7 +124,7 @@ bash -euc '
   B=$HOME/fylvo-backup-$(date +%F-%H%M%S).tar.gz
   docker compose stop fylvo
   trap "docker compose start fylvo" EXIT
-  sudo sh -c "umask 077 && tar -czf $B.part -C $HOME fylvo && mv $B.part $B"
+  sudo sh -c "umask 077 && tar -czf $B.part --exclude=fylvo/data/search-index -C $HOME fylvo && mv $B.part $B"
   echo "Backup: $B"
 '
 ```
@@ -276,3 +276,17 @@ Fylvo checks every connection to a provider and refuses internal addresses. If t
 out through a proxy (`HTTPS_PROXY`), the proxy decides which targets are reachable: Fylvo can
 only check the address and its own name lookup, so the proxy itself has to block internal
 addresses.
+
+## 7. Search in the content of files
+
+An admin switches it on under File system, Full-text search. Fylvo then reads text files, web
+pages, PDFs and documents of Office and LibreOffice on local storage in the background, one after
+the other, and everybody finds their own files by what is in them. Encrypted files and scanned
+pictures are left out, and of a long document the first 512 KB of text count. It needs SQLite as
+the database, which is the default; with another one, Meilisearch and Tika can be set up instead.
+
+The index is in `data/search-index`, apart from the database, and needs about four times as much space as
+the text in the files. It holds that text, so protect it like the files. A backup does not need it
+(the one of step 3 leaves it out, and the folder is marked with `CACHEDIR.TAG`): if it is missing or
+broken, Fylvo makes it again. Indexing stops while less than 1 GB of disk space is free. Switching
+the search off deletes the index.
