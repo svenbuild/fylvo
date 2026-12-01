@@ -261,9 +261,6 @@ func (m *manager) Upload(ctx context.Context, req *fs.UploadRequest, policy *ent
 	}
 
 	if err := d.Put(ctx, req); err != nil {
-		if errors.Is(err, ErrUploadEnded) {
-			return ErrUploadEnded
-		}
 		return serializer.NewError(serializer.CodeIOFailed, "Failed to upload file", err)
 	}
 
@@ -306,12 +303,20 @@ func (m *manager) MarkChunkUploaded(ctx context.Context, session *fs.UploadSessi
 	// Idempotent add: recording the same chunk index twice is a no-op.
 	fresh.ChunksReceived[chunkIndex] = struct{}{}
 
-	fresh.Completing = fresh.Completing || len(fresh.ChunksReceived) >= total
+	// Fylvo: closed before the session says so, so no request sees the one without the other.
+	gate := uploadGate(sessionID)
+	if !alreadyComplete && len(fresh.ChunksReceived) >= total {
+		fresh.Completing = true
+		gate.set(true, false)
+	}
 
 	// Persist the updated tracker unconditionally so retries, subsequent
 	// chunks, and completion state survive across requests.
 	ttl := max(1, int(time.Until(fresh.Props.ExpireAt).Seconds()))
 	if err := m.kv.Set(UploadSessionCachePrefix+sessionID, fresh, ttl); err != nil {
+		if fresh.Completing && !alreadyComplete {
+			gate.set(false, false)
+		}
 		return false, fmt.Errorf("failed to persist upload session progress: %w", err)
 	}
 

@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/gob"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +22,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -149,7 +154,7 @@ func TestLatePartDoesNotChangeThePublishedFile(t *testing.T) {
 
 			codes := []int{last(), first()}
 			require.Equal(t, published, e.stored())
-			require.Equal(t, []int{serializer.CodeUploadSessionExpired, serializer.CodeUploadSessionExpired}, codes)
+			require.Equal(t, []int{0, 0}, codes)
 			require.Equal(t, serializer.CodeUploadSessionExpired, e.part(2, "ZZ"))
 			require.Equal(t, published, e.stored())
 
@@ -215,7 +220,7 @@ func TestCutOffPart(t *testing.T) {
 		require.Zero(t, e.part(1, "4567"))
 		require.Zero(t, e.part(0, "0123"))
 		require.Equal(t, "0123456789", e.stored())
-		require.Equal(t, serializer.CodeUploadSessionExpired, hanging())
+		require.Zero(t, hanging())
 		require.Equal(t, "0123456789", e.stored())
 	})
 }
@@ -279,5 +284,164 @@ func TestPartsAtOnce(t *testing.T) {
 			}
 			e.start(e.encrypted, entityType)
 		}
+	})
+}
+
+// startedBody tells when the server begins to read it, after it let the request in.
+type startedBody struct {
+	io.ReadCloser
+	once    sync.Once
+	started func()
+}
+
+func (b *startedBody) Read(p []byte) (int, error) {
+	b.once.Do(b.started)
+	return b.ReadCloser.Read(p)
+}
+
+// serve answers the parts over HTTP.
+func (e *partsEnv) serve(started func(index int)) func(index int, body io.Reader, length int) int {
+	engine := gin.New()
+	engine.ContextWithFallback = true
+	engine.POST("/:sessionId/:index", func(c *gin.Context) {
+		c.Request = c.Request.WithContext(e.as(e.alex).Request.Context())
+		service := &UploadService{}
+		err := c.ShouldBindUri(service)
+		if err == nil {
+			c.Request.Body = &startedBody{ReadCloser: c.Request.Body, started: func() { started(service.Index) }}
+			err = service.LocalUpload(c)
+		}
+		code := 0
+		if err != nil {
+			code = serializer.Err(e.ctx, err).Code
+		}
+		c.JSON(http.StatusOK, gin.H{"code": code})
+	})
+	server := httptest.NewServer(engine)
+	e.t.Cleanup(server.Close)
+	return func(index int, body io.Reader, length int) int {
+		req, err := http.NewRequest(http.MethodPost, server.URL+"/"+e.id+"/"+strconv.Itoa(index), body)
+		assert.NoError(e.t, err)
+		req.ContentLength = int64(length)
+		res, err := http.DefaultClient.Do(req)
+		if !assert.NoError(e.t, err) {
+			return -1
+		}
+		defer res.Body.Close()
+		answer := struct{ Code int }{Code: -1}
+		assert.NoError(e.t, json.NewDecoder(res.Body).Decode(&answer))
+		return answer.Code
+	}
+}
+
+// A part is repeated because the answer to it got lost, and another one completes the upload meanwhile.
+func TestRepeatedPartOverHTTP(t *testing.T) {
+	const size, half = 512 << 10, 256 << 10
+	for _, held := range []bool{false, true} {
+		for _, repeated := range []byte{'a', 'x'} { // the same bytes and others
+			for _, failing := range []bool{false, true} {
+				t.Run(fmt.Sprintf("held=%v bytes=%c failing=%v", held, repeated, failing), func(t *testing.T) {
+					e := newPartsEnv(t, false)
+					policy := e.client.StoragePolicy.GetX(e.ctx, 1)
+					policy.Settings.ChunkSize = half
+					policy.Update().SetSettings(policy.Settings).ExecX(e.ctx)
+					e.uri, _ = fs.NewUriFromString("cloudreve://my/big.bin")
+					created, err := (&CreateUploadSessionService{Uri: e.uri.String(), Size: size}).Create(e.as(e.alex))
+					require.NoError(t, err)
+					e.id = created.SessionID
+					reading := make(chan struct{})
+					var parts0 atomic.Int32
+					send := e.serve(func(index int) {
+						if index == 0 && parts0.Add(1) == 2 {
+							close(reading)
+						}
+					})
+					part := func(b byte) []byte { return bytes.Repeat([]byte{b}, half) }
+					require.Zero(t, send(0, bytes.NewReader(part('a')), half))
+
+					// Let in before the completion: its body stops after the first bytes.
+					body, w := io.Pipe()
+					late := make(chan int, 1)
+					go func() { late <- send(0, body, half) }()
+					_, err = w.Write(part('a')[:64<<10])
+					require.NoError(t, err)
+					<-reading
+					finishLate := func() int {
+						_, _ = w.Write(part(repeated)[64<<10:])
+						_ = w.Close()
+						return <-late
+					}
+
+					completing, goOn := make(chan struct{}), make(chan struct{})
+					var once sync.Once
+					e.client.Entity.Use(func(next ent.Mutator) ent.Mutator {
+						return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+							once.Do(func() { close(completing) })
+							if held {
+								<-goOn
+							}
+							if failing {
+								return nil, context.Canceled
+							}
+							return next.Mutate(ctx, m)
+						})
+					})
+					last := make(chan int, 1)
+					go func() { last <- send(1, bytes.NewReader(part('b')), half) }()
+					<-completing
+					if held {
+						// The answer comes while the completion runs.
+						code := finishLate()
+						close(goOn)
+						require.Zero(t, code)
+					}
+					code := <-last
+					if failing {
+						require.NotZero(t, code)
+					} else {
+						require.Zero(t, code)
+					}
+					if !held {
+						want := 0
+						if failing {
+							want = serializer.CodeUploadSessionExpired
+						}
+						require.Equal(t, want, finishLate())
+					}
+					if !failing {
+						require.True(t, e.stored() == string(part('a'))+string(part('b')))
+					}
+					require.Equal(t, serializer.CodeUploadSessionExpired, send(0, bytes.NewReader(part('x')), half))
+				})
+			}
+		}
+	}
+}
+
+// A part that is repeated once the completion runs, which has not come to the lock of the file yet.
+func TestRepeatedPartWhileCompleting(t *testing.T) {
+	eachStorage(t, func(t *testing.T, e *partsEnv) {
+		require.Zero(t, e.part(0, "0123"))
+		require.Zero(t, e.part(1, "4567"))
+		completing, goOn := make(chan struct{}), make(chan struct{})
+		var held atomic.Bool
+		e.client.File.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+			return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+				if session, _ := e.session(); session.Completing && held.CompareAndSwap(false, true) {
+					close(completing)
+					<-goOn
+				}
+				return next.Query(ctx, q)
+			})
+		}))
+		last := make(chan int, 1)
+		go func() { last <- e.part(2, "89") }()
+		<-completing
+		again, short := e.part(1, "wxyz"), e.send(1, 4, io.NopCloser(bytes.NewBufferString("wx")))
+		wrong := e.part(1, "wxy")
+		close(goOn)
+		require.Zero(t, <-last)
+		require.Equal(t, "0123456789", e.stored())
+		require.Equal(t, []int{0, serializer.CodeIOFailed, serializer.CodeInvalidContentLength}, []int{again, short, wrong})
 	})
 }

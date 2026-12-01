@@ -143,8 +143,8 @@ func (service *UploadService) LocalUpload(c *gin.Context) error {
 		return serializer.NewError(serializer.CodeUploadSessionExpired, "", nil)
 	}
 
-	// Fylvo: the gate stops the requests let in before the completion began, this the later ones.
-	if uploadSession.Completing {
+	// Fylvo: nothing is stored any more after a completion that failed.
+	if gate.Ended(&uploadSession) {
 		return manager.ErrUploadEnded
 	}
 
@@ -210,10 +210,13 @@ func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.Uploa
 	if err != nil {
 		return err
 	}
+	if gate.Ended(session) {
+		return manager.ErrUploadEnded
+	}
 	if allReceived {
-		gate.Close()
 		_, err := m.CompleteUpload(c, session)
 		if err != nil {
+			gate.Fail()
 			return fmt.Errorf("failed to complete upload: %w", err)
 		}
 	}

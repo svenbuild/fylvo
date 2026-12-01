@@ -56,6 +56,16 @@ func TrackUploadRequest(sessionID string) (*UploadGate, func()) {
 	}
 }
 
+// uploadGate returns the gate of the requests that run for the session.
+func uploadGate(sessionID string) *UploadGate {
+	uploadRequests.Lock()
+	defer uploadRequests.Unlock()
+	if gate := uploadRequests.running[sessionID]; gate != nil {
+		return gate
+	}
+	return &UploadGate{}
+}
+
 func uploadRequestRunning(sessionID string) bool {
 	uploadRequests.Lock()
 	defer uploadRequests.Unlock()
