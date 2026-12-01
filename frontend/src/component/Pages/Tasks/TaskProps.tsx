@@ -80,7 +80,6 @@ const TaskProps = ({ task }: TaskPropsProps) => {
         value={<TimeBadge variant={"inherit"} datetime={task.created_at} />}
       />
       <TaskPropsBlock label={t("setting.taskStatus")} value={status} />
-      <TaskPropsBlock label={t("modals.processNode")} value={task.node?.name ?? "-"} />
       {task.summary?.props.src && (
         <TaskPropsBlock
           label={t("setting.input")}

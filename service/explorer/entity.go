@@ -18,7 +18,6 @@ type (
 	EntityDownloadService      struct {
 		Name       string `uri:"name" binding:"required"`
 		SpeedLimit int64  `uri:"speed"`
-		Src        string `uri:"src"`
 	}
 )
 

@@ -11,7 +11,6 @@ import Base, { MessageColor, rejectUpload, Status } from "./uploader/base";
 import Local from "./uploader/local";
 import OneDrive from "./uploader/onedrive";
 import ResumeHint from "./uploader/placeholder";
-import Remote from "./uploader/remote";
 import S3 from "./uploader/s3";
 import {
   cleanupResumeCtx,
@@ -159,8 +158,6 @@ export default class UploadManager {
     switch (task.policy.type) {
       case PolicyType.local:
         return new Local(task, this);
-      case PolicyType.remote:
-        return new Remote(task, this);
       case PolicyType.onedrive:
         return new OneDrive(task, this);
       case PolicyType.s3:

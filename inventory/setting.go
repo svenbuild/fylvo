@@ -508,7 +508,6 @@ var DefaultSettings = map[string]string{
 	"maxEditSize":                                `52428800`,
 	"archive_timeout":                            `600`,
 	"upload_session_timeout":                     `86400`,
-	"slave_api_timeout":                          `60`,
 	"folder_props_timeout":                       `300`,
 	"chunk_retries":                              `5`,
 	"use_temp_chunk_buffer":                      `1`,
@@ -553,7 +552,6 @@ var DefaultSettings = map[string]string{
 	"thumb_width":                                "400",
 	"thumb_height":                               "300",
 	"thumb_entity_suffix":                        "{blob_path}/{blob_name}._thumb",
-	"thumb_slave_sidecar_suffix":                 "._thumb_sidecar",
 	"thumb_encode_method":                        "jpg",
 	"thumb_gc_after_gen":                         "0",
 	"thumb_pregen_enabled":                       "1", // Fylvo: thumbnails made ahead of time, see manager/fylvo_thumb_pregen.go

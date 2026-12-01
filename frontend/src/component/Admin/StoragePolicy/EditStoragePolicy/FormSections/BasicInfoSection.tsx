@@ -4,7 +4,6 @@ import {
   Collapse,
   FormControl,
   FormControlLabel,
-  Link,
   ListItemText,
   SelectChangeEvent,
   Typography,
@@ -12,7 +11,6 @@ import {
 import { useSnackbar } from "notistack";
 import { useCallback, useContext, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { Link as RouterLink } from "react-router-dom";
 import { createStoragePolicyCors, getOneDriveDriverRoot } from "../../../../../api/api";
 import { StoragePolicy } from "../../../../../api/dashboard";
 import { PolicyType } from "../../../../../api/explorer";
@@ -23,7 +21,6 @@ import { SquareMenuItem } from "../../../../FileManager/ContextMenu/ContextMenu"
 import SettingForm from "../../../../Pages/Setting/SettingForm";
 import { Code } from "../../../../Common/Code.tsx";
 import { EndpointInput } from "../../../Common/EndpointInput";
-import NodeSelectionInput from "../../../Common/NodeSelectionInput";
 import { NoMarginHelperText, SettingSection, SettingSectionContent } from "../../../Settings/Settings";
 import { PolicyPropsMap } from "../../StoragePolicySetting";
 import GraphEndpointSelection from "../../Wizards/OneDrive/GraphEndpointSelection";
@@ -55,13 +52,6 @@ const BasicInfoSection = () => {
   const onNameChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       setPolicy((p: StoragePolicy) => ({ ...p, name: e.target.value }));
-    },
-    [setPolicy],
-  );
-
-  const onNodeChange = useCallback(
-    (value: number) => {
-      setPolicy((p: StoragePolicy) => ({ ...p, node_id: value > 0 ? value : undefined }));
     },
     [setPolicy],
   );
@@ -306,18 +296,6 @@ const BasicInfoSection = () => {
               </FormControl>
             </SettingForm>
           </>
-        )}
-        {values.type === PolicyType.remote && (
-          <SettingForm title={t("policy.node")} lgWidth={5}>
-            <NodeSelectionInput fullWidth required value={values.node_id ?? 0} onChange={onNodeChange} />
-            <NoMarginHelperText>
-              <Trans
-                i18nKey="policy.nodeDes"
-                ns="dashboard"
-                components={[<Link component={RouterLink} to="/admin/node" />]}
-              />
-            </NoMarginHelperText>
-          </SettingForm>
         )}
         {isS3 && (
           <SettingForm title={t("policy.corsSettingStep")} lgWidth={5}>

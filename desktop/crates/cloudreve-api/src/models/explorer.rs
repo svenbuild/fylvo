@@ -178,7 +178,6 @@ impl Share {
 pub enum PolicyType {
     #[default]
     Local,
-    Remote,
     Onedrive,
     S3,
     #[serde(rename = "load_balance")]

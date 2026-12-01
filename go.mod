@@ -9,7 +9,6 @@ require (
 	github.com/Masterminds/semver/v3 v3.3.1
 	github.com/aws/aws-sdk-go v1.34.0
 	github.com/bodgit/sevenzip v1.6.0
-	github.com/cloudflare/cfssl v1.6.1
 	github.com/dhowden/tag v0.0.0-20230630033851-978a0926ee25
 	github.com/dsoprea/go-exif/v3 v3.0.1
 	github.com/dsoprea/go-heic-exif-extractor v0.0.0-20210512044107-62067e44c235
@@ -55,6 +54,13 @@ require (
 	golang.org/x/time v0.12.0
 	golang.org/x/tools v0.52.0
 	modernc.org/sqlite v1.63.0
+)
+
+require (
+	github.com/sergi/go-diff v1.2.0 // indirect
+	github.com/smartystreets/assertions v1.0.0 // indirect
+	github.com/smartystreets/goconvey v1.6.4 // indirect
+	gopkg.in/ini.v1 v1.51.0 // indirect
 )
 
 require (

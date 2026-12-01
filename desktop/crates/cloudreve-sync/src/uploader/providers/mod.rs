@@ -22,8 +22,6 @@ const UNSUPPORTED: &str = "this app cannot upload to the storage of this folder"
 pub enum PolicyType {
     /// Local storage (upload directly to Cloudreve)
     Local,
-    /// Remote slave node
-    Remote,
     /// Microsoft OneDrive
     OneDrive,
     /// Amazon S3 (or S3-compatible)
@@ -37,7 +35,6 @@ impl PolicyType {
     pub fn from_api(api_type: &ApiPolicyType) -> Self {
         match api_type {
             ApiPolicyType::Local => PolicyType::Local,
-            ApiPolicyType::Remote => PolicyType::Remote,
             ApiPolicyType::Onedrive => PolicyType::OneDrive,
             ApiPolicyType::S3 => PolicyType::S3,
             ApiPolicyType::Unsupported => PolicyType::Unsupported,
@@ -49,7 +46,6 @@ impl PolicyType {
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "local" => PolicyType::Local,
-            "remote" => PolicyType::Remote,
             "onedrive" => PolicyType::OneDrive,
             "s3" => PolicyType::S3,
             _ => PolicyType::Unsupported,
@@ -60,7 +56,6 @@ impl PolicyType {
     pub fn as_str(&self) -> &'static str {
         match self {
             PolicyType::Local => "local",
-            PolicyType::Remote => "remote",
             PolicyType::OneDrive => "onedrive",
             PolicyType::S3 => "s3",
             PolicyType::Unsupported => "unsupported",
@@ -96,8 +91,8 @@ where
     S: Stream<Item = Result<Bytes, io::Error>> + Send + Sync + Unpin + 'static,
 {
     match policy_type {
-        PolicyType::Local | PolicyType::Remote => {
-            local::upload_chunk_generic(http_client, cr_client, chunk, stream, session).await
+        PolicyType::Local => {
+            local::upload_chunk_generic(cr_client, chunk, stream, session).await
         }
         PolicyType::S3 => {
             s3::upload_chunk_s3_generic(http_client, chunk, stream, session).await
@@ -122,8 +117,8 @@ pub async fn complete_upload(
     };
 
     match policy_type {
-        PolicyType::Local | PolicyType::Remote => {
-            // Local/Remote uploads are completed automatically by Cloudreve
+        PolicyType::Local => {
+            // Local uploads are completed automatically by Cloudreve
             Ok(())
         }
         PolicyType::S3 => {
@@ -151,7 +146,7 @@ mod tests {
     // An older server, or an upload started by an older app, may still name a removed type.
     #[test]
     fn removed_policy_types_are_read_but_not_uploaded_to() {
-        for kind in ["oss", "cos", "ks3", "obs", "qiniu", "upyun"] {
+        for kind in ["oss", "cos", "ks3", "obs", "qiniu", "upyun", "remote"] {
             let json = serde_json::json!({ "id": "a", "name": "b", "max_size": 0, "type": kind });
             let policy: StoragePolicy = serde_json::from_value(json).unwrap();
             assert_eq!(PolicyType::from_api(&policy.policy_type), PolicyType::Unsupported);

@@ -22,7 +22,6 @@ import SelectProvider from "./SelectProvider";
 import StoragePolicyCard from "./StoragePolicyCard";
 import LocalWizard from "./Wizards/Local/LocalWizard";
 import OneDriveWizard from "./Wizards/OneDrive/OneDriveWizard";
-import RemoteWizard from "./Wizards/Remote/RemoteWizard";
 import S3Wizard from "./Wizards/S3/S3Wizard";
 
 export const PageQuery = "page";
@@ -39,9 +38,6 @@ export interface PolicyProps {
   chunkSizeDes?: string;
   chunkSizeMin?: number;
   chunkSizeMax?: number;
-  nativeThumbDes?: string;
-  nativeExtractorName?: string;
-  nativeExtractorDes?: string;
   bucketName?: string;
   bucketType?: string;
   endpointName?: string;
@@ -64,16 +60,6 @@ export const PolicyPropsMap: Record<PolicyType, PolicyProps> = {
     name: "policy.load_balance",
     img: "/static/img/lb.svg",
     wizardSize: "sm",
-  },
-  [PolicyType.remote]: {
-    name: "policy.remote",
-    img: "/static/img/remote.png",
-    wizardSize: "sm",
-    wizard: RemoteWizard,
-    nativeThumbDes: "policy.nativeThumbNailsGeneralRemote",
-    nativeExtractorName: "policy.mediaExtractorNative",
-    nativeExtractorDes: "policy.nativeMediaMetaExtsRemote",
-    chunkSizeDes: "policy.chunkSizeDes",
   },
   [PolicyType.s3]: {
     name: "policy.s3",

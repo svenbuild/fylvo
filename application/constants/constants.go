@@ -15,12 +15,15 @@ var IsPro = "false"
 
 var IsProBool = IsPro == "true"
 
+// LastVersionWithRemoved is the last release with what this one refuses to start with: the
+// storage drivers, nodes and the Cloudreve 3 migration that were removed after it.
+const LastVersionWithRemoved = "1.2.0"
+
 // LastCommit is the last commit id
 var LastCommit = "000000"
 
 const (
 	APIPrefix      = "/api/v4"
-	APIPrefixSlave = "/api/v4/slave"
 	CrHeaderPrefix = "X-Cr-"
 )
 

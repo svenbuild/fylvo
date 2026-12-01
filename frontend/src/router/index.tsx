@@ -153,16 +153,13 @@ export const router = createBrowserRouter([
               {
                 path: "node",
                 async lazy() {
-                  let { NodeSetting } = await import("../component/Admin/AdminBundle.tsx");
-                  return { Component: NodeSetting };
+                  let { EditNode } = await import("../component/Admin/AdminBundle.tsx");
+                  return { Component: EditNode };
                 },
               },
               {
                 path: "node/:id",
-                async lazy() {
-                  let { EditNode } = await import("../component/Admin/AdminBundle.tsx");
-                  return { Component: EditNode };
-                },
+                element: <Navigate to={"/admin/node"} replace />,
               },
               {
                 path: "user",

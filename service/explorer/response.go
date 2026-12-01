@@ -91,7 +91,6 @@ type TaskResponse struct {
 	ID           string         `json:"id"`
 	Status       string         `json:"status"`
 	Type         string         `json:"type"`
-	Node         *user.Node     `json:"node,omitempty"`
 	Summary      *queue.Summary `json:"summary,omitempty"`
 	Error        string         `json:"error,omitempty"`
 	ErrorHistory []string       `json:"error_history,omitempty"`
@@ -105,24 +104,16 @@ type TaskListResponse struct {
 	Pagination *inventory.PaginationResults `json:"pagination"`
 }
 
-func BuildTaskListResponse(tasks []queue.Task, res *inventory.ListTaskResult, nodeMap map[int]*ent.Node, hasher hashid.Encoder) *TaskListResponse {
+func BuildTaskListResponse(tasks []queue.Task, res *inventory.ListTaskResult, hasher hashid.Encoder) *TaskListResponse {
 	return &TaskListResponse{
 		Pagination: res.PaginationResults,
 		Tasks: lo.Map(tasks, func(t queue.Task, index int) TaskResponse {
-			var (
-				node *ent.Node
-				s    = t.Summarize(hasher)
-			)
-
-			if s.NodeID > 0 {
-				node = nodeMap[s.NodeID]
-			}
-			return *BuildTaskResponse(t, node, hasher)
+			return *BuildTaskResponse(t, hasher)
 		}),
 	}
 }
 
-func BuildTaskResponse(task queue.Task, node *ent.Node, hasher hashid.Encoder) *TaskResponse {
+func BuildTaskResponse(task queue.Task, hasher hashid.Encoder) *TaskResponse {
 	model := task.Model()
 	t := &TaskResponse{
 		Status:    string(task.Status()),
@@ -138,10 +129,6 @@ func BuildTaskResponse(task queue.Task, node *ent.Node, hasher hashid.Encoder) *
 		Duration:   model.PublicState.ExecutedDuration.Milliseconds(),
 		ResumeTime: model.PublicState.ResumeTime,
 		RetryCount: model.PublicState.RetryCount,
-	}
-
-	if node != nil {
-		t.Node = user.BuildNode(node, hasher)
 	}
 
 	return t

@@ -13,7 +13,6 @@ export enum UploaderErrorName {
   FailedDeleteUploadSession = "FailedDeleteUploadSession",
   HTTPRequestFailed = "HTTPRequestFailed",
   LocalChunkUploadFailed = "LocalChunkUploadFailed",
-  SlaveChunkUploadFailed = "SlaveChunkUploadFailed",
   WriteCtxFailed = "WriteCtxFailed",
   RemoveCtxFailed = "RemoveCtxFailed",
   ReadCtxFailed = "ReadCtxFailed",
@@ -33,7 +32,6 @@ const RETRY_ERROR_LIST = [
   UploaderErrorName.FailedCreateUploadSession,
   UploaderErrorName.HTTPRequestFailed,
   UploaderErrorName.LocalChunkUploadFailed,
-  UploaderErrorName.SlaveChunkUploadFailed,
   UploaderErrorName.ProcessingTaskDuplicated,
   UploaderErrorName.FailedTransformResponse,
 ];
@@ -210,23 +208,6 @@ export class LocalChunkUploadError extends APIError {
     protected chunkIndex: number,
   ) {
     super(UploaderErrorName.LocalChunkUploadFailed, "", response);
-  }
-
-  public Message(): string {
-    this.message = i18next.t(`uploader.chunkUploadError`, {
-      index: this.chunkIndex,
-    });
-    return super.Message();
-  }
-}
-
-// slave chunk upload failed
-export class SlaveChunkUploadError extends APIError {
-  constructor(
-    response: Response<any>,
-    protected chunkIndex: number,
-  ) {
-    super(UploaderErrorName.SlaveChunkUploadFailed, "", response);
   }
 
   public Message(): string {

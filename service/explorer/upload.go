@@ -3,13 +3,11 @@ package explorer
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
@@ -103,7 +101,7 @@ func (service *CreateUploadSessionService) Create(c context.Context) (*UploadSes
 
 type (
 	UploadParameterCtx struct{}
-	// UploadService upload service for local and slave policies
+	// UploadService upload service for local policies
 	UploadService struct {
 		ID    string `uri:"sessionId" binding:"required"`
 		Index int    `uri:"index" form:"index" binding:"min=0"`
@@ -143,28 +141,6 @@ func (service *UploadService) LocalUpload(c *gin.Context) error {
 	return processChunkUpload(c, m, &uploadSession, service.Index, placeholder, fs.ModeOverwrite)
 }
 
-// SlaveUpload handles slave file part uploads
-func (service *UploadService) SlaveUpload(c *gin.Context) error {
-	dep := dependency.FromContext(c)
-	kv := dep.KV()
-
-	uploadSessionRaw, ok := kv.Get(manager.UploadSessionCachePrefix + service.ID)
-	if !ok {
-		return serializer.NewError(serializer.CodeUploadSessionExpired, "", nil)
-	}
-
-	uploadSession := uploadSessionRaw.(fs.UploadSession)
-	uploadSession.Props.ClientSideEncrypted = true
-
-	// Parse chunk index from query
-	service.Index, _ = strconv.Atoi(c.Query("chunk"))
-
-	m := manager.NewFileManager(dep, nil)
-	defer m.Recycle()
-
-	return processChunkUpload(c, m, &uploadSession, service.Index, nil, fs.ModeOverwrite)
-}
-
 func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.UploadSession, index int, file fs.File, mode fs.WriteMode) error {
 	// get the file size and check that it meets the part requirements
 	chunkSize := session.ChunkSize
@@ -196,8 +172,7 @@ func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.Uploa
 	}
 
 	// run the upload
-	ctx := context.WithValue(c, cluster.SlaveNodeIDCtx{}, strconv.Itoa(session.Policy.NodeID))
-	err = m.Upload(ctx, req, session.Policy, session)
+	err = m.Upload(c, req, session.Policy, session)
 	if err != nil {
 		return err
 	}
@@ -213,12 +188,12 @@ func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.Uploa
 	// uploads chunks concurrently the last-indexed chunk can arrive before some
 	// earlier chunks; relying solely on isLastChunk would trigger CompleteUpload
 	// prematurely and truncate later-arriving chunks.
-	allReceived, err := m.MarkChunkUploaded(ctx, session, index)
+	allReceived, err := m.MarkChunkUploaded(c, session, index)
 	if err != nil {
 		return err
 	}
 	if allReceived {
-		_, err := m.CompleteUpload(ctx, session)
+		_, err := m.CompleteUpload(c, session)
 		if err != nil {
 			return fmt.Errorf("failed to complete upload: %w", err)
 		}

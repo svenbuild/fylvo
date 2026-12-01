@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/go-ini/ini"
@@ -20,10 +21,8 @@ type ConfigProvider interface {
 	System() *System
 	SSL() *SSL
 	Unix() *Unix
-	Slave() *Slave
 	Redis() *Redis
 	Cors() *Cors
-	OptionOverwrite() map[string]any
 }
 
 // NewIniConfigProvider initializes a new Ini config file provider. A default config file
@@ -55,14 +54,12 @@ func NewIniConfigProvider(configPath string, l logging.Logger) (ConfigProvider, 
 	}
 
 	provider := &iniConfigProvider{
-		database:        *DatabaseConfig,
-		system:          *SystemConfig,
-		ssl:             *SSLConfig,
-		unix:            *UnixConfig,
-		slave:           *SlaveConfig,
-		redis:           *RedisConfig,
-		cors:            *CORSConfig,
-		optionOverwrite: make(map[string]interface{}),
+		database: *DatabaseConfig,
+		system:   *SystemConfig,
+		ssl:      *SSLConfig,
+		unix:     *UnixConfig,
+		redis:    *RedisConfig,
+		cors:     *CORSConfig,
 	}
 
 	sections := map[string]interface{}{
@@ -72,7 +69,6 @@ func NewIniConfigProvider(configPath string, l logging.Logger) (ConfigProvider, 
 		"UnixSocket": &provider.unix,
 		"Redis":      &provider.redis,
 		"CORS":       &provider.cors,
-		"Slave":      &provider.slave,
 	}
 	for sectionName, sectionStruct := range sections {
 		err = mapSection(cfg, sectionName, sectionStruct)
@@ -81,23 +77,21 @@ func NewIniConfigProvider(configPath string, l logging.Logger) (ConfigProvider, 
 		}
 	}
 
-	// map the database config override
-	for _, key := range cfg.Section("OptionOverwrite").Keys() {
-		provider.optionOverwrite[key.Name()] = key.Value()
+	if provider.system.Mode == SlaveMode {
+		return nil, fmt.Errorf("%q says Mode = slave, which Fylvo no longer supports. Nothing was changed. "+
+			"Fylvo %s is the last version that can run as a slave node", configPath, constants.LastVersionWithRemoved)
 	}
 
 	return provider, nil
 }
 
 type iniConfigProvider struct {
-	database        Database
-	system          System
-	ssl             SSL
-	unix            Unix
-	slave           Slave
-	redis           Redis
-	cors            Cors
-	optionOverwrite map[string]any
+	database Database
+	system   System
+	ssl      SSL
+	unix     Unix
+	redis    Redis
+	cors     Cors
 }
 
 func (i *iniConfigProvider) Database() *Database {
@@ -116,20 +110,12 @@ func (i *iniConfigProvider) Unix() *Unix {
 	return &i.unix
 }
 
-func (i *iniConfigProvider) Slave() *Slave {
-	return &i.slave
-}
-
 func (i *iniConfigProvider) Redis() *Redis {
 	return &i.redis
 }
 
 func (i *iniConfigProvider) Cors() *Cors {
 	return &i.cors
-}
-
-func (i *iniConfigProvider) OptionOverwrite() map[string]any {
-	return i.optionOverwrite
 }
 
 const defaultConf = `[System]

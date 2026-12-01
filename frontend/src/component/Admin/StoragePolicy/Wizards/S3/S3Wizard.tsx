@@ -26,7 +26,6 @@ const S3Wizard = ({ onSubmit }: AddWizardProps) => {
   const formRef = useRef<HTMLFormElement>(null);
   const [policy, setPolicy] = useState<StoragePolicy>({
     id: 0,
-    node_id: 0,
     name: "",
     type: PolicyType.s3,
     is_private: true,

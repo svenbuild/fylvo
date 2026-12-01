@@ -111,7 +111,6 @@ export interface ShareMember {
 
 export enum PolicyType {
   local = "local",
-  remote = "remote",
   onedrive = "onedrive",
   s3 = "s3",
   load_balance = "load_balance",

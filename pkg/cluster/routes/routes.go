@@ -1,31 +1,26 @@
 package routes
 
 import (
-	"encoding/base64"
 	"fmt"
 	"net/url"
 	"path"
-	"strconv"
 
 	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 )
 
 const (
-	IsDownloadQuery             = "download"
-	IsThumbQuery                = "thumb"
-	SlaveClearTaskRegistryQuery = "deleteOnComplete"
+	IsDownloadQuery = "download"
+	IsThumbQuery    = "thumb"
 )
 
 var (
-	masterPing         *url.URL
 	masterUserActivate *url.URL
 	masterUserReset    *url.URL
 	masterHome         *url.URL
 )
 
 func init() {
-	masterPing, _ = url.Parse(constants.APIPrefix + "/site/ping")
 	masterUserActivate, _ = url.Parse("/session/activate")
 	masterUserReset, _ = url.Parse("/session/reset")
 }
@@ -37,10 +32,6 @@ func FrontendHomeUrl(base *url.URL, path string) *url.URL {
 	route.RawQuery = q.Encode()
 
 	return base.ResolveReference(route)
-}
-
-func MasterPingUrl(base *url.URL) *url.URL {
-	return base.ResolveReference(masterPing)
 }
 
 func MasterSlaveCallbackUrl(base *url.URL, driver, id, secret string) *url.URL {
@@ -111,39 +102,6 @@ func MasterPolicyOAuthCallback(base *url.URL) *url.URL {
 	return base.ResolveReference(routes)
 }
 
-func MasterGetCredentialUrl(base, key string) *url.URL {
-	masterBase, err := url.Parse(base)
-	if err != nil {
-		return nil
-	}
-
-	routes, err := url.Parse(path.Join(constants.APIPrefixSlave, "credential", key))
-	if err != nil {
-		return nil
-	}
-
-	return masterBase.ResolveReference(routes)
-}
-
-func MasterStatelessUrl(base, method string) *url.URL {
-	masterBase, err := url.Parse(base)
-	if err != nil {
-		return nil
-	}
-
-	routes, err := url.Parse(path.Join(constants.APIPrefixSlave, "statelessUpload", method))
-	if err != nil {
-		return nil
-	}
-
-	return masterBase.ResolveReference(routes)
-}
-
-func SlaveUploadUrl(base *url.URL, sessionID string) *url.URL {
-	base.Path = path.Join(base.Path, constants.APIPrefixSlave, "/upload", sessionID)
-	return base
-}
-
 func MasterFileContentUrl(base *url.URL, entityId, name string, download, thumb bool, speed int64) *url.URL {
 	name = url.PathEscape(name)
 
@@ -168,53 +126,4 @@ func MasterFileContentUrl(base *url.URL, entityId, name string, download, thumb 
 func MasterWopiSrc(base *url.URL, sessionId string) *url.URL {
 	route, _ := url.Parse(constants.APIPrefix + "/file/wopi/" + sessionId)
 	return base.ResolveReference(route)
-}
-
-func SlaveFileContentUrl(base *url.URL, srcPath, name string, download bool, speed int64, nodeId int) *url.URL {
-	srcPath = url.PathEscape(base64.URLEncoding.EncodeToString([]byte(srcPath)))
-	name = url.PathEscape(name)
-	route, _ := url.Parse(constants.APIPrefixSlave + fmt.Sprintf("/file/content/%d/%s/%d/%s", nodeId, srcPath, speed, name))
-	base = base.ResolveReference(route)
-
-	values := url.Values{}
-	if download {
-		values.Set(IsDownloadQuery, "true")
-	}
-
-	base.RawQuery = values.Encode()
-	return base
-}
-
-func SlaveMediaMetaRoute(src, ext, language string) string {
-	src = url.PathEscape(base64.URLEncoding.EncodeToString([]byte(src)))
-	return fmt.Sprintf("file/meta/%s/%s?language=%s", src, url.PathEscape(ext), language)
-}
-
-func SlaveFileListRoute(srcPath string, recursive bool) string {
-	base := "file/list"
-	query := url.Values{}
-	query.Set("recursive", strconv.FormatBool(recursive))
-	query.Set("path", srcPath)
-	return fmt.Sprintf("%s?%s", base, query.Encode())
-}
-
-func SlaveThumbUrl(base *url.URL, srcPath, ext string) *url.URL {
-	srcPath = url.PathEscape(base64.URLEncoding.EncodeToString([]byte(srcPath)))
-	ext = url.PathEscape(ext)
-	route, _ := url.Parse(constants.APIPrefixSlave + fmt.Sprintf("/file/thumb/%s/%s", srcPath, ext))
-	base = base.ResolveReference(route)
-	return base
-}
-
-func SlaveGetTaskRoute(id int, deleteOnComplete bool) string {
-	p := constants.APIPrefixSlave + "/task/" + strconv.Itoa(id)
-	if deleteOnComplete {
-		p += "?" + SlaveClearTaskRegistryQuery + "=true"
-	}
-	return p
-}
-
-func SlavePingRoute(base *url.URL) string {
-	route, _ := url.Parse(constants.APIPrefixSlave + "/ping")
-	return base.ResolveReference(route).String()
 }

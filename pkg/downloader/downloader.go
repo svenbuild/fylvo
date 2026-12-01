@@ -67,8 +67,6 @@ const (
 	StatusCompleted   Status = "completed"
 	StatusError       Status = "error"
 	StatusUnknown     Status = "unknown"
-
-	DownloaderCtxKey = "downloader"
 )
 
 func init() {

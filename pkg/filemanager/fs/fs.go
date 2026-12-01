@@ -132,17 +132,6 @@ type (
 		Refresh(ctx context.Context, d time.Duration, token string) (lock.LockDetails, error)
 	}
 
-	StatelessUploadManager interface {
-		// PrepareUpload prepares the upload on the node.
-		PrepareUpload(ctx context.Context, args *StatelessPrepareUploadService) (*StatelessPrepareUploadResponse, error)
-		// CompleteUpload completes the upload on the node.
-		CompleteUpload(ctx context.Context, args *StatelessCompleteUploadService) error
-		// OnUploadFailed handles the failed upload on the node.
-		OnUploadFailed(ctx context.Context, args *StatelessOnUploadFailedService) error
-		// CreateFile creates a file on the node.
-		CreateFile(ctx context.Context, args *StatelessCreateFileService) error
-	}
-
 	WalkFunc func(file File, level int) error
 
 	File interface {
@@ -335,11 +324,8 @@ type (
 		// Fylvo: the archive goes to the person downloading it, see WithArchiveDownload.
 		ArchiveDownload bool
 		// Fylvo: links that worked are handed out even when others failed.
-		SkipError       bool
-		Policy          *ent.StoragePolicy
-		Node            StatelessUploadManager
-		StatelessUserID int
-		NoCache         bool
+		SkipError bool
+		NoCache   bool
 		// Fylvo: date to give a new folder instead of now (see WithModifiedAt).
 		ModifiedAt *time.Time
 		// Fylvo: name of the copy (see WithCopyName).
@@ -376,28 +362,6 @@ type (
 	HookType int
 
 	CreateArchiveDryRunFunc func(name string, e Entity)
-
-	StatelessPrepareUploadService struct {
-		UploadRequest *UploadRequest `json:"upload_request" binding:"required"`
-		UserID        int            `json:"user_id"`
-	}
-	StatelessCompleteUploadService struct {
-		UploadSession *UploadSession `json:"upload_session" binding:"required"`
-		UserID        int            `json:"user_id"`
-	}
-	StatelessOnUploadFailedService struct {
-		UploadSession *UploadSession `json:"upload_session" binding:"required"`
-		UserID        int            `json:"user_id"`
-	}
-	StatelessCreateFileService struct {
-		Path   string         `json:"path" binding:"required"`
-		Type   types.FileType `json:"type" binding:"required"`
-		UserID int            `json:"user_id"`
-	}
-	StatelessPrepareUploadResponse struct {
-		Session *UploadSession
-		Req     *UploadRequest
-	}
 
 	PrepareRelocateRes struct {
 		Entities  map[int]*RelocateEntity `json:"entities,omitempty"`
@@ -553,13 +517,6 @@ func WithEntity(e Entity) Option {
 	})
 }
 
-// WithPolicy sets storage policy overwrite for manager.
-func WithPolicy(p *ent.StoragePolicy) Option {
-	return OptionFunc(func(o *FsOption) {
-		o.Policy = p
-	})
-}
-
 // WithUseThumb sets whether entity's URL is used for thumbnail.
 func WithUseThumb(b bool) Option {
 	return OptionFunc(func(o *FsOption) {
@@ -629,20 +586,6 @@ func WithSkipError(b bool) Option {
 func WithDryRun(b CreateArchiveDryRunFunc) Option {
 	return OptionFunc(func(o *FsOption) {
 		o.DryRun = b
-	})
-}
-
-// WithNode sets node for stateless upload manager.
-func WithNode(n StatelessUploadManager) Option {
-	return OptionFunc(func(o *FsOption) {
-		o.Node = n
-	})
-}
-
-// WithStatelessUserID sets stateless user ID for manager.
-func WithStatelessUserID(id int) Option {
-	return OptionFunc(func(o *FsOption) {
-		o.StatelessUserID = id
 	})
 }
 

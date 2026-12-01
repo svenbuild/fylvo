@@ -7,14 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 )
 
-// LastVersionWithRemoved is the last release that still has what checkRemoved refuses.
-const LastVersionWithRemoved = "1.2.0"
-
 // removedPolicyTypes are the types of storage policies Fylvo no longer has a driver for.
-var removedPolicyTypes = []string{"cos", "ks3", "obs", "oss", "qiniu", "upyun"}
+var removedPolicyTypes = []string{"cos", "ks3", "obs", "oss", "qiniu", "remote", "upyun"}
 
 // checkRemovedSQLite is checkRemoved before the file is opened for writing, which changes it
 // already (write-ahead log).
@@ -58,7 +56,7 @@ func checkRemoved(db *rawsql.DB, tablePrefix string) error {
 
 	if has(tablePrefix+"policies") && has(tablePrefix+"folders") && !has("storage_policies") {
 		return fmt.Errorf("this is a database of Cloudreve 3, which Fylvo can no longer convert. Nothing was changed. "+
-			"Fylvo %s is the last version that can: run its command \"migrate\", then start this version again", LastVersionWithRemoved)
+			"Fylvo %s is the last version that can: run its command \"migrate\", then start this version again", constants.LastVersionWithRemoved)
 	}
 
 	// A deleted policy matters only if files are still stored with it.
@@ -67,7 +65,13 @@ func checkRemoved(db *rawsql.DB, tablePrefix string) error {
 	if len(policies) > 0 {
 		return fmt.Errorf("these storage policies have a type that Fylvo no longer supports: %q. Nothing was changed. "+
 			"Fylvo %s is the last version that supports them: start it again, move the files into a storage policy of "+
-			"another type (local, S3 or OneDrive), delete these policies, then start this version again", policies, LastVersionWithRemoved)
+			"another type (local, S3 or OneDrive), delete these policies, then start this version again", policies, constants.LastVersionWithRemoved)
+	}
+
+	if nodes := query("SELECT name FROM nodes WHERE type = 'slave' AND deleted_at IS NULL"); len(nodes) > 0 {
+		return fmt.Errorf("this installation has other nodes, which Fylvo no longer supports: %q. Nothing was changed. "+
+			"Fylvo %s is the last version that supports them: start it again, delete these nodes, then start this "+
+			"version again", nodes, constants.LastVersionWithRemoved)
 	}
 
 	return nil

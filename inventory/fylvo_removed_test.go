@@ -7,9 +7,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
+	"github.com/cloudreve/Cloudreve/v4/ent/node"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
+	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
@@ -64,7 +67,7 @@ func openDatabase(t *testing.T, file, prefix string) error {
 	require.NoError(t, readErr)
 	require.Equal(t, before, after)
 	require.ErrorContains(t, err, "Nothing was changed")
-	require.ErrorContains(t, err, "Fylvo "+LastVersionWithRemoved)
+	require.ErrorContains(t, err, "Fylvo "+constants.LastVersionWithRemoved)
 	return err
 }
 
@@ -110,6 +113,20 @@ func TestRemovedPolicyTypesAreRefused(t *testing.T) {
 			client.StoragePolicy.Create().SetName(kind).SetType(kind).ExecX(ctx)
 		}
 	}), ""))
+}
+
+func TestOtherNodesAreRefused(t *testing.T) {
+	slave := func(remove bool) string {
+		return installation(t, func(ctx context.Context, client *ent.Client) {
+			n := client.Node.Create().SetName("my node").SetType(node.TypeSlave).SetStatus(node.StatusSuspended).
+				SetCapabilities(&boolset.BooleanSet{}).SaveX(ctx)
+			if remove {
+				client.Node.DeleteOne(n).ExecX(ctx)
+			}
+		})
+	}
+	require.ErrorContains(t, openDatabase(t, slave(false), ""), "my node")
+	require.NoError(t, openDatabase(t, slave(true), ""))
 }
 
 // A server that was killed leaves its write-ahead log, which holds the newest rows.

@@ -279,29 +279,6 @@ func uploadCallbackCheck(c *gin.Context, policyType types.PolicyType) error {
 	return nil
 }
 
-// RemoteCallbackAuth remote callback signature verification
-func RemoteCallbackAuth() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		// Verify the signature
-		session := c.MustGet(manager.UploadSessionCtx).(*fs.UploadSession)
-		if session.Policy.Edges.Node == nil {
-			c.JSON(CallbackFailedStatusCode, serializer.ErrWithDetails(c, serializer.CodeCredentialInvalid, "Node not found", nil))
-			c.Abort()
-			return
-		}
-
-		authInstance := auth.HMACAuth{SecretKey: []byte(session.Policy.Edges.Node.SlaveKey)}
-		if err := auth.CheckRequest(c, authInstance, c.Request); err != nil {
-			c.JSON(CallbackFailedStatusCode, serializer.ErrWithDetails(c, serializer.CodeCredentialInvalid, err.Error(), err))
-			c.Abort()
-			return
-		}
-
-		c.Next()
-
-	}
-}
-
 // IsAdmin must be in the admin user group
 func IsAdmin() gin.HandlerFunc {
 	return func(c *gin.Context) {

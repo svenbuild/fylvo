@@ -8,16 +8,11 @@ import SizeInput from "../../../../Common/SizeInput";
 import { DenseFilledTextField } from "../../../../Common/StyledComponents";
 import SettingForm from "../../../../Pages/Setting/SettingForm";
 import { NoMarginHelperText, SettingSection, SettingSectionContent } from "../../../Settings/Settings";
-import { PolicyPropsMap } from "../../StoragePolicySetting";
 import { StoragePolicySettingContext } from "../StoragePolicySettingWrapper";
 
 const ThumbnailsSection = () => {
   const { t } = useTranslation("dashboard");
   const { values, setPolicy } = useContext(StoragePolicySettingContext);
-
-  const policyProps = useMemo(() => {
-    return PolicyPropsMap[values.type];
-  }, [values.type]);
 
   const noNativeThumbnail = useMemo(() => {
     return values.type === PolicyType.local || values.type === PolicyType.s3;
@@ -105,9 +100,6 @@ const ThumbnailsSection = () => {
                 />
                 <NoMarginHelperText>
                   {t("policy.nativeThumbNailsGeneralDes")}
-                  {policyProps.nativeThumbDes && (
-                    <Trans i18nKey={policyProps.nativeThumbDes} ns="dashboard" />
-                  )}
                 </NoMarginHelperText>
               </FormControl>
             </SettingForm>

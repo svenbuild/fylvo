@@ -112,10 +112,6 @@ const (
 	FullTextChangeOwnerTaskType = "full_text_change_owner"
 	FullTextDeleteTaskType      = "full_text_delete"
 	FullTextRebuildTaskType     = "full_text_rebuild"
-
-	SlaveCreateArchiveTaskType = "slave_create_archive"
-	SlaveUploadTaskType        = "slave_upload"
-	SlaveExtractArchiveType    = "slave_extract_archive"
 )
 
 func init() {

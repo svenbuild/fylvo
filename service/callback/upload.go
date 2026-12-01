@@ -10,10 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// RemoteUploadCallbackService service for remote storage upload callbacks
-type RemoteUploadCallbackService struct {
-}
-
 // OneDriveCallback OneDrive client callback body
 type OneDriveCallback struct {
 	Meta *onedrive.FileInfo

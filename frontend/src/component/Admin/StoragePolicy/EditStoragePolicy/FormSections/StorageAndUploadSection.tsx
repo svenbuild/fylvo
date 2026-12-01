@@ -34,15 +34,9 @@ const StorageAndUploadSection = () => {
     return PolicyPropsMap[values.type];
   }, [values.type]);
 
-  const showPreallocate = useMemo(() => {
-    return values.type === PolicyType.local || values.type === PolicyType.remote;
-  }, [values.type]);
+  const showPreallocate = values.type === PolicyType.local;
 
-  const showChunkConcurrency = useMemo(() => {
-    return (
-      values.type === PolicyType.s3 || values.type === PolicyType.local || values.type === PolicyType.remote
-    );
-  }, [values.type]);
+  const showChunkConcurrency = values.type === PolicyType.s3 || values.type === PolicyType.local;
 
   const onDirNameChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -376,7 +370,6 @@ const StorageAndUploadSection = () => {
             <SettingForm title={t("policy.uploadTrafficDiagram")} lgWidth={5}>
               <TrafficDiagram
                 variant="upload"
-                storageNodeTitle={t("policy.node")}
                 proxyed={values.settings?.relay}
               />
             </SettingForm>

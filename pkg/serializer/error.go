@@ -28,15 +28,6 @@ func NewError(code int, msg string, err error) AppError {
 	}
 }
 
-// NewErrorFromResponse builds an error from serializer.Response
-func NewErrorFromResponse(resp *Response) AppError {
-	return AppError{
-		Code:     resp.Code,
-		Msg:      resp.Msg,
-		RawError: errors.New(resp.Error),
-	}
-}
-
 // WithError wraps a standard library error into the app error
 func (err *AppError) WithError(raw error) AppError {
 	return AppError{

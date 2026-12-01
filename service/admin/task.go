@@ -133,29 +133,12 @@ func (s *AdminListService) Tasks(c *gin.Context) (*ListTaskResponse, error) {
 	}
 
 	tasks := make([]queue.Task, 0, len(res.Tasks))
-	nodeMap := make(map[int]*ent.Node)
 	for _, t := range res.Tasks {
 		task, err := queue.NewTaskFromModel(t)
 		if err != nil {
 			return nil, serializer.NewError(serializer.CodeDBError, "Failed to parse task", err)
 		}
-
-		summary := task.Summarize(hasher)
-		if summary != nil && summary.NodeID > 0 {
-			if _, ok := nodeMap[summary.NodeID]; !ok {
-				nodeMap[summary.NodeID] = nil
-			}
-		}
 		tasks = append(tasks, task)
-	}
-
-	// Get nodes
-	nodes, err := dep.NodeClient().GetNodeByIds(c, lo.Keys(nodeMap))
-	if err != nil {
-		return nil, serializer.NewError(serializer.CodeDBError, "Failed to query nodes", err)
-	}
-	for _, n := range nodes {
-		nodeMap[n.ID] = n
 	}
 
 	return &ListTaskResponse{
@@ -163,7 +146,6 @@ func (s *AdminListService) Tasks(c *gin.Context) (*ListTaskResponse, error) {
 		Tasks: lo.Map(res.Tasks, func(task *ent.Task, i int) GetTaskResponse {
 			var (
 				uid     string
-				node    *ent.Node
 				summary *queue.Summary
 			)
 
@@ -173,15 +155,11 @@ func (s *AdminListService) Tasks(c *gin.Context) (*ListTaskResponse, error) {
 
 			t := tasks[i]
 			summary = t.Summarize(hasher)
-			if summary != nil && summary.NodeID > 0 {
-				node = nodeMap[summary.NodeID]
-			}
 
 			return GetTaskResponse{
 				Task:       task,
 				TaskHashID: hashid.EncodeTaskID(hasher, task.ID),
 				UserHashID: uid,
-				Node:       node,
 				Summary:    summary,
 			}
 		}),
@@ -212,14 +190,7 @@ func (s *SingleTaskService) Get(c *gin.Context) (*GetTaskResponse, error) {
 	}
 
 	summary := t.Summarize(hasher)
-	var (
-		node       *ent.Node
-		userHashID string
-	)
-
-	if summary != nil && summary.NodeID > 0 {
-		node, _ = dep.NodeClient().GetNodeById(c, summary.NodeID)
-	}
+	var userHashID string
 
 	if task.Edges.User != nil {
 		userHashID = hashid.EncodeUserID(hasher, task.Edges.User.ID)
@@ -228,7 +199,6 @@ func (s *SingleTaskService) Get(c *gin.Context) (*GetTaskResponse, error) {
 	return &GetTaskResponse{
 		Task:       task,
 		Summary:    summary,
-		Node:       node,
 		UserHashID: userHashID,
 		TaskHashID: hashid.EncodeTaskID(hasher, task.ID),
 	}, nil

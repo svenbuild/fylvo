@@ -123,7 +123,6 @@ const DownloadSection = () => {
               variant="download"
               cdn={values.settings?.custom_proxy}
               proxyed={values.settings?.internal_proxy}
-              storageNodeTitle={t("policy.node")}
             />
           </SettingForm>
         )}

@@ -13,7 +13,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent/task"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver/local"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager/entitysource"
@@ -158,7 +157,7 @@ func (m *manager) generateThumb(ctx context.Context, uri *fs.URI, ext string, es
 		// Fylvo: a file is marked as having no thumbnail only while it still has the version that
 		// failed, and never by the background maker: its failures (a busy or short-memory moment,
 		// a size limit that may be raised later) are left to the first view.
-		if !errors.Is(err, context.Canceled) && !m.stateless && !isThumbPregen(ctx) &&
+		if !errors.Is(err, context.Canceled) && !isThumbPregen(ctx) &&
 			m.isCurrentVersion(ctx, uri, es.Entity().ID()) {
 			if err := disableThumb(ctx, m, uri); err != nil {
 				m.l.Warning("Failed to disable thumb: %v", err)
@@ -185,70 +184,48 @@ func (m *manager) generateThumb(ctx context.Context, uri *fs.URI, ext string, es
 	var (
 		thumbEntity fs.Entity
 	)
-	if m.stateless {
-		_, d, err := m.getEntityPolicyDriver(ctx, es.Entity(), nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get storage driver: %w", err)
-		}
-
-		savePath := es.Entity().Source() + m.settings.ThumbSlaveSidecarSuffix(ctx)
-		if err := d.Put(ctx, &fs.UploadRequest{
-			File:   thumbFile,
-			Seeker: thumbFile,
-			Props:  &fs.UploadProps{SavePath: savePath},
-		}); err != nil {
-			return nil, fmt.Errorf("failed to save thumb sidecar: %w", err)
-		}
-
-		thumbEntity, err = local.NewLocalFileEntity(types.EntityTypeThumbnail, savePath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create local thumb entity: %w", err)
-		}
-	} else {
-		entityType := types.EntityTypeThumbnail
-		// Fylvo: each generation stores under its own name (UniqueThumbPath), so a failed one (two
-		// at once for the same file) can never clean up the file of the one that succeeded.
-		savePath, ok := util.UniqueThumbPath(path.Clean(util.ReplaceMagicVar(m.settings.ThumbEntitySuffix(ctx), fs.Separator, true, true, time.Now(), m.user.ID, uri.Name(), uri.Path(), es.Entity().Source())))
-		if !ok {
-			if !isThumbPregen(ctx) && m.isCurrentVersion(ctx, uri, es.Entity().ID()) {
-				if err := disableThumb(ctx, m, uri); err != nil {
-					m.l.Warning("Failed to disable thumb: %v", err)
-				}
+	entityType := types.EntityTypeThumbnail
+	// Fylvo: each generation stores under its own name (UniqueThumbPath), so a failed one (two
+	// at once for the same file) can never clean up the file of the one that succeeded.
+	savePath, ok := util.UniqueThumbPath(path.Clean(util.ReplaceMagicVar(m.settings.ThumbEntitySuffix(ctx), fs.Separator, true, true, time.Now(), m.user.ID, uri.Name(), uri.Path(), es.Entity().Source())))
+	if !ok {
+		if !isThumbPregen(ctx) && m.isCurrentVersion(ctx, uri, es.Entity().ID()) {
+			if err := disableThumb(ctx, m, uri); err != nil {
+				m.l.Warning("Failed to disable thumb: %v", err)
 			}
-			return nil, fmt.Errorf("thumbnail file name too long")
 		}
-		req := &fs.UploadRequest{
-			Props: &fs.UploadProps{
-				Uri:        uri,
-				Size:       fileInfo.Size(),
-				SavePath:   savePath,
-				MimeType:   m.dep.MimeDetector(ctx).TypeByName("thumb.jpg"),
-				EntityType: &entityType,
-				// Fylvo: stored only while the file still has the version it was made from (checked
-				// under the file's lock), so a new version never gets the old version's thumbnail.
-				PreviousVersion: hashid.EncodeEntityID(m.hasher, es.Entity().ID()),
-			},
-			File:   thumbFile,
-			Seeker: thumbFile,
-		}
+		return nil, fmt.Errorf("thumbnail file name too long")
+	}
+	req := &fs.UploadRequest{
+		Props: &fs.UploadProps{
+			Uri:        uri,
+			Size:       fileInfo.Size(),
+			SavePath:   savePath,
+			MimeType:   m.dep.MimeDetector(ctx).TypeByName("thumb.jpg"),
+			EntityType: &entityType,
+			// Fylvo: stored only while the file still has the version it was made from (checked
+			// under the file's lock), so a new version never gets the old version's thumbnail.
+			PreviousVersion: hashid.EncodeEntityID(m.hasher, es.Entity().ID()),
+		},
+		File:   thumbFile,
+		Seeker: thumbFile,
+	}
 
-		// Generating thumb can be triggered by users with read-only permission. We can bypass update permission check.
-		ctx = dbfs.WithBypassOwnerCheck(ctx)
+	// Generating thumb can be triggered by users with read-only permission. We can bypass update permission check.
+	ctx = dbfs.WithBypassOwnerCheck(ctx)
 
-		file, err := m.Update(ctx, req, fs.WithEntityType(types.EntityTypeThumbnail))
-		if err != nil {
-			return nil, fmt.Errorf("failed to upload thumb entity: %w", err)
-		}
+	file, err := m.Update(ctx, req, fs.WithEntityType(types.EntityTypeThumbnail))
+	if err != nil {
+		return nil, fmt.Errorf("failed to upload thumb entity: %w", err)
+	}
 
-		entities := file.Entities()
-		found := false
-		thumbEntity, found = lo.Find(entities, func(e fs.Entity) bool {
-			return e.Type() == types.EntityTypeThumbnail
-		})
-		if !found {
-			return nil, fmt.Errorf("failed to find thumb entity")
-		}
-
+	entities := file.Entities()
+	found := false
+	thumbEntity, found = lo.Find(entities, func(e fs.Entity) bool {
+		return e.Type() == types.EntityTypeThumbnail
+	})
+	if !found {
+		return nil, fmt.Errorf("failed to find thumb entity")
 	}
 
 	if m.settings.ThumbGCAfterGen(ctx) {

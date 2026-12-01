@@ -3,16 +3,14 @@ import * as React from "react";
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CSSTransition, SwitchTransition } from "react-transition-group";
-import { getNodeDetail, upsertNode } from "../../../../api/api.ts";
-import { Node, StoragePolicy } from "../../../../api/dashboard.ts";
+import { getNode, updateNode } from "../../../../api/api.ts";
+import { Node } from "../../../../api/dashboard.ts";
 import { useAppDispatch } from "../../../../redux/hooks.ts";
 import FacebookCircularProgress from "../../../Common/CircularProgress.tsx";
 import { SavingFloat } from "../../Settings/SettingWrapper.tsx";
 
 export interface NodeSettingWrapperProps {
-  nodeID: number;
   children: React.ReactNode;
-  onNodeChange: (node: Node) => void;
 }
 
 export interface NodeSettingContextProps {
@@ -23,17 +21,8 @@ export interface NodeSettingContextProps {
 
 const defaultNode: Node = {
   id: 0,
-  name: "",
-  status: undefined,
-  type: undefined,
-  server: "",
-  slave_key: "",
   capabilities: "",
-  weight: 1,
   settings: {},
-  edges: {
-    storage_policy: [],
-  },
 };
 
 export const NodeSettingContext = createContext<NodeSettingContextProps>({
@@ -41,21 +30,7 @@ export const NodeSettingContext = createContext<NodeSettingContextProps>({
   setNode: () => {},
 });
 
-const nodeValueFilter = (node: Node): Node => {
-  return {
-    ...node,
-    edges: {
-      storage_policy: node.edges.storage_policy?.map(
-        (p): StoragePolicy =>
-          ({
-            id: p.id,
-          }) as StoragePolicy,
-      ),
-    },
-  };
-};
-
-const NodeSettingWrapper = ({ nodeID, children, onNodeChange }: NodeSettingWrapperProps) => {
+const NodeSettingWrapper = ({ children }: NodeSettingWrapperProps) => {
   const dispatch = useAppDispatch();
   const { t } = useTranslation("dashboard");
   const [values, setValues] = useState<Node>({
@@ -74,16 +49,15 @@ const NodeSettingWrapper = ({ nodeID, children, onNodeChange }: NodeSettingWrapp
 
   useEffect(() => {
     setLoading(true);
-    dispatch(getNodeDetail(nodeID))
+    dispatch(getNode())
       .then((res) => {
-        setValues(nodeValueFilter(res));
-        setModifiedValues(nodeValueFilter(res));
-        onNodeChange(nodeValueFilter(res));
+        setValues(res);
+        setModifiedValues(res);
       })
       .finally(() => {
         setLoading(false);
       });
-  }, [nodeID]);
+  }, []);
 
   const revert = () => {
     setModifiedValues(values);
@@ -99,14 +73,13 @@ const NodeSettingWrapper = ({ nodeID, children, onNodeChange }: NodeSettingWrapp
 
     setSubmitting(true);
     dispatch(
-      upsertNode({
+      updateNode({
         node: { ...modifiedValues },
       }),
     )
       .then((res) => {
-        setValues(nodeValueFilter(res));
-        setModifiedValues(nodeValueFilter(res));
-        onNodeChange(nodeValueFilter(res));
+        setValues(res);
+        setModifiedValues(res);
       })
       .finally(() => {
         setSubmitting(false);
