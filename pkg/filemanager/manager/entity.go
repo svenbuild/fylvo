@@ -427,7 +427,7 @@ func (l *manager) ImportPhysical(ctx context.Context, dst *fs.URI, policyId int,
 
 		l.onNewEntityUploaded(ctx, uploadSession, d)
 	} else {
-		touchLocalSearch(0)
+		TouchLocalSearch(0)
 	}
 
 	return nil

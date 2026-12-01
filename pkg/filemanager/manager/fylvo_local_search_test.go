@@ -14,12 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
 	"github.com/cloudreve/Cloudreve/v4/ent/storagepolicy"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
+	"github.com/cloudreve/Cloudreve/v4/pkg/queue"
 	"github.com/cloudreve/Cloudreve/v4/pkg/searcher/localindex"
 	"github.com/cloudreve/Cloudreve/v4/pkg/searcher/textextract"
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
@@ -65,7 +67,7 @@ func (e *searchEnv) put(path, content string, entityType *types.EntityType) fs.F
 	target := e.uri("cloudreve://my/" + path)
 	u := e.beginFor(e.owner, target, int64(len(content)), entityType, time.Hour)
 	e.finish(u)
-	touchLocalSearch(u.session.FileID)
+	TouchLocalSearch(u.session.FileID)
 	file, err := e.fs(e.owner).Get(e.ctx, target, dbfs.WithFileEntities())
 	require.NoError(e.t, err)
 	e.write(file, content)
@@ -280,7 +282,7 @@ func TestLocalSearchMakesADamagedIndexAgain(t *testing.T) {
 		require.True(t, e.p.nextFull.After(time.Now()))
 
 		if table == "docs" {
-			touchLocalSearch(e.put("b.txt", "erster", nil).ID())
+			TouchLocalSearch(e.put("b.txt", "erster", nil).ID())
 		} else {
 			_, err = m.SearchFullText(e.ctx, "erster", 0)
 			require.True(t, localindex.IsBroken(err), err)
@@ -676,15 +678,36 @@ func TestLocalSearchNeedsSQLite(t *testing.T) {
 	require.True(t, FullTextSearchUsable(e.ctx, e.dep))
 }
 
-// The hooks of the other index types do nothing for this one, and the other way round.
+// The hooks of the other index types do nothing for this one.
 func TestLocalSearchLeavesTheOtherIndexAlone(t *testing.T) {
 	e := newSearchEnv(t)
-	m := NewFileManager(e.dep, e.reload(e.owner)).(*manager)
-	require.False(t, m.shouldIndexFullText(e.ctx, "a.txt", 10))
+	e.set("fts_tika_endpoint", "http://127.0.0.1:1")
+	queued := 0
+	dep := &queueCounter{Dep: e.dep, count: &queued}
+	m := NewFileManager(dep, e.reload(e.owner)).(*manager)
+	ctx := context.WithValue(e.ctx, inventory.UserCtx{}, e.owner)
+	uri := e.uri("cloudreve://my/a.txt")
+	diff := &fs.IndexDiff{IndexToUpdate: []fs.IndexDiffUpdateDetails{{Uri: *uri, FileID: 1, OwnerID: e.owner.ID, EntityID: 1}}}
+
+	require.False(t, m.shouldIndexFullText(ctx, "a.txt", 10))
+	m.processIndexDiff(ctx, diff)
+	require.Zero(t, queued)
+
 	e.set("fts_index_type", "meilisearch")
-	res, err := m.SearchFullText(e.ctx, "erster", 0)
-	require.NoError(t, err)
-	require.Empty(t, res.Hits)
+	require.True(t, m.shouldIndexFullText(ctx, "a.txt", 10))
+	m.processIndexDiff(ctx, diff)
+	require.Equal(t, 1, queued)
+}
+
+// queueCounter counts how often the queue of the other index types is asked for.
+type queueCounter struct {
+	dependency.Dep
+	count *int
+}
+
+func (d *queueCounter) MediaMetaQueue(ctx context.Context) queue.Queue {
+	*d.count++
+	return d.Dep.MediaMetaQueue(ctx)
 }
 
 // ghosts adds entries of files that are gone.

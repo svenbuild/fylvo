@@ -300,6 +300,7 @@ func (s *BatchUserService) Delete(c *gin.Context) error {
 			continue
 		}
 		gone()
+		touchLocalSearch(0)
 
 		activity.Record(c, activity.Entry{Type: activity.AccountDelete, UserID: current.ID, OwnerID: id,
 			Content: types.ActivityContent{Target: deleted.Email}})

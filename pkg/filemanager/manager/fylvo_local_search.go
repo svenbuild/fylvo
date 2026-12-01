@@ -166,8 +166,8 @@ func (p *localSearch) wakeUp() {
 	}
 }
 
-// touchLocalSearch has the content of a file looked at soon, with 0 whatever else changed.
-func touchLocalSearch(fileID int) {
+// TouchLocalSearch has the content of a file looked at soon, with 0 whatever else changed.
+func TouchLocalSearch(fileID int) {
 	p := theLocalSearch.Load()
 	if p == nil || p.index.Load() == nil {
 		return
@@ -184,13 +184,13 @@ func touchLocalSearch(fileID int) {
 	}
 }
 
-// touchLocalSearchAt is touchLocalSearch for the file at an address.
+// touchLocalSearchAt is TouchLocalSearch for the file at an address.
 func (m *manager) touchLocalSearchAt(ctx context.Context, path *fs.URI) {
 	if p := theLocalSearch.Load(); p == nil || p.index.Load() == nil {
 		return
 	}
 	if file, err := m.fs.Get(ctx, path); err == nil {
-		touchLocalSearch(file.ID())
+		TouchLocalSearch(file.ID())
 	}
 }
 
