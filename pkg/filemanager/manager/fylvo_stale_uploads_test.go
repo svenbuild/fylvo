@@ -198,7 +198,7 @@ func TestSweepLeavesUploadsThatCanGoOn(t *testing.T) {
 
 	// A request is still writing a chunk.
 	writing := e.begin(e.visitor, e.linkAt("/writing.txt"), 1, nil)
-	done := TrackUploadRequest(writing.session.Props.UploadSessionID)
+	_, done := TrackUploadRequest(writing.session.Props.UploadSessionID)
 
 	// The lock of the upload is still held.
 	e.beginFor(e.member, e.sharedAt("/locked.txt"), 1, nil, time.Hour)

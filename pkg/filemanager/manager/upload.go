@@ -261,6 +261,9 @@ func (m *manager) Upload(ctx context.Context, req *fs.UploadRequest, policy *ent
 	}
 
 	if err := d.Put(ctx, req); err != nil {
+		if errors.Is(err, ErrUploadEnded) {
+			return ErrUploadEnded
+		}
 		return serializer.NewError(serializer.CodeIOFailed, "Failed to upload file", err)
 	}
 
@@ -302,6 +305,8 @@ func (m *manager) MarkChunkUploaded(ctx context.Context, session *fs.UploadSessi
 
 	// Idempotent add: recording the same chunk index twice is a no-op.
 	fresh.ChunksReceived[chunkIndex] = struct{}{}
+
+	fresh.Completing = fresh.Completing || len(fresh.ChunksReceived) >= total
 
 	// Persist the updated tracker unconditionally so retries, subsequent
 	// chunks, and completion state survive across requests.

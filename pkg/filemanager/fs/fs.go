@@ -274,6 +274,8 @@ type (
 		// uploaded. Used to safely trigger CompleteUpload only after every
 		// chunk has been received when the client uploads chunks concurrently.
 		ChunksReceived map[int]struct{}
+		// Fylvo: every part is there and the completion began: no part is written any more.
+		Completing bool
 	}
 
 	// UploadProps properties of an upload session/request.
@@ -612,6 +614,8 @@ type (
 		ProgressFunc `json:"-"`
 
 		ImportFrom *PhysicalObject `json:"-"`
+		// Fylvo: what a local storage writes through, if set.
+		WrapWriter func(io.Writer) io.Writer `json:"-"`
 		read       int64
 	}
 )

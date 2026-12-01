@@ -184,7 +184,7 @@ func TestUsedUploadIDIsRefused(t *testing.T) {
 
 	// Forgotten, but a request of the old upload is still running.
 	usedUploadIDs.Purge()
-	over := TrackUploadRequest(id)
+	_, over := TrackUploadRequest(id)
 	_, err = e.named(e.owner, at("/c.txt"), id, nil)
 	e.refused(err, "/c.txt")
 	over()

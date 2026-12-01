@@ -167,7 +167,11 @@ func (handler *Driver) Put(ctx context.Context, file *fs.UploadRequest) error {
 	}
 
 	// write the file content
-	_, err = io.Copy(out, file)
+	var w io.Writer = out
+	if file.WrapWriter != nil {
+		w = file.WrapWriter(out)
+	}
+	_, err = io.Copy(w, file)
 	return err
 }
 

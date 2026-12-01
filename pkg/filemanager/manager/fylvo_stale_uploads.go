@@ -31,20 +31,26 @@ func init() {
 
 var uploadRequests = struct {
 	sync.Mutex
-	running map[string]int
-}{running: map[string]int{}}
+	running map[string]*UploadGate
+}{running: map[string]*UploadGate{}}
 
 // TrackUploadRequest marks a request that writes to an upload session as running, until the returned
-// function is called. The sweep leaves such an upload alone, however old it is.
-func TrackUploadRequest(sessionID string) func() {
+// function is called. The sweep leaves such an upload alone, however old it is. The gate is the same for
+// all requests of the session that run at the same time.
+func TrackUploadRequest(sessionID string) (*UploadGate, func()) {
 	uploadRequests.Lock()
-	uploadRequests.running[sessionID]++
+	gate := uploadRequests.running[sessionID]
+	if gate == nil {
+		gate = &UploadGate{}
+		uploadRequests.running[sessionID] = gate
+	}
+	gate.requests++
 	uploadRequests.Unlock()
 
-	return func() {
+	return gate, func() {
 		uploadRequests.Lock()
 		defer uploadRequests.Unlock()
-		if uploadRequests.running[sessionID]--; uploadRequests.running[sessionID] <= 0 {
+		if gate.requests--; gate.requests <= 0 {
 			delete(uploadRequests.running, sessionID)
 		}
 	}
@@ -53,7 +59,7 @@ func TrackUploadRequest(sessionID string) func() {
 func uploadRequestRunning(sessionID string) bool {
 	uploadRequests.Lock()
 	defer uploadRequests.Unlock()
-	return uploadRequests.running[sessionID] > 0
+	return uploadRequests.running[sessionID] != nil
 }
 
 // CronRemoveStaleUploads removes the placeholders of uploads that were started long enough ago that they

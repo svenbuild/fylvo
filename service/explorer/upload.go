@@ -125,7 +125,8 @@ func (service *UploadService) LocalUpload(c *gin.Context) error {
 
 	// Fylvo: the clean-up of abandoned uploads leaves a session alone while a request writes to it.
 	// Marked before the session is looked up, so no request it lets through is missed.
-	defer manager.TrackUploadRequest(service.ID)()
+	gate, done := manager.TrackUploadRequest(service.ID)
+	defer done()
 
 	uploadSessionRaw, ok := kv.Get(manager.UploadSessionCachePrefix + service.ID)
 	if !ok {
@@ -142,16 +143,21 @@ func (service *UploadService) LocalUpload(c *gin.Context) error {
 		return serializer.NewError(serializer.CodeUploadSessionExpired, "", nil)
 	}
 
+	// Fylvo: the gate stops the requests let in before the completion began, this the later ones.
+	if uploadSession.Completing {
+		return manager.ErrUploadEnded
+	}
+
 	// Confirm upload session and chunk index
 	placeholder, err := m.ConfirmUploadSession(c, &uploadSession, service.Index)
 	if err != nil {
 		return err
 	}
 
-	return processChunkUpload(c, m, &uploadSession, service.Index, placeholder, fs.ModeOverwrite)
+	return processChunkUpload(c, m, &uploadSession, service.Index, placeholder, fs.ModeOverwrite, gate)
 }
 
-func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.UploadSession, index int, file fs.File, mode fs.WriteMode) error {
+func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.UploadSession, index int, file fs.File, mode fs.WriteMode, gate *manager.UploadGate) error {
 	// get the file size and check that it meets the part requirements
 	chunkSize := session.ChunkSize
 	isLastChunk := session.ChunkSize == 0 || int64(index+1)*chunkSize >= session.Props.Size
@@ -179,6 +185,8 @@ func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.Uploa
 		Offset: chunkSize * int64(index),
 		Props:  session.Props.Copy(),
 		Mode:   mode,
+
+		WrapWriter: gate.Writer,
 	}
 
 	// run the upload
@@ -203,6 +211,7 @@ func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.Uploa
 		return err
 	}
 	if allReceived {
+		gate.Close()
 		_, err := m.CompleteUpload(c, session)
 		if err != nil {
 			return fmt.Errorf("failed to complete upload: %w", err)
