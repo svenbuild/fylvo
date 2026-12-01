@@ -62,6 +62,9 @@ type server struct {
 	// stopThumbPregen ends the background thumbnail maker, which closes thumbPregenDone (Fylvo).
 	stopThumbPregen context.CancelFunc
 	thumbPregenDone <-chan struct{}
+	// stopLocalSearch ends the indexing of the search, which closes localSearchDone (Fylvo).
+	stopLocalSearch context.CancelFunc
+	localSearchDone <-chan struct{}
 }
 
 func (s *server) PrintBanner() {
@@ -139,6 +142,11 @@ func (s *server) Start() error {
 		s.stopThumbPregen = stopPregen
 		s.thumbPregenDone = manager.StartThumbPregen(pregenCtx, s.dep)
 
+		// Fylvo: the index of the search without other services.
+		searchCtx, stopSearch := context.WithCancel(context.Background())
+		s.stopLocalSearch = stopSearch
+		s.localSearchDone = manager.StartLocalSearch(searchCtx, s.dep)
+
 		// Start node pool
 		if _, err := s.dep.NodePool(context.Background()); err != nil {
 			return err
@@ -215,6 +223,14 @@ func (s *server) Close() {
 		s.stopThumbPregen()
 		select {
 		case <-s.thumbPregenDone:
+		case <-ctx.Done():
+		}
+	}
+
+	if s.stopLocalSearch != nil {
+		s.stopLocalSearch()
+		select {
+		case <-s.localSearchDone:
 		case <-ctx.Done():
 		}
 	}

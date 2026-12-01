@@ -1,0 +1,388 @@
+package manager
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/cloudreve/Cloudreve/v4/inventory"
+	"github.com/cloudreve/Cloudreve/v4/inventory/types"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
+	"github.com/cloudreve/Cloudreve/v4/pkg/searcher/textextract"
+	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
+	"github.com/cloudreve/Cloudreve/v4/pkg/util"
+	"github.com/stretchr/testify/require"
+)
+
+// The test program is also the one that takes the text out of documents, as the server is.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == textextract.Command {
+		os.Exit(textextract.Main(os.Args[2], os.Stdin, os.Stdout))
+	}
+	os.Exit(m.Run())
+}
+
+type searchEnv struct {
+	*staleEnv
+	p   *localSearch
+	dir string
+}
+
+func newSearchEnv(t *testing.T) *searchEnv {
+	e := &searchEnv{staleEnv: newStaleEnv(t), dir: filepath.Join(t.TempDir(), "search")}
+	e.p = newLocalSearch(e.dep, e.dir)
+	theLocalSearch.Store(e.p)
+	t.Cleanup(func() {
+		theLocalSearch.Store(nil)
+		e.p.close()
+	})
+	e.set("fts_enabled", "1")
+	e.set("fts_index_type", string(setting.FTSIndexTypeSQLite))
+	return e
+}
+
+func (e *searchEnv) set(name, value string) {
+	require.NoError(e.t, e.dep.SettingClient().Set(e.ctx, map[string]string{name: value}))
+	require.NoError(e.t, e.kv.Delete(setting.KvSettingPrefix, name))
+}
+
+// put uploads a file with a content on the disk.
+func (e *searchEnv) put(path, content string, entityType *types.EntityType) fs.File {
+	target := e.uri("cloudreve://my/" + path)
+	u := e.beginFor(e.owner, target, int64(len(content)), entityType, time.Hour)
+	e.finish(u)
+	touchLocalSearch(u.session.FileID)
+	file, err := e.fs(e.owner).Get(e.ctx, target, dbfs.WithFileEntities())
+	require.NoError(e.t, err)
+	e.write(file, content)
+	return file
+}
+
+func (e *searchEnv) write(file fs.File, content string) string {
+	source := util.RelativePath(file.PrimaryEntity().Source())
+	require.NoError(e.t, os.MkdirAll(filepath.Dir(source), 0700))
+	require.NoError(e.t, os.WriteFile(source, []byte(content), 0600))
+	e.t.Cleanup(func() { _ = os.Remove(source) })
+	return source
+}
+
+// walk is the next full walk.
+func (e *searchEnv) walk() {
+	e.p.nextFull = time.Time{}
+	e.p.step(e.ctx)
+}
+
+func (e *searchEnv) indexed() int {
+	docs, err := e.p.index.Load().Docs(e.ctx, 0, 1<<30)
+	require.NoError(e.t, err)
+	return len(docs)
+}
+
+func (e *searchEnv) found(query string) []string {
+	m := NewFileManager(e.dep, e.reload(e.owner))
+	res, err := m.SearchFullText(e.ctx, query, 0)
+	require.NoError(e.t, err)
+	names := []string{}
+	for _, hit := range res.Hits {
+		names = append(names, hit.File.Uri(false).Path())
+	}
+	require.EqualValues(e.t, len(names), res.Total)
+	return names
+}
+
+func TestLocalSearchFollowsTheFiles(t *testing.T) {
+	e := newSearchEnv(t)
+	require.NoError(t, e.client.User.UpdateOne(e.owner).SetSettings(&types.UserSetting{VersionRetention: true}).Exec(e.ctx))
+	e.put("a.txt", "Die Stromrechnung vom März", nil)
+	e.put("deep/er/b.html", "<p>Auch eine <b>Rechnung</b></p>", nil)
+	e.put("c.bin", "Keine Rechnung", nil)
+	e.beginFor(e.owner, e.uri("cloudreve://my/running.txt"), 10, nil, time.Hour)
+	require.Empty(t, e.found("rechnung"))
+
+	e.walk()
+	require.ElementsMatch(t, []string{"/a.txt", "/deep/er/b.html"}, e.found("rechnung"))
+	require.Equal(t, 2, e.indexed())
+	m := NewFileManager(e.dep, e.reload(e.owner))
+	res, err := m.SearchFullText(e.ctx, "strom rechnung", 0)
+	require.NoError(t, err)
+	require.Equal(t, "Die <em>Strom</em><em>rechnung</em> vom März", res.Hits[0].Content)
+
+	// Nothing is written to the database of Fylvo.
+	a, err := e.fs(e.owner).Get(e.ctx, e.uri("cloudreve://my/a.txt"), dbfs.WithFilePublicMetadata())
+	require.NoError(t, err)
+	require.Empty(t, a.Metadata()[dbfs.FullTextIndexKey])
+
+	// The trash: not found, and found again when it is back.
+	require.NoError(t, m.Delete(e.ctx, []*fs.URI{e.uri("cloudreve://my/deep")}))
+	require.Equal(t, []string{"/a.txt"}, e.found("rechnung"))
+	e.walk()
+	require.Equal(t, []string{"/a.txt"}, e.found("rechnung"))
+	_, list, err := e.fs(e.owner).List(e.ctx, e.uri("cloudreve://trash"), fs.WithPageSize(10))
+	require.NoError(t, err)
+	require.NoError(t, e.fs(e.owner).Restore(e.ctx, list.Files[0].Uri(false)))
+	require.Len(t, e.found("rechnung"), 2)
+
+	// A new version: the old text is not found any more, the new one after the next step.
+	version := types.EntityTypeVersion
+	e.put("a.txt", "Ein neuer Text", &version)
+	require.Equal(t, []string{"/deep/er/b.html"}, e.found("rechnung"))
+	e.p.step(e.ctx)
+	require.Equal(t, []string{"/a.txt"}, e.found("neuer"))
+
+	// The older version again.
+	file, err := e.fs(e.owner).Get(e.ctx, e.uri("cloudreve://my/a.txt"), dbfs.WithFileEntities())
+	require.NoError(t, err)
+	for _, entity := range file.Entities() {
+		if entity.ID() != file.PrimaryEntityID() {
+			require.NoError(t, m.SetCurrentVersion(e.ctx, e.uri("cloudreve://my/a.txt"), entity.ID()))
+		}
+	}
+	require.Empty(t, e.found("neuer"))
+	e.p.step(e.ctx)
+	require.Len(t, e.found("rechnung"), 2)
+
+	// A copy, a name that makes it no document, and a deleted file.
+	require.NoError(t, m.MoveOrCopy(e.ctx, []*fs.URI{e.uri("cloudreve://my/a.txt")}, e.uri("cloudreve://my/deep"), true))
+	require.True(t, e.p.changed)
+	e.walk()
+	require.ElementsMatch(t, []string{"/a.txt", "/deep/a.txt", "/deep/er/b.html"}, e.found("rechnung"))
+	_, err = m.Rename(e.ctx, e.uri("cloudreve://my/deep/a.txt"), "a.dat")
+	require.NoError(t, err)
+	e.p.step(e.ctx)
+	require.ElementsMatch(t, []string{"/a.txt", "/deep/er/b.html"}, e.found("rechnung"))
+	require.NoError(t, m.Delete(e.ctx, []*fs.URI{e.uri("cloudreve://my/a.txt")}, fs.WithSkipSoftDelete(true)))
+	require.Equal(t, []string{"/deep/er/b.html"}, e.found("rechnung"))
+	e.walk()
+	require.Equal(t, 1, e.indexed(), "its text is gone, too")
+}
+
+func TestLocalSearchPermissions(t *testing.T) {
+	e := newSearchEnv(t)
+	file := e.put("Shared/secret.txt", "Geheimnis", nil)
+	e.walk()
+	require.Len(t, e.found("geheimnis"), 1)
+
+	// Neither a member of the folder, nor an admin, nor a visitor finds files of somebody else.
+	admin := e.newUser("admin")
+	_, err := e.client.User.UpdateOneID(admin.ID).SetGroupID(1).Save(e.ctx)
+	require.NoError(t, err)
+	admin = e.reload(admin)
+	require.True(t, admin.Edges.Group.Permissions.Enabled(int(types.GroupPermissionIsAdmin)))
+	for _, u := range []int{e.member.ID, admin.ID} {
+		user, err := e.dep.UserClient().GetByID(context.WithValue(e.ctx, inventory.LoadUserGroup{}, true), u)
+		require.NoError(t, err)
+		res, err := NewFileManager(e.dep, user).SearchFullText(e.ctx, "geheimnis", 0)
+		require.NoError(t, err)
+		require.Empty(t, res.Hits)
+		require.Zero(t, res.Total)
+	}
+	res, err := NewFileManager(e.dep, e.visitor).SearchFullText(e.ctx, "geheimnis", 0)
+	require.NoError(t, err)
+	require.Empty(t, res.Hits)
+
+	// The database decides, not the index: an entry that claims another owner, or a version that is
+	// not the current one, shows nothing.
+	x := e.p.index.Load()
+	docs, err := x.Docs(e.ctx, 0, 1<<30)
+	require.NoError(t, err)
+	doc := docs[file.ID()]
+	doc.Owner = e.member.ID
+	require.NoError(t, x.Put(e.ctx, doc, "Geheimnis"))
+	res, err = NewFileManager(e.dep, e.reload(e.member)).SearchFullText(e.ctx, "geheimnis", 0)
+	require.NoError(t, err)
+	require.Empty(t, res.Hits)
+	doc.Owner, doc.Version = e.owner.ID, "1.2.3"
+	require.NoError(t, x.Put(e.ctx, doc, "Geheimnis"))
+	require.Empty(t, e.found("geheimnis"))
+	e.walk()
+	require.Len(t, e.found("geheimnis"), 1)
+
+	// What is encrypted is neither found nor kept.
+	require.NoError(t, e.client.Entity.UpdateOneID(file.PrimaryEntityID()).
+		SetProps(&types.EntityProps{EncryptMetadata: &types.EncryptMetadata{Algorithm: "aes-256-ctr"}}).Exec(e.ctx))
+	require.Empty(t, e.found("geheimnis"))
+	e.walk()
+	require.Zero(t, e.indexed())
+}
+
+func TestLocalSearchIndexesOnlyLocalFiles(t *testing.T) {
+	e := newSearchEnv(t)
+
+	// A symbolic link in the storage leads nowhere.
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	require.NoError(t, os.WriteFile(outside, []byte("draussen"), 0600))
+	link := e.put("link.txt", "draussen", nil)
+	source := util.RelativePath(link.PrimaryEntity().Source())
+	require.NoError(t, os.Remove(source))
+	require.NoError(t, os.Symlink(outside, source))
+	require.NoError(t, os.Remove(e.write(e.put("missing.txt", "fehlend", nil), "fehlend")))
+	e.put("broken.docx", "no ZIP at all", nil)
+	remote := e.put("remote.txt", "entfernt", nil)
+	policy, err := e.client.StoragePolicy.Create().SetName("remote").SetType(types.PolicyTypeS3).SetSettings(&types.PolicySetting{}).Save(e.ctx)
+	require.NoError(t, err)
+	require.NoError(t, e.client.Entity.UpdateOneID(remote.PrimaryEntityID()).SetStoragePolicyID(policy.ID).Exec(e.ctx))
+	e.put("fine.txt", "draussen entfernt fehlend", nil)
+
+	e.walk()
+	require.Equal(t, []string{"/fine.txt"}, e.found("draussen"))
+	require.Equal(t, []string{"/fine.txt"}, e.found("entfernt"))
+	require.Equal(t, []string{"/fine.txt"}, e.found("fehlend"))
+	require.Equal(t, 2, e.indexed(), "the broken document is kept as done")
+	status, err := GetLocalSearchStatus(e.ctx, e.dep)
+	require.NoError(t, err)
+	require.True(t, status.Available)
+	require.Equal(t, 1, status.Files)
+}
+
+func TestLocalSearchOnlyDoesWhatChanged(t *testing.T) {
+	e := newSearchEnv(t)
+	file := e.put("a.txt", "erster", nil)
+	e.walk()
+
+	// Without a new version the file is not read again, also by another run of the server.
+	e.write(file, "zweiter")
+	e.p.close()
+	e.walk()
+	require.Len(t, e.found("erster"), 1)
+
+	// A file that took the server down is left alone after a while, not its next version.
+	x := e.p.index.Load()
+	docs, err := x.Docs(e.ctx, 0, 1<<30)
+	require.NoError(t, err)
+	doc := docs[file.ID()]
+	doc.Done, doc.Tries = false, localSearchTries-1
+	require.NoError(t, x.Put(e.ctx, doc, ""))
+	e.walk()
+	require.Len(t, e.found("zweiter"), 1)
+	doc.Tries = localSearchTries
+	require.NoError(t, x.Put(e.ctx, doc, ""))
+	e.walk()
+	require.Empty(t, e.found("zweiter"))
+	version := types.EntityTypeVersion
+	e.put("a.txt", "dritter", &version)
+	e.p.step(e.ctx)
+	require.Len(t, e.found("dritter"), 1)
+}
+
+func TestLocalSearchSwitches(t *testing.T) {
+	e := newSearchEnv(t)
+	e.put("a.txt", "erster", nil)
+
+	// Paused: what is there can be found, nothing new comes in.
+	e.walk()
+	e.set(inventory.LocalSearchPausedSetting, "1")
+	e.put("b.txt", "erster", nil)
+	e.walk()
+	require.Equal(t, []string{"/a.txt"}, e.found("erster"))
+	e.set(inventory.LocalSearchPausedSetting, "0")
+	e.p.step(e.ctx)
+	require.Len(t, e.found("erster"), 2)
+
+	// Stopped in the middle, it goes on where it was.
+	for i := range 5 {
+		e.put(fmt.Sprintf("c%d.txt", i), "mehrere", nil)
+	}
+	ctx, cancel := context.WithCancel(e.ctx)
+	cancel()
+	e.p.nextFull = time.Time{}
+	e.p.step(ctx)
+	require.Empty(t, e.found("mehrere"))
+	e.p.step(e.ctx)
+	require.Len(t, e.found("mehrere"), 5)
+
+	// Off: the index is deleted. On another index type, too.
+	e.set("fts_index_type", "meilisearch")
+	e.p.step(e.ctx)
+	require.NoDirExists(t, e.dir)
+	require.Nil(t, e.p.index.Load())
+	e.set("fts_index_type", "sqlite")
+	e.walk()
+	require.Len(t, e.found("erster"), 2)
+	e.set("fts_enabled", "0")
+	require.False(t, FullTextSearchUsable(e.ctx, e.dep))
+	e.p.step(e.ctx)
+	require.NoDirExists(t, e.dir)
+	require.Empty(t, e.found("erster"))
+
+	// Off from the beginning: nothing is made.
+	e.p = newLocalSearch(e.dep, e.dir)
+	e.walk()
+	require.NoDirExists(t, e.dir)
+
+	// A database that cannot be read is no reason to delete the index.
+	e.set("fts_enabled", "1")
+	require.True(t, FullTextSearchUsable(e.ctx, e.dep))
+	e.walk()
+	require.DirExists(t, e.dir)
+	require.NoError(t, e.client.Close())
+	require.NoError(t, e.kv.DeleteAll())
+	e.p.step(e.ctx)
+	require.DirExists(t, e.dir)
+}
+
+func TestLocalSearchMakesABrokenIndexAgain(t *testing.T) {
+	e := newSearchEnv(t)
+	e.put("a.txt", "erster", nil)
+	e.walk()
+	e.p.close()
+	require.NoError(t, os.WriteFile(filepath.Join(e.dir, "index.db"), []byte("this is no database, it is something else"), 0600))
+	e.walk()
+	require.Len(t, e.found("erster"), 1)
+}
+
+func TestLocalSearchPages(t *testing.T) {
+	e := newSearchEnv(t)
+	for i := range 2*localSearchPage + 3 {
+		e.put(fmt.Sprintf("%d.txt", i), "gemeinsam", nil)
+	}
+	e.walk()
+	m := NewFileManager(e.dep, e.reload(e.owner))
+	require.NoError(t, m.Delete(e.ctx, []*fs.URI{e.uri("cloudreve://my/0.txt"), e.uri("cloudreve://my/7.txt")}))
+	seen := map[int]bool{}
+	for {
+		res, err := m.SearchFullText(e.ctx, "gemeinsam", len(seen))
+		require.NoError(t, err)
+		for _, hit := range res.Hits {
+			require.False(t, seen[hit.File.ID()])
+			seen[hit.File.ID()] = true
+		}
+		if int64(len(seen)) >= res.Total {
+			break
+		}
+		require.Len(t, res.Hits, localSearchPage)
+	}
+	require.Len(t, seen, 2*localSearchPage+1)
+	res, err := m.SearchFullText(e.ctx, "gemeinsam", 1000)
+	require.NoError(t, err)
+	require.Empty(t, res.Hits)
+}
+
+func TestLocalSearchNeedsSQLite(t *testing.T) {
+	e := newSearchEnv(t)
+	e.dep.ConfigProvider().Database().Type = "postgres"
+	require.False(t, FullTextSearchUsable(e.ctx, e.dep))
+	e.walk()
+	require.Nil(t, e.p.index.Load())
+	require.NoDirExists(t, e.dir)
+	status, err := GetLocalSearchStatus(e.ctx, e.dep)
+	require.NoError(t, err)
+	require.False(t, status.Available)
+	// Other index types are not concerned.
+	e.set("fts_index_type", "meilisearch")
+	require.True(t, FullTextSearchUsable(e.ctx, e.dep))
+}
+
+// The hooks of the other index types do nothing for this one, and the other way round.
+func TestLocalSearchLeavesTheOtherIndexAlone(t *testing.T) {
+	e := newSearchEnv(t)
+	m := NewFileManager(e.dep, e.reload(e.owner)).(*manager)
+	require.False(t, m.shouldIndexFullText(e.ctx, "a.txt", 10))
+	e.set("fts_index_type", "meilisearch")
+	res, err := m.SearchFullText(e.ctx, "erster", 0)
+	require.NoError(t, err)
+	require.Empty(t, res.Hits)
+}

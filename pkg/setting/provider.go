@@ -226,6 +226,8 @@ type (
 		FTSEnabled(ctx context.Context) bool
 		// FTSIndexType returns the full-text search index type.
 		FTSIndexType(ctx context.Context) FTSIndexType
+		// FTSPaused returns true if the search without other services indexes nothing for now (Fylvo).
+		FTSPaused(ctx context.Context) bool
 		// FTSExtractorType returns the full-text search extractor type.
 		FTSExtractorType(ctx context.Context) FTSExtractorType
 		// FTSIndexMeilisearch returns Meilisearch index settings.
@@ -625,6 +627,10 @@ func (s *settingProvider) FTSEnabled(ctx context.Context) bool {
 
 func (s *settingProvider) FTSIndexType(ctx context.Context) FTSIndexType {
 	return FTSIndexType(s.getString(ctx, "fts_index_type", ""))
+}
+
+func (s *settingProvider) FTSPaused(ctx context.Context) bool {
+	return s.getBoolean(ctx, "fts_paused", false)
 }
 
 func (s *settingProvider) FTSExtractorType(ctx context.Context) FTSExtractorType {

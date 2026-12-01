@@ -16,6 +16,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/queue"
 	"github.com/cloudreve/Cloudreve/v4/pkg/searcher"
+	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/samber/lo"
 )
@@ -41,6 +42,10 @@ type (
 )
 
 func (m *manager) SearchFullText(ctx context.Context, query string, offset int) (*FullTextSearchResults, error) {
+	if m.settings.FTSIndexType(ctx) == setting.FTSIndexTypeSQLite {
+		return m.searchLocal(ctx, query, offset)
+	}
+
 	indexer := m.dep.SearchIndexer(ctx)
 	results, total, err := indexer.Search(ctx, m.user.ID, query, offset)
 	if err != nil {
@@ -451,7 +456,7 @@ func ShouldExtractText(extractor searcher.TextExtractor, fileName string, size i
 
 // shouldIndexFullText checks if a file should be indexed for full-text search.
 func (m *manager) shouldIndexFullText(ctx context.Context, fileName string, size int64) bool {
-	if !m.settings.FTSEnabled(ctx) {
+	if !m.settings.FTSEnabled(ctx) || m.settings.FTSIndexType(ctx) == setting.FTSIndexTypeSQLite {
 		return false
 	}
 
@@ -480,7 +485,7 @@ func (m *manager) fullTextIndexForNewEntity(ctx context.Context, session *fs.Upl
 }
 
 func (m *manager) processIndexDiff(ctx context.Context, diff *fs.IndexDiff) {
-	if diff == nil {
+	if diff == nil || m.settings.FTSIndexType(ctx) == setting.FTSIndexTypeSQLite {
 		return
 	}
 

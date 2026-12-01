@@ -17,6 +17,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/workflows"
 	"github.com/cloudreve/Cloudreve/v4/pkg/queue"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
+	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/gin-gonic/gin"
 	"github.com/gofrs/uuid"
 	"github.com/samber/lo"
@@ -490,6 +491,11 @@ func (service *RebuildFTSIndexWorkflowService) CreateRebuildFTSIndexTask(c *gin.
 
 	if !user.Edges.Group.Permissions.Enabled(int(types.GroupPermissionIsAdmin)) {
 		return nil, serializer.NewError(serializer.CodeGroupNotAllowed, "Only admin can import files", nil)
+	}
+
+	// Fylvo: the index of the search without other services keeps itself up to date.
+	if dep.SettingProvider().FTSIndexType(c) == setting.FTSIndexTypeSQLite {
+		return nil, serializer.NewError(serializer.CodeParamErr, "This search index is not rebuilt by a task", nil)
 	}
 
 	// Create task

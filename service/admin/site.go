@@ -266,6 +266,7 @@ var (
 		"queue_remote_download_max_retry":            remoteDownloadQueuePostProcessor,
 		"queue_remote_download_retry_delay":          remoteDownloadQueuePostProcessor,
 		"secret_key":                                 secretKeyPostProcessor,
+		"fts_index_type":                             ftsIndexTypePostProcessor, // Fylvo
 		"fts_meilisearch_embed_config":               meilisearchPostProcessor,
 		"fts_meilisearch_endpoint":                   meilisearchPostProcessor,
 		"fts_meilisearch_api_key":                    meilisearchPostProcessor,
@@ -441,6 +442,14 @@ func tikaPostProcessor(ctx context.Context, settings map[string]string) error {
 	dep := dependency.FromContext(ctx)
 	dep.TextExtractor(context.WithValue(ctx, dependency.ReloadCtx{}, true))
 	return nil
+}
+
+// ftsIndexTypePostProcessor reloads what belongs to the other index type (Fylvo).
+func ftsIndexTypePostProcessor(ctx context.Context, settings map[string]string) error {
+	if err := meilisearchPostProcessor(ctx, settings); err != nil {
+		return err
+	}
+	return tikaPostProcessor(ctx, settings)
 }
 
 // activityRetentionPreProcessor accepts 0 (keep everything) up to ten years (Fylvo).

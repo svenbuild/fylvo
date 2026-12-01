@@ -1,6 +1,8 @@
 package controllers
 
 import (
+	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/cloudreve/Cloudreve/v4/service/admin"
 	"github.com/gin-gonic/gin"
@@ -159,6 +161,17 @@ func AdminGetNode(c *gin.Context) {
 func AdminClearEntityUrlCache(c *gin.Context) {
 	admin.ClearEntityUrlCache(c)
 	c.JSON(200, serializer.Response{})
+}
+
+// AdminLocalSearchStatus returns how far the search without other services is (Fylvo).
+func AdminLocalSearchStatus(c *gin.Context) {
+	res, err := manager.GetLocalSearchStatus(c, dependency.FromContext(c))
+	if err != nil {
+		c.JSON(200, serializer.Err(c, err))
+		return
+	}
+
+	c.JSON(200, serializer.Response{Data: res})
 }
 
 func AdminCreateStoragePolicyCors(c *gin.Context) {

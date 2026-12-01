@@ -675,6 +675,7 @@ var DefaultSettings = map[string]string{
 	"fts_tika_exts":                              "pdf,doc,docx,xls,xlsx,ppt,pptx,odt,ods,odp,rtf,txt,md,html,htm,epub,csv",
 	"fts_tika_max_file_size":                     "26214400",
 	"fts_chunk_size":                             "2000",
+	LocalSearchPausedSetting:                     "0", // Fylvo
 	"viewer_default_apps":                        "{}",
 	"expose_user_email":                          "1",
 }

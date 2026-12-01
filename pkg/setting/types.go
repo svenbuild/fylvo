@@ -230,6 +230,8 @@ type FTSIndexType string
 const (
 	FTSIndexTypeNone        = FTSIndexType("")
 	FTSIndexTypeMeilisearch = FTSIndexType("meilisearch")
+	// FTSIndexTypeSQLite is the search without other services (Fylvo), see manager/fylvo_local_search.go.
+	FTSIndexTypeSQLite = FTSIndexType("sqlite")
 )
 
 type FTSExtractorType string

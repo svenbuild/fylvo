@@ -1,0 +1,477 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"runtime/debug"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/inventory"
+	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
+	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
+	"github.com/cloudreve/Cloudreve/v4/pkg/searcher/localindex"
+	"github.com/cloudreve/Cloudreve/v4/pkg/searcher/textextract"
+	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
+	"github.com/cloudreve/Cloudreve/v4/pkg/util"
+	"github.com/samber/lo"
+)
+
+// Fylvo: the search in the content of files without other services (index type "sqlite", only with
+// SQLite as the database). A single background loop on the master keeps the index (localindex) like
+// the files: it walks both in the order of the ids and handles the differences only, one file after
+// the other, with a pause after each as long as it took. So it can be stopped at any time and goes
+// on where it was. It writes nothing to the database of Fylvo.
+//
+// Uploads, new versions and new names are handled at once. Everything else (copies, deleted files)
+// follows with the next walk, and is not found before: a search asks the database about each hit.
+//
+// Only files on local storage policies are indexed, others would be downloaded for it, and no
+// encrypted ones, whose text would lie in the index in the open.
+
+const (
+	localSearchBatch      = 200
+	localSearchFirstDelay = time.Minute
+	localSearchPoll       = 30 * time.Second
+	localSearchEvery      = 24 * time.Hour
+	localSearchSoon       = 15 * time.Minute
+	localSearchMinPause   = 50 * time.Millisecond
+	localSearchBatchPause = 20 * time.Millisecond
+	// localSearchTries: a version is left alone after that many failures.
+	localSearchTries    = 3
+	localSearchMaxIDs   = 10000
+	localSearchMinSpace = 1 << 30
+
+	localSearchHits    = 200
+	localSearchPage    = 10
+	localSearchTimeout = 15 * time.Second
+)
+
+type (
+	localSearch struct {
+		dep dependency.Dep
+		l   logging.Logger
+		dir string
+		// index is nil while the search is switched off.
+		index   atomic.Pointer[localindex.Index]
+		running atomic.Bool
+		wake    chan struct{}
+
+		mu sync.Mutex
+		// touched are the files to look at first; changed: others changed, too.
+		touched map[int]struct{}
+		changed bool
+
+		// Of the loop only.
+		nextFull, notBefore time.Time
+	}
+
+	// LocalSearchStatus is what the admin area shows.
+	LocalSearchStatus struct {
+		Available bool  `json:"available"`
+		Running   bool  `json:"running"`
+		Files     int   `json:"files"`
+		Size      int64 `json:"size"`
+	}
+)
+
+var theLocalSearch atomic.Pointer[localSearch]
+
+// StartLocalSearch starts the background loop. It ends with ctx; the returned channel is closed when
+// it has ended.
+func StartLocalSearch(ctx context.Context, dep dependency.Dep) <-chan struct{} {
+	p := newLocalSearch(dep, util.DataPath("search-index"))
+	ctx = dep.ForkWithLogger(ctx, p.l)
+	ctx = context.WithValue(ctx, logging.LoggerCtx{}, p.l)
+	theLocalSearch.Store(p)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.run(ctx)
+	}()
+	return done
+}
+
+func newLocalSearch(dep dependency.Dep, dir string) *localSearch {
+	return &localSearch{dep: dep, l: dep.Logger().CopyWithPrefix("[LocalSearch]"), dir: dir, wake: make(chan struct{}, 1),
+		touched: map[int]struct{}{}, nextFull: time.Now().Add(localSearchFirstDelay)}
+}
+
+// localSearchAvailable: with another database than SQLite there is no search without other services.
+func localSearchAvailable(dep dependency.Dep) bool {
+	t := dep.ConfigProvider().Database().Type
+	return t == conf.SQLiteDB || t == conf.SQLite3DB || t == ""
+}
+
+// FullTextSearchUsable tells if users can search in the content of files.
+func FullTextSearchUsable(ctx context.Context, dep dependency.Dep) bool {
+	s := dep.SettingProvider()
+	return s.FTSEnabled(ctx) && (s.FTSIndexType(ctx) != setting.FTSIndexTypeSQLite || localSearchAvailable(dep))
+}
+
+// GetLocalSearchStatus returns the status for the admin area.
+func GetLocalSearchStatus(ctx context.Context, dep dependency.Dep) (*LocalSearchStatus, error) {
+	res := &LocalSearchStatus{Available: localSearchAvailable(dep)}
+	p := theLocalSearch.Load()
+	if p == nil {
+		return res, nil
+	}
+	x := p.index.Load()
+	if x == nil {
+		return res, nil
+	}
+	var err error
+	res.Running = p.running.Load()
+	res.Files, res.Size, err = x.Stats(ctx)
+	return res, err
+}
+
+// touchLocalSearch has the content of a file looked at soon, with 0 whatever else changed.
+func touchLocalSearch(fileID int) {
+	p := theLocalSearch.Load()
+	if p == nil || p.index.Load() == nil {
+		return
+	}
+	p.mu.Lock()
+	if fileID > 0 && len(p.touched) < localSearchMaxIDs {
+		p.touched[fileID] = struct{}{}
+	} else {
+		p.changed = true
+	}
+	p.mu.Unlock()
+	if fileID > 0 {
+		select {
+		case p.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// touchLocalSearchAt is touchLocalSearch for the file at an address.
+func (m *manager) touchLocalSearchAt(ctx context.Context, path *fs.URI) {
+	if p := theLocalSearch.Load(); p == nil || p.index.Load() == nil {
+		return
+	}
+	if file, err := m.fs.Get(ctx, path); err == nil {
+		touchLocalSearch(file.ID())
+	}
+}
+
+// searchLocal searches in the files of the user. What the index says is only a proposal: the
+// database decides whose file it is, which version counts and if it is in the trash.
+func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*FullTextSearchResults, error) {
+	p := theLocalSearch.Load()
+	if p == nil || m.user.ID == 0 || offset < 0 {
+		return &FullTextSearchResults{}, nil
+	}
+	x := p.index.Load()
+	if x == nil {
+		return &FullTextSearchResults{}, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, localSearchTimeout)
+	defer cancel()
+	hits, err := x.Search(ctx, m.user.ID, query, localSearchHits)
+	if err != nil || len(hits) == 0 {
+		return &FullTextSearchResults{}, err
+	}
+	files, err := m.dep.FileClient().SearchableFilesByID(ctx, m.user.ID, lo.Map(hits, func(h localindex.Hit, _ int) int { return h.ID }))
+	if err != nil {
+		return nil, fmt.Errorf("failed to get the files found: %w", err)
+	}
+	versions := lo.SliceToMap(files, func(f inventory.SearchableFile) (int, string) { return f.ID, f.Version })
+
+	// The total is as high as it has to be for the next page: what is behind it is not looked at.
+	res := &FullTextSearchResults{}
+	for _, hit := range hits {
+		if versions[hit.ID] != hit.Version {
+			continue
+		}
+		file, err := m.TraverseFile(ctx, hit.ID)
+		if err != nil || file.InTrashBin() {
+			continue
+		}
+		if res.Total++; res.Total <= int64(offset) {
+			continue
+		}
+		if len(res.Hits) == localSearchPage {
+			break
+		}
+		content, err := x.Excerpt(ctx, hit.ID, query)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get the text found: %w", err)
+		}
+		res.Hits = append(res.Hits, FullTextSearchResult{File: file, Content: content})
+	}
+	return res, ctx.Err()
+}
+
+func (p *localSearch) run(ctx context.Context) {
+	defer p.close()
+	for {
+		p.step(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-p.wake:
+		case <-time.After(localSearchPoll):
+		}
+	}
+}
+
+// step does what there is to do now. A failure waits for a later step.
+func (p *localSearch) step(ctx context.Context) {
+	defer p.running.Store(false)
+	defer func() {
+		if e := recover(); e != nil {
+			p.l.Error("Panic: %v\n%s", e, debug.Stack())
+			p.notBefore = time.Now().Add(localSearchSoon)
+		}
+	}()
+
+	if !p.enabled(ctx) {
+		if err := p.drop(ctx); err != nil {
+			p.l.Warning("Failed to delete the search index: %s", err)
+		}
+		return
+	}
+	if time.Now().Before(p.notBefore) {
+		return
+	}
+	err := p.work(ctx)
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+	p.l.Warning("Indexing stopped for now: %s", err)
+	p.notBefore = time.Now().Add(localSearchSoon)
+	if localindex.IsBroken(err) {
+		// Opening it makes it again.
+		p.close()
+		if err := localindex.Remove(p.dir); err != nil {
+			p.l.Warning("Failed to delete the broken search index: %s", err)
+		}
+	}
+}
+
+func (p *localSearch) enabled(ctx context.Context) bool {
+	s := p.dep.SettingProvider()
+	return localSearchAvailable(p.dep) && s.FTSEnabled(ctx) && s.FTSIndexType(ctx) == setting.FTSIndexTypeSQLite
+}
+
+// drop deletes the index after the search was switched off. The settings are asked for again: one
+// that could not be read looks like one that is off.
+func (p *localSearch) drop(ctx context.Context) error {
+	if p.index.Load() == nil && !util.Exists(p.dir) {
+		return nil
+	}
+	values, err := p.dep.SettingClient().Gets(ctx, []string{"fts_enabled", "fts_index_type"})
+	if err != nil {
+		return err
+	}
+	if enabled, ok := values["fts_enabled"]; !ok || localSearchAvailable(p.dep) && setting.IsTrueValue(enabled) &&
+		values["fts_index_type"] == string(setting.FTSIndexTypeSQLite) {
+		return nil
+	}
+	p.close()
+	p.nextFull, p.notBefore = time.Time{}, time.Time{}
+	p.mu.Lock()
+	clear(p.touched)
+	p.mu.Unlock()
+	return localindex.Remove(p.dir)
+}
+
+func (p *localSearch) close() {
+	if x := p.index.Swap(nil); x != nil {
+		if err := x.Close(); err != nil {
+			p.l.Warning("Failed to close the search index: %s", err)
+		}
+	}
+}
+
+func (p *localSearch) work(ctx context.Context) error {
+	if p.index.Load() == nil {
+		x, err := localindex.Open(p.dir)
+		if err != nil {
+			return err
+		}
+		p.index.Store(x)
+	}
+
+	p.mu.Lock()
+	if soon := time.Now().Add(localSearchSoon); p.changed && p.nextFull.After(soon) {
+		p.nextFull = soon
+	}
+	p.changed = false
+	p.mu.Unlock()
+
+	if !time.Now().Before(p.nextFull) {
+		done, err := p.walk(ctx)
+		if err != nil || !done {
+			return err
+		}
+		p.nextFull = time.Now().Add(localSearchEvery)
+	}
+	_, err := p.handleTouched(ctx)
+	return err
+}
+
+// goOn tells if the loop may still work.
+func (p *localSearch) goOn(ctx context.Context) bool {
+	return ctx.Err() == nil && p.enabled(ctx) && !p.dep.SettingProvider().FTSPaused(ctx)
+}
+
+// walk compares all files with the index. It returns false when it was stopped before the end.
+func (p *localSearch) walk(ctx context.Context) (bool, error) {
+	after := 0
+	for {
+		last, done, err := p.batch(ctx, after, math.MaxInt)
+		if err != nil || !done {
+			return false, err
+		}
+		if last == 0 {
+			return true, nil
+		}
+		after = last
+		// What was just uploaded goes first.
+		if done, err := p.handleTouched(ctx); err != nil || !done {
+			return false, err
+		}
+		time.Sleep(localSearchBatchPause)
+	}
+}
+
+func (p *localSearch) handleTouched(ctx context.Context) (bool, error) {
+	for {
+		// It is forgotten before the work: an upload meanwhile has it looked at again.
+		p.mu.Lock()
+		id := 0
+		for id = range p.touched {
+			delete(p.touched, id)
+			break
+		}
+		p.mu.Unlock()
+		if id == 0 {
+			return true, nil
+		}
+		if _, done, err := p.batch(ctx, id-1, id); err != nil || !done {
+			p.mu.Lock()
+			p.touched[id] = struct{}{}
+			p.mu.Unlock()
+			return false, err
+		}
+	}
+}
+
+// batch compares the next files with an id above after, up to and including to, with the index. It
+// returns the highest id it looked at, 0 if there are no more files.
+func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done bool, err error) {
+	if !p.goOn(ctx) {
+		return 0, false, nil
+	}
+	x := p.index.Load()
+	files, last, err := p.dep.FileClient().SearchableFiles(ctx, after, to, localSearchBatch)
+	if err != nil {
+		return 0, false, err
+	}
+	if last > 0 {
+		to = last
+	}
+	known, err := x.Docs(ctx, after, to)
+	if err != nil {
+		return 0, false, err
+	}
+
+	for _, f := range files {
+		if !textextract.Supports(util.Ext(f.Name)) {
+			continue
+		}
+		doc, ok := known[f.ID]
+		delete(known, f.ID)
+		if ok && doc.Version == f.Version && doc.Owner == f.OwnerID && (doc.Done || doc.Tries >= localSearchTries) {
+			continue
+		}
+		if !p.goOn(ctx) {
+			return 0, false, nil
+		}
+		if free := localindex.FreeSpace(p.dir); free < localSearchMinSpace {
+			return 0, false, fmt.Errorf("only %d MB of disk space are left", free>>20)
+		}
+		p.running.Store(true)
+		start := time.Now()
+		if doc.Version != f.Version {
+			doc.Tries = 0
+		}
+		if err := p.one(ctx, x, f, doc.Tries); err != nil {
+			return 0, false, err
+		}
+		select {
+		case <-ctx.Done():
+			return 0, false, nil
+		case <-time.After(max(localSearchMinPause, time.Since(start))):
+		}
+	}
+	// What is left is gone, encrypted or not a file to search in.
+	for id := range known {
+		if err := x.Delete(ctx, id); err != nil {
+			return 0, false, err
+		}
+	}
+	return last, true, nil
+}
+
+// one indexes one file. Errors are those of the index; a file that cannot be read is none.
+func (p *localSearch) one(ctx context.Context, x *localindex.Index, f inventory.SearchableFile, tries int) error {
+	source, err := openRegular(util.RelativePath(f.Source))
+	if err != nil {
+		// Tried again with every walk.
+		p.l.Debug("File %d is not there to be indexed: %s", f.ID, err)
+		return nil
+	}
+	defer source.Close()
+
+	// Counted before, so that a file that takes the server down does so a few times only. This also
+	// takes the text of an older version out.
+	doc := localindex.Doc{ID: f.ID, Owner: f.OwnerID, Version: f.Version, Tries: tries + 1}
+	if err := x.Put(ctx, doc, ""); err != nil {
+		return err
+	}
+	text, err := textextract.Extract(ctx, util.Ext(f.Name), source)
+	switch {
+	case err == nil, errors.Is(err, textextract.ErrUnsupported):
+		doc.Done = true
+	case ctx.Err() != nil:
+		// The server ends, the file can do nothing for it.
+		doc.Tries = tries
+		ctx = context.WithoutCancel(ctx)
+	default:
+		p.l.Debug("The text of file %d could not be read: %s", f.ID, err)
+		text = ""
+	}
+	return x.Put(ctx, doc, text)
+}
+
+// openRegular opens a file, but nothing a symbolic link leads to and no device.
+func openRegular(path string) (*os.File, error) {
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q is no regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if opened, err := f.Stat(); err != nil || !os.SameFile(before, opened) {
+		_ = f.Close()
+		return nil, fmt.Errorf("%q was replaced", path)
+	}
+	return f, nil
+}
