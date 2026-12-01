@@ -1,8 +1,7 @@
-import dayjs from "dayjs";
 import { getFileInfo, getFileList, getUserCapacity, sendPatchViewSync } from "../../api/api.ts";
-import { ExplorerView, FileResponse, FileType, ListFileService, ListResponse, Metadata } from "../../api/explorer.ts";
+import { ExplorerView, FileResponse, FileType, ListResponse, Metadata } from "../../api/explorer.ts";
 import { ConnectedCode, inConnectedStorage } from "../../api/connected.ts";
-import { AppError, sendEarly } from "../../api/request.ts";
+import { AppError } from "../../api/request.ts";
 import { ListViewColumnSetting } from "../../component/FileManager/Explorer/ListView/Column.tsx";
 import { FileManagerIndex } from "../../component/FileManager/FileManager.tsx";
 import { getPaginationState } from "../../component/FileManager/Pagination/PaginationFooter.tsx";
@@ -23,7 +22,6 @@ import {
   clearMultiSelectHovered,
   clearSelected,
   closeContextMenu,
-  folderOpened,
   ContextMenuTypes,
   Layouts,
   resetFileManager,
@@ -56,7 +54,6 @@ import {
   setUploadRawFiles,
 } from "../globalStateSlice.ts";
 import { ViewersByID } from "../siteConfigSlice.ts";
-import { keepList, keptList, listCacheGeneration } from "../listCache.ts";
 import { AppThunk } from "../store.ts";
 import { promiseId } from "./dialog.ts";
 import { openFile, openFileContextMenu } from "./file.ts";
@@ -106,70 +103,6 @@ const replacing: { [index: number]: number | undefined } = {};
 export interface NavigateReconcileOptions {
   next_page?: boolean;
   sync_view?: boolean;
-  // The folder was opened (not reloaded): a listing seen lately is shown until the new one is there.
-  opened?: boolean;
-  // Loads the shown listing again without hiding it.
-  background?: boolean;
-}
-
-// A next page that was wanted while a listing seen lately was being replaced.
-const nextPageWanted: { [index: number]: boolean } = {};
-
-// What asks for the first page of a folder.
-const listRequest = (fm: SingleManager, path: string, purePath?: string): ListFileService => {
-  const currentView = localCustomView[purePath ?? ""];
-  const useCustomView = SessionManager.currentLoginOrNull()?.user.disable_view_sync || currentView;
-  return {
-    uri: path,
-    page: fm.list?.pagination.page ?? undefined,
-    ...(useCustomView
-      ? {
-          page_size: currentView?.page_size ?? pageSize(fm),
-          order_by: currentView?.order ?? fm.sortBy,
-          order_direction: currentView?.order_direction ?? fm.sortDirection,
-        }
-      : {}),
-  };
-};
-
-const isPlainOwnFolder = (path: string) => {
-  const uri = new CrUri(path);
-  return uri.fs() == Filesystem.my && !uri.is_search();
-};
-
-// Asks for the listing of a folder that is about to be opened (the mouse button went down on it).
-export function prefetchFolder(index: number, folder: FileResponse): AppThunk {
-  return async (dispatch, getState) => {
-    const path = getFileLinkedUri(folder);
-    if (folder.type == FileType.folder && isPlainOwnFolder(path) && !new CrUri(path).id()) {
-      const request = listRequest(getState().fileManager[index], path, new CrUri(path).pure_uri().toString());
-      dispatch(sendEarly("/file", request));
-    }
-  };
-}
-
-// Sets the view saved on the server with a listing.
-function applyListView(index: number, listRes: ListResponse, currentView?: ExplorerView): AppThunk {
-  return (dispatch) => {
-    if (!listRes.view) {
-      return;
-    }
-    dispatch(setPageSize({ index, value: listRes.view.page_size }));
-    dispatch(
-      setSortOption({ index, value: [listRes.view.order ?? "created_at", listRes.view.order_direction ?? "asc"] }),
-    );
-    if (!currentView) {
-      dispatch(setShowThumb({ index, value: !!listRes.view.thumbnail }));
-      dispatch(setLayout({ index, value: listRes.view.view ?? Layouts.grid }));
-      dispatch(setListViewColumns(listRes.view.columns ?? SessionManager.getWithFallback(UserSettings.ListViewColumns)));
-      dispatch(
-        setGalleryWidth({
-          index,
-          value: listRes.view.gallery_width ?? SessionManager.getWithFallback(UserSettings.GalleryWidth),
-        }),
-      );
-    }
-  };
 }
 
 const pageSize = (fm: SingleManager) => {
@@ -245,14 +178,16 @@ export function checkOpenViewerQuery(index: number): AppThunk {
 
 export function navigateReconcile(index: number, opt?: NavigateReconcileOptions): AppThunk<Promise<void>> {
   return async (dispatch, getState) => {
-    const { fileManager } = getState();
+    const {
+      fileManager,
+      globalState: { sidebarOpen, imageViewer },
+    } = getState();
     const { path, list, pure_path } = fileManager[index];
     if (!path) {
       return;
     }
     // Fylvo: no next page while another listing replaces this one (its cursor belongs to the old).
     if (opt?.next_page && replacing[index] !== undefined) {
-      nextPageWanted[index] = true;
       return;
     }
 
@@ -275,20 +210,8 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
     const recursive = inConnectedStorage(path) && new CrUri(path).is_search();
     const abort = recursive ? new AbortController() : undefined;
     connectedSearch[index] = abort;
-    const uid = SessionManager.currentLoginOrNull()?.user.id;
-    const keepable = !!uid && isPlainOwnFolder(path) && !list?.pagination.page;
-    const askedAt = listCacheGeneration();
-    let shown = !!opt?.background;
     if (!opt?.next_page) {
-      nextPageWanted[index] = !!opt?.background && nextPageWanted[index];
-      const kept = opt?.opened && keepable ? keptList(path, uid) : undefined;
-      if (kept) {
-        dispatch(applyListView(index, kept));
-        dispatch(applyListResponse({ index, value: kept }));
-        dispatch(folderOpened({ index, value: undefined }));
-      }
-      shown ||= !!kept;
-      dispatch(setFmLoading({ index, value: !shown }));
+      dispatch(setFmLoading({ index, value: true }));
     }
     dispatch(setFmError({ index, value: undefined }));
 
@@ -302,15 +225,26 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
       }
     }
 
+    const currentLogin = SessionManager.currentLoginOrNull();
     const currentView = localCustomView[pure_path ?? ""];
+    let useCustomView = currentLogin?.user.disable_view_sync || currentView;
+
     let listRes: ListResponse | null = null;
     try {
       listRes = await dispatch(
         getFileList(
           {
-            ...listRequest(fileManager[index], path, pure_path),
             next_page_token: opt && opt.next_page ? list?.pagination.next_token : undefined,
+            uri: path,
+            page: list?.pagination.page ?? undefined,
             recursive: recursive || undefined,
+            ...(useCustomView
+              ? {
+                  page_size: currentView?.page_size ?? pageSize(fileManager[index]),
+                  order_by: currentView?.order ?? fileManager[index].sortBy,
+                  order_direction: currentView?.order_direction ?? fileManager[index].sortDirection,
+                }
+              : {}),
           },
           true,
           abort?.signal,
@@ -365,11 +299,6 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
       return;
     }
 
-    // A file made or changed here meanwhile may be missing in this answer: ask again.
-    if (listRes && shown && askedAt != listCacheGeneration()) {
-      return dispatch(navigateReconcile(index, { background: true }));
-    }
-
     if (listRes) {
       const fsUri = new CrUri(path);
       dispatch(
@@ -379,8 +308,26 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
         }),
       );
 
-      // Apply view setting from cloud
-      dispatch(applyListView(index, listRes, currentView));
+      if (listRes.view) {
+        // Apply view setting from cloud
+        dispatch(setPageSize({ index, value: listRes.view.page_size }));
+        dispatch(
+          setSortOption({ index, value: [listRes.view.order ?? "created_at", listRes.view.order_direction ?? "asc"] }),
+        );
+        if (!currentView) {
+          dispatch(setShowThumb({ index, value: !!listRes.view.thumbnail }));
+          dispatch(setLayout({ index, value: listRes.view.view ?? Layouts.grid }));
+          dispatch(
+            setListViewColumns(listRes.view.columns ?? SessionManager.getWithFallback(UserSettings.ListViewColumns)),
+          );
+          dispatch(
+            setGalleryWidth({
+              index,
+              value: listRes.view.gallery_width ?? SessionManager.getWithFallback(UserSettings.GalleryWidth),
+            }),
+          );
+        }
+      }
 
       if (currentView) {
         // Apply view setting from local cache
@@ -410,17 +357,9 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
           }
         }
 
-        // Not with a view of its own (kept in this tab only).
-        if (keepable && listRes.view && !currentView) {
-          keepList(path, uid, listRes, askedAt);
-        }
         dispatch(applyListResponse({ index, value: listRes }));
       }
       finish();
-      if (nextPageWanted[index]) {
-        nextPageWanted[index] = false;
-        dispatch(navigateReconcile(index, { next_page: true }));
-      }
     }
   };
 }

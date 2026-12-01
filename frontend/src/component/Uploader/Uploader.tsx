@@ -11,7 +11,6 @@ import {
   setUploadRawFiles,
 } from "../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks.ts";
-import { dropListCache } from "../../redux/listCache.ts";
 import { refreshFileList, updateUserCapacity } from "../../redux/thunks/filemanager.ts";
 import SessionManager, { UserSettings } from "../../session";
 import { isUploadOnly } from "../../util/permission.ts";
@@ -129,11 +128,12 @@ const Uploader = () => {
         if (uploadOnly.current && done.length > 0) {
           enqueueSnackbar(t("application:share.dropBoxUploaded", { count: done.length }), { variant: "success" });
         }
-        dropListCache();
+        // A cancelled or failed upload removes its placeholder first (deleteUploadSessionDelay).
+        const allDone = uploadersRef.current.every((u) => u.status === Status.finished);
         setTimeout(() => {
           dispatch(refreshFileList(0));
           dispatch(updateUserCapacity(0));
-        }, 100);
+        }, allDone ? 100 : 1000);
       },
     });
   }, [enqueueSnackbar, taskAdded, dispatch]);

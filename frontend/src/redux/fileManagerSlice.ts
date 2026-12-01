@@ -26,8 +26,6 @@ export interface SingleManager {
   showError: boolean;
   error?: Response<any>;
   loading: boolean;
-  // Counts the folders opened with a listing at hand, so each starts at its top.
-  opened: number;
   list?: ListResponse;
   tree: {
     [key: string]: FmTreeItem;
@@ -105,7 +103,6 @@ export interface FileManagerArgsBase<T> {
 
 const defaultManagerValue = {
   loading: false,
-  opened: 0,
   showError: false,
   tree: {},
   root_meta: {},
@@ -172,9 +169,6 @@ export const fileManagerSlice = createSlice({
     },
     setFmLoading: (state, action: PayloadAction<FileManagerArgsBase<boolean>>) => {
       state[action.payload.index].loading = action.payload.value;
-    },
-    folderOpened: (state, action: PayloadAction<FileManagerArgsBase<undefined>>) => {
-      state[action.payload.index].opened++;
     },
     applyListResponse: (state, action: PayloadAction<FileManagerArgsBase<ListResponse>>) => {
       state[action.payload.index].list = action.payload.value;
@@ -551,7 +545,6 @@ export const {
   appendTreeCache,
   appendListResponse,
   applyListResponse,
-  folderOpened,
   setFmError,
   setFmLoading,
   setLayout,

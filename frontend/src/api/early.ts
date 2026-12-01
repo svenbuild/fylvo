@@ -1,6 +1,5 @@
-// Answers of requests that were sent before they are needed: at page load (see index.html) and when
-// the mouse goes down on a folder. Each is used at most once, soon, and only for the same request of
-// the same session; any change made from here drops them all.
+// Answers of requests sent at page load, before the app runs (see index.html). Each is used at most
+// once, soon, and only for the same request of the same session; any change made from here drops them all.
 interface EarlyAnswer {
   token?: string;
   expires: number;
@@ -23,10 +22,6 @@ const keyOf = (url: string, params?: object) =>
       .filter(([, value]) => value !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : 1)),
   );
-
-export const addEarly = (url: string, params: object | undefined, token: string | undefined, answer: Promise<any>) => {
-  early[keyOf(url, params)] = { token, expires: Date.now() + 1000, answer: answer.catch(() => undefined) };
-};
 
 export const takeEarly = (url: string, params?: object, token?: string): Promise<any> | undefined => {
   const key = keyOf(url, params);

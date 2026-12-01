@@ -141,6 +141,10 @@ func NewStaticFS(l logging.Logger) fs.FS {
 			}
 			// Fylvo: unpacked when first read, most files are sent as they are packed (Gzip).
 			f.data = sync.OnceValue(func() string {
+				// Stored as it is: part of the embedded zip, no copy.
+				if start, err := zf.DataOffset(); err == nil && zf.Method == zip.Store {
+					return zipContent[start : start+int64(zf.UncompressedSize64)]
+				}
 				rc, err := zf.Open()
 				if err != nil {
 					l.Error("Cannot open static file %q: %s", path, err)

@@ -59,7 +59,6 @@ const Row = memo((props: FileBlockProps) => {
     inView,
     fileTag,
     onClick,
-    onMouseDown,
     onDoubleClicked,
     hoverStateOff,
     hoverStateOn,
@@ -91,13 +90,17 @@ const Row = memo((props: FileBlockProps) => {
     }
   }, [inView]);
 
+  const stopPop = useCallback((e: React.MouseEvent<HTMLElement>) => {
+    e.stopPropagation();
+  }, []);
+
   return (
     <RowContainer
       transparent={isDragging || fileDisabled || isCut}
       isDropOver={isDropOver && !isDragging}
       ref={setRefFunc}
       selected={!!isSelected}
-      onMouseDown={onMouseDown}
+      onMouseDown={stopPop}
       onClick={onClick}
       onDoubleClick={onDoubleClicked}
       onMouseEnter={hoverStateOn}

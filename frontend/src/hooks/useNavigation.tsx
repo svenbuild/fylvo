@@ -36,7 +36,7 @@ const useNavigation = (index: number, initialPath?: string) => {
   // When path state changed, dispatch to load file list
   useEffect(() => {
     if (path) {
-      dispatch(navigateReconcile(index, { opened: true })).then(() => {
+      dispatch(navigateReconcile(index)).then(() => {
         dispatch(checkReadMeEnabled(index));
         dispatch(checkOpenViewerQuery(index));
       });

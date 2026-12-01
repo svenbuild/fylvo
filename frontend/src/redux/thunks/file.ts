@@ -84,7 +84,7 @@ import { ConfigLoadState, Viewers } from "../siteConfigSlice.ts";
 import { AppThunk } from "../store.ts";
 import { confirmOperation, deleteConfirmation, renameForm, requestCreateNew, selectPath } from "./dialog.ts";
 import { downloadSingleFile } from "./download.ts";
-import { navigateReconcile, navigateToPath, prefetchFolder, refreshFileList, updateUserCapacity } from "./filemanager.ts";
+import { navigateReconcile, navigateToPath, refreshFileList, updateUserCapacity } from "./filemanager.ts";
 import { queueLoadShareInfo } from "./share.ts";
 import { loadSiteConfig } from "./site.ts";
 import { openViewer, openViewers, openWopiViewer } from "./viewer.ts";
@@ -463,19 +463,6 @@ export function fileClicked(index: number, file: FileResponse, e?: React.MouseEv
 
     if (e) {
       e.stopPropagation();
-    }
-  };
-}
-
-// The mouse button went down: what the click (or the second one of a double click) opens is loaded ahead.
-export function filePressed(index: number, file: FileResponse, e: React.MouseEvent<HTMLElement>): AppThunk {
-  return async (dispatch) => {
-    if (e.button != 0 || e.ctrlKey || e.metaKey || e.shiftKey || file.metadata?.[Metadata.restore_uri]) {
-      return;
-    }
-    const opens = SessionManager.getWithFallback(UserSettings.FolderClickAction) === "open" ? 1 : 2;
-    if (e.detail == opens && folderEnterable(file)) {
-      dispatch(prefetchFolder(index, file));
     }
   };
 }

@@ -3,7 +3,7 @@ import type * as LivePhotosKit from "livephotoskit";
 import React, { useEffect } from "react";
 import { getFileEntityUrl, getFileInfo } from "../../../../api/api.ts";
 import { EntityType, FileResponse, Metadata } from "../../../../api/explorer.ts";
-import { useAppDispatch } from "../../../../redux/hooks.ts";
+import { useAppDispatch, useAppSelector } from "../../../../redux/hooks.ts";
 import { getFileLinkedUri } from "../../../../util";
 import { cachedFileThumb } from "../../../../redux/thunks/file.ts";
 import { LRUCache } from "../../../../util/lru.ts";
@@ -26,8 +26,6 @@ export interface IPhotoProps extends React.HTMLAttributes<HTMLElement> {
   loaded: boolean;
   broken: boolean;
   onPhotoLoad: (params: IPhotoLoadedParams) => void;
-  // The image may be loaded now (see PhotoSlider).
-  mayLoad: boolean;
   loadingElement?: JSX.Element;
   brokenElement?: JSX.Element | ((photoProps: BrokenElementParams) => JSX.Element);
 }
@@ -42,13 +40,13 @@ export default function Photo({
   broken,
   className,
   onPhotoLoad,
-  mayLoad,
   loadingElement,
   brokenElement,
   ...restProps
 }: IPhotoProps) {
   const mountedRef = useMountedRef();
   const dispatch = useAppDispatch();
+  const sidebarOpen = useAppSelector((state) => state.globalState.sidebarOpen);
   const [imageSrc, setImageSrc] = React.useState<string | undefined>(undefined);
   const playerRef = React.useRef<LivePhotosKit.Player | null>(null);
 
@@ -66,6 +64,10 @@ export default function Photo({
       return cachedUrl;
     }
 
+    // Loads next to the image.
+    const library = import("heic-to");
+    library.catch(() => undefined);
+
     try {
       // Fetch the image as blob
       const response = await fetch(imageUrl);
@@ -74,7 +76,7 @@ export default function Photo({
       // Convert blob to File object for isHeic check
       const file = new File([blob], "image", { type: blob.type });
 
-      const { heicTo, isHeic } = await import("heic-to");
+      const { heicTo, isHeic } = await library;
 
       // Check if it's actually a HEIC file
       const isHeicBlob = await isHeic(file);
@@ -151,6 +153,9 @@ export default function Photo({
       return;
     }
 
+    const library = import("livephotoskit");
+    library.catch(() => undefined);
+
     try {
       const fileExtended = await dispatch(
         getFileInfo(
@@ -177,7 +182,7 @@ export default function Photo({
 
       const imgElement = document.getElementById(file.id);
       if (imgElement) {
-        const { Player } = await import("livephotoskit");
+        const { Player } = await library;
         const player = Player(imgElement as HTMLElement);
         playerRef.current = player;
         player.photoSrc = imgUrl;
@@ -219,10 +224,6 @@ export default function Photo({
     };
   }, [imageSrc]);
 
-  // Once started, a load is not stopped.
-  const started = React.useRef(false);
-  started.current ||= mayLoad;
-
   // The thumbnail is there until the image is. Not for small files: their image may be smaller than
   // the screen, the thumbnail fills it.
   const thumb = React.useMemo(
@@ -247,8 +248,8 @@ export default function Photo({
   if (file && !broken) {
     return (
       <>
-        {!loaded && thumb && <img className="PhotoView__Preview" src={thumb} alt="" draggable={false} />}
-        {imageSrc && started.current && (
+        {!loaded && thumb && <img className="PhotoView__Preview" src={thumb} alt="" draggable={false} style={{ width: sidebarOpen ? "calc(100vw - 300px)" : "100vw" }} />}
+        {imageSrc && (
           <div onMouseDown={onMouseDown} onTouchStart={onTouchStart} style={{ width, height }}>
             <img
               id={file?.id ?? "photobox-img"}

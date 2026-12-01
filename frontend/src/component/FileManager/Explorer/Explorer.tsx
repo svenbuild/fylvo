@@ -50,7 +50,6 @@ const Explorer = () => {
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
   const fmIndex = useContext(FmIndexContext);
   const loading = useAppSelector((state) => state.fileManager[fmIndex].loading);
-  const opened = useAppSelector((state) => state.fileManager[fmIndex].opened);
   const error = useAppSelector((state) => state.fileManager[fmIndex].error);
   const showError = useAppSelector((state) => state.fileManager[fmIndex].showError);
   const singleFileView = useAppSelector((state) => state.fileManager[fmIndex].list?.single_file_view);
@@ -121,7 +120,7 @@ const Explorer = () => {
       onMouseUp={isMobile || isTouch ? undefined : handleMouseUp}
       onMouseMove={isMobile || isTouch ? undefined : handleMouseMove}
     >
-      <Box key={`${index}-${opened}`} sx={{ height: "100%" }}>
+      <Box key={index} sx={{ height: "100%" }}>
         {index == ExplorerPage.Error && <ExplorerError error={error} />}
         {index == ExplorerPage.Loading && (
           <Box

@@ -9,8 +9,7 @@ import { router } from "../router";
 import SessionManager from "../session";
 import { ErrNames } from "../session/errors.ts";
 import { sendRefreshToken } from "./api.ts";
-import { addEarly, dropEarly, takeEarly } from "./early.ts";
-import { dropListCache } from "../redux/listCache.ts";
+import { dropEarly, takeEarly } from "./early.ts";
 
 export interface requestOpts {
   errorSnackbarMsg: (e: Error) => string;
@@ -212,20 +211,6 @@ function refreshToken(): AppThunk<Promise<string>> {
   };
 }
 
-// Sends a GET request ahead of its use, see early.ts.
-export function sendEarly(url: string, params: object): AppThunk {
-  return async () => {
-    const token = await SessionManager.getAccessToken().then(
-      (t) => `Bearer ${t}`,
-      () => undefined,
-    );
-    if (token) {
-      const answer = instance.get(url, { params, headers: { Authorization: token } }).then((resp) => resp.data);
-      addEarly(url, params, token, answer);
-    }
-  };
-}
-
 let signOutLock = false;
 
 export function send<T = any>(
@@ -258,7 +243,6 @@ export function send<T = any>(
         : undefined;
       if (changes) {
         dropEarly();
-        dropListCache();
       }
       let resp: { data: Response<T> };
       if (early?.code === Code.Success) {
@@ -269,7 +253,6 @@ export function send<T = any>(
         } finally {
           if (changes) {
             dropEarly();
-            dropListCache();
           }
         }
       }

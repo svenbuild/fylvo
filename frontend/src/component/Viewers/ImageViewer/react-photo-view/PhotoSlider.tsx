@@ -166,13 +166,6 @@ export default function PhotoSlider(props: IPhotoSliderProps) {
   // show animation handling
   const [realVisible, activeAnimation, onAnimationEnd] = useAnimationVisible(visible, afterClose);
 
-  // The neighbours of an image start to load when it is there, at the latest half a second later.
-  const [neighboursOf, setNeighboursOf] = useState<DataType["key"] | undefined>(undefined);
-  useEffect(() => {
-    const timer = setTimeout(() => setNeighboursOf(currentImage?.key), 500);
-    return () => clearTimeout(timer);
-  }, [currentImage?.key]);
-
   useEffect(() => {
     setTimeout(() => {
       document.body.style.overflow = "hidden";
@@ -523,8 +516,6 @@ export default function PhotoSlider(props: IPhotoSliderProps) {
               brokenElement={brokenElement}
               onPhotoResize={handleResize(dynamicInnerWidth)}
               isActive={virtualIndexRef.current === nextIndex}
-              mayLoad={virtualIndexRef.current === nextIndex || neighboursOf === currentImage?.key}
-              onShown={() => setNeighboursOf(currentImage?.key)}
               expose={updateState}
             />
           );
