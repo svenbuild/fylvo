@@ -498,9 +498,9 @@ func getFileCursorQuery(args *ListFileParameters, token *PageToken, query []*ent
 // getFileNextPageToken returns the next page token for the given last file.
 func getFileNextPageToken(hasher hashid.Encoder, last *ent.File, args *ListFileParameters) (string, error) {
 	token := &PageToken{
-		ID:            last.ID,
+		ID: last.ID,
 		// After a folder all files are still to come: the position is one among the folders.
-		StartWithFile: last.Type == int(types.FileTypeFile),
+		StartWithFile: !args.MixedType && last.Type == int(types.FileTypeFile),
 	}
 
 	switch args.OrderBy {
