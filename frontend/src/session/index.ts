@@ -85,6 +85,8 @@ export interface Session extends LoginResponse {
     [key: string]: any;
   };
   signedOut?: boolean;
+  // Fylvo: when the account signed in, which tells one sign-in from the next.
+  since?: number;
 }
 
 export interface SessionState {
@@ -229,7 +231,7 @@ export class Manager {
   public upsert = (session: LoginResponse) => {
     this.end((state) => {
       const settings = state.sessions[session.user.id]?.settings ?? {};
-      state.sessions[session.user.id] = { ...session, settings };
+      state.sessions[session.user.id] = { ...session, settings, since: Date.now() };
       state.current = session.user.id;
     });
   };
@@ -275,10 +277,11 @@ export class Manager {
       throw new ErrNoAvailableSessionClass();
     }
 
-    // Fylvo: not into a session another tab has signed out.
+    // Fylvo: not into a session another tab has signed out, also when it has signed in again since.
     this.store((state) => {
-      if (state.sessions[uid] && !state.sessions[uid].signedOut) {
-        state.sessions[uid].token = token;
+      const session = state.sessions[uid];
+      if (session && !session.signedOut && session.since === user.since) {
+        session.token = token;
       }
     });
   }

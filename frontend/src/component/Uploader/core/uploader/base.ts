@@ -318,6 +318,12 @@ export default abstract class Base {
     if (e instanceof CanceledError) {
       return;
     }
+    // Fylvo: what could not be aborted failed after the cancel: nothing is tried again, and a session made
+    // meanwhile goes.
+    if (this.canceledByUser) {
+      this.cancelUploadSession();
+      return;
+    }
 
     const network = isNetworkError(e);
     const resumable =

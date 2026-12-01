@@ -981,8 +981,9 @@ export function openSiblingVideo(direction: 1 | -1): AppThunk<Promise<boolean>> 
     const shown = currentPage - 1;
     const showPage = async (page: number) => {
       dispatch(setPage({ index: FileManagerIndex.main, value: page }));
+      const before = fm().list?.files;
       await dispatch(navigateReconcile(FileManagerIndex.main));
-      return fm().path == path && !fm().showError;
+      return fm().path == path && !fm().showError && fm().list?.files !== before;
     };
     let page = shown;
     while (!video && usePagination && page + direction >= 0 && page + direction < totalPages) {

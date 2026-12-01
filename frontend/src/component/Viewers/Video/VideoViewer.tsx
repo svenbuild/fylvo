@@ -219,8 +219,14 @@ const VideoViewer = () => {
   const hasNext = current >= 0 && (current < videos.length - 1 || moreItems);
   const playOn = useRef(false);
   const wide = useRef(false);
+  const going = useRef(false);
   const goTo = useCallback(
     (direction: 1 | -1) => {
+      // One at a time: the rows of the next page may still be on their way.
+      if (going.current) {
+        return;
+      }
+      going.current = true;
       const was = artRef.current;
       playOn.current = !!was;
       wide.current = !!was && (was.fullscreen || was.fullscreenWeb);
@@ -228,7 +234,8 @@ const VideoViewer = () => {
         .then((opened) => {
           playOn.current = opened && playOn.current;
         })
-        .catch(() => (playOn.current = false));
+        .catch(() => (playOn.current = false))
+        .finally(() => (going.current = false));
     },
     [dispatch],
   );

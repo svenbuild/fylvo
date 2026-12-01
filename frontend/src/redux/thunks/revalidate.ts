@@ -93,7 +93,8 @@ export function revalidateFolder(index: number): AppThunk<Promise<void>> {
       now.list !== list ||
       inlineRenaming(index) ||
       getState().globalState.imageViewer?.open ||
-      JSON.stringify(now.list.files) == JSON.stringify(files)
+      // Also the pages: more files than the shown page holds change only them.
+      JSON.stringify([now.list.files, now.list.pagination]) == JSON.stringify([files, last.pagination])
     ) {
       return;
     }

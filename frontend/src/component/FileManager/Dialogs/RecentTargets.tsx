@@ -1,6 +1,6 @@
 import { Box, Typography } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileType } from "../../../api/explorer.ts";
 import { clearSelected } from "../../../redux/fileManagerSlice.ts";
@@ -42,7 +42,19 @@ const RecentTargets = ({ sourcePath, isCopy }: { sourcePath?: string; isCopy: bo
       .slice(0, shownTargets);
   }, [sourcePath, isCopy, gone]);
 
+  // The destination shown in the picker, and what it is asked for.
+  const destination = () =>
+    dispatch((_dispatch, getState) => {
+      const { fileManager, globalState } = getState();
+      const { pure_path, selected } = fileManager[FileManagerIndex.selector];
+      const question = globalState.pathSelectDialogOpen && globalState.pathSelectPromiseId;
+      return JSON.stringify([question, pure_path, Object.keys(selected)]);
+    });
+  const clicks = useRef(0);
+
   const open = async (uri: string) => {
+    const click = ++clicks.current;
+    const before = destination();
     let usable = false;
     try {
       usable = !!(await dispatch(loadFolder(uri))).opt.showCreateFolder;
@@ -57,6 +69,10 @@ const RecentTargets = ({ sourcePath, isCopy }: { sourcePath?: string; isCopy: bo
         variant: "warning",
         action: DefaultCloseAction,
       });
+      return;
+    }
+    // Another destination was chosen meanwhile.
+    if (click != clicks.current || destination() != before) {
       return;
     }
     dispatch(clearSelected({ index: FileManagerIndex.selector, value: undefined }));
