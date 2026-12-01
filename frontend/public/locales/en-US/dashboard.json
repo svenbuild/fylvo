@@ -376,6 +376,8 @@
     "adminAlerts": "Messages to admins",
     "adminAlertsSwitch": "Tell admins when the server needs help",
     "adminAlertsDes": "When the disk is nearly full, background tasks keep failing, the database reports errors or emails cannot be sent. Shown in the web app under the bell, and by email when SMTP is set up and sending works. Each problem is told once until it is solved.",
+    "checksumsSwitch": "Look for damaged files in the background",
+    "checksumsDes": "The server slowly reads all unencrypted files on local storage policies and keeps their checksums, again every 90 days. If the content of a file changed but not its size and date, admins get a message and the log names the file (if messages to admins are on). No file is changed or deleted. Accounts can then also list their files with the same content.",
     "senderName": "Sender name",
     "senderNameDes": "The sender's name displayed in the email.",
     "senderAddress": "Sender address",

@@ -161,7 +161,8 @@
       "disk": "Die Festplatte mit dem Datenordner des Servers ist fast voll",
       "queue": "Hintergrundaufgaben des Servers schlagen wiederholt fehl",
       "database": "Die Datenbank des Servers meldet Fehler",
-      "mail": "Der Server kann keine E-Mails verschicken"
+      "mail": "Der Server kann keine E-Mails verschicken",
+      "checksum": "Eine gespeicherte Datei des Servers ist beschädigt (siehe Protokoll)"
     }
   },
   "fileManager": {
@@ -1152,7 +1153,11 @@
     "open": "Im Ordner anzeigen",
     "openNamed": "{{name}} im Ordner anzeigen",
     "openFolder": "Ordner öffnen",
-    "openFolderNamed": "Ordner {{name}} öffnen"
+    "openFolderNamed": "Ordner {{name}} öffnen",
+    "duplicates": "Dateien mit gleichem Inhalt",
+    "duplicatesDes": "Eigene Dateien, wie der Server sie zuletzt gelesen hat. Hier wird nichts gelöscht.",
+    "duplicatesShow": "Dateien anzeigen",
+    "duplicatesMore": "Es gibt noch mehr mit diesem Inhalt."
   },
   "activity": {
     "title": "Verlauf",

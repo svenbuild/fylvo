@@ -161,7 +161,8 @@
       "disk": "The disk with the server's data folder is nearly full",
       "queue": "Background tasks of the server keep failing",
       "database": "The server's database reports errors",
-      "mail": "The server cannot send emails"
+      "mail": "The server cannot send emails",
+      "checksum": "A stored file of the server is damaged (see its log)"
     }
   },
   "fileManager": {
@@ -1075,7 +1076,11 @@
     "open": "Show in the folder",
     "openNamed": "Show {{name}} in the folder",
     "openFolder": "Open folder",
-    "openFolderNamed": "Open the folder {{name}}"
+    "openFolderNamed": "Open the folder {{name}}",
+    "duplicates": "Files with the same content",
+    "duplicatesDes": "Own files as the server last read them. Nothing is deleted here.",
+    "duplicatesShow": "Show files",
+    "duplicatesMore": "There are more with this content."
   },
   "activity": {
     "title": "History",

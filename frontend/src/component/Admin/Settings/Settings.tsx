@@ -322,6 +322,7 @@ const Settings = () => {
                     "access_token_ttl",
                     "refresh_token_ttl",
                     "admin_alerts_enabled",
+                    "fylvo_checksums_enabled",
                   ]}
                 >
                   <ServerSetting />

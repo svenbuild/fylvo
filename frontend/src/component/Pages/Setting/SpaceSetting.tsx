@@ -25,6 +25,7 @@ import { FileManagerIndex } from "../../FileManager/FileManager.tsx";
 import { categoryPath } from "../../FileManager/TreeView/CustomSidebar.tsx";
 import ArrowClockwiseFilled from "../../Icons/ArrowClockwiseFilled.tsx";
 import FolderArrowRightOutlined from "../../Icons/FolderArrowRightOutlined.tsx";
+import DuplicateList from "./DuplicateList.tsx";
 import { StorageBar, StorageBlock, StoragePart } from "./StorageSetting.tsx";
 
 // Fylvo: shows what needs space and leads there; deleting is done in the files.
@@ -242,6 +243,7 @@ const SpaceSetting = () => {
           )}
         </Box>
       </Box>
+      {data?.duplicates && <DuplicateList />}
     </Stack>
   );
 };
