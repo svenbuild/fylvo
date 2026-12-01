@@ -64,6 +64,14 @@ export interface AdminListGroupResponse {
   pagination: PaginationResults;
 }
 
+// Fylvo: the search without other services.
+export interface LocalSearchStatus {
+  available: boolean;
+  running: boolean;
+  files: number;
+  size: number;
+}
+
 export interface FetchWOPIDiscoveryService {
   endpoint: string;
 }

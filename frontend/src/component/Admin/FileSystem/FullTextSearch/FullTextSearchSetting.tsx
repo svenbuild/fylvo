@@ -1,9 +1,10 @@
 import { BuildOutlined } from "@mui/icons-material";
 import { Box, CircularProgress, Collapse, FormControl, FormControlLabel, Stack, Switch, Tooltip, Typography, useTheme } from "@mui/material";
 import { useSnackbar } from "notistack";
-import { lazy, Suspense, useContext, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sendRebuildFTSIndex } from "../../../../api/api.ts";
+import { getLocalSearchStatus, sendRebuildFTSIndex } from "../../../../api/api.ts";
+import { LocalSearchStatus } from "../../../../api/dashboard.ts";
 import { useAppDispatch } from "../../../../redux/hooks.ts";
 import { confirmOperation } from "../../../../redux/thunks/dialog.ts";
 import { isTrueVal } from "../../../../session/utils.ts";
@@ -13,6 +14,7 @@ import { DenseFilledTextField, SecondaryButton } from "../../../Common/StyledCom
 import SettingForm from "../../../Pages/Setting/SettingForm.tsx";
 import { NoMarginHelperText, SettingSection, SettingSectionContent } from "../../Settings/Settings.tsx";
 import { SettingContext } from "../../Settings/SettingWrapper.tsx";
+import LocalSearchSetting, { LocalSearchIndexType } from "./LocalSearchSetting.tsx";
 
 const MonacoEditor = lazy(() => import("../../../Viewers/CodeViewer/MonacoEditor"));
 
@@ -24,6 +26,24 @@ const FullTextSearchSetting = () => {
   const theme = useTheme();
   const ftsEnabled = isTrueVal(values.fts_enabled);
   const [rebuildLoading, setRebuildLoading] = useState(false);
+
+  // Fylvo: the search without other services, not available with every database.
+  const [localSearch, setLocalSearch] = useState<LocalSearchStatus>();
+  const builtIn = values.fts_index_type == LocalSearchIndexType && localSearch?.available !== false;
+  useEffect(() => {
+    dispatch(getLocalSearchStatus())
+      .then(setLocalSearch)
+      .catch(() => {});
+  }, [dispatch]);
+
+  const switchOn = (): { [key: string]: string } => {
+    if (localSearch?.available && !values.fts_meilisearch_endpoint) {
+      return { fts_enabled: "1", fts_index_type: LocalSearchIndexType };
+    }
+    return localSearch?.available === false
+      ? { fts_enabled: "1", fts_index_type: "meilisearch" }
+      : { fts_enabled: "1" };
+  };
 
   return (
     <Box component={"form"} ref={formRef} onSubmit={(e) => e.preventDefault()}>
@@ -40,11 +60,7 @@ const FullTextSearchSetting = () => {
                   control={
                     <Switch
                       checked={ftsEnabled}
-                      onChange={(e) =>
-                        setSettings({
-                          fts_enabled: e.target.checked ? "1" : "0",
-                        })
-                      }
+                      onChange={(e) => setSettings(e.target.checked ? switchOn() : { fts_enabled: "0" })}
                     />
                   }
                   label={t("settings.ftsEnable")}
@@ -55,7 +71,13 @@ const FullTextSearchSetting = () => {
           </SettingSectionContent>
         </SettingSection>
 
-        <Collapse in={ftsEnabled} unmountOnExit>
+        {localSearch?.available && (
+          <Collapse in={ftsEnabled} unmountOnExit>
+            <LocalSearchSetting status={localSearch} />
+          </Collapse>
+        )}
+
+        <Collapse in={ftsEnabled && !builtIn} unmountOnExit>
           <Stack spacing={5}>
             {/* Indexer (Meilisearch) Section */}
             <SettingSection>

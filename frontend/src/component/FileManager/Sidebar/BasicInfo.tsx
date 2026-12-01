@@ -115,7 +115,10 @@ const BasicInfo = ({ target }: BasicInfoProps) => {
   const dispatch = useAppDispatch();
 
   const showEncryptionStatus = useAppSelector((state) => state.siteConfig?.explorer?.config?.show_encryption_status);
-  const ftsEnabled = useAppSelector((state) => state.siteConfig?.explorer?.config?.full_text_search);
+  const ftsEnabled = useAppSelector((state) => {
+    const config = state.siteConfig?.explorer?.config;
+    return config?.full_text_search && !config.full_text_search_built_in;
+  });
 
   // null: not valid, undefined: not loaded, FolderSummary: loaded
   const [folderSummary, setFolderSummary] = useState<FolderSummary | undefined | null>(null);

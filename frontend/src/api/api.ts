@@ -23,6 +23,7 @@ import {
   ListFileResponse,
   ListNodeResponse,
   ListOAuthClientResponse,
+  LocalSearchStatus,
   ListStoragePolicyResponse,
   ListTaskResponse,
   ListUserResponse,
@@ -1599,6 +1600,13 @@ export function sendClearBlobUrlCache(): ThunkResponse<void> {
         },
       ),
     );
+  };
+}
+
+// Fylvo: the search without other services.
+export function getLocalSearchStatus(): ThunkResponse<LocalSearchStatus> {
+  return async (dispatch, _getState) => {
+    return await dispatch(send(`/admin/tool/localSearch`, { method: "GET" }, { ...defaultOpts }));
   };
 }
 

@@ -125,6 +125,8 @@ const FileSystem = () => {
                 <SettingsWrapper
                   settings={[
                     "fts_enabled",
+                    "fts_index_type",
+                    "fts_paused",
                     "fts_meilisearch_endpoint",
                     "fts_meilisearch_api_key",
                     "fts_meilisearch_page_size",
