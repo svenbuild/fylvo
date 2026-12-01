@@ -27,12 +27,27 @@ type (
 
 	pdfFile struct {
 		objects map[int]any
-		// left limits how much is unpacked in all.
+		// left is what is left of pdfBudget.
 		left int64
 	}
 )
 
-const maxPDFDepth = 64
+const (
+	maxPDFDepth = 64
+	// pdfBudget is the work for one document: a byte that is unpacked or looked at costs one, an
+	// operator or one of its values pdfStep.
+	pdfBudget = 4 * maxUnpacked
+	pdfStep   = 16
+)
+
+var errPDFBudget = fmt.Errorf("too much work: %w", ErrUnsupported)
+
+// spend takes from the budget and tells if there is anything left. What goes on after that does
+// little, and the text is not used.
+func (f *pdfFile) spend(n int) bool {
+	f.left -= int64(n)
+	return f.left > 0
+}
 
 // pdfLexer reads values: numbers as float64, arrays as []any.
 type pdfLexer struct {
@@ -228,7 +243,7 @@ func openPDF(doc []byte) (*pdfFile, error) {
 	if !bytes.Contains(doc[:min(len(doc), 1024)], []byte("%PDF-")) {
 		return nil, fmt.Errorf("%w: no PDF", ErrUnsupported)
 	}
-	f := &pdfFile{objects: map[int]any{}, left: maxUnpacked}
+	f := &pdfFile{objects: map[int]any{}, left: pdfBudget}
 	trailer := -1
 	for pos := 0; pos < len(doc); {
 		i := bytes.Index(doc[pos:], []byte("obj"))
@@ -242,8 +257,12 @@ func openPDF(doc []byte) (*pdfFile, error) {
 		if trailer < len(doc) && (i < 0 || trailer < pos+i) {
 			pos = trailer + len("trailer")
 			l := &pdfLexer{doc, pos}
+			start := pos
 			if d, _ := l.next(0); encrypted(d) {
 				return nil, fmt.Errorf("%w: encrypted", ErrUnsupported)
+			}
+			if !f.spend(l.pos - start) {
+				return nil, errPDFBudget
 			}
 			continue
 		}
@@ -252,6 +271,7 @@ func openPDF(doc []byte) (*pdfFile, error) {
 		}
 		number, ok := objectNumber(doc[:pos+i])
 		pos += i + len("obj")
+		f.spend(i)
 		if !ok {
 			continue
 		}
@@ -260,7 +280,9 @@ func openPDF(doc []byte) (*pdfFile, error) {
 		if d, isDict := v.(pdfDict); isDict {
 			back := l.pos
 			l.skipSpace()
-			if l.regular() == "stream" {
+			word := l.regular()
+			f.spend(l.pos - back)
+			if word == "stream" {
 				v = pdfStream{d, f.streamBytes(l, d)}
 			} else {
 				l.pos = back
@@ -272,6 +294,9 @@ func openPDF(doc []byte) (*pdfFile, error) {
 		f.objects[number] = v
 		if s, isStream := v.(pdfStream); isStream && s.dict["Type"] == pdfName("ObjStm") {
 			f.unpackObjects(s)
+		}
+		if !f.spend(l.pos - pos) {
+			return nil, errPDFBudget
 		}
 		pos = max(pos, l.pos)
 	}
@@ -346,6 +371,9 @@ func (f *pdfFile) unpackObjects(s pdfStream) {
 		}
 		l := &pdfLexer{b, int(first + at)}
 		f.objects[int(n)], _ = l.value(0)
+		if !f.spend(l.pos - int(first+at)) {
+			return
+		}
 	}
 }
 
@@ -388,6 +416,9 @@ func (f *pdfFile) decode(s pdfStream) []byte {
 		filters = []any{name}
 	}
 	b := s.raw
+	if !f.spend(len(b)) {
+		return nil
+	}
 	for _, filter := range filters {
 		var r io.Reader
 		switch f.get(filter) {
@@ -408,8 +439,12 @@ func (f *pdfFile) decode(s pdfStream) []byte {
 		default:
 			return nil
 		}
-		b, _ = io.ReadAll(io.LimitReader(r, f.left))
-		f.left -= int64(len(b))
+		// One byte too many is needed to see that it is too much.
+		b, _ = io.ReadAll(io.LimitReader(r, min(f.left, maxUnpacked)+1))
+		if len(b) > maxUnpacked || !f.spend(len(b)) {
+			f.left = 0
+			return nil
+		}
 	}
 	params := f.dict(s.dict["DecodeParms"])
 	if list := f.list(s.dict["DecodeParms"]); len(list) > 0 {

@@ -23,13 +23,22 @@ const exitUnsupported = 3
 // Limits of the process. Variables for the tests.
 var (
 	timeLimit = time.Minute
+	// A PDF that takes longer counts as one that cannot be read.
+	pdfTimeLimit = 10 * time.Second
 	// memoryLimit counts what the process really can write to.
 	memoryLimit uint64 = 512 << 20
 )
 
+func timeLimitOf(ext string) time.Duration {
+	if ext == "pdf" {
+		return pdfTimeLimit
+	}
+	return timeLimit
+}
+
 // Main is the program of the process. It returns the exit code.
 func Main(ext string, in io.Reader, out io.Writer) int {
-	if err := limitProcess(); err != nil {
+	if err := limitProcess(timeLimitOf(ext)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -54,7 +63,8 @@ func Main(ext string, in io.Reader, out io.Writer) int {
 }
 
 func extractInProcess(ctx context.Context, ext string, doc io.Reader) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeLimit)
+	server := ctx
+	ctx, cancel := context.WithTimeout(ctx, timeLimitOf(ext))
 	defer cancel()
 
 	program, err := os.Executable()
@@ -82,6 +92,8 @@ func extractInProcess(ctx context.Context, ext string, doc io.Reader) (string, e
 	err = cmd.Run()
 	var exit *exec.ExitError
 	switch {
+	case ext == "pdf" && ctx.Err() != nil && server.Err() == nil:
+		return "", fmt.Errorf("took too long: %w", ErrUnsupported)
 	case ctx.Err() != nil:
 		return "", ctx.Err()
 	case errors.As(err, &exit) && exit.ExitCode() == exitUnsupported:

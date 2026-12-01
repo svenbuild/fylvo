@@ -21,6 +21,9 @@ func parsePDF(doc []byte, out *text) error {
 	raw := &text{}
 	r := &pdfReader{f: f, out: raw, fonts: map[pdfRef]*pdfFont{}, seen: map[pdfRef]bool{}}
 	err = r.pages()
+	if f.left <= 0 {
+		return errPDFBudget
+	}
 	if addErr := out.add(hyphenated.ReplaceAllString(raw.b.String(), "$1$2")); addErr != nil {
 		return addErr
 	}
@@ -35,7 +38,8 @@ type (
 		f     *pdfFile
 		out   *text
 		fonts map[pdfRef]*pdfFont
-		seen  map[pdfRef]bool
+		// seen are the pages and the forms, each is read once.
+		seen map[pdfRef]bool
 
 		// Where the text before ended, and how high it was.
 		x, y, height float64
@@ -98,6 +102,9 @@ func (r *pdfReader) page(node any, resources any, depth int) error {
 	}
 	if kids := r.f.list(d["Kids"]); kids != nil {
 		for _, kid := range kids {
+			if !r.f.spend(pdfStep) {
+				return nil
+			}
 			if err := r.page(kid, resources, depth+1); err != nil {
 				return err
 			}
@@ -157,8 +164,9 @@ func (r *pdfReader) show(content []byte, resources pdfDict, ctm pdfMatrix, depth
 
 	l := &pdfLexer{content, 0}
 	for {
+		start := l.pos
 		v, ok := l.next(0)
-		if !ok {
+		if !ok || !r.f.spend(pdfStep+l.pos-start) {
 			return nil
 		}
 		word, isWord := v.(pdfWord)
@@ -235,6 +243,11 @@ func (r *pdfReader) show(content []byte, resources pdfDict, ctm pdfMatrix, depth
 				break
 			}
 			name, _ := args[len(args)-1].(pdfName)
+			ref, _ := forms[string(name)].(pdfRef)
+			if r.seen[ref] {
+				break
+			}
+			r.seen[ref] = true
 			form, isStream := r.f.get(forms[string(name)]).(pdfStream)
 			if !isStream || form.dict["Subtype"] != pdfName("Form") {
 				break
@@ -349,6 +362,7 @@ func (r *pdfReader) font(v any) *pdfFont {
 		return known
 	}
 	d := r.f.dict(v)
+	r.f.spend(256 * pdfStep)
 	font := &pdfFont{codeBytes: 1, width: 500, widths: map[int]float64{}, unicode: map[int]string{}}
 	if d["Subtype"] == pdfName("Type0") {
 		font.wide, font.codeBytes, font.width = true, 2, 1000
@@ -357,7 +371,9 @@ func (r *pdfReader) font(v any) *pdfFont {
 		}
 	} else {
 		first := int(r.f.number(d["FirstChar"]))
-		for i, w := range r.f.list(d["Widths"]) {
+		widths := r.f.list(d["Widths"])
+		r.f.spend(len(widths) * pdfStep)
+		for i, w := range widths {
 			font.widths[first+i] = r.f.number(w)
 		}
 		if missing := r.f.number(r.f.dict(d["FontDescriptor"])["MissingWidth"]); missing > 0 {
@@ -374,7 +390,7 @@ func (r *pdfReader) font(v any) *pdfFont {
 		font.base = r.encoding(d["Encoding"])
 	}
 	if s, ok := r.f.get(d["ToUnicode"]).(pdfStream); ok {
-		font.readUnicode(r.f.decode(s))
+		font.readUnicode(r.f, r.f.decode(s))
 	}
 	if isRef {
 		r.fonts[ref] = font
@@ -391,6 +407,7 @@ func (r *pdfReader) wideWidths(font *pdfFont, d pdfDict) {
 	for len(list) >= 2 {
 		first := int(r.f.number(list[0]))
 		if widths := r.f.list(list[1]); widths != nil {
+			r.f.spend(len(widths) * pdfStep)
 			for i, w := range widths {
 				font.widths[first+i] = r.f.number(w)
 			}
@@ -401,6 +418,9 @@ func (r *pdfReader) wideWidths(font *pdfFont, d pdfDict) {
 			return
 		}
 		last, w := int(min(r.f.number(list[1]), 0xffff)), r.f.number(list[2])
+		if !r.f.spend(max(0, last-first) * pdfStep) {
+			return
+		}
 		for code := max(0, first); code <= last; code++ {
 			font.widths[code] = w
 		}
@@ -426,7 +446,9 @@ func (r *pdfReader) encoding(v any) map[int]string {
 		}
 	}
 	code := 0
-	for _, item := range r.f.list(d["Differences"]) {
+	differences := r.f.list(d["Differences"])
+	r.f.spend(len(differences) * pdfStep)
+	for _, item := range differences {
 		switch t := r.f.get(item).(type) {
 		case float64:
 			code = int(t)
@@ -490,7 +512,7 @@ func glyphText(name string) string {
 }
 
 // readUnicode reads the table that tells what the codes of a font mean.
-func (f *pdfFont) readUnicode(table []byte) {
+func (f *pdfFont) readUnicode(file *pdfFile, table []byte) {
 	const maxCodes = 1 << 16
 	code := func(v any) (int, bool) {
 		s, ok := v.(pdfString)
@@ -536,7 +558,7 @@ func (f *pdfFont) readUnicode(table []byte) {
 					}
 				case pdfString:
 					base := []rune(utf16Text(to))
-					for c := from; len(base) > 0 && c <= last && len(f.unicode) < maxCodes; c++ {
+					for c := from; len(base) > 0 && c <= last && len(f.unicode) < maxCodes && file.spend(pdfStep+len(base)); c++ {
 						f.unicode[c] = string(base)
 						base[len(base)-1]++
 					}
