@@ -28,6 +28,7 @@ pub(crate) struct FakeFile {
     /// The upload that is not finished.
     pub session: Option<String>,
     size: usize,
+    folder: bool,
 }
 
 #[derive(Default)]
@@ -42,6 +43,12 @@ pub(crate) struct Inner {
     pub lost: HashSet<&'static str>,
     /// Kinds of requests that are never answered (`create` is carried out, `chunk` is not).
     pub stuck: HashSet<&'static str>,
+    /// Kinds of requests whose answer waits until they are taken out (`list` as it was when asked).
+    pub held: HashSet<&'static str>,
+    /// Runs after a listing was made, before it is answered.
+    pub on_list: Option<Box<dyn Fn() + Send>>,
+    /// The clients that sent content, as they named themselves.
+    pub uploaders: Vec<Option<String>>,
     /// Uploads are refused with this code.
     pub refuse: Option<i32>,
     /// A program writes to this file while it uploads.
@@ -79,7 +86,7 @@ fn error(code: i32) -> Response {
 
 fn file_json(name: &str, file: &FakeFile) -> Value {
     json!({
-        "type": 0, "id": file.id, "name": name, "created_at": DATE,
+        "type": file.folder as i32, "id": file.id, "name": name, "created_at": DATE,
         "updated_at": DATE, "size": file.content.len(), "path": format!("{ROOT}/{name}"),
         "primary_entity": file.version,
         "metadata": file.session.as_ref().map(|s| json!({ "sys:upload_session_id": s })),
@@ -115,7 +122,7 @@ impl FakeServer {
 
     pub(crate) fn put(&self, name: &str, content: &str, version: &str) {
         let id = format!("id-{name}");
-        let file = FakeFile { id, content: content.into(), version: version.into(), session: None, size: 0 };
+        let file = FakeFile { id, content: content.into(), version: version.into(), session: None, size: 0, folder: false };
         self.lock().files.insert(name.into(), file);
     }
 
@@ -134,6 +141,7 @@ impl FakeServer {
             version: NO_VERSION.into(),
             session: Some(session.into()),
             size,
+            folder: false,
         };
         self.lock().files.insert(name.into(), file);
     }
@@ -156,6 +164,21 @@ impl FakeServer {
         if self.lock().stuck.contains(kind) {
             std::future::pending::<()>().await;
         }
+        while self.lock().held.contains(kind) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    pub(crate) fn put_folder(&self, name: &str) {
+        self.put(name, "", "");
+        let mut inner = self.lock();
+        let folder = inner.files.get_mut(name).unwrap();
+        (folder.folder, folder.id) = (true, format!("folder-{name}"));
+    }
+
+    /// How many requests of this kind came.
+    pub(crate) fn count(&self, kind: &str) -> usize {
+        self.lock().log.iter().filter(|line| line.split(' ').next() == Some(kind)).count()
     }
 
     /// Note a request; `Some`: it is not answered.
@@ -171,6 +194,10 @@ async fn list(State(server): Shared) -> Response {
         return down;
     }
     let files: Vec<Value> = server.lock().files.iter().map(|(name, file)| file_json(name, file)).collect();
+    server.wait_if_stuck("list").await;
+    if let Some(run) = &server.lock().on_list {
+        run();
+    }
     ok(json!({
         "files": files,
         "pagination": { "page": 0, "page_size": 1000 },
@@ -227,7 +254,7 @@ fn create_now(State(server): Shared, Json(request): Json<Value>) -> Response {
     let session = server.session(inner.count);
     let size = request["size"].as_u64().unwrap() as usize;
     match inner.files.get_mut(&name) {
-        Some(_) if request["entity_type"].is_null() => return error(40004),
+        Some(file) if file.folder || request["entity_type"].is_null() => return error(40004),
         Some(file) if request["previous"].as_str().is_some_and(|v| v != file.version) => return error(40076),
         Some(file) if file.session.is_some() => return error(40073),
         Some(file) => {
@@ -241,6 +268,7 @@ fn create_now(State(server): Shared, Json(request): Json<Value>) -> Response {
                 version: NO_VERSION.into(),
                 session: Some(session.clone()),
                 size,
+                folder: false,
             };
             inner.files.insert(name.clone(), file);
         }
@@ -264,7 +292,14 @@ async fn share(State(server): Shared, Json(request): Json<Value>) -> Response {
     ok(json!(format!("https://fylvo.test/s/{name}")))
 }
 
-async fn chunk(State(server): Shared, UrlPath((session, _)): UrlPath<(String, usize)>, body: Bytes) -> Response {
+async fn chunk(
+    State(server): Shared,
+    UrlPath((session, _)): UrlPath<(String, usize)>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Response {
+    let uploader = headers.get("x-cr-client-id").map(|id| id.to_str().unwrap().to_string());
+    server.lock().uploaders.push(uploader);
     if let Some(down) = server.note("chunk", &session) {
         return down;
     }

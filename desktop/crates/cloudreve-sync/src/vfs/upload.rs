@@ -8,7 +8,7 @@ use crate::tasks::upload::{
 use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, UploadSession, Uploader, UploaderConfig};
 use cloudreve_api::api::ExplorerApi;
 use cloudreve_api::error::ApiError;
-use cloudreve_api::models::explorer::{metadata, DeleteUploadSessionService, FileResponse, GetFileInfoService};
+use cloudreve_api::models::explorer::{file_type, metadata, DeleteUploadSessionService, FileResponse, GetFileInfoService};
 use fuser::Errno;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -120,7 +120,12 @@ async fn upload(drive: &Arc<Drive>, ino: u64) {
                     &t!("vfsConflictMessage", "name" => copy),
                 );
             }
-            reverted(drive, ino, &info, writes)
+            let done = reverted(drive, ino, &info, writes);
+            // However that ended (the server does not report what this PC did).
+            if drive.is_pinned(&path) {
+                drive.pin_wake.notify_one();
+            }
+            done
         }
         Ok((Outcome::Retry(reason), _)) | Err(reason) => {
             tracing::warn!(target: "vfs", path = %path, reason = %reason, "Upload failed, trying again later");
@@ -403,6 +408,11 @@ async fn conflict_copy(drive: &Arc<Drive>, job: &Job, snapshot: &std::path::Path
             Err(e) => return Ok(Outcome::Retry(format!("conflict copy: {}", failed(drive, e)))),
         }
     }
+    // The copy shows, whatever becomes of the file itself.
+    drive.changed_at(&copy);
+    if drive.is_pinned(&copy) {
+        drive.pin_wake.notify_one();
+    }
     let uri = drive.uri_of(&job.path).map_err(|e| format!("{e:?}"))?;
     let info = file_info(drive, &uri).await?;
     Ok(Outcome::ConflictCopy(info, copy))
@@ -416,6 +426,10 @@ fn committed(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: Option<u
     // The version is noted: its session has done its work.
     if let Some(session) = sent_version(&drive.inventory, &drive.info.id, info) {
         forget_session(drive, &session);
+    }
+    // The connection works: offline folders that are not complete are tried again.
+    if drive.pins_incomplete.load(Ordering::SeqCst) {
+        drive.pin_wake.notify_one();
     }
     done
 }
@@ -438,6 +452,7 @@ fn commit(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: Option<u64>
                 node.change = None;
                 node.remote = Some(remote);
                 node.last_key = None;
+                node.settled = Some(Instant::now());
                 (path, old_key, cell)
             }
             Ok(None) => {
@@ -504,6 +519,11 @@ fn reverted(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: u64) -> b
         });
         node.size = info.size.max(0) as u64;
         node.last_key = None;
+        node.settled = Some(Instant::now());
+        // A folder took the file's place on the server: the next listing shows it.
+        if info.file_type == file_type::FOLDER {
+            tree.detach(ino);
+        }
         (path, cell)
     };
     let key = cell.key();
@@ -552,7 +572,7 @@ pub(crate) fn restore(drive: &Arc<Drive>) {
         };
         let recovered = row.open != 0 && remote.is_some();
         let mut tree = drive.tree();
-        let existing = tree.child(parent, &name);
+        let existing = file_or_folder(&mut tree, parent, &name, false);
         let ino = match existing {
             Some(ino) => ino,
             None => {
@@ -578,6 +598,17 @@ pub(crate) fn restore(drive: &Arc<Drive>) {
     drive.upload_wake.notify_one();
 }
 
+/// The file (or folder) `name` of a folder. What the server has there of the other kind gives way
+/// to a local change, see `apply_listing`.
+fn file_or_folder(tree: &mut super::drive::Tree, parent: u64, name: &str, is_dir: bool) -> Option<u64> {
+    let child = tree.child(parent, name)?;
+    if tree.nodes.get(&child)?.is_dir == is_dir {
+        return Some(child);
+    }
+    tree.detach(child);
+    None
+}
+
 /// Make the folder at `path` part of the tree, from the store only (the mount must not wait
 /// for the server). A folder the store does not know gets a made-up listing, listed from the
 /// server before it is first answered.
@@ -588,7 +619,7 @@ fn ensure_folder(drive: &Arc<Drive>, path: &str) -> Option<u64> {
         if !part.is_empty() {
             walked = names::join(&walked, part);
             let mut tree = drive.tree();
-            ino = match tree.child(ino, part) {
+            ino = match file_or_folder(&mut tree, ino, part, true) {
                 Some(child) => child,
                 None => tree.add(ino, Node::new(ino, part, true)),
             };
@@ -599,7 +630,6 @@ fn ensure_folder(drive: &Arc<Drive>, path: &str) -> Option<u64> {
             tree.nodes.get_mut(&ino)?.listing = Some(super::drive::Listing {
                 fresh_at: None,
                 children: Default::default(),
-                generation: 0,
                 complete: false,
             });
         }
@@ -613,6 +643,9 @@ mod restart_tests;
 #[cfg(test)]
 #[path = "truncate_tests.rs"]
 mod truncate_tests;
+#[cfg(test)]
+#[path = "event_tests.rs"]
+mod event_tests;
 
 #[cfg(test)]
 pub(super) mod tests {

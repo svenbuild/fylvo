@@ -230,9 +230,11 @@ impl Mount {
         // let task_manager = TaskManager::new(task_config);
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         // initialize the client with the credentials
-        let client_config = ClientConfig::new(config.instance_url.clone())
+        let mut client_config = ClientConfig::new(config.instance_url.clone())
             .with_client_id(config.id.clone())
             .with_user_agent(crate::USER_AGENT);
+        // The virtual drive needs no event to know what it uploaded itself.
+        client_config.hide_own_uploads = config.mode == DriveMode::Drive;
         let mut cr_client = Client::new(client_config);
         let _ = cr_client
             .set_tokens_with_expiry(&Token {
