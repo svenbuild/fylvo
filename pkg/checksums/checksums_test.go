@@ -305,6 +305,59 @@ func TestSwitchedOffWhileReading(t *testing.T) {
 	}
 }
 
+func TestNothingIsWrittenWithoutSpace(t *testing.T) {
+	e := newEnv(t)
+	e.set("1")
+	free := int64(minSpace - 1)
+	old := freeSpace
+	freeSpace = func(string) int64 { return free }
+	t.Cleanup(func() { freeSpace = old })
+	rows := func() map[int]sum {
+		known, err := e.w.store.between(e.ctx, 0, 1000)
+		require.NoError(t, err)
+		return known
+	}
+	blocked := func() {
+		t.Helper()
+		e.reads, e.w.nextWalk = map[string]int{}, time.Time{}
+		e.w.turn(e.ctx)
+		require.Equal(t, errNoSpace.Error(), e.w.failed)
+	}
+	id := e.add("a", "x", nil)
+	e.add("b", "x", nil)
+	blocked()
+	require.NoFileExists(t, e.w.path)
+	require.Empty(t, e.reads)
+
+	// It gets short between two files: it goes on there, with none left out.
+	free = minSpace
+	open := openFile
+	openFile = func(path string) (*os.File, error) {
+		if filepath.Base(path) == "b" {
+			free = minSpace - 1
+		}
+		return open(path)
+	}
+	blocked()
+	require.Len(t, rows(), 1)
+	openFile, free = open, minSpace
+	e.walk()
+	require.Len(t, rows(), 2)
+	require.Equal(t, map[string]int{"b": 1}, e.reads)
+
+	// Nothing is forgotten either.
+	free = minSpace - 1
+	e.client.File.DeleteOneID(id + 1).ExecX(e.ctx)
+	blocked()
+	require.ErrorIs(t, e.w.store.save(e.ctx, sum{id: 5}), errNoSpace)
+	require.ErrorIs(t, e.w.store.forget(e.ctx, id), errNoSpace)
+	require.ErrorIs(t, e.w.store.forgetAbove(e.ctx, 0), errNoSpace)
+	require.Len(t, rows(), 2)
+	free = minSpace
+	e.walk()
+	require.Len(t, rows(), 1)
+}
+
 func TestPausesGetLonger(t *testing.T) {
 	require.Equal(t, batchPause, nextPause(0, time.Millisecond))
 	require.Equal(t, 500*time.Millisecond, nextPause(0, 10*time.Millisecond))

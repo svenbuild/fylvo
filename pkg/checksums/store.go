@@ -11,7 +11,10 @@ import (
 )
 
 // store is a SQLite file of its own, so that no request waits for it.
-type store struct{ db *sql.DB }
+type store struct {
+	db  *sql.DB
+	dir string
+}
 
 // sum is the checksum of a file. No API returns the hash.
 type sum struct {
@@ -45,6 +48,10 @@ func openStore(path string) (*store, error) {
 	if err != nil {
 		return nil, err
 	}
+	dir := filepath.Dir(path)
+	if err := room(dir); err != nil {
+		return nil, err
+	}
 	// Nobody else may read it.
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -68,7 +75,25 @@ func openStore(path string) (*store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &store{db}, nil
+	return &store{db, dir}, nil
+}
+
+func room(dir string) error {
+	if freeSpace != nil && freeSpace(dir) < minSpace {
+		return errNoSpace
+	}
+	return nil
+}
+
+func (s *store) room() error { return room(s.dir) }
+
+// write is the only way to change something.
+func (s *store) write(ctx context.Context, query string, args ...any) error {
+	if err := s.room(); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
 }
 
 // between returns the checksums of the files with an id above after, up to and including to.
@@ -91,20 +116,17 @@ func (s *store) between(ctx context.Context, after, to int) (map[int]sum, error)
 }
 
 func (s *store) save(ctx context.Context, c sum) error {
-	_, err := s.db.ExecContext(ctx, "INSERT OR REPLACE INTO sums (id, owner, version, size, date, hash, checked, damaged) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+	return s.write(ctx, "INSERT OR REPLACE INTO sums (id, owner, version, size, date, hash, checked, damaged) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 		c.id, c.owner, c.version, c.size, c.date, c.hash, c.checked, c.damaged)
-	return err
 }
 
 func (s *store) forget(ctx context.Context, id int) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM sums WHERE id = ?", id)
-	return err
+	return s.write(ctx, "DELETE FROM sums WHERE id = ?", id)
 }
 
 // forgetAbove forgets the files with an id above after.
 func (s *store) forgetAbove(ctx context.Context, after int) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM sums WHERE id > ?", after)
-	return err
+	return s.write(ctx, "DELETE FROM sums WHERE id > ?", after)
 }
 
 func (s *store) anyDamaged(ctx context.Context) (res bool, err error) {

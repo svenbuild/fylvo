@@ -24,6 +24,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
+	"github.com/cloudreve/Cloudreve/v4/pkg/searcher/localindex"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 )
 
@@ -45,11 +46,15 @@ const (
 	longestPause = 5 * time.Second
 	// A query that takes longer tells that others wait for the database, so the pauses get longer.
 	slowQuery = 50 * time.Millisecond
+	// With less free space on the disk of the checksums nothing is written.
+	minSpace = 1 << 30
 )
 
 // Variables for the tests.
 var (
 	poll = 30 * time.Second
+	// freeSpace is nil where that is not known.
+	freeSpace = localindex.FreeSpace
 	// readWait is how long one read may take: a storage that takes longer does not answer.
 	readWait = 90 * time.Second
 	openFile = func(path string) (*os.File, error) {
@@ -63,6 +68,7 @@ var (
 
 var (
 	errOff     = errors.New("checksums are switched off")
+	errNoSpace = errors.New("too little disk space is left for the checksums")
 	errStuck   = errors.New("the storage does not answer")
 	errNotRead = errors.New("the file could not be read as a whole")
 )
@@ -178,6 +184,9 @@ func (w *worker) walk(ctx context.Context) (err error) {
 		if !w.on(ctx) {
 			return errOff
 		}
+		if err := w.store.room(); err != nil {
+			return err
+		}
 		asked := time.Now()
 		files, last, err := w.dep.FileClient().SearchableFiles(ctx, w.after, math.MaxInt, batchSize)
 		if err != nil {
@@ -198,16 +207,19 @@ func (w *worker) walk(ctx context.Context) (err error) {
 			// Go on behind it next time, whatever happens.
 			w.after = f.ID
 			if err := w.look(ctx, f, known[f.ID]); err != nil {
+				if errors.Is(err, errNoSpace) {
+					w.after = f.ID - 1
+				}
 				return err
 			}
 			delete(known, f.ID)
 		}
-		w.after = last
 		for id := range known {
 			if err := w.store.forget(ctx, id); err != nil {
 				return err
 			}
 		}
+		w.after = last
 		if err := sleep(ctx, w.pause); err != nil {
 			return err
 		}
