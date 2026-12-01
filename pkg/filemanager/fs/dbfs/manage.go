@@ -190,7 +190,7 @@ func (f *DBFS) Rename(ctx context.Context, path *fs.URI, newName string) (fs.Fil
 
 	// Get target file
 	ctx = context.WithValue(ctx, inventory.LoadFileMetadata{}, true)
-	target, err := f.getFileByPath(ctx, navigator, path)
+	target, err := f.getExpectedFile(ctx, navigator, path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get target file: %w", err)
 	}
@@ -231,6 +231,9 @@ func (f *DBFS) Rename(ctx context.Context, path *fs.URI, newName string) (fs.Fil
 		&LockByPath{target.Uri(true), target, target.Type(), ""})
 	defer func() { _ = f.Release(ctx, ls) }()
 	if err != nil {
+		if _, refused := refuseChanged(ctx, []*fs.URI{path}, err); len(refused) > 0 {
+			err = ErrOtherFile
+		}
 		return nil, nil, err
 	}
 
@@ -281,7 +284,7 @@ func (f *DBFS) Rename(ctx context.Context, path *fs.URI, newName string) (fs.Fil
 	return newFile, diff, nil
 }
 
-func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
+func (f *DBFS) softDelete(ctx context.Context, path ...*fs.URI) error {
 	ae := serializer.NewAggregateError()
 	targets := make([]*File, 0, len(path))
 	for _, p := range path {
@@ -293,7 +296,7 @@ func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 		}
 
 		// Get target file
-		target, err := f.getFileByPath(ctx, navigator, p)
+		target, err := f.getExpectedFile(ctx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get target file: %w", err))
 			continue
@@ -382,7 +385,7 @@ func moveToTrash(ctx context.Context, fc inventory.FileClient, targets []*File) 
 	return nil
 }
 
-func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([]fs.Entity, *fs.IndexDiff, error) {
+func (f *DBFS) delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([]fs.Entity, *fs.IndexDiff, error) {
 	o := newDbfsOption()
 	for _, opt := range opts {
 		o.apply(opt)
@@ -410,7 +413,7 @@ func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([
 		}
 
 		// Get target file
-		target, err := f.getFileByPath(ctx, navigator, p)
+		target, err := f.getExpectedFile(ctx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get target file: %w", err))
 			continue
@@ -573,7 +576,7 @@ func (f *DBFS) Restore(ctx context.Context, path ...*fs.URI) error {
 		}
 
 		// Get target file
-		target, err := f.getFileByPath(ctx, navigator, p)
+		target, err := f.getExpectedFile(ctx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get file: %w", err))
 			continue
@@ -614,7 +617,7 @@ func (f *DBFS) Restore(ctx context.Context, path ...*fs.URI) error {
 
 }
 
-func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCopy bool, opts ...fs.Option) (*fs.IndexDiff, error) {
+func (f *DBFS) moveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCopy bool, opts ...fs.Option) (*fs.IndexDiff, error) {
 	o := newDbfsOption()
 	for _, opt := range opts {
 		o.apply(opt)
@@ -665,7 +668,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 		}
 
 		// Get target file
-		target, err := f.getFileByPath(ctx, navigator, p)
+		target, err := f.getExpectedFile(ctx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get file: %w", err))
 			continue
@@ -765,6 +768,13 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 			storageDiff         inventory.StorageDiff
 			indexDiffBatch      *fs.IndexDiff
 		)
+		// Fylvo: the sources of a copy are not locked.
+		if isCopy && len(expectedIDs(ctx)) > 0 {
+			if err = ensureConsistency(ctx, fc, targets...); err != nil {
+				_ = inventory.Rollback(tx)
+				return nil, err
+			}
+		}
 		if err = plan.trashReplaced(ctx, fc, destination); err != nil {
 			_ = inventory.Rollback(tx)
 			return nil, err

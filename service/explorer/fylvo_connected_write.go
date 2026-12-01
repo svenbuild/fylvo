@@ -14,7 +14,8 @@ import (
 // last listed it. The server compares it with what the address leads to now and changes
 // nothing when they differ.
 
-// connectedIDs are the ids a client sends with the addresses of a change, by address.
+// connectedIDs are the ids a client sends with the addresses of a change, by address. For own
+// and shared files they are optional, see expected.
 type connectedIDs map[string]string
 
 // addressKey names an address by what it leads to, so "Trial x" and "Trial%20x" are one.

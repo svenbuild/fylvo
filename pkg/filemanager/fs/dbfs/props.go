@@ -54,7 +54,7 @@ func (f *DBFS) PatchProps(ctx context.Context, uri *fs.URI, props *types.FilePro
 	return nil
 }
 
-func (f *DBFS) PatchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.MetadataPatch) error {
+func (f *DBFS) patchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.MetadataPatch) error {
 	ae := serializer.NewAggregateError()
 	targets := make([]*File, 0, len(path))
 	for _, p := range path {
@@ -64,7 +64,7 @@ func (f *DBFS) PatchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.Me
 			continue
 		}
 
-		target, err := f.getFileByPath(ctx, navigator, p)
+		target, err := f.getExpectedFile(ctx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get target file: %w", err))
 			continue
