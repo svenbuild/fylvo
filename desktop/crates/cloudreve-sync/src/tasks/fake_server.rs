@@ -186,10 +186,16 @@ async fn file_url(State(server): Shared, Json(request): Json<Value>) -> Response
     ok(json!({ "urls": [{ "url": format!("{}/raw/{name}", server.url) }], "expires": DATE }))
 }
 
-async fn raw(State(server): Shared, UrlPath(name): UrlPath<String>) -> Response {
-    match server.content(&name) {
-        Some(content) => content.into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+async fn raw(State(server): Shared, UrlPath(name): UrlPath<String>, headers: axum::http::HeaderMap) -> Response {
+    let range = headers.get("range").and_then(|range| range.to_str().ok()?.strip_prefix("bytes=")?.split_once('-'));
+    match (server.content(&name), range) {
+        (Some(content), Some((from, to))) => {
+            let part = content[from.parse().unwrap()..=to.parse().unwrap()].to_string();
+            let header = format!("bytes {from}-{to}/{}", content.len());
+            (StatusCode::PARTIAL_CONTENT, [("content-range", header)], part).into_response()
+        }
+        (Some(content), None) => content.into_response(),
+        (None, _) => StatusCode::NOT_FOUND.into_response(),
     }
 }
 

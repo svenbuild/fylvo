@@ -1129,7 +1129,9 @@ impl Drive {
             .unwrap_or("")
             .to_string();
         let whole = status == 200 && from == 0 && to == total;
-        if !(status == 206 && content_range_matches(&header, from, to - 1, total)) && !whole {
+        // The server's file is longer than what is still needed of it once it was cut here.
+        let longest = if cell.lock().changed { u64::MAX } else { total };
+        if !(status == 206 && content_range_matches(&header, from, to - 1, total..=longest)) && !whole {
             tracing::warn!(target: "vfs", status, header = %header, "Unexpected answer to a range request");
             return Err(Errno::EIO);
         }

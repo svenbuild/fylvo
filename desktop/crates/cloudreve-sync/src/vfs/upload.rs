@@ -521,6 +521,10 @@ fn ensure_folder(drive: &Arc<Drive>, path: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
+#[path = "truncate_tests.rs"]
+mod truncate_tests;
+
+#[cfg(test)]
 pub(super) mod tests {
     use super::super::{content::Contents, drive::DriveInfo, store::Store};
     use super::*;
