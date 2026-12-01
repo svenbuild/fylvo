@@ -195,8 +195,9 @@ func (s *subscriber) flushLocked(ctx context.Context) {
 				select {
 				case stream.ch <- debouncedEvents:
 				default:
-					// Takes nothing: dead, or too slow
+					// Takes nothing: dead, or too slow. What waits for it is of no use any more.
 					s.lost = true
+					stream.drop()
 					s.endLocked(stream)
 				}
 			}
@@ -221,6 +222,17 @@ func (s *subscriber) Stop() {
 
 	// Flush any remaining events before stopping
 	s.flushLocked(context.Background())
+}
+
+// drop throws away what was not read yet.
+func (s *Stream) drop() {
+	for {
+		select {
+		case <-s.ch:
+		default:
+			return
+		}
+	}
 }
 
 // endLocked ends a stream.

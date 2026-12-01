@@ -158,7 +158,7 @@ func TestDeadStreamDoesNotDisturbTheOthers(t *testing.T) {
 		h.publish()
 		require.Equal(t, []string{fmt.Sprint(i)}, h.receive(live))
 	}
-	require.Len(t, h.receive(dead), bufSize)
+	require.Empty(t, h.receive(dead), "nothing is kept for it, it ends at once")
 	require.True(t, h.ended(dead))
 	require.False(t, h.ended(live))
 }
