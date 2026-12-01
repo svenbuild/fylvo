@@ -66,7 +66,9 @@ type (
 		// index is nil while the search is switched off.
 		index   atomic.Pointer[localindex.Index]
 		running atomic.Bool
-		wake    chan struct{}
+		// broken: a search found the index damaged.
+		broken atomic.Bool
+		wake   chan struct{}
 
 		mu sync.Mutex
 		// touched are the files to look at first; changed: others changed, too.
@@ -145,7 +147,23 @@ func GetLocalSearchStatus(ctx context.Context, dep dependency.Dep) (*LocalSearch
 	var err error
 	res.Running = p.running.Load()
 	res.Files, res.Size, err = x.Stats(ctx)
-	return res, err
+	return res, p.noticed(x, err)
+}
+
+// noticed returns the error of a question to the index. One that is damaged is made again soon.
+func (p *localSearch) noticed(x *localindex.Index, err error) error {
+	if localindex.IsBroken(err) && p.index.Load() == x {
+		p.broken.Store(true)
+		p.wakeUp()
+	}
+	return err
+}
+
+func (p *localSearch) wakeUp() {
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
 }
 
 // touchLocalSearch has the content of a file looked at soon, with 0 whatever else changed.
@@ -162,10 +180,7 @@ func touchLocalSearch(fileID int) {
 	}
 	p.mu.Unlock()
 	if fileID > 0 {
-		select {
-		case p.wake <- struct{}{}:
-		default:
-		}
+		p.wakeUp()
 	}
 }
 
@@ -218,7 +233,7 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 		return true, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, p.noticed(x, err)
 	}
 	for _, id := range page {
 		file, err := m.TraverseFile(ctx, id)
@@ -230,7 +245,7 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("failed to get the text found: %w", err)
+			return nil, fmt.Errorf("failed to get the text found: %w", p.noticed(x, err))
 		}
 		res.Hits = append(res.Hits, FullTextSearchResult{File: file, Content: content})
 	}
@@ -266,6 +281,10 @@ func (p *localSearch) step(ctx context.Context) {
 		}
 		return
 	}
+	if p.broken.Swap(false) {
+		p.remake()
+		return
+	}
 	if time.Now().Before(p.notBefore) {
 		return
 	}
@@ -276,12 +295,19 @@ func (p *localSearch) step(ctx context.Context) {
 	p.l.Warning("Indexing stopped for now: %s", err)
 	p.notBefore = time.Now().Add(localSearchSoon)
 	if localindex.IsBroken(err) {
-		// Opening it makes it again.
-		p.close()
-		if err := localindex.Remove(p.dir); err != nil {
-			p.l.Warning("Failed to delete the broken search index: %s", err)
-		}
+		p.remake()
 	}
+}
+
+// remake deletes a damaged index. After a while a new one is made and filled, not at once: it can be
+// the disk that is damaged.
+func (p *localSearch) remake() {
+	p.l.Warning("The search index is damaged and is made again.")
+	p.close()
+	if err := localindex.Remove(p.dir); err != nil {
+		p.l.Warning("Failed to delete the damaged search index: %s", err)
+	}
+	p.nextFull, p.notBefore = time.Time{}, time.Now().Add(localSearchSoon)
 }
 
 func (p *localSearch) enabled(ctx context.Context) bool {
@@ -305,6 +331,7 @@ func (p *localSearch) drop(ctx context.Context) error {
 	}
 	p.close()
 	p.nextFull, p.notBefore = time.Time{}, time.Time{}
+	p.broken.Store(false)
 	p.mu.Lock()
 	clear(p.touched)
 	p.mu.Unlock()

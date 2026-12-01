@@ -1,7 +1,9 @@
 package manager
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -250,6 +252,49 @@ func TestLocalSearchIndexesOnlyLocalFiles(t *testing.T) {
 	require.Equal(t, 1, status.Files)
 }
 
+// Damage that is found later, by a search or by the loop, when nothing is to be walked through.
+func TestLocalSearchMakesADamagedIndexAgain(t *testing.T) {
+	for _, table := range []string{"words_data", "docs"} {
+		e := newSearchEnv(t)
+		e.put("a.txt", "erster", nil)
+		e.walk()
+		m := NewFileManager(e.dep, e.reload(e.owner))
+
+		// Its pages are overwritten, the ones of the schema are not.
+		db, err := sql.Open("sqlite", filepath.Join(e.dir, "index.db"))
+		require.NoError(t, err)
+		var page, size int
+		_, err = db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		require.NoError(t, err)
+		require.NoError(t, db.QueryRow("SELECT rootpage, page_size FROM sqlite_schema, pragma_page_size WHERE name = ?", table).Scan(&page, &size))
+		require.NoError(t, db.Close())
+		e.p.close()
+		f, err := os.OpenFile(filepath.Join(e.dir, "index.db"), os.O_WRONLY, 0)
+		require.NoError(t, err)
+		_, err = f.WriteAt(bytes.Repeat([]byte{0xee}, size), int64(page-1)*int64(size))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		x, err := localindex.Open(e.dir)
+		require.NoError(t, err)
+		e.p.index.Store(x)
+		require.True(t, e.p.nextFull.After(time.Now()))
+
+		if table == "docs" {
+			touchLocalSearch(e.put("b.txt", "erster", nil).ID())
+		} else {
+			_, err = m.SearchFullText(e.ctx, "erster", 0)
+			require.True(t, localindex.IsBroken(err), err)
+			require.Len(t, e.p.wake, 1)
+		}
+		e.p.step(e.ctx)
+		require.Empty(t, e.found("erster"))
+		require.True(t, e.p.notBefore.After(time.Now()))
+		e.p.notBefore = time.Time{}
+		e.p.step(e.ctx)
+		require.Contains(t, e.found("erster"), "/a.txt")
+	}
+}
+
 func TestLocalSearchFollowsNoLinkInThePath(t *testing.T) {
 	// The folder of the storage itself is behind a link.
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -344,17 +389,37 @@ func TestLocalSearchSwitches(t *testing.T) {
 	e.p.step(e.ctx)
 	require.Len(t, e.found("erster"), 2)
 
-	// Stopped in the middle, it goes on where it was.
+	// Stopped or paused between two files, it goes on where it was.
 	for i := range 5 {
 		e.put(fmt.Sprintf("c%d.txt", i), "mehrere", nil)
 	}
+	// The only file that is not on the disk and would be tried again each time.
+	require.NoError(t, e.client.File.Update().Where(file.Name("doc.txt")).SetName("doc.bin").Exec(e.ctx))
 	ctx, cancel := context.WithCancel(e.ctx)
-	cancel()
+	defer cancel()
+	var opened int
+	var stop func()
+	e.p.open = func(root, path string) (*os.File, error) {
+		if opened++; opened == 2 {
+			stop()
+		}
+		return openRegular(root, path)
+	}
+	stop = cancel
 	e.p.nextFull = time.Time{}
 	e.p.step(ctx)
-	require.Empty(t, e.found("mehrere"))
+	if e.p.stuck != nil {
+		<-e.p.stuck
+	}
+	require.Len(t, e.found("mehrere"), 1)
+	opened, stop = 0, func() { e.set(inventory.LocalSearchPausedSetting, "1") }
+	e.p.step(e.ctx)
+	require.Equal(t, 2, opened)
+	require.Len(t, e.found("mehrere"), 3)
+	e.set(inventory.LocalSearchPausedSetting, "0")
 	e.p.step(e.ctx)
 	require.Len(t, e.found("mehrere"), 5)
+	require.Equal(t, 4, opened, "each file is read once")
 
 	// Off: the index is deleted. On another index type, too.
 	e.set("fts_index_type", "meilisearch")
