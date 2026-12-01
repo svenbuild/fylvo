@@ -786,15 +786,45 @@ func TestLocalSearchShowsOnlyWhatWasRead(t *testing.T) {
 		require.NoError(t, os.RemoveAll(source))
 	}
 
-	// A storage that does not answer: nothing is shown and nothing is taken out.
-	answer := make(chan struct{})
-	e.p.lstat = func(string, string) (os.FileInfo, error) { <-answer; return nil, errors.New("gone") }
+	// A storage that does not answer hides its hits only, and nothing of it is taken out.
+	require.NoError(t, os.WriteFile(source, []byte("geheim"), 0600))
+	e.walk()
+	lstat := e.p.lstat
+	held, answer := make(chan struct{}), make(chan struct{})
+	var all atomic.Bool
+	e.p.lstat = func(root, path string) (os.FileInfo, error) {
+		if path == source {
+			<-held
+		}
+		if all.Load() {
+			<-answer
+		}
+		return lstat(root, path)
+	}
+	for range 2 {
+		require.Equal(t, []string{"/b.txt"}, e.found("geheim"))
+	}
+	require.Contains(t, e.docs(), imported.ID())
+	close(held)
+	all.Store(true)
 	before := e.indexed()
 	require.Positive(t, before)
 	require.Empty(t, e.found("geheim"))
 	require.Empty(t, e.found("geheim"))
 	require.Equal(t, before, e.indexed())
 	close(answer)
+}
+
+// What lies outside the folder of its storage shares its slot with the device it is on.
+func TestLocalSearchSlots(t *testing.T) {
+	localSearchMounts = filepath.Join(t.TempDir(), "mountinfo")
+	defer func() { localSearchMounts = "/proc/self/mountinfo" }()
+	require.NoError(t, os.WriteFile(localSearchMounts, []byte("1 0 8:1 / / rw - ext4 a rw\n2 1 0:50 / /mnt/a\\040b rw - nfs b rw\n"+
+		"3 1 0:51 / /mnt/c rw - nfs c rw\n4 1 0:52 / /mnt/c rw - nfs d rw\n"), 0600))
+	for path, want := range map[string]string{"/data/up/1/x": "policy 7", "/data/upper/x": "device 8:1", "/mnt/a b/x": "device 0:50",
+		"/mnt/ab/x": "device 8:1", "/mnt/c/d/x": "device 0:52"} {
+		require.Equal(t, want, slotOf(inventory.SearchableFile{Root: "/data/up/", Source: path, PolicyID: 7}), path)
+	}
 }
 
 // Others go first when the database is slow.

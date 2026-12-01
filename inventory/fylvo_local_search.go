@@ -29,7 +29,8 @@ type SearchableFile struct {
 	Name    string
 	Source  string
 	// Root is the folder of the storage, above the parts of it that differ from file to file.
-	Root string
+	Root     string
+	PolicyID int
 	// Version is another one whenever the content is. It also tells files apart that got the same
 	// id, after an older backup of the database was restored.
 	Version string
@@ -120,7 +121,7 @@ func (f *fileClient) searchable(ctx context.Context, files []*ent.File) ([]Searc
 			continue
 		}
 		res = append(res, SearchableFile{
-			ID: item.ID, OwnerID: item.OwnerID, Name: item.Name, Source: e.Source,
+			ID: item.ID, OwnerID: item.OwnerID, PolicyID: e.Edges.StoragePolicy.ID, Name: item.Name, Source: e.Source,
 			Root:    storageRoot(e.Edges.StoragePolicy.DirNameRule),
 			Version: fmt.Sprintf("%d.%d.%d", e.ID, e.Size, e.CreatedAt.UnixNano()),
 		})

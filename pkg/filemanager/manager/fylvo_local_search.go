@@ -65,7 +65,7 @@ const (
 
 	localSearchPage    = 10
 	localSearchTimeout = 15 * time.Second
-	localSearchLstat   = 3 * time.Second
+	localSearchLstat   = time.Second
 )
 
 type (
@@ -99,8 +99,8 @@ type (
 		freeSpace       func(dir string) int64
 		open            func(root, path string) (*os.File, error)
 		lstat           func(root, path string) (os.FileInfo, error)
-		// checking is full while the sources of hits are looked at.
-		checking chan struct{}
+		// slots are the checks of the sources of hits that run, by slotOf.
+		slots sync.Map
 		// stuck is closed when what apart has left behind ends.
 		stuck chan struct{}
 	}
@@ -145,8 +145,11 @@ func StartLocalSearch(ctx context.Context, dep dependency.Dep) <-chan struct{} {
 func newLocalSearch(dep dependency.Dep, dir string) *localSearch {
 	return &localSearch{dep: dep, l: dep.Logger().CopyWithPrefix("[LocalSearch]"), dir: dir, wake: make(chan struct{}, 1),
 		touched: map[int]struct{}{}, nextFull: time.Now().Add(localSearchFirstDelay), freeSpace: localindex.FreeSpace, open: openRegular,
-		lstat: lstatRegular, checking: make(chan struct{}, 1)}
+		lstat: lstatRegular}
 }
+
+// localSearchMounts is a variable for the tests.
+var localSearchMounts = "/proc/self/mountinfo"
 
 // localSearchOS is a variable for the tests.
 var localSearchOS = runtime.GOOS
@@ -282,14 +285,18 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 	if err != nil {
 		return nil, p.noticed(x, err)
 	}
-	ids, gone := p.unchanged(ctx, page)
-	res.Total -= int64(len(page) - len(ids))
+	same, gone := p.unchanged(ctx, page, map[string]bool{})
+	res.Total -= int64(len(page) - len(same))
 	if len(gone) > 0 {
-		if err := x.Delete(ctx, gone...); err != nil {
+		if err := x.Delete(ctx, lo.Keys(gone)...); err != nil {
 			p.l.Warning("Failed to take changed files out of the index: %s", p.noticed(x, err))
 		}
 	}
-	for _, id := range ids {
+	for _, hit := range page {
+		id := hit.ID
+		if !same[id] {
+			continue
+		}
 		file, err := m.TraverseFile(ctx, id)
 		if err != nil || file.InTrashBin() {
 			continue
@@ -314,41 +321,85 @@ type hitSource struct {
 
 // unchanged returns the hits whose source is still the one that was read, and those that are not: an
 // imported file can be changed or deleted without a new version, and nothing tells which ones are
-// imported. Of a storage that does not answer it returns neither.
-func (p *localSearch) unchanged(ctx context.Context, page []hitSource) (same, gone []int) {
-	if len(page) == 0 {
-		return nil, nil
-	}
+// imported. Those of a storage that does not answer are in neither; it is added to hangs and not asked again.
+func (p *localSearch) unchanged(ctx context.Context, page []hitSource, hangs map[string]bool) (same, gone map[int]bool) {
 	ctx, cancel := context.WithTimeout(ctx, localSearchLstat)
 	defer cancel()
-	select {
-	case p.checking <- struct{}{}:
-	case <-ctx.Done():
-		return nil, nil
+	type answer struct {
+		slot string
+		same map[int]bool
+	}
+	groups := lo.GroupBy(page, func(hit hitSource) string { return slotOf(hit.file) })
+	answers := make(chan answer, len(groups))
+	waiting := map[string]bool{}
+	for slot, hits := range groups {
+		if hangs[slot] {
+			continue
+		}
+		waiting[slot] = true
+		taken, _ := p.slots.LoadOrStore(slot, make(chan struct{}, 1))
+		go func() {
+			// One check at a time, so that one that hangs is the only one.
+			select {
+			case taken.(chan struct{}) <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-taken.(chan struct{}) }()
+			a := answer{slot, map[int]bool{}}
+			for _, hit := range hits {
+				info, err := p.lstat(util.RelativePath(hit.file.Root), util.RelativePath(hit.file.Source))
+				a.same[hit.ID] = err == nil && statOf(info) == hit.Stat
+			}
+			answers <- a
+		}()
 	}
 
-	type answer struct{ same, gone []int }
-	answers := make(chan answer, 1)
-	go func() {
-		defer func() { <-p.checking }()
-		var a answer
-		for _, hit := range page {
-			info, err := p.lstat(util.RelativePath(hit.file.Root), util.RelativePath(hit.file.Source))
-			if err == nil && statOf(info) == hit.Stat {
-				a.same = append(a.same, hit.ID)
-			} else {
-				a.gone = append(a.gone, hit.ID)
+	same, gone = map[int]bool{}, map[int]bool{}
+	for len(waiting) > 0 {
+		select {
+		case a := <-answers:
+			delete(waiting, a.slot)
+			for id, ok := range a.same {
+				if ok {
+					same[id] = true
+				} else {
+					gone[id] = true
+				}
 			}
+		case <-ctx.Done():
+			for slot := range waiting {
+				hangs[slot] = true
+			}
+			return same, gone
 		}
-		answers <- a
-	}()
-	select {
-	case a := <-answers:
-		return a.same, a.gone
-	case <-ctx.Done():
-		return nil, nil
 	}
+	return same, gone
 }
+
+// slotOf returns what a file shares with the others that may hang together with it: its storage policy
+// or, if it lies elsewhere, the device that is mounted there. It asks neither of them.
+func slotOf(f inventory.SearchableFile) string {
+	source := filepath.Clean(util.RelativePath(f.Source))
+	if rel, err := filepath.Rel(util.RelativePath(f.Root), source); err == nil && filepath.IsLocal(rel) {
+		return fmt.Sprint("policy ", f.PolicyID)
+	}
+	mounts, _ := os.ReadFile(localSearchMounts)
+	point, device := "", ""
+	for line := range strings.Lines(string(mounts)) {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		at := mountEscapes.Replace(fields[4])
+		if rel, err := filepath.Rel(at, source); err == nil && filepath.IsLocal(rel) && len(at) >= len(point) {
+			point, device = at, fields[2]
+		}
+	}
+	return "device " + device
+}
+
+var mountEscapes = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
 
 func statOf(info os.FileInfo) string {
 	return fmt.Sprintf("%d.%d", info.Size(), info.ModTime().UnixNano())
