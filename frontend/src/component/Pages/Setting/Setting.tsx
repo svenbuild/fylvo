@@ -22,12 +22,15 @@ import ProfileSetting from "./ProfileSetting.tsx";
 import SecuritySetting from "./Security/SecuritySetting.tsx";
 import ConnectedSetting, { useConnectedTabVisible } from "./Connected/ConnectedSetting.tsx";
 import CloudOutlined from "../../Icons/CloudOutlined.tsx";
+import StorageOutlined from "../../Icons/StorageOutlined.tsx";
+import SpaceSetting from "./SpaceSetting.tsx";
 
 export enum SettingPageTab {
   Profile = "profile",
   Preference = "preference",
   Security = "security",
   Customize = "customize",
+  Storage = "storage",
   Connected = "connected",
 }
 
@@ -74,6 +77,11 @@ const Setting = () => {
           label: t("application:customize.customize"),
           value: SettingPageTab.Customize,
           icon: <Color />,
+        },
+        {
+          label: t("application:space.title"),
+          value: SettingPageTab.Storage,
+          icon: <StorageOutlined />,
         },
       ],
     );
@@ -148,6 +156,7 @@ const Setting = () => {
                     <SecuritySetting setting={setting} setSetting={setSetting} />
                   )}
                   {tab == SettingPageTab.Customize && <CustomizeSetting />}
+                  {setting && tab == SettingPageTab.Storage && <SpaceSetting />}
                   {tab == SettingPageTab.Connected && <ConnectedSetting />}
                 </Paper>
               )}
