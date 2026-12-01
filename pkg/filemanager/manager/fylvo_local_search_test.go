@@ -568,14 +568,15 @@ func TestLocalSearchPages(t *testing.T) {
 	m := NewFileManager(e.dep, e.reload(e.owner))
 	require.NoError(t, m.Delete(e.ctx, []*fs.URI{e.uri("cloudreve://my/0.txt"), e.uri("cloudreve://my/7.txt")}))
 	seen := map[int]bool{}
-	for {
-		res, err := m.SearchFullText(e.ctx, "gemeinsam", len(seen))
+	for next := 0; ; {
+		res, err := m.SearchFullText(e.ctx, "gemeinsam", next)
 		require.NoError(t, err)
 		for _, hit := range res.Hits {
 			require.False(t, seen[hit.File.ID()])
 			seen[hit.File.ID()] = true
 		}
-		if int64(len(seen)) >= res.Total {
+		require.Equal(t, res.Next > 0, int64(len(seen)) < res.Total)
+		if next = res.Next; next == 0 {
 			break
 		}
 		require.Len(t, res.Hits, localSearchPage)
@@ -584,6 +585,54 @@ func TestLocalSearchPages(t *testing.T) {
 	res, err := m.SearchFullText(e.ctx, "gemeinsam", 1000)
 	require.NoError(t, err)
 	require.Empty(t, res.Hits)
+}
+
+// A page is filled up with the hits behind those that are not shown, and the next one begins there.
+func TestLocalSearchFillsThePage(t *testing.T) {
+	old := localSearchHits
+	localSearchHits = 5
+	t.Cleanup(func() { localSearchHits = old })
+	for _, hangs := range []bool{false, true} {
+		e := newSearchEnv(t)
+		library := t.TempDir()
+		const n = 3 * localSearchPage
+		for i := range n {
+			file := e.put(fmt.Sprintf("%d.txt", i), "gemeinsam", nil)
+			if i%2 == 0 || i < 12 {
+				source := filepath.Join(library, fmt.Sprint(i))
+				require.NoError(t, os.WriteFile(source, []byte("gemeinsam"), 0600))
+				require.NoError(t, e.client.Entity.UpdateOneID(file.PrimaryEntityID()).SetSource(source).Exec(e.ctx))
+			}
+		}
+		e.walk()
+		lstat := e.p.lstat
+		answer := make(chan struct{})
+		e.p.lstat = func(root, path string) (os.FileInfo, error) {
+			if strings.HasPrefix(path, library) {
+				if hangs {
+					<-answer
+				}
+				return nil, os.ErrNotExist
+			}
+			return lstat(root, path)
+		}
+		m := NewFileManager(e.dep, e.reload(e.owner))
+		seen := map[int]bool{}
+		var pages []int
+		for next, more := 0, true; more; {
+			res, err := m.SearchFullText(e.ctx, "gemeinsam", next)
+			require.NoError(t, err)
+			for _, hit := range res.Hits {
+				require.False(t, seen[hit.File.ID()])
+				seen[hit.File.ID()] = true
+			}
+			pages = append(pages, len(res.Hits))
+			next, more = res.Next, res.Next > 0
+		}
+		require.Len(t, seen, 9)
+		require.Equal(t, []int{9}, pages)
+		close(answer)
+	}
 }
 
 // Hits that may not be shown do not take the place of those that may.

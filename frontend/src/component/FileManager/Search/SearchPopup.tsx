@@ -92,6 +92,11 @@ export const GrowDialogTransition = forwardRef(function Transition(
 
 const nameResultCount = 20;
 
+const nextOffset = (res: FullTextSearchResults, offset: number) => {
+  const end = offset + (res.hits?.length ?? 0);
+  return res.next ?? (end > offset && end < res.total ? end : 0);
+};
+
 const SearchPopup = () => {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
@@ -104,7 +109,8 @@ const SearchPopup = () => {
   // Fylvo: with what they were searched for; they are not shown for anything else.
   const [found, setFound] = useState<{ keywords: string; files: FileResponse[] }>();
   const [fullTextResults, setFullTextResults] = useState<FullTextSearchResultType[]>([]);
-  const [fullTextTotal, setFullTextTotal] = useState(0);
+  // Where the next page begins, 0 if there is none.
+  const [fullTextNext, setFullTextNext] = useState(0);
   const [fullTextLoading, setFullTextLoading] = useState(false);
 
   const onClose = () => {
@@ -112,7 +118,7 @@ const SearchPopup = () => {
     setKeywords("");
     setSearchedKeyword("");
     setFullTextResults([]);
-    setFullTextTotal(0);
+    setFullTextNext(0);
   };
 
   const open = useAppSelector((state) => state.globalState.searchPopupOpen);
@@ -177,15 +183,15 @@ const SearchPopup = () => {
         if (!fullTextSearchEnabled || !isLoggedIn) return;
         setFullTextLoading(true);
         setFullTextResults([]);
-        setFullTextTotal(0);
+        setFullTextNext(0);
         dispatch(sendFullTextSearch(query))
           .then((res: FullTextSearchResults) => {
             setFullTextResults(res.hits ?? []);
-            setFullTextTotal(res.total);
+            setFullTextNext(nextOffset(res, 0));
           })
           .catch(() => {
             setFullTextResults([]);
-            setFullTextTotal(0);
+            setFullTextNext(0);
           })
           .finally(() => {
             setFullTextLoading(false);
@@ -197,7 +203,7 @@ const SearchPopup = () => {
   useEffect(() => {
     if (keywords === "" || keywords.length < 2 || !fullTextSearchEnabled || !isLoggedIn) {
       setFullTextResults([]);
-      setFullTextTotal(0);
+      setFullTextNext(0);
       return;
     }
 
@@ -210,16 +216,16 @@ const SearchPopup = () => {
   const loadMoreFullText = useCallback(() => {
     if (fullTextLoading) return;
     setFullTextLoading(true);
-    dispatch(sendFullTextSearch(keywords, fullTextResults.length))
+    dispatch(sendFullTextSearch(keywords, fullTextNext))
       .then((res: FullTextSearchResults) => {
         setFullTextResults((prev) => [...prev, ...(res.hits ?? [])]);
-        setFullTextTotal(res.total);
+        setFullTextNext(nextOffset(res, fullTextNext));
       })
       .catch(() => {})
       .finally(() => {
         setFullTextLoading(false);
       });
-  }, [keywords, fullTextResults.length, fullTextLoading, dispatch]);
+  }, [keywords, fullTextNext, fullTextLoading, dispatch]);
 
   const fullSearchOptions = useMemo(() => {
     if (!open || !keywords) {
@@ -378,7 +384,7 @@ const SearchPopup = () => {
               <FullTextSearchResultList
                 results={fullTextResults}
                 loading={fullTextLoading}
-                hasMore={fullTextResults.length < fullTextTotal}
+                hasMore={fullTextNext > 0}
                 onLoadMore={loadMoreFullText}
               />
               {otherTreeResults.length > 0 && <Divider />}

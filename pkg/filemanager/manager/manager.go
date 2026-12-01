@@ -140,6 +140,8 @@ type (
 	FullTextSearchResults struct {
 		Hits  []FullTextSearchResult
 		Total int64
+		// Next is the offset of the next page, 0 if there is none or the index does not tell (Fylvo).
+		Next int
 	}
 
 	FullTextSearchResult struct {

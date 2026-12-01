@@ -260,7 +260,21 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 
 	// The total is as high as it has to be for the next page: what is behind it is not looked at.
 	res := &FullTextSearchResults{}
-	var page []hitSource
+	var page, check []hitSource
+	var gone []int
+	hangs := map[string]bool{}
+	// seen counts the hits that may be shown, next is the one to go on with.
+	seen, next := 0, 0
+	checked := func() {
+		same, changed := p.unchanged(ctx, check, hangs)
+		for _, hit := range check {
+			if same[hit.ID] {
+				page = append(page, hit)
+			}
+		}
+		gone = append(gone, lo.Keys(changed)...)
+		check = nil
+	}
 	err := x.Search(ctx, m.user.ID, query, localSearchHits, func(hits []localindex.Hit) (bool, error) {
 		files, err := m.dep.FileClient().SearchableFilesByID(ctx, m.user.ID, lo.Map(hits, func(h localindex.Hit, _ int) int { return h.ID }))
 		if err != nil {
@@ -272,31 +286,38 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 			if file.Version != hit.Version {
 				continue
 			}
-			if res.Total++; res.Total <= int64(offset) {
+			if seen++; seen <= offset {
 				continue
 			}
-			if len(page) == localSearchPage {
-				return false, nil
+			if len(page)+len(check) == localSearchPage {
+				if checked(); len(page) == localSearchPage {
+					next = seen - 1
+					return false, nil
+				}
 			}
-			page = append(page, hitSource{hit, file})
+			check = append(check, hitSource{hit, file})
 		}
 		return true, nil
 	})
 	if err != nil {
 		return nil, p.noticed(x, err)
 	}
-	same, gone := p.unchanged(ctx, page, map[string]bool{})
-	res.Total -= int64(len(page) - len(same))
+	checked()
 	if len(gone) > 0 {
-		if err := x.Delete(ctx, lo.Keys(gone)...); err != nil {
+		if err := x.Delete(ctx, gone...); err != nil {
 			p.l.Warning("Failed to take changed files out of the index: %s", p.noticed(x, err))
+		} else {
+			// Those behind moved up.
+			next = max(0, next-len(gone))
 		}
+	}
+	res.Total = int64(offset + len(page))
+	if next > 0 {
+		res.Total++
+		res.Next = next
 	}
 	for _, hit := range page {
 		id := hit.ID
-		if !same[id] {
-			continue
-		}
 		file, err := m.TraverseFile(ctx, id)
 		if err != nil || file.InTrashBin() {
 			continue

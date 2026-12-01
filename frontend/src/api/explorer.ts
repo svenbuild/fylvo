@@ -621,6 +621,8 @@ export interface ArchiveListFilesService {
 export interface FullTextSearchResults {
   hits?: FullTextSearchResult[];
   total: number;
+  // The offset of the next page. Not every search engine tells it.
+  next?: number;
 }
 
 export interface FullTextSearchResult {

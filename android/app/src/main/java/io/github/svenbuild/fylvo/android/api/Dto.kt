@@ -413,7 +413,10 @@ data class ActivityContent(
 
 /** Fylvo 1.6: hits of the full-text search; [FullTextHit.content] marks matches with `<em>`. */
 @Serializable
-data class FullTextResult(val hits: List<FullTextHit> = emptyList(), val total: Long = 0)
+data class FullTextResult(val hits: List<FullTextHit> = emptyList(), val total: Long = 0, val next: Int? = null) {
+    /** Where the page after the one at [offset] begins, null when there is none. Not every search engine tells it. */
+    fun nextOffset(offset: Int): Int? = next ?: (offset + hits.size).takeIf { hits.isNotEmpty() && it < total }
+}
 
 @Serializable
 data class FullTextHit(val file: FileObject = FileObject(), val content: String = "")
