@@ -700,7 +700,7 @@
     "ftsTitle": "Volltextsuche",
     "ftsEnable": "Volltextsuche aktivieren",
     "ftsEnableDes": "Bei Aktivierung können Benutzer Dateiinhalte per Volltextsuche durchsuchen. Erfordert die Konfiguration des Indexers und Inhaltsextraktors vor der Verwendung.",
-    "ftsEnableLocalDes": "Wenn aktiviert, können Benutzer im Inhalt ihrer Dateien suchen. Beim Ausschalten wird der eingebaute Index gelöscht.",
+    "ftsEnableLocalDes": "Wenn aktiviert, können Benutzer im Inhalt ihrer Dateien suchen. Nach dem Ausschalten wird der eingebaute Index nicht mehr benutzt. Um ihn zu löschen, muss der Ordner \"search-index\" im Datenordner von Hand gelöscht werden.",
     "ftsEngine": "Suchdienst",
     "ftsEngineBuiltIn": "Eingebaut, ohne weitere Dienste",
     "ftsEngineMeilisearch": "Meilisearch und Tika",

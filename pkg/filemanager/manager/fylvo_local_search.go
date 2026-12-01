@@ -95,12 +95,12 @@ type (
 		worked                bool
 		// shrinkable: text may have been deleted since all its space was given back.
 		shrinkable bool
-		// opened: there can be an index since this run; dropped: it was deleted after that.
-		opened, dropped bool
-		pause           time.Duration
-		freeSpace       func(dir string) int64
-		open            func(root, path string) (*os.File, error)
-		lstat           func(root, path string) (os.FileInfo, error)
+		// unusable: the index is damaged or not one.
+		unusable  bool
+		pause     time.Duration
+		freeSpace func(dir string) int64
+		open      func(root, path string) (*os.File, error)
+		lstat     func(root, path string) (os.FileInfo, error)
 		// slots are the checks of the sources of hits that run, by slotOf.
 		slots sync.Map
 		// stuck is closed when what apart has left behind ends.
@@ -205,7 +205,7 @@ func (p *localSearch) report(ctx context.Context, x *localindex.Index, err error
 	return nil
 }
 
-// noticed returns the error of a question to the index. One that is damaged is made again soon.
+// noticed returns the error of a question to the index. One that is damaged is given up soon.
 func (p *localSearch) noticed(x *localindex.Index, err error) error {
 	if localindex.IsBroken(err) && p.index.Load() == x {
 		p.broken.Store(true)
@@ -452,13 +452,14 @@ func (p *localSearch) step(ctx context.Context) {
 	}()
 
 	if !p.enabled(ctx) {
-		if err := p.drop(ctx); err != nil {
-			p.l.Warning("Failed to delete the search index: %s", err)
-		}
+		p.off()
+		return
+	}
+	if p.unusable {
 		return
 	}
 	if p.broken.Swap(false) {
-		p.remake()
+		p.giveUp(errors.New("it is damaged"))
 		return
 	}
 	if time.Now().Before(p.notBefore) {
@@ -470,20 +471,16 @@ func (p *localSearch) step(ctx context.Context) {
 	}
 	p.l.Warning("Indexing stopped for now: %s", err)
 	p.notBefore = time.Now().Add(localSearchSoon)
-	if localindex.IsBroken(err) {
-		p.remake()
+	if localindex.IsBroken(err) || errors.Is(err, localindex.ErrForeign) {
+		p.giveUp(err)
 	}
 }
 
-// remake deletes a damaged index. After a while a new one is made and filled, not at once: it can be
-// the disk that is damaged.
-func (p *localSearch) remake() {
-	p.l.Warning("The search index is damaged and is made again.")
+// giveUp ends the search until it is switched on again or the server is started again.
+func (p *localSearch) giveUp(err error) {
+	p.l.Error("The search is off, the index in %q cannot be used: %s. Switch it off, delete the folder and switch it on.", p.dir, err)
 	p.close()
-	if err := localindex.Remove(p.dir, mainDatabase(p.dep)); err != nil {
-		p.l.Warning("Failed to delete the damaged search index: %s", err)
-	}
-	p.nextFull, p.notBefore = time.Time{}, time.Now().Add(localSearchSoon)
+	p.unusable = true
 }
 
 // mainDatabase returns the file of the database of Fylvo.
@@ -501,30 +498,14 @@ func (p *localSearch) enabled(ctx context.Context) bool {
 	return localSearchAvailable(p.dep) && s.FTSEnabled(ctx) && s.FTSIndexType(ctx) == setting.FTSIndexTypeSQLite
 }
 
-// drop deletes the index after the search was switched off. The settings are asked for again: one
-// that could not be read looks like one that is off.
-func (p *localSearch) drop(ctx context.Context) error {
-	// Only an index that can be there is looked for: never switched on, no file is touched.
-	if p.index.Load() == nil && !p.opened && p.dep.SettingProvider().FTSIndexType(ctx) != setting.FTSIndexTypeSQLite || p.dropped {
-		return nil
-	}
-	values, err := p.dep.SettingClient().Gets(ctx, []string{"fts_enabled", "fts_index_type"})
-	if err != nil {
-		return err
-	}
-	if enabled, ok := values["fts_enabled"]; !ok || localSearchAvailable(p.dep) && setting.IsTrueValue(enabled) &&
-		values["fts_index_type"] == string(setting.FTSIndexTypeSQLite) {
-		return nil
-	}
+// off stops the use of the index, which stays. Switched on again, all files are looked at.
+func (p *localSearch) off() {
 	p.close()
-	p.nextFull, p.notBefore, p.blockedWalk = time.Time{}, time.Time{}, time.Time{}
+	p.nextFull, p.notBefore, p.blockedWalk, p.unusable = time.Time{}, time.Time{}, time.Time{}, false
 	p.broken.Store(false)
 	p.mu.Lock()
 	clear(p.touched)
 	p.mu.Unlock()
-	err = localindex.Remove(p.dir, mainDatabase(p.dep))
-	p.dropped = err == nil || errors.Is(err, localindex.ErrForeign)
-	return err
 }
 
 func (p *localSearch) close() {
@@ -537,7 +518,6 @@ func (p *localSearch) close() {
 }
 
 func (p *localSearch) work(ctx context.Context) error {
-	p.opened, p.dropped = true, false
 	if p.index.Load() == nil {
 		x, err := localindex.Open(p.dir, mainDatabase(p.dep))
 		if err != nil {

@@ -699,7 +699,7 @@
     "ftsTitle": "Full-text search",
     "ftsEnable": "Enable full-text search",
     "ftsEnableDes": "When enabled, users can search file content via full-text search. Requires configuring the indexer and content extractor before use.",
-    "ftsEnableLocalDes": "When enabled, users can search in the content of their files. Switching it off deletes the built-in index.",
+    "ftsEnableLocalDes": "When enabled, users can search in the content of their files. Switching it off only ends the use of the built-in index. To delete it, delete the folder \"search-index\" in the data folder by hand.",
     "ftsEngine": "Search engine",
     "ftsEngineBuiltIn": "Built in, without other services",
     "ftsEngineMeilisearch": "Meilisearch and Tika",

@@ -296,10 +296,11 @@ right to list each of these folders.
 The index is in `data/search-index`, apart from the database, and needs about four times as much space as
 the text in the files. It holds that text, so protect it like the files. A hit is shown only while the size and the date of its file on the disk are those
 that were read. A backup does not need it
-(the one of step 3 leaves it out, and the folder is marked with `CACHEDIR.TAG`): if it is missing or
-broken, Fylvo makes it again, also when it finds the damage later. Indexing stops while less than
+(the one of step 3 leaves it out, and the folder is marked with `CACHEDIR.TAG`): if it is missing,
+Fylvo makes it again. Indexing stops while less than
 1 GB of disk space is free or the index takes more than a quarter of the space that it and the free
 space are together, and for 15 minutes at a time when a storage does not answer. Copies come
 in and the text of deleted files leaves the index within a day, not while indexing is paused. Switching the
-search off deletes the index. Something in its place that Fylvo has not made, or an index whose very
-beginning is damaged, is neither used nor deleted: the log says so, then delete the folder by hand.
+search off only ends its use: to delete the text in it, wait a minute and delete `data/search-index`
+by hand. If the index is damaged, or something else is in its place, the search is off and the log
+says so: switch it off, delete or move that folder and switch it on again.

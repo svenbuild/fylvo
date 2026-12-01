@@ -262,7 +262,7 @@ func TestLocalSearchIndexesOnlyLocalFiles(t *testing.T) {
 }
 
 // Damage that is found later, by a search or by the loop, when nothing is to be walked through.
-func TestLocalSearchMakesADamagedIndexAgain(t *testing.T) {
+func TestLocalSearchGivesADamagedIndexUp(t *testing.T) {
 	for _, table := range []string{"words_data", "docs"} {
 		e := newSearchEnv(t)
 		e.put("a.txt", "erster", nil)
@@ -297,9 +297,17 @@ func TestLocalSearchMakesADamagedIndexAgain(t *testing.T) {
 		}
 		e.p.step(e.ctx)
 		require.Empty(t, e.found("erster"))
-		require.True(t, e.p.notBefore.After(time.Now()))
-		e.p.notBefore = time.Time{}
+		e.walk()
+		require.Nil(t, e.p.index.Load())
+
+		// Deleted by hand, it is made again after it was off.
+		require.NoError(t, os.RemoveAll(e.dir))
+		e.walk()
+		require.NoDirExists(t, e.dir)
+		e.set("fts_enabled", "0")
 		e.p.step(e.ctx)
+		e.set("fts_enabled", "1")
+		e.walk()
 		require.Contains(t, e.found("erster"), "/a.txt")
 	}
 }
@@ -477,66 +485,37 @@ func TestLocalSearchSwitches(t *testing.T) {
 	require.Len(t, e.found("mehrere"), 5)
 	require.Equal(t, 4, opened, "each file is read once")
 
-	// Off: the index is deleted. On another index type, too.
-	e.set("fts_index_type", "meilisearch")
-	e.p.step(e.ctx)
-	require.NoDirExists(t, e.dir)
-	require.Nil(t, e.p.index.Load())
-	e.set("fts_index_type", "sqlite")
-	e.walk()
-	require.Len(t, e.found("erster"), 2)
+	// Off, and with another index type: it is not used, and stays.
+	for name, values := range map[string][2]string{"fts_index_type": {"meilisearch", "sqlite"}, "fts_enabled": {"0", "1"}} {
+		e.set(name, values[0])
+		e.p.step(e.ctx)
+		require.Nil(t, e.p.index.Load())
+		require.FileExists(t, filepath.Join(e.dir, "index.db"))
+		e.set(name, values[1])
+		e.p.step(e.ctx)
+		require.Len(t, e.found("erster"), 2)
+	}
 	e.set("fts_enabled", "0")
 	require.False(t, FullTextSearchUsable(e.ctx, e.dep))
 	e.p.step(e.ctx)
-	require.NoDirExists(t, e.dir)
-	require.Empty(t, e.found("erster"))
+	require.Equal(t, 4, opened, "nothing is read again")
 
 	// Off from the beginning: nothing is made.
+	require.NoError(t, os.RemoveAll(e.dir))
 	e.p = newLocalSearch(e.dep, e.dir)
 	e.walk()
 	require.NoDirExists(t, e.dir)
-
-	// A database that cannot be read is no reason to delete the index.
-	e.set("fts_enabled", "1")
-	require.True(t, FullTextSearchUsable(e.ctx, e.dep))
-	e.walk()
-	require.DirExists(t, e.dir)
-	require.NoError(t, e.client.Close())
-	require.NoError(t, e.kv.DeleteAll())
-	e.p.step(e.ctx)
-	require.DirExists(t, e.dir)
 }
 
-func TestLocalSearchMakesABrokenIndexAgain(t *testing.T) {
-	e := newSearchEnv(t)
-	e.put("a.txt", "erster", nil)
-	e.walk()
-	e.p.close()
-	raw, err := os.ReadFile(filepath.Join(e.dir, "index.db"))
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(e.dir, "index.db"), append(raw[:100], bytes.Repeat([]byte("x"), 8000)...), 0600))
-	e.walk()
-	require.Len(t, e.found("erster"), 1)
-}
-
-// Never switched on, nothing is looked for, also not where an index would be.
+// Off, nothing is written to what is there.
 func TestLocalSearchTouchesNothingUnlessOn(t *testing.T) {
 	e := newSearchEnv(t)
-	e.walk()
-	e.p.close()
-	index := filepath.Join(e.dir, "index.db")
-	old := time.Unix(1, 0)
-	require.NoError(t, os.Chtimes(index, old, old))
 	e.set("fts_enabled", "0")
-	e.set("fts_index_type", "meilisearch")
-	e.p = newLocalSearch(e.dep, e.dir)
-	e.p.step(e.ctx)
-	require.FileExists(t, index)
-
-	// Chosen before and left behind: it is deleted.
-	e.set("fts_index_type", "sqlite")
-	e.p.step(e.ctx)
-	require.NoDirExists(t, e.dir)
+	require.NoError(t, os.Mkdir(e.dir, 0700))
+	e.walk()
+	files, err := os.ReadDir(e.dir)
+	require.NoError(t, err)
+	require.Empty(t, files)
 }
 
 // Something else in the place of the index stays, switched on and off.
@@ -788,7 +767,7 @@ func TestLocalSearchIsNotHeldUp(t *testing.T) {
 			localSearchWait = old
 			e.set("fts_enabled", "0")
 			within(func() { e.p.step(e.ctx) })
-			require.NoDirExists(t, e.dir)
+			require.Nil(t, e.p.index.Load())
 			close(answer)
 			<-e.p.stuck
 		}
