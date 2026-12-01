@@ -1,10 +1,12 @@
 package localindex
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/samber/lo"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -18,6 +20,11 @@ const (
 
 	excerptBefore = 70
 	excerptAfter  = 200
+	// maxOriginal limits what one character of the folded text shows of the original, with its marks.
+	maxOriginal = 32
+
+	// maxUmlauts is in how many places every spelling of a word is tried.
+	maxUmlauts = 4
 )
 
 // fold makes texts comparable: lower case, without accents, the sharp s as ss, ligatures as letters,
@@ -62,47 +69,66 @@ func fold(s string) (string, []int32) {
 	return string(out), append(pos, int32(len(s)))
 }
 
-// terms returns the folded words of a query; what is in quotation marks is one word. Words that are
-// too short for the index are left out.
-func terms(query string) []string {
+// terms returns the words of a query, each in all its spellings; what is in quotation marks is one
+// word. Words that are too short for the index are left out.
+func terms(query string) [][]string {
 	if len(query) > maxQuery {
 		query = strings.ToValidUTF8(query[:maxQuery], "")
 	}
-	var res []string
-	for i, part := range strings.Split(query, `"`) {
+	var res [][]string
+	// The wide quotation mark is an ordinary one for fold, too.
+	for i, part := range strings.Split(strings.ReplaceAll(query, "\uff02", `"`), `"`) {
 		words := []string{part}
 		if i%2 == 0 {
 			words = strings.Fields(part)
 		}
 		for _, w := range words {
-			w, _ = fold(w)
-			if w = strings.TrimSpace(w); utf8.RuneCountInString(w) >= minTerm && len(res) < maxTerms {
-				res = append(res, w)
+			if ways := spellings(w); len(ways) > 0 && len(res) < maxTerms {
+				res = append(res, ways)
 			}
 		}
 	}
 	return res
 }
 
-// umlautless writes ae, oe and ue as the index has the umlauts they can stand for.
-var umlautless = strings.NewReplacer("ae", "a", "oe", "o", "ue", "u")
+var (
+	writtenOut = strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "Ä", "ae", "Ö", "oe", "Ü", "ue")
+	umlauts    = regexp.MustCompile("[aou]e")
+)
 
-// spellings returns the ways a word of a query can be written in the index.
-func spellings(term string) []string {
-	if other := umlautless.Replace(term); other != term && utf8.RuneCountInString(other) >= minTerm {
-		return []string{term, other}
+// spellings returns the ways a word of a query can be written in the index, the folded word first.
+// An umlaut is a, o or u there, or ae, oe or ue if the text has it like that, and what looks like a
+// written out one in the query need not be one ("Steuererklaerung").
+func spellings(word string) []string {
+	folded := func(s string) string {
+		s, _ = fold(s)
+		return strings.TrimSpace(s)
 	}
-	return []string{term}
+	typed := folded(word)
+	if utf8.RuneCountInString(typed) < minTerm {
+		return nil
+	}
+	long := folded(writtenOut.Replace(norm.NFC.String(word)))
+	at := umlauts.FindAllStringIndex(long, -1)
+	res := []string{typed, long, umlauts.ReplaceAllStringFunc(long, func(s string) string { return s[:1] })}
+	if len(at) <= maxUmlauts {
+		for i := range 1 << len(at) {
+			way, from := "", 0
+			for j, place := range at {
+				way += long[from : place[1]-(i>>j&1)]
+				from = place[1]
+			}
+			res = append(res, way+long[from:])
+		}
+	}
+	return lo.Filter(lo.Uniq(res), func(s string, _ int) bool { return utf8.RuneCountInString(s) >= minTerm })
 }
 
 // matchOf makes the FTS5 expression of a query, "" if nothing can be searched for.
 func matchOf(query string) string {
 	var all []string
 	for _, t := range terms(query) {
-		var ways []string
-		for _, s := range spellings(t) {
-			ways = append(ways, `"`+s+`"`)
-		}
+		ways := lo.Map(t, func(s string, _ int) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` })
 		all = append(all, "("+strings.Join(ways, " OR ")+")")
 	}
 	return strings.Join(all, " AND ")
@@ -111,11 +137,11 @@ func matchOf(query string) string {
 // noMarks keeps marks that are part of a text apart from those of the excerpt.
 var noMarks = strings.NewReplacer("<em>", "", "</em>", "")
 
-func excerpt(text string, terms []string) string {
+func excerpt(text string, terms [][]string) string {
 	folded, pos := fold(text)
 	first, words := -1, []string{}
 	for _, t := range terms {
-		for _, s := range spellings(t) {
+		for _, s := range t {
 			words = append(words, s)
 			if i := strings.Index(folded, s); first < 0 && i >= 0 {
 				first = i
@@ -136,7 +162,17 @@ func excerpt(text string, terms []string) string {
 
 	var b strings.Builder
 	write := func(from, to int) {
-		b.WriteString(noMarks.Replace(text[pos[from]:pos[to]]))
+		var part strings.Builder
+		for from < to {
+			next := from + 1
+			for next < to && pos[next] == pos[from] {
+				next++
+			}
+			piece := text[pos[from]:pos[next]]
+			part.WriteString(strings.ToValidUTF8(piece[:min(len(piece), maxOriginal)], ""))
+			from = next
+		}
+		b.WriteString(noMarks.Replace(part.String()))
 	}
 	at := start
 	for at < end {

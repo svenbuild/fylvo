@@ -39,40 +39,57 @@ func TestGermanWords(t *testing.T) {
 	// As macOS writes umlauts, a ligature and a soft hyphen.
 	put(t, x, 4, 1, "Übergabe der Schlüssel, ﬁnal, Wasser"+string(rune(0xad))+"zähler")
 	put(t, x, 5, 1, "Aktuelle Steuerung erneuert, der Bauer")
+	put(t, x, 6, 1, "Steuererklärung, Steuerüberweisung, Neueröffnung, Mu\u0308nzen")
+	put(t, x, 7, 1, "STROMABSCHLAG MUELLER, Steuerrueckzahlung")
+	put(t, x, 8, 1, "Ein Rohr mit 19 Zoll, abc def")
 
 	for query, want := range map[string][]int{
-		"rechnung":             {1}, // the middle of a compound
-		"Versicherung":         {2},
-		"stra" + sz + "e":      {1},
-		"STRASSE":              {1},
-		"müller":               {1},
-		"mueller":              {1},
-		"muller":               {1},
-		"Müller Rechnung":      {1},
-		"Müller Gesellschaft":  {}, // every word has to be there
-		"änderung":             {2},
-		"aenderung":            {2},
-		"grösse":               {2},
-		"eins zeile zwei":      {3},
-		`"zeile zwei mit"`:     {3}, // white space does not matter
-		`"zeile mit"`:          {},
-		`zei"lle`:              {},
-		"grüsse":               {3},
-		"gruesse köln":         {3},
-		"übergabe":             {4},
-		"uebergabe":            {4},
-		"final":                {4},
-		"wasserzähler":         {4},
-		"steuerung":            {5}, // "ue" that is no umlaut
-		"euerung":              {5},
-		"bauer":                {5},
-		"ab":                   {}, // too short for the index
-		"ab final":             {4},
-		"":                     {},
-		`" "`:                  {},
-		`AND OR NOT NEAR(`:     {},
-		`final* ^text: {text}`: {},
-		"a' OR 1=1 --":         {},
+		"rechnung":            {1}, // the middle of a compound
+		"Versicherung":        {2},
+		"stra" + sz + "e":     {1},
+		"STRASSE":             {1},
+		"müller":              {1, 7}, // also where the text writes it out
+		"mueller":             {1, 7},
+		"mu\u0308ller":        {1, 7},
+		"MÜLLER":              {1, 7},
+		"muller":              {1},
+		"Müller Rechnung":     {1},
+		"Müller Gesellschaft": {}, // every word has to be there
+		"änderung":            {2},
+		"aenderung":           {2},
+		"grösse":              {2},
+		"eins zeile zwei":     {3},
+		`"zeile zwei mit"`:    {3}, // white space does not matter
+		`"zeile mit"`:         {},
+		`zei"lle`:             {},
+		"grüsse":              {3},
+		"gruesse köln":        {3},
+		"übergabe":            {4},
+		"uebergabe":           {4},
+		"final":               {4},
+		"wasserzähler":        {4},
+		"Steuererklaerung":    {6}, // only one of the two is an umlaut
+		"Steuererklärung":     {6},
+		"Steuerueberweisung":  {6},
+		"Neueroeffnung":       {6},
+		"Muenzen":             {6},
+		"steuerrückzahlung":   {7},
+		`"steuererklaerung, steuerueberweisung, neueroeffnung, muenzen"`: {}, // too many places to try all
+		`"steuererklärung, steuerüberweisung, neueröffnung, münzen"`:     {6},
+		"öl rohr":                {8}, // too short, also written out
+		"19\uff02 zoll":          {8},
+		"\uff02abc def\uff02":    {8},
+		"\uff02abc\uff02 OR def": {8},
+		"steuerung":              {5}, // "ue" that is no umlaut
+		"euerung":                {5},
+		"bauer":                  {5},
+		"ab":                     {}, // too short for the index
+		"ab final":               {4},
+		"":                       {},
+		`" "`:                    {},
+		`AND OR NOT NEAR(`:       {},
+		`final* ^text: {text}`:   {},
+		"a' OR 1=1 --":           {},
 	} {
 		require.ElementsMatch(t, want, found(t, x, 1, query), query)
 	}
@@ -146,6 +163,18 @@ func TestExcerpt(t *testing.T) {
 	require.Less(t, len(got), 800)
 	require.Equal(t, "nothing here", excerpt("nothing here", terms("nadel")))
 	require.Empty(t, excerpt("", terms("nadel")))
+
+	// What is left out of the folded text can be of any length.
+	require.Equal(t, "Mu\u0308ller <em>Schlu\u0308ssel</em>", excerpt("Mu\u0308ller Schlu\u0308ssel", terms("schlüssel")))
+	for _, nothing := range []string{string(softHyphen), "\u0301", "\x00"} {
+		nothing = strings.Repeat(nothing, 100000)
+		for text, query := range map[string]string{"Wasser" + nothing + "zähler": "wasserzähler", "wort" + nothing: "wort", "a" + nothing + " wort": "wort"} {
+			got := excerpt(text, terms(query))
+			require.Less(t, len(got), 2000)
+			require.Regexp(t, "(?s)<em>(Wasser.*zähler|wort.*)</em>", got)
+			require.True(t, utf8.ValidString(got))
+		}
+	}
 }
 
 func FuzzExcerpt(f *testing.F) {
@@ -154,6 +183,9 @@ func FuzzExcerpt(f *testing.F) {
 		folded, pos := fold(text)
 		require.Len(t, pos, len(folded)+1)
 		require.True(t, utf8.ValidString(folded))
-		excerpt(text, terms(query))
+		require.Less(t, len(excerpt(text, terms(query))), 12000)
+		for _, word := range terms(query) {
+			require.NotContains(t, strings.Join(word, ""), `"`)
+		}
 	})
 }
