@@ -554,8 +554,8 @@ func TestLocalSearchPages(t *testing.T) {
 			require.False(t, seen[hit.File.ID()])
 			seen[hit.File.ID()] = true
 		}
-		require.Equal(t, res.Next > 0, int64(len(seen)) < res.Total)
-		if next = res.Next; next == 0 {
+		require.Equal(t, *res.Next > 0, int64(len(seen)) < res.Total)
+		if next = *res.Next; next == 0 {
 			break
 		}
 		require.Len(t, res.Hits, localSearchPage)
@@ -606,12 +606,41 @@ func TestLocalSearchFillsThePage(t *testing.T) {
 				seen[hit.File.ID()] = true
 			}
 			pages = append(pages, len(res.Hits))
-			next, more = res.Next, res.Next > 0
+			next, more = *res.Next, *res.Next > 0
 		}
 		require.Len(t, seen, 9)
 		require.Equal(t, []int{9}, pages)
 		close(answer)
 	}
+}
+
+// What is left out after the page was chosen: the next one leads on, and none is promised at the end.
+func TestLocalSearchPageAfterTheLastFilter(t *testing.T) {
+	e := newSearchEnv(t)
+	for i := range localSearchPage + 2 {
+		e.put(fmt.Sprintf("%d.txt", i), "gemeinsam", nil)
+	}
+	e.walk()
+	m := NewFileManager(e.dep, e.reload(e.owner))
+	taken := 0
+	lstat := e.p.lstat
+	// The text of the first ones disappears between the check and the excerpt.
+	e.p.lstat = func(root, path string) (os.FileInfo, error) {
+		if taken == 0 {
+			taken++
+			db, err := sql.Open("sqlite", filepath.Join(e.dir, "index.db"))
+			require.NoError(t, err)
+			_, err = db.Exec("DELETE FROM docs WHERE id IN (SELECT id FROM docs ORDER BY id DESC)")
+			require.NoError(t, err)
+			require.NoError(t, db.Close())
+		}
+		return lstat(root, path)
+	}
+	res, err := m.SearchFullText(e.ctx, "gemeinsam", 0)
+	require.NoError(t, err)
+	require.Empty(t, res.Hits)
+	require.Equal(t, localSearchPage, *res.Next)
+	require.EqualValues(t, 1, res.Total)
 }
 
 // Hits that may not be shown do not take the place of those that may.

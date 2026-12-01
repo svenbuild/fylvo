@@ -414,8 +414,8 @@ data class ActivityContent(
 /** Fylvo 1.6: hits of the full-text search; [FullTextHit.content] marks matches with `<em>`. */
 @Serializable
 data class FullTextResult(val hits: List<FullTextHit> = emptyList(), val total: Long = 0, val next: Int? = null) {
-    /** Where the page after the one at [offset] begins, null when there is none. Not every search engine tells it. */
-    fun nextOffset(offset: Int): Int? = next ?: (offset + hits.size).takeIf { hits.isNotEmpty() && it < total }
+    /** The token of the next page: [next] (0: none) if the search engine tells it, else the sign that there [isMore]. */
+    fun nextToken(isMore: Boolean): String? = if (next != null) next.takeIf { it > 0 }?.toString() else if (isMore) "more" else null
 }
 
 @Serializable

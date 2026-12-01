@@ -92,11 +92,6 @@ export const GrowDialogTransition = forwardRef(function Transition(
 
 const nameResultCount = 20;
 
-const nextOffset = (res: FullTextSearchResults, offset: number) => {
-  const end = offset + (res.hits?.length ?? 0);
-  return res.next ?? (end > offset && end < res.total ? end : 0);
-};
-
 const SearchPopup = () => {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
@@ -109,16 +104,20 @@ const SearchPopup = () => {
   // Fylvo: with what they were searched for; they are not shown for anything else.
   const [found, setFound] = useState<{ keywords: string; files: FileResponse[] }>();
   const [fullTextResults, setFullTextResults] = useState<FullTextSearchResultType[]>([]);
-  // Where the next page begins, 0 if there is none.
-  const [fullTextNext, setFullTextNext] = useState(0);
+  const [fullTextTotal, setFullTextTotal] = useState(0);
   const [fullTextLoading, setFullTextLoading] = useState(false);
+  // Fylvo: where the next page begins, 0 if there is none. Not every search engine tells it.
+  const [fullTextNext, setFullTextNext] = useState<number>();
+  const fullTextHasMore = fullTextNext === undefined ? fullTextResults.length < fullTextTotal : fullTextNext > 0;
+  const fullTextShown = fullTextResults.length > 0 || fullTextLoading || !!fullTextNext;
 
   const onClose = () => {
     dispatch(setSearchPopup(false));
     setKeywords("");
     setSearchedKeyword("");
     setFullTextResults([]);
-    setFullTextNext(0);
+    setFullTextTotal(0);
+    setFullTextNext(undefined);
   };
 
   const open = useAppSelector((state) => state.globalState.searchPopupOpen);
@@ -183,15 +182,18 @@ const SearchPopup = () => {
         if (!fullTextSearchEnabled || !isLoggedIn) return;
         setFullTextLoading(true);
         setFullTextResults([]);
-        setFullTextNext(0);
+        setFullTextTotal(0);
+        setFullTextNext(undefined);
         dispatch(sendFullTextSearch(query))
           .then((res: FullTextSearchResults) => {
             setFullTextResults(res.hits ?? []);
-            setFullTextNext(nextOffset(res, 0));
+            setFullTextTotal(res.total);
+            setFullTextNext(res.next);
           })
           .catch(() => {
             setFullTextResults([]);
-            setFullTextNext(0);
+            setFullTextTotal(0);
+            setFullTextNext(undefined);
           })
           .finally(() => {
             setFullTextLoading(false);
@@ -203,7 +205,8 @@ const SearchPopup = () => {
   useEffect(() => {
     if (keywords === "" || keywords.length < 2 || !fullTextSearchEnabled || !isLoggedIn) {
       setFullTextResults([]);
-      setFullTextNext(0);
+      setFullTextTotal(0);
+      setFullTextNext(undefined);
       return;
     }
 
@@ -216,16 +219,17 @@ const SearchPopup = () => {
   const loadMoreFullText = useCallback(() => {
     if (fullTextLoading) return;
     setFullTextLoading(true);
-    dispatch(sendFullTextSearch(keywords, fullTextNext))
+    dispatch(sendFullTextSearch(keywords, fullTextNext ?? fullTextResults.length))
       .then((res: FullTextSearchResults) => {
         setFullTextResults((prev) => [...prev, ...(res.hits ?? [])]);
-        setFullTextNext(nextOffset(res, fullTextNext));
+        setFullTextTotal(res.total);
+        setFullTextNext(res.next);
       })
       .catch(() => {})
       .finally(() => {
         setFullTextLoading(false);
       });
-  }, [keywords, fullTextNext, fullTextLoading, dispatch]);
+  }, [keywords, fullTextNext, fullTextResults.length, fullTextLoading, dispatch]);
 
   const fullSearchOptions = useMemo(() => {
     if (!open || !keywords) {
@@ -366,8 +370,7 @@ const SearchPopup = () => {
               <SearchSectionLabel>{t("navbar.searchFilesTitle")}</SearchSectionLabel>
               <FullSearchOption keyword={keywords} options={fullSearchOptions} />
               {(nameResults.length > 0 ||
-                fullTextResults.length > 0 ||
-                fullTextLoading ||
+                fullTextShown ||
                 otherTreeResults.length > 0) && <Divider />}
             </>
           )}
@@ -375,16 +378,16 @@ const SearchPopup = () => {
             <>
               <SearchSectionLabel>{t("navbar.filesFound")}</SearchSectionLabel>
               <FuzzySearchResult keyword={keywords} files={nameResults} />
-              {(fullTextResults.length > 0 || fullTextLoading || otherTreeResults.length > 0) && <Divider />}
+              {(fullTextShown || otherTreeResults.length > 0) && <Divider />}
             </>
           )}
-          {fullTextSearchEnabled && isLoggedIn && (fullTextResults.length > 0 || fullTextLoading) && (
+          {fullTextSearchEnabled && isLoggedIn && fullTextShown && (
             <>
               <SearchSectionLabel>{t("navbar.fullTextSearch")}</SearchSectionLabel>
               <FullTextSearchResultList
                 results={fullTextResults}
                 loading={fullTextLoading}
-                hasMore={fullTextNext > 0}
+                hasMore={fullTextHasMore}
                 onLoadMore={loadMoreFullText}
               />
               {otherTreeResults.length > 0 && <Divider />}

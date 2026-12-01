@@ -313,11 +313,6 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 			next = max(0, next-len(gone))
 		}
 	}
-	res.Total = int64(offset + len(page))
-	if next > 0 {
-		res.Total++
-		res.Next = next
-	}
 	for _, hit := range page {
 		id := hit.ID
 		file, err := m.TraverseFile(ctx, id)
@@ -332,6 +327,11 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 			return nil, fmt.Errorf("failed to get the text found: %w", p.noticed(x, err))
 		}
 		res.Hits = append(res.Hits, FullTextSearchResult{File: file, Content: content})
+	}
+	// What was left out last is made up for by the next page. Clients that do not know it go by the total.
+	res.Next, res.Total = &next, int64(offset+len(res.Hits))
+	if next > 0 {
+		res.Total++
 	}
 	return res, ctx.Err()
 }
