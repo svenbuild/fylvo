@@ -142,6 +142,8 @@ data class ListFileResponse(
     val pagination: Pagination = Pagination(),
     @SerialName("storage_policy") val storagePolicy: StoragePolicy? = null,
     val parent: FileObject? = null,
+    /** False: folders come before all files. */
+    @SerialName("mixed_type") val mixedType: Boolean = true,
     /** Fylvo: a subtree search stopped early (too many folders); the result is incomplete. */
     @SerialName("recursion_limit_reached") val recursionLimitReached: Boolean = false,
     /** Fylvo: set inside a connected storage (util/Connected). */
