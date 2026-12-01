@@ -1,4 +1,5 @@
 import i18next from "i18next";
+import { knownLanguage } from "../../i18n.ts";
 import { enqueueSnackbar } from "notistack";
 import { getUserInfo, sendSignout } from "../../api/api.ts";
 import { LoginResponse, User } from "../../api/user.ts";
@@ -45,7 +46,7 @@ export function refreshUserSession(
     }
     SessionManager.upsert(session);
     if (session.user.language) {
-      i18next.changeLanguage(session.user.language);
+      i18next.changeLanguage(knownLanguage(session.user.language));
     }
     // Without a redirect the start page of the account decides where to go.
     loadAnew(ownPage(redirect) ?? "/", { agreed: true, notice });

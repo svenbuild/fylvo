@@ -392,7 +392,8 @@ export default function GeneralSection() {
   };
 
   // Get the current language value for the select, "auto" if null
-  const currentLanguageValue = language ?? "auto";
+  // Fylvo: a language the app no longer has is shown as English.
+  const currentLanguageValue = language ? toSupportedLanguage(language) : "auto";
 
   return (
     <Box>

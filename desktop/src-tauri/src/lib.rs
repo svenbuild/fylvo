@@ -37,38 +37,20 @@ fn init_i18n() {
 pub fn get_effective_locale() -> String {
     use sys_locale::get_locale;
 
-    let locale = ConfigManager::try_get()
+    ConfigManager::try_get()
         .and_then(|cm| cm.language())
-        .unwrap_or_else(|| get_locale().unwrap_or_else(|| String::from("en-US")));
-    chinese_script(&locale)
-}
-
-/// Fylvo: the app has Chinese in two scripts, but Windows also reports e.g. "zh-HK" or
-/// "zh-Hans-CN". Other regional languages ("de-CH") fall back to their base language.
-fn chinese_script(locale: &str) -> String {
-    let lower = locale.to_ascii_lowercase();
-    if !lower.starts_with("zh") {
-        return locale.to_string();
-    }
-    let parts: Vec<&str> = lower.split(['-', '_']).collect();
-    // An explicit script wins over the region ("zh-Hans-HK" is simplified).
-    let traditional = !parts.contains(&"hans")
-        && ["hant", "tw", "hk", "mo"].iter().any(|p| parts.contains(p));
-    String::from(if traditional { "zh-TW" } else { "zh-CN" })
+        .unwrap_or_else(|| get_locale().unwrap_or_else(|| String::from("en-US")))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::chinese_script;
-
+    // A language the app no longer has may still be in the settings.
     #[test]
-    fn chinese_locales_map_to_their_script() {
-        assert_eq!(chinese_script("zh-HK"), "zh-TW");
-        assert_eq!(chinese_script("zh-Hant-TW"), "zh-TW");
-        assert_eq!(chinese_script("zh-SG"), "zh-CN");
-        assert_eq!(chinese_script("zh-Hans-CN"), "zh-CN");
-        assert_eq!(chinese_script("zh-Hans-HK"), "zh-CN");
-        assert_eq!(chinese_script("de-CH"), "de-CH");
+    fn removed_languages_fall_back_to_english() {
+        for locale in ["zh-CN", "zh-TW", "ja", "ko", "ru"] {
+            assert_eq!(t!("viewOnline", locale = locale), "View online");
+        }
+        assert_eq!(t!("viewOnline", locale = "de-CH"), "Online ansehen");
     }
 }
 
