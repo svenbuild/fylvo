@@ -154,14 +154,10 @@ type UploadSessionResponse struct {
 	Expires         int64                  `json:"expires"`    // upload credential expiry time, Unix timestamp
 	UploadURLs      []string               `json:"upload_urls,omitempty"`
 	Credential      string                 `json:"credential,omitempty"`
-	AccessKey       string                 `json:"ak,omitempty"`
-	KeyTime         string                 `json:"keyTime,omitempty"` // validity period used by COS
 	CompleteURL     string                 `json:"completeURL,omitempty"`
 	StoragePolicy   *StoragePolicy         `json:"storage_policy,omitempty"`
 	Uri             string                 `json:"uri"`
 	CallbackSecret  string                 `json:"callback_secret"`
-	MimeType        string                 `json:"mime_type,omitempty"`
-	UploadPolicy    string                 `json:"upload_policy,omitempty"`
 	EncryptMetadata *types.EncryptMetadata `json:"encrypt_metadata,omitempty"`
 	// Fylvo: the hashed id of the entity this upload creates; see fs.UploadCredential.
 	EntityID string `json:"entity_id,omitempty"`
@@ -179,8 +175,6 @@ func BuildUploadSessionResponse(session *fs.UploadCredential, hasher hashid.Enco
 		UploadID:        session.UploadID,
 		StoragePolicy:   BuildStoragePolicy(session.StoragePolicy, hasher),
 		CallbackSecret:  session.CallbackSecret,
-		MimeType:        session.MimeType,
-		UploadPolicy:    session.UploadPolicy,
 		EncryptMetadata: session.EncryptMetadata,
 		EntityID:        session.EntityID,
 	}

@@ -253,13 +253,9 @@ type (
 		UploadID        string   `json:"uploadID,omitempty"`
 		Callback        string   `json:"callback,omitempty"`
 		Uri             string   `json:"uri,omitempty"` // storage path
-		AccessKey       string   `json:"ak,omitempty"`
-		KeyTime         string   `json:"keyTime,omitempty"` // validity period for COS
 		CompleteURL     string   `json:"completeURL,omitempty"`
 		StoragePolicy   *ent.StoragePolicy
 		CallbackSecret  string                 `json:"callback_secret,omitempty"`
-		MimeType        string                 `json:"mime_type,omitempty"`     // Expected mimetype
-		UploadPolicy    string                 `json:"upload_policy,omitempty"` // Upyun upload policy
 		EncryptMetadata *types.EncryptMetadata `json:"encrypt_metadata,omitempty"`
 		// Fylvo: the hashed id of the entity this upload fills. For a file or a new version
 		// it is the current version of the file once the upload is completed.

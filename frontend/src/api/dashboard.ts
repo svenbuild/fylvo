@@ -193,7 +193,6 @@ export enum NodeStatus {
 }
 
 export interface PolicySetting {
-  token?: string;
   file_type?: string[];
   is_file_type_deny_list?: boolean;
   file_regexp?: string;
@@ -204,7 +203,6 @@ export interface PolicySetting {
   internal_proxy?: boolean;
   od_driver?: string;
   region?: string;
-  server_side_endpoint?: string;
   chunk_size?: number;
   tps_limit?: number;
   tps_limit_burst?: number;
@@ -220,9 +218,6 @@ export interface PolicySetting {
   native_media_processing?: boolean;
   s3_delete_batch_size?: number;
   stream_saver?: boolean;
-  use_cname?: boolean;
-  source_auth?: boolean;
-  qiniu_upload_cdn?: boolean;
   chunk_concurrency?: number;
   encryption?: boolean;
 }

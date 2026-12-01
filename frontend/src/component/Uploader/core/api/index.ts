@@ -15,18 +15,14 @@ import {
   HTTPError,
   isNetworkError,
   LocalChunkUploadError,
-  ObsFinishUploadError,
   OneDriveChunkError,
   OneDriveFinishUploadError,
-  QiniuChunkError,
-  QiniuFinishUploadError,
   S3LikeChunkError,
   S3LikeFinishUploadError,
   S3LikeUploadCallbackError,
   SlaveChunkUploadError,
-  UpyunUploadError,
 } from "../errors";
-import { OneDriveChunkResponse, QiniuChunkResponse, QiniuFinishUploadRequest, QiniuPartsInfo, S3Part } from "../types";
+import { OneDriveChunkResponse, S3Part } from "../types";
 import { Progress } from "../uploader/base";
 import { ChunkInfo, ChunkProgress } from "../uploader/chunk";
 import { EncryptedBlob } from "../uploader/encrypt/blob.ts";
@@ -194,49 +190,12 @@ export async function s3LikeUploadChunk(
   return res.headers["etag"];
 }
 
-export async function obsFinishUpload(url: string, chunks: ChunkProgress[], cancel: CancelToken): Promise<any> {
-  let body = encodePartsXML(chunks);
-  const res = await request<any>(url, {
-    method: "post",
-    cancelToken: cancel,
-    transformResponse: undefined,
-    data: body,
-    headers: {
-      "content-type": "application/octet-stream",
-    },
-    validateStatus: function (status) {
-      return status == 200;
-    },
-  }).catch((e) => {
-    if (e instanceof HTTPError && e.response?.data?.message) {
-      throw new ObsFinishUploadError(e.response.data);
-    }
-
-    if (e instanceof HTTPError && e.response?.data) {
-      // Decode xml
-      const parser = new DOMParser();
-      const xmlDoc = parser.parseFromString(e.response.data, "text/xml");
-      throw new S3LikeFinishUploadError(xmlDoc);
-    }
-
-    throw e;
-  });
-
-  return res.data;
-}
-
 export async function s3LikeFinishUpload(
   url: string,
-  isOss: boolean,
   chunks: ChunkProgress[],
   cancel: CancelToken,
-  headers?: { [key: string]: string },
 ): Promise<any> {
-  let body = "";
-  if (!isOss) {
-    body += encodePartsXML(chunks);
-  }
-
+  const body = encodePartsXML(chunks);
   const res = await request<any>(url, {
     method: "post",
     cancelToken: cancel,
@@ -245,7 +204,6 @@ export async function s3LikeFinishUpload(
     data: body,
     headers: {
       "content-type": "application/octet-stream",
-      ...headers,
     },
     validateStatus: function (status) {
       return status == 200;
@@ -253,118 +211,6 @@ export async function s3LikeFinishUpload(
   }).catch((e) => {
     if (e instanceof HTTPError && e.response && !isNetworkError(e)) {
       throw new S3LikeFinishUploadError(e.response.data);
-    }
-
-    throw e;
-  });
-
-  return res.data;
-}
-
-export async function qiniuDriveUploadChunk(
-  url: string,
-  upToken: string,
-  chunk: ChunkInfo,
-  onProgress: (p: Progress) => void,
-  cancel: CancelToken,
-): Promise<QiniuChunkResponse> {
-  const streaming = chunk.chunk instanceof EncryptedBlob;
-  const res = await request<QiniuChunkResponse>(`${url}/${chunk.index + 1}`, {
-    method: "put",
-    adapter: streaming ? "fetch" : "xhr",
-    headers: {
-      "content-type": "application/octet-stream",
-      authorization: "UpToken " + upToken,
-    },
-    data: streaming ? chunk.chunk.stream() : chunk.chunk,
-    onUploadProgress: (progressEvent) => {
-      onProgress({
-        loaded: progressEvent.loaded,
-        total: progressEvent.total,
-      });
-    },
-    cancelToken: cancel,
-  }).catch((e) => {
-    if (e instanceof HTTPError && e.response && !isNetworkError(e)) {
-      throw new QiniuChunkError(e.response.data);
-    }
-
-    throw e;
-  });
-
-  return res.data;
-}
-
-export async function qiniuFinishUpload(
-  url: string,
-  upToken: string,
-  chunks: ChunkProgress[],
-  cancel: CancelToken,
-  mimeType?: string,
-): Promise<any> {
-  const content: QiniuFinishUploadRequest = {
-    mimeType,
-    parts: chunks.map((chunk): QiniuPartsInfo => {
-      return {
-        etag: chunk.etag!,
-        partNumber: chunk.index + 1,
-      };
-    }),
-  };
-
-  const res = await request<any>(`${url}`, {
-    method: "post",
-    headers: {
-      "content-type": "application/json",
-      authorization: "UpToken " + upToken,
-    },
-    data: content,
-    cancelToken: cancel,
-  }).catch((e) => {
-    if (e instanceof HTTPError && e.response && !isNetworkError(e)) {
-      throw new QiniuFinishUploadError(e.response.data);
-    }
-
-    throw e;
-  });
-
-  return res.data;
-}
-
-export async function upyunFormUploadChunk(
-  url: string,
-  file: Blob,
-  policy: string,
-  credential: string,
-  onProgress: (p: Progress) => void,
-  cancel: CancelToken,
-  mimeType?: string,
-): Promise<any> {
-  const bodyFormData = new FormData();
-  bodyFormData.append("policy", policy);
-  bodyFormData.append("authorization", credential);
-  if (mimeType) {
-    bodyFormData.append("content-type", mimeType);
-  }
-  // File must be the last element in the form
-  bodyFormData.append("file", file);
-
-  const res = await request<any>(`${url}`, {
-    method: "post",
-    headers: {
-      "content-type": "multipart/form-data",
-    },
-    data: bodyFormData,
-    onUploadProgress: (progressEvent) => {
-      onProgress({
-        loaded: progressEvent.loaded,
-        total: progressEvent.total,
-      });
-    },
-    cancelToken: cancel,
-  }).catch((e) => {
-    if (e instanceof HTTPError && e.response && !isNetworkError(e)) {
-      throw new UpyunUploadError(e.response.data);
     }
 
     throw e;

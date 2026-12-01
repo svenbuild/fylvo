@@ -8,7 +8,7 @@ Fylvo Desktop is a Tauri-based desktop application (Windows, and Linux, see LINU
 - Real-time bidirectional file synchronization
 - On-demand file hydration (files appear locally but are downloaded only when accessed)
 - Windows Explorer shell integration (context menus, thumbnails, custom states)
-- Multiple storage provider support for uploads (S3, OneDrive, Qiniu, Upyun, local)
+- Multiple storage provider support for uploads (S3, OneDrive, local)
 - System tray application with React-based UI
 
 ## Build Commands
@@ -74,7 +74,7 @@ cargo tauri build              # Production build
 - Migrations in `migrations/inventory/`
 
 **Uploads (`uploader/`):**
-- Chunked upload with provider backends: S3, OneDrive, Qiniu, Upyun, local
+- Chunked upload with provider backends: S3, OneDrive, local
 - Encryption and resumable upload support
 
 **Shell Extensions (`shellext/`):**

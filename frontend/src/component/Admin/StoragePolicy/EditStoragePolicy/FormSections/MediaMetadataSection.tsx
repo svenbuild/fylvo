@@ -42,7 +42,7 @@ const MediaMetadataSection = () => {
   );
 
   const noNativeExtractor = useMemo(() => {
-    return values.type === PolicyType.s3 || values.type === PolicyType.ks3 || values.type === PolicyType.onedrive;
+    return values.type === PolicyType.s3 || values.type === PolicyType.onedrive;
   }, [values.type]);
 
   if (values.type === PolicyType.local) {
@@ -79,19 +79,9 @@ const MediaMetadataSection = () => {
                   i18nKey="policy.nativeMediaMetaExtsGeneralDes"
                   values={{ name: t(policyProps.nativeExtractorName ?? "") }}
                   ns="dashboard"
-                  components={
-                    policyProps.nativeExtractorDoc
-                      ? [<Link target="_blank" href={policyProps.nativeExtractorDoc} />]
-                      : []
-                  }
+                  components={[]}
                 />
-                {policyProps.nativeExtractorDes && (
-                  <Trans
-                    i18nKey={policyProps.nativeExtractorDes}
-                    ns="dashboard"
-                    components={[<Link target="_blank" href={policyProps.nativeExtractorDesDoc} />]}
-                  />
-                )}
+                {policyProps.nativeExtractorDes && <Trans i18nKey={policyProps.nativeExtractorDes} ns="dashboard" />}
               </NoMarginHelperText>
             </FormControl>
           </SettingForm>

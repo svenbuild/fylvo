@@ -16,8 +16,6 @@ export interface TrafficDiagramProps {
   proxyed?: boolean;
   cdn?: boolean;
   storageNodeTitle?: string;
-  internalEndpoint?: boolean;
-  proxyNodeTitle?: string;
 }
 
 enum Source {
@@ -32,7 +30,6 @@ enum Node {
   cloudreve = "cloudreve",
   proxy = "proxy",
   storage_node = "storage_node",
-  storage_node_internal = "storage_node_internal",
   user = "user",
   arrow = "arrow",
   wopi = "wopi",
@@ -43,7 +40,7 @@ interface NodeIconProps extends TrafficDiagramProps {
   size?: number;
 }
 
-const NodeIcon = forwardRef(({ type, size = 40, storageNodeTitle, proxyNodeTitle, variant }: NodeIconProps, ref) => {
+const NodeIcon = forwardRef(({ type, size = 40, storageNodeTitle, variant }: NodeIconProps, ref) => {
   const { t } = useTranslation("dashboard");
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
@@ -54,7 +51,6 @@ const NodeIcon = forwardRef(({ type, size = 40, storageNodeTitle, proxyNodeTitle
       case Node.proxy:
         return <GlobeFilled sx={{ width: size, height: size, color: (t) => t.palette.action.active }} />;
       case Node.storage_node:
-      case Node.storage_node_internal:
         return <Storage sx={{ width: size, height: size, color: (t) => t.palette.action.active }} />;
       case Node.user:
         return <Person sx={{ width: size, height: size, color: (t) => t.palette.action.active }} />;
@@ -87,11 +83,9 @@ const NodeIcon = forwardRef(({ type, size = 40, storageNodeTitle, proxyNodeTitle
       case Node.cloudreve:
         return "Fylvo";
       case Node.proxy:
-        return proxyNodeTitle ?? t("policy.customProxy");
+        return t("policy.customProxy");
       case Node.storage_node:
         return storageNodeTitle ?? t("policy.storageNode");
-      case Node.storage_node_internal:
-        return t("policy.storageNodeInternal");
       case Node.user:
         return t("nav.users");
       case Node.wopi:
@@ -115,9 +109,7 @@ export const TrafficDiagram = ({
   variant,
   cdn,
   proxyed,
-  internalEndpoint,
   storageNodeTitle,
-  proxyNodeTitle,
 }: TrafficDiagramProps) => {
   const { t } = useTranslation("dashboard");
   const theme = useTheme();
@@ -144,18 +136,7 @@ export const TrafficDiagram = ({
       }
     }
 
-    if (variant == "upload" && internalEndpoint && (source == Source.dav || source == Source.web_edit || proxyed)) {
-      res.push(Node.storage_node_internal);
-    } else if (
-      variant == "download" &&
-      internalEndpoint &&
-      (source == Source.wopi || proxyed || source == Source.encrypted_file) &&
-      !cdn
-    ) {
-      res.push(Node.storage_node_internal);
-    } else {
-      res.push(Node.storage_node);
-    }
+    res.push(Node.storage_node);
 
     // join arrow between existing nodes
     const joinedNodes: Node[] = [];
@@ -164,7 +145,7 @@ export const TrafficDiagram = ({
       joinedNodes.push(Node.arrow);
     }
     return joinedNodes.slice(0, -1);
-  }, [proxyed, source, cdn, variant, internalEndpoint]);
+  }, [proxyed, source, cdn, variant]);
   return (
     <BorderedCard sx={{ overflow: "auto" }}>
       <DenseSelect variant="filled" value={source} onChange={(e) => setSource(e.target.value as Source)}>
@@ -231,7 +212,7 @@ export const TrafficDiagram = ({
         }}
       >
         {nodes.map((node) => (
-          <NodeIcon variant={variant} type={node} storageNodeTitle={storageNodeTitle} proxyNodeTitle={proxyNodeTitle} />
+          <NodeIcon variant={variant} type={node} storageNodeTitle={storageNodeTitle} />
         ))}
       </Box>
     </BorderedCard>

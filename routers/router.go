@@ -536,22 +536,7 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 				"remote/:sessionID/:key",
 				middleware.UseUploadSession(types.PolicyTypeRemote),
 				middleware.RemoteCallbackAuth(),
-				controllers.ProcessCallback(http.StatusOK, false),
-			)
-			// OSS callback
-			callback.POST(
-				"oss/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeOss),
-				middleware.OSSCallbackAuth(),
-				controllers.OSSCallbackValidate,
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
-			// Upyun policy upload callback
-			callback.POST(
-				"upyun/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeUpyun),
-				controllers.UpyunCallbackAuth,
-				controllers.ProcessCallback(http.StatusBadRequest, false),
+				controllers.ProcessCallback(http.StatusOK),
 			)
 			onedrive := callback.Group("onedrive")
 			{
@@ -559,7 +544,7 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 				onedrive.POST(
 					":sessionID/:key",
 					middleware.UseUploadSession(types.PolicyTypeOd),
-					controllers.ProcessCallback(http.StatusOK, false),
+					controllers.ProcessCallback(http.StatusOK),
 				)
 			}
 			// Google Drive related
@@ -571,36 +556,11 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 					controllers.GoogleDriveOAuth,
 				)
 			}
-			// Tencent Cloud COS policy upload callback
-			callback.GET(
-				"cos/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeCos),
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
 			// AWS S3 policy upload callback
 			callback.GET(
 				"s3/:sessionID/:key",
 				middleware.UseUploadSession(types.PolicyTypeS3),
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
-			// Kingsoft ks3 policy upload callback
-			callback.GET(
-				"ks3/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeKs3),
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
-			// Huawei OBS upload callback
-			callback.POST(
-				"obs/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeObs),
-				controllers.ProcessCallback(http.StatusBadRequest, false),
-			)
-			// Qiniu callback
-			callback.POST(
-				"qiniu/:sessionID/:key",
-				middleware.UseUploadSession(types.PolicyTypeQiniu),
-				controllers.QiniuCallbackValidate,
-				controllers.ProcessCallback(http.StatusBadRequest, true),
+				controllers.ProcessCallback(http.StatusBadRequest),
 			)
 		}
 

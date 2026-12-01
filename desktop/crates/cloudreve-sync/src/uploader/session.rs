@@ -227,16 +227,6 @@ impl UploadSession {
         &self.credential.credential
     }
 
-    /// Get upload policy (for Upyun)
-    pub fn upload_policy(&self) -> Option<&str> {
-        self.credential.upload_policy.as_deref()
-    }
-
-    /// Get MIME type
-    pub fn mime_type(&self) -> Option<&str> {
-        self.credential.mime_type.as_deref()
-    }
-
     /// Check if encryption is enabled
     pub fn is_encrypted(&self) -> bool {
         self.encrypt_metadata.is_some()

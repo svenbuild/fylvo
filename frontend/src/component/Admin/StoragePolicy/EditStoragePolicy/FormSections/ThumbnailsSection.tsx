@@ -106,13 +106,7 @@ const ThumbnailsSection = () => {
                 <NoMarginHelperText>
                   {t("policy.nativeThumbNailsGeneralDes")}
                   {policyProps.nativeThumbDes && (
-                    <Trans
-                      i18nKey={policyProps.nativeThumbDes}
-                      ns="dashboard"
-                      components={
-                        policyProps.nativeThumbDoc ? [<Link href={policyProps.nativeThumbDoc} target="_blank" />] : []
-                      }
-                    />
+                    <Trans i18nKey={policyProps.nativeThumbDes} ns="dashboard" />
                   )}
                 </NoMarginHelperText>
               </FormControl>

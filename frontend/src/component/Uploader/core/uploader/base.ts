@@ -59,11 +59,8 @@ export interface RetryOption {
 const resumePolicy = [
   PolicyType.local,
   PolicyType.remote,
-  PolicyType.qiniu,
-  PolicyType.oss,
   PolicyType.onedrive,
   PolicyType.s3,
-  PolicyType.ks3,
 ];
 const deleteUploadSessionDelay = 500;
 const maxNameNumber = 100;

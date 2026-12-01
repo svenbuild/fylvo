@@ -8,17 +8,11 @@ import { isCaseConflict, isConflict, UnknownPolicyError, UploaderError, Uploader
 import Logger, { LogLevel } from "./logger";
 import { Task, TaskType, UploadBatch } from "./types";
 import Base, { MessageColor, rejectUpload, Status } from "./uploader/base";
-import COS from "./uploader/cos";
-import KS3 from "./uploader/ks3";
 import Local from "./uploader/local";
-import OBS from "./uploader/obs.ts";
 import OneDrive from "./uploader/onedrive";
-import OSS from "./uploader/oss";
 import ResumeHint from "./uploader/placeholder";
-import Qiniu from "./uploader/qiniu";
 import Remote from "./uploader/remote";
 import S3 from "./uploader/s3";
-import Upyun from "./uploader/upyun";
 import {
   cleanupResumeCtx,
   getAllFileEntries,
@@ -169,20 +163,8 @@ export default class UploadManager {
         return new Remote(task, this);
       case PolicyType.onedrive:
         return new OneDrive(task, this);
-      case PolicyType.oss:
-        return new OSS(task, this);
-      case PolicyType.qiniu:
-        return new Qiniu(task, this);
-      case PolicyType.cos:
-        return new COS(task, this);
-      case PolicyType.upyun:
-        return new Upyun(task, this);
       case PolicyType.s3:
         return new S3(task, this);
-      case PolicyType.ks3:
-        return new KS3(task, this);
-      case PolicyType.obs:
-        return new OBS(task, this);
       default:
         throw new UnknownPolicyError("Unknown policy type.", task.policy);
     }

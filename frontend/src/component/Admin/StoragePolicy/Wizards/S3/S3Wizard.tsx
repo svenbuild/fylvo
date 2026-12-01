@@ -91,7 +91,6 @@ const S3Wizard = ({ onSubmit }: AddWizardProps) => {
         <SettingForm title={t("policy.bucketType")} lgWidth={12}>
           <FormControl fullWidth>
             <BucketACLInput
-              phraseVariant={policy.type}
               value={policy.is_private ?? false}
               onChange={(value) => setPolicy({ ...policy, is_private: value })}
             />

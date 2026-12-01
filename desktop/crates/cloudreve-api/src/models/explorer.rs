@@ -179,16 +179,13 @@ pub enum PolicyType {
     #[default]
     Local,
     Remote,
-    Oss,
-    Qiniu,
     Onedrive,
-    Cos,
-    Upyun,
     S3,
-    Ks3,
-    Obs,
     #[serde(rename = "load_balance")]
     LoadBalance,
+    /// Fylvo: a type this app does not know, such as one of an older server
+    #[serde(other)]
+    Unsupported,
 }
 
 /// Storage policy
@@ -432,11 +429,6 @@ pub struct UploadCredential {
     #[serde(default)]
     pub upload_id: String,
     pub callback_secret: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ak: Option<String>,
-    #[serde(rename = "keyTime")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key_time: Option<String>,
     #[serde(rename = "completeURL")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub complete_url: Option<String>,
@@ -445,8 +437,6 @@ pub struct UploadCredential {
     pub uri: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub upload_policy: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encrypt_metadata: Option<EncryptMetadata>,
     /// Fylvo: the version (entity) this upload creates. Not sent by older servers.

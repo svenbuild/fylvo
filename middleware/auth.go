@@ -11,11 +11,8 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
 	"github.com/cloudreve/Cloudreve/v4/pkg/attempts"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver/oss"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
-	"github.com/cloudreve/Cloudreve/v4/pkg/request"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
@@ -302,25 +299,6 @@ func RemoteCallbackAuth() gin.HandlerFunc {
 
 		c.Next()
 
-	}
-}
-
-// OSSCallbackAuth Aliyun OSS callback signature verification
-func OSSCallbackAuth() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		dep := dependency.FromContext(c)
-		err := oss.VerifyCallbackSignature(c.Request, dep.KV(), dep.RequestClient(
-			request.WithContext(c),
-			request.WithLogger(logging.FromContext(c)),
-		))
-		if err != nil {
-			dep.Logger().Debug("Failed to verify callback request: %s", err)
-			c.JSON(401, serializer.GeneralUploadCallbackFailed{Error: "Failed to verify callback request."})
-			c.Abort()
-			return
-		}
-
-		c.Next()
 	}
 }
 

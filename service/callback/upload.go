@@ -14,24 +14,6 @@ import (
 type RemoteUploadCallbackService struct {
 }
 
-// UploadCallbackService service for OSS/Qiniu storage upload callbacks
-type UploadCallbackService struct {
-	Name       string `json:"name"`
-	SourceName string `json:"source_name"`
-	PicInfo    string `json:"pic_info"`
-	Size       int64  `json:"size"`
-}
-
-// UpyunCallbackService service for Upyun upload callbacks
-type UpyunCallbackService struct {
-	Code       int    `form:"code" binding:"required"`
-	Message    string `form:"message" binding:"required"`
-	SourceName string `form:"url" binding:"required"`
-	Width      string `form:"image-width"`
-	Height     string `form:"image-height"`
-	Size       uint64 `form:"file_size"`
-}
-
 // OneDriveCallback OneDrive client callback body
 type OneDriveCallback struct {
 	Meta *onedrive.FileInfo
@@ -117,27 +99,6 @@ func ProcessCallback(c *gin.Context) error {
 //
 //	// verify the actual file info matches the callback session
 //	if uploadSession.Size != info.Size {
-//		return serializer.ErrDeprecated(serializer.CodeMetaMismatch, "", err)
-//	}
-//
-//	return ProcessCallback(service, c)
-//}
-//
-//// PreProcess pre-validates the OneDrive client callback
-//func (service *UploadCallbackService) PreProcess(c *gin.Context) serializer.Response {
-//	// create the file system
-//	fs, err := filesystem.NewFileSystemFromCallback(c)
-//	if err != nil {
-//		return serializer.ErrDeprecated(serializer.CodeCreateFSError, "", err)
-//	}
-//	defer fs.Recycle()
-//
-//	// get the callback session
-//	uploadSession := c.MustGet(filesystem.UploadSessionCtx).(*serializer.UploadSession)
-//
-//	// verify the file size
-//	if uploadSession.Size != service.Size {
-//		fs.Handler.Delete(context.Background(), []string{uploadSession.SavePath})
 //		return serializer.ErrDeprecated(serializer.CodeMetaMismatch, "", err)
 //	}
 //
