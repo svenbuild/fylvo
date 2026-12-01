@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
@@ -165,11 +166,18 @@ func (c ActivationContext) templateData() map[string]any {
 	}
 }
 
+// Fylvo: an account may still have a language that Fylvo no longer has. It gets English, as in the web app.
+var removedLanguage = regexp.MustCompile(`(?i)^(ar|ja|ko|ru|zh)\b`)
+
 func selectTemplate(templates []setting.EmailTemplate, u *ent.User) setting.EmailTemplate {
 	selected := templates[0]
 	if u != nil {
+		language := u.Settings.Language
+		if removedLanguage.MatchString(language) {
+			language = "en-US"
+		}
 		for _, t := range templates {
-			if strings.EqualFold(t.Language, u.Settings.Language) {
+			if strings.EqualFold(t.Language, language) {
 				selected = t
 				break
 			}
