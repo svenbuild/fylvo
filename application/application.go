@@ -78,6 +78,8 @@ func (s *server) Start() error {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	// Fylvo: before the cache, reading its file deletes it. A database that is refused leaves both.
+	s.dbClient = s.dep.DBClient()
 	s.kv = s.dep.KV()
 	// delete all cached settings
 	_ = s.kv.Delete(setting.KvSettingPrefix)
@@ -86,7 +88,6 @@ func (s *server) Start() error {
 	}
 
 	// TODO: make sure redis is connected in dep before user traffic.
-	s.dbClient = s.dep.DBClient()
 	// TODO: make sure all dep is initialized before server start.
 	s.dep.LockSystem()
 	// Fylvo: the activity log writer, before any request can record.
