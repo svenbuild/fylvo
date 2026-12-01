@@ -1,19 +1,21 @@
 {
   "addDrive": {
     "title": "Aggiungi unità",
-    "description": "Inserisci l'URL del tuo sito Fylvo per connetterti",
-    "siteUrl": "URL del sito",
+    "description": "Inserisci l'indirizzo del tuo server Fylvo per connetterti.",
+    "siteUrl": "Indirizzo Fylvo",
     "siteUrlPlaceholder": "https://cloud.example.com",
     "connect": "Connetti",
     "waitingTitle": "Accedi per continuare",
     "waitingDescription": "Completa il processo di accesso nel browser per connettere l'unità.",
     "reopenBrowser": "Apri nuovamente il browser",
+    "copyLink": "Copia link",
+    "linkCopied": "Link copiato, incollalo nel browser",
     "back": "Indietro",
-    "finalSetupTitle": "Configurazione finale",
-    "finalSetupDescription": "Scegli una cartella locale dove verrà montata l'unità cloud.",
+    "finalSetupTitle": "Ultimo passaggio",
+    "finalSetupDescription": "Scegli una cartella locale vuota in cui comparirà la tua unità Fylvo.",
     "localPath": "Percorso locale",
-    "localDriveName": "Nome montaggio",
-    "localPathPlaceholder": "C:\\CloudDrive",
+    "localDriveName": "Nome unità",
+    "localPathPlaceholder": "C:\\Fylvo",
     "browse": "Sfoglia",
     "selectFolder": "Seleziona cartella",
     "folderNotEmpty": "La cartella selezionata non è vuota. Seleziona una cartella vuota.",
@@ -34,7 +36,11 @@
       "stateMismatch": "Autenticazione fallita: stato non corrispondente. Riprova.",
       "addDriveFailed": "Aggiunta fallita: {{message}}",
       "userIdMismatch": "L'account utilizzato per la riautorizzazione non corrisponde al proprietario originale dell'unità. Effettua l'accesso con lo stesso account."
-    }
+    },
+    "modeDrive": "Carica i file all'apertura (consigliato)",
+    "modeDriveHint": "Vengono mostrati tutti i file, ma occupano spazio solo quelli che apri. Le cartelle possono essere mantenute offline.",
+    "modeSync": "Mantieni una copia completa su questo computer",
+    "modeSyncHint": "Ogni file viene scaricato e occupa spazio qui."
   },
   "popup": {
     "allDrives": "Tutte",
@@ -45,6 +51,11 @@
     "recent": "Recente",
     "syncingStatus": "Sincronizzazione di {{count}} file...",
     "upToDate": "I tuoi file sono aggiornati.",
+    "openFolder": "Apri cartella",
+    "deletionHeld": "Controlla l'eliminazione in sospeso",
+    "someFilesFailed": "Alcuni file non sono stati sincronizzati",
+    "reconnecting": "Riconnessione…",
+    "statusUnavailable": "Impossibile leggere lo stato della sincronizzazione. Riprova",
     "waiting": "In attesa...",
     "processing": "Elaborazione..."
   },
@@ -80,9 +91,14 @@
     "storage": "Archiviazione",
     "openFolder": "Apri cartella",
     "openSite": "Apri sito",
-    "reauthorize": "Riautorizza",
-    "deleteDrive": "Elimina",
-    "deleteDriveConfirm": "Sei sicuro di voler eliminare \"{{name}}\"?",
+    "reauthorize": "Accedi di nuovo",
+    "deleteDrive": "Scollega unità",
+    "deleteDriveConfirm": "Scollegare {{name}} da questo computer? I caricamenti in sospeso vengono prima completati. I tuoi file sul server restano.",
+    "finishingUploads": "Completamento dei caricamenti…",
+    "filesNotUploaded": "Questi file non hanno raggiunto il server:\n{{files}}",
+    "moreFiles": "e altri {{n}}",
+    "disconnectAnywayConfirm": "Scollegare comunque {{name}}? I file nella cartella di sincronizzazione restano su questo computer. Le modifiche di un'unità virtuale vengono salvate nella cartella “Fylvo not uploaded”.",
+    "disconnectAnyway": "Scollega comunque",
     "ignorePatterns": "Filtri di esclusione",
     "ignorePatternsTitle": "Modifica filtri di esclusione",
     "ignorePatternsDescription": "Inserisci pattern in stile gitignore, uno per riga. I file corrispondenti non verranno sincronizzati.",
@@ -91,6 +107,12 @@
     "save": "Salva",
     "cancel": "Annulla",
     "readOnlyHint": "Condiviso con te in sola lettura. Le modifiche su questo PC non vengono caricate.",
+    "driveLetter": {
+      "title": "Mostra come lettera di unità",
+      "off": "Mostra questa cartella anche come unità a sé in Esplora file, per esempio F:.",
+      "active": "Mostrata anche come {{letter}}: in Esplora file.",
+      "conflict": "{{letter}}: è usata da un'altra unità. Scegli un'altra lettera."
+    },
     "heldDeletion": {
       "message": {
         "server": "Su questo PC sono stati eliminati {{count}} elementi. Restano sul server finché non decidi.",
@@ -107,15 +129,33 @@
       }
     },
     "driveStatus": {
-      "active": "Attivo",
-      "eventPushLost": "Connessione push eventi in tempo reale persa",
-      "credentialExpired": "Credenziali scadute"
+      "active": "Attiva",
+      "eventPushLost": "Connessione in tempo reale persa",
+      "credentialExpired": "Credenziali scadute",
+      "unavailable": "Cartella di sincronizzazione non disponibile",
+      "unavailableHint": "L'unità riprende non appena la sua cartella è di nuovo in questa posizione. Hai spostato o ripristinato la cartella? Allora scollega l'unità e aggiungila di nuovo con una cartella vuota. I file nella vecchia cartella restano."
+    },
+    "vfs": {
+      "title": "Unità",
+      "cache": "Cache di questa unità: {{used}} (limite per tutte le unità: {{limit}})",
+      "pinnedSize": "mantenuti offline: {{size}}",
+      "offline": "offline",
+      "changesWaiting": "File modificati in attesa di caricamento: {{count}}.",
+      "changesFailed": "File modificati non ancora caricati: {{count}}. L'app continua a provare.",
+      "pinned": "Sempre disponibili su questo dispositivo:",
+      "unpin": "Non mantenere offline",
+      "pinHint": "Fai clic con il tasto destro su una cartella nel gestore file e scegli \"Fylvo: Mantieni sempre su questo dispositivo\" per averla offline.",
+      "freeSpace": "Libera spazio",
+      "mountAsDrive": "Anche come unità (file caricati all'apertura)",
+      "cacheLimit": "Dimensione cache",
+      "cacheLimitDescription": "I file aperti vengono conservati fino a questa dimensione; i più vecchi vengono rimossi per primi. Le cartelle mantenute offline non contano."
     }
   },
   "about": {
     "homepage": "Home page",
     "preview": "Anteprima",
-    "reportIssue": "Segnala problema"
+    "reportIssue": "Segnala problema",
+    "basedOn": "Basato su Cloudreve Desktop, licenza MIT, Copyright (c) 2025 Cloudreve."
   },
   "timeAgo": {
     "justNow": "Proprio ora",
@@ -131,5 +171,21 @@
     "monthsAgo": "{{value}} mesi fa",
     "yearAgo": "{{value}} anno fa",
     "yearsAgo": "{{value}} anni fa"
+  },
+  "updates": {
+    "title": "Aggiornamenti",
+    "auto": "Aggiorna automaticamente",
+    "autoDescription": "Installa automaticamente le nuove versioni quando non è in corso alcuna sincronizzazione. Il riavvio dell'app richiede pochi secondi.",
+    "version": "Versione {{version}}",
+    "checkNow": "Controlla ora",
+    "idle": "Non ancora controllato",
+    "checking": "Controllo degli aggiornamenti...",
+    "no_drive": "Aggiungi prima un'unità: gli aggiornamenti arrivano dal tuo server Fylvo",
+    "up_to_date": "Fylvo Desktop è aggiornato",
+    "downloading": "Download della versione {{version}}...",
+    "waiting": "La versione {{version}} è pronta e attende la fine della sincronizzazione",
+    "installing": "Installazione della versione {{version}}...",
+    "failed": "Aggiornamento alla versione {{version}} non riuscito: {{reason}}",
+    "unsupported": "Gli aggiornamenti sono disponibili solo nell'app installata"
   }
 }

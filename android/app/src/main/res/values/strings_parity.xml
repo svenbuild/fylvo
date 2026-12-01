@@ -145,7 +145,7 @@
     <string name="activity_method_app">app</string>
     <string name="activity_windows_app">Windows app</string>
     <string name="activity_android_app">Android app</string>
-    <string name="activity_on"> on </string>
+    <string name="activity_on">" on "</string>
     <string name="activity_unknown">Unknown entry</string>
     <string name="activity_1">%1$s created %2$s.</string>
     <string name="activity_2">%1$s uploaded %2$s.</string>

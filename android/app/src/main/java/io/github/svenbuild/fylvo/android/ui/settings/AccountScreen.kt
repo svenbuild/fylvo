@@ -615,6 +615,11 @@ private val AppLanguage.label: Int
         AppLanguage.DEVICE -> R.string.language_device
         AppLanguage.ENGLISH -> R.string.language_english
         AppLanguage.GERMAN -> R.string.language_german
+        AppLanguage.FRENCH -> R.string.language_french
+        AppLanguage.SPANISH -> R.string.language_spanish
+        AppLanguage.PORTUGUESE -> R.string.language_portuguese
+        AppLanguage.ITALIAN -> R.string.language_italian
+        AppLanguage.POLISH -> R.string.language_polish
     }
 
 @Composable

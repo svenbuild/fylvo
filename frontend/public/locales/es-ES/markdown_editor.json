@@ -13,7 +13,7 @@
     "dialogTitle": "Subir imagen",
     "uploadInstructions": "Sube una imagen desde tu dispositivo:",
     "addViaUrlInstructions": "O agrega una imagen desde una URL / ruta relativa (relativa al archivo actual):",
-    "autoCompletePlaceholder": "Selecciona o pega una fuente de imagen",
+    "autoCompletePlaceholder": "Selecciona o pega una URL de imagen",
     "addViaUrlInstructionsNoUpload": "URL de imagen:",
     "alt": "Texto alternativo:",
     "title": "Título:"
@@ -66,8 +66,8 @@
     "bold": "Negrita",
     "removeItalic": "Quitar cursiva",
     "italic": "Cursiva",
-    "underline": "Quitar subrayado",
-    "removeUnderline": "Subrayado",
+    "underline": "Subrayado",
+    "removeUnderline": "Quitar subrayado",
     "removeInlineCode": "Quitar formato de código",
     "inlineCode": "Formato de código en línea",
     "link": "Crear enlace",
@@ -109,6 +109,6 @@
     "selectLanguage": "Seleccionar lenguaje del bloque de código"
   },
   "contentArea": {
-    "editableMarkdown": "markdown editable"
+    "editableMarkdown": "Markdown editable"
   }
 }

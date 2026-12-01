@@ -1,0 +1,680 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Polish texts. Same keys as values/strings.xml. -->
+<resources>
+
+    <!-- Common -->
+    <string name="cancel">Anuluj</string>
+    <string name="delete">Usuń</string>
+    <string name="delete_forever">Usuń trwale</string>
+    <string name="restore">Przywróć</string>
+    <string name="rename">Zmień nazwę</string>
+    <string name="move_to">Przenieś do</string>
+    <string name="copy_to">Kopiuj do</string>
+    <string name="select">Zaznacz</string>
+    <string name="deselect">Odznacz</string>
+    <string name="options">Opcje</string>
+    <string name="move">Przenieś</string>
+    <string name="close">Zamknij</string>
+    <string name="download">Pobierz</string>
+    <string name="send_file">Wyślij do innej aplikacji</string>
+    <string name="send_preparing">Przygotowywanie</string>
+    <string name="send_large">Najpierw zostanie pobrane %1$s. Kontynuować?</string>
+    <string name="back">Wstecz</string>
+    <string name="up">W górę</string>
+    <string name="more">Więcej</string>
+    <string name="more_options">Więcej opcji</string>
+    <string name="folder">Folder</string>
+    <string name="new_folder">Nowy folder</string>
+    <string name="folder_name">Nazwa folderu</string>
+    <string name="create">Utwórz</string>
+    <string name="password">Hasło</string>
+    <string name="position_of">%1$d z %2$d</string>
+    <string name="download_failed">Pobieranie nie powiodło się</string>
+
+    <!-- Tabs -->
+    <string name="tab_home">Start</string>
+    <string name="tab_files">Pliki</string>
+    <string name="tab_shared">Udostępnione</string>
+    <string name="tab_account">Konto</string>
+
+    <!-- Places and categories -->
+    <string name="my_files">Moje pliki</string>
+    <string name="shared_with_me">Udostępnione dla mnie</string>
+    <string name="trash">Kosz</string>
+    <string name="shared_folder">Udostępniony folder</string>
+    <string name="category_recent">Ostatnie</string>
+    <string name="category_images">Zdjęcia</string>
+    <string name="category_videos">Wideo</string>
+    <string name="category_audio">Audio</string>
+    <string name="category_documents">Dokumenty</string>
+
+    <!-- Files screen -->
+    <string name="add">Dodaj</string>
+    <string name="kept_for_7_days">Przechowywane przez 7 dni</string>
+    <string name="across_all_folders">Ze wszystkich folderów</string>
+    <string name="load_folder_failed">Nie udało się załadować tego folderu</string>
+    <string name="retry">Ponów</string>
+    <string name="folder_empty">Ten folder jest pusty</string>
+    <string name="folder_empty_hint">Prześlij pliki lub utwórz folder przyciskiem +</string>
+    <string name="trash_empty">Kosz jest pusty</string>
+    <string name="trash_empty_hint">Usunięte elementy pozostają tu przez 7 dni</string>
+    <string name="nothing_recent">Brak ostatnich plików</string>
+    <string name="recent_hint">Tutaj pojawiają się pliki, które przesyłasz lub zmieniasz</string>
+    <string name="recent_load_failed">Nie udało się załadować ostatnich plików. Sprawdź połączenie.</string>
+    <string name="no_images">Brak zdjęć</string>
+    <string name="no_videos">Brak filmów</string>
+    <string name="no_audio">Brak plików audio</string>
+    <string name="no_documents">Brak dokumentów</string>
+    <string name="nothing_shared">Nic Ci jeszcze nie udostępniono</string>
+    <string name="upload_files">Prześlij pliki</string>
+    <string name="take_photo">Zrób zdjęcie</string>
+    <string name="photo_name">Zdjęcie %1$s</string>
+    <string name="photo_kept">Zdjęcie nie zostało przesłane. Znajduje się w Download/Fylvo na tym telefonie.</string>
+    <string name="no_camera_app">Nie znaleziono aplikacji aparatu</string>
+    <string name="into_folder">Do folderu %s</string>
+    <string name="new_name">Nowa nazwa</string>
+    <string name="delete_file_title">Usunąć %s?</string>
+    <plurals name="delete_items_title">
+        <item quantity="one">Usunąć %d element?</item>
+        <item quantity="few">Usunąć %d elementy?</item>
+        <item quantity="many">Usunąć %d elementów?</item>
+        <item quantity="other">Usunąć %d elementu?</item>
+    </plurals>
+    <plurals name="delete_forever_title">
+        <item quantity="one">Trwale usunąć %d element?</item>
+        <item quantity="few">Trwale usunąć %d elementy?</item>
+        <item quantity="many">Trwale usunąć %d elementów?</item>
+        <item quantity="other">Trwale usunąć %d elementu?</item>
+    </plurals>
+    <string name="cannot_be_undone">Tej operacji nie można cofnąć.</string>
+    <string name="delete_to_trash_note">Trafi do kosza właściciela, który może przywrócić usunięte elementy.</string>
+
+    <!-- Snackbar messages -->
+    <string name="upload_cancelled">Anulowano przesyłanie</string>
+    <plurals name="uploaded_files">
+        <item quantity="one">Przesłano %d plik</item>
+        <item quantity="few">Przesłano %d pliki</item>
+        <item quantity="many">Przesłano %d plików</item>
+        <item quantity="other">Przesłano %d pliku</item>
+    </plurals>
+    <string name="upload_failed">Przesyłanie nie powiodło się</string>
+    <string name="upload_failed_reason">Przesyłanie nie powiodło się: %s</string>
+    <string name="uploaded_some_failed">Przesłano: %1$d, niepowodzenia: %2$d</string>
+    <string name="saved_file">Zapisano %s</string>
+    <plurals name="saved_files">
+        <item quantity="one">Zapisano %d plik</item>
+        <item quantity="few">Zapisano %d pliki</item>
+        <item quantity="many">Zapisano %d plików</item>
+        <item quantity="other">Zapisano %d pliku</item>
+    </plurals>
+    <string name="saved_some_files">Zapisano %1$d z %2$d</string>
+    <plurals name="copied_items">
+        <item quantity="one">Skopiowano %1$d element do %2$s</item>
+        <item quantity="few">Skopiowano %1$d elementy do %2$s</item>
+        <item quantity="many">Skopiowano %1$d elementów do %2$s</item>
+        <item quantity="other">Skopiowano %1$d elementu do %2$s</item>
+    </plurals>
+    <plurals name="moved_items">
+        <item quantity="one">Przeniesiono %1$d element do %2$s</item>
+        <item quantity="few">Przeniesiono %1$d elementy do %2$s</item>
+        <item quantity="many">Przeniesiono %1$d elementów do %2$s</item>
+        <item quantity="other">Przeniesiono %1$d elementu do %2$s</item>
+    </plurals>
+    <plurals name="moved_back_items">
+        <item quantity="one">Przeniesiono z powrotem %d element</item>
+        <item quantity="few">Przeniesiono z powrotem %d elementy</item>
+        <item quantity="many">Przeniesiono z powrotem %d elementów</item>
+        <item quantity="other">Przeniesiono z powrotem %d elementu</item>
+    </plurals>
+    <string name="moved_back_some">Przeniesiono z powrotem %1$d z %2$d</string>
+    <string name="move_already_here">Już w tym folderze.</string>
+    <string name="moved_to_trash_one">Przeniesiono %s do kosza</string>
+    <string name="moved_to_trash_many">Przeniesiono do kosza: %d</string>
+    <string name="moved_to_trash_some">Przeniesiono do kosza: %1$d, oprócz: %2$s. %3$s</string>
+    <string name="moved_to_owner_trash_one">Przeniesiono %s do kosza właściciela</string>
+    <string name="moved_to_owner_trash_many">Przeniesiono do kosza właściciela: %d</string>
+    <string name="undo">Cofnij</string>
+    <string name="trash_items_not_found">Nie udało się znaleźć elementów w koszu</string>
+    <string name="restored">Przywrócono</string>
+    <string name="restored_some">Przywrócono %1$d z %2$d</string>
+    <plurals name="restored_items">
+        <item quantity="one">Przywrócono %d element</item>
+        <item quantity="few">Przywrócono %d elementy</item>
+        <item quantity="many">Przywrócono %d elementów</item>
+        <item quantity="other">Przywrócono %d elementu</item>
+    </plurals>
+    <plurals name="deleted_items_permanently">
+        <item quantity="one">Trwale usunięto %d element</item>
+        <item quantity="few">Trwale usunięto %d elementy</item>
+        <item quantity="many">Trwale usunięto %d elementów</item>
+        <item quantity="other">Trwale usunięto %d elementu</item>
+    </plurals>
+
+    <!-- File action sheet and details -->
+    <string name="open">Otwórz</string>
+    <string name="open_folder">Otwórz folder</string>
+    <string name="show_in_folder">Pokaż w folderze</string>
+    <string name="share_link">Udostępnij link</string>
+    <string name="download_as_zip">Pobierz jako ZIP</string>
+    <string name="remove_offline_copy">Usuń kopię offline</string>
+    <string name="keep_offline">Zachowaj offline</string>
+    <string name="details">Szczegóły</string>
+    <string name="size">Rozmiar</string>
+    <string name="size_with_bytes">%1$s (%2$s B)</string>
+    <string name="location">Lokalizacja</string>
+    <string name="modified">Zmodyfikowano</string>
+    <string name="created">Utworzono</string>
+    <string name="dimensions">Wymiary</string>
+    <string name="duration">Czas trwania</string>
+    <string name="sharing">Udostępnianie</string>
+    <string name="shared_via_link">Udostępniono przez link</string>
+
+    <!-- File kinds ("JPG image"); %s is the upper-case extension -->
+    <string name="kind_image">Obraz</string>
+    <string name="kind_image_ext">Obraz %s</string>
+    <string name="kind_video">Wideo</string>
+    <string name="kind_video_ext">Wideo %s</string>
+    <string name="kind_audio">Audio</string>
+    <string name="kind_audio_ext">Audio %s</string>
+    <string name="kind_pdf">Dokument PDF</string>
+    <string name="kind_document">Dokument</string>
+    <string name="kind_document_ext">Dokument %s</string>
+    <string name="kind_spreadsheet">Arkusz kalkulacyjny</string>
+    <string name="kind_spreadsheet_ext">Arkusz kalkulacyjny %s</string>
+    <string name="kind_presentation">Prezentacja</string>
+    <string name="kind_presentation_ext">Prezentacja %s</string>
+    <string name="kind_archive">Archiwum</string>
+    <string name="kind_archive_ext">Archiwum %s</string>
+    <string name="kind_code">Plik źródłowy</string>
+    <string name="kind_code_ext">Plik źródłowy %s</string>
+    <string name="kind_apk">Pakiet Android</string>
+    <string name="kind_apk_ext">Pakiet Android %s</string>
+    <string name="kind_file">Plik</string>
+    <string name="kind_file_ext">Plik %s</string>
+
+    <!-- File rows and lists -->
+    <string name="available_offline">Dostępne offline</string>
+    <string name="video">Wideo</string>
+    <string name="state_selected">Zaznaczono</string>
+    <string name="state_not_selected">Nie zaznaczono</string>
+    <string name="trash_row_subtitle">Usunięto %1$s · z %2$s</string>
+    <string name="unknown">nieznane</string>
+    <string name="clear_selection_for">Usuń zaznaczenie: %s</string>
+    <string name="select_all_from">Zaznacz wszystko: %s</string>
+    <string name="today">Dzisiaj</string>
+    <string name="yesterday">Wczoraj</string>
+    <string name="unknown_date">Nieznana data</string>
+
+    <!-- Top bars -->
+    <string name="search">Szukaj</string>
+    <string name="sort_by">Sortuj według</string>
+    <string name="grid_view">Widok siatki</string>
+    <string name="list_view">Widok listy</string>
+    <string name="refresh">Odśwież</string>
+    <string name="sort_name">Nazwa</string>
+    <string name="sort_modified">Data modyfikacji</string>
+    <string name="sort_created">Data utworzenia</string>
+    <string name="ascending">Rosnąco</string>
+    <string name="descending">Malejąco</string>
+    <string name="select_all">Zaznacz wszystko</string>
+    <plurals name="select_all_partly">
+        <item quantity="one">Nie udało się załadować wszystkiego. Zaznaczono tylko %d element.</item>
+        <item quantity="few">Nie udało się załadować wszystkiego. Zaznaczono tylko %d elementy.</item>
+        <item quantity="many">Nie udało się załadować wszystkiego. Zaznaczono tylko %d elementów.</item>
+        <item quantity="other">Nie udało się załadować wszystkiego. Zaznaczono tylko %d elementu.</item>
+    </plurals>
+
+    <!-- Selection: info bar, selection button and its menu -->
+    <plurals name="n_selected">
+        <item quantity="one">Zaznaczono: %d</item>
+        <item quantity="few">Zaznaczono: %d</item>
+        <item quantity="many">Zaznaczono: %d</item>
+        <item quantity="other">Zaznaczono: %d</item>
+    </plurals>
+    <plurals name="actions_for_selected">
+        <item quantity="one">Akcje dla %d zaznaczonego elementu</item>
+        <item quantity="few">Akcje dla %d zaznaczonych elementów</item>
+        <item quantity="many">Akcje dla %d zaznaczonych elementów</item>
+        <item quantity="other">Akcje dla %d zaznaczonego elementu</item>
+    </plurals>
+    <string name="selection_menu">Akcje</string>
+    <string name="selection_hint">Przytrzymaj, aby zaznaczyć. Przeciągnij palcem, aby zaznaczyć kilka.</string>
+
+    <!-- Folder picker -->
+    <string name="move_to_folder">Przenieś do %s</string>
+    <string name="copy_to_folder">Kopiuj do %s</string>
+    <string name="no_subfolders">Brak podfolderów</string>
+    <string name="being_moved">Przenoszone</string>
+
+    <!-- Home and transfers -->
+    <string name="see_all">Pokaż wszystko</string>
+    <string name="search_files">Szukaj plików</string>
+    <string name="uploading">Przesyłanie</string>
+    <string name="uploading_n_of">Przesyłanie %1$d z %2$d</string>
+    <string name="waiting">Oczekiwanie…</string>
+    <string name="upload_target">%1$s · do %2$s</string>
+    <string name="syncing_folder">Tworzenie kopii zapasowej folderu telefonu</string>
+    <string name="background_progress">%1$s · %2$d z %3$d</string>
+    <string name="waiting_to_upload">Oczekiwanie na przesłanie…</string>
+    <string name="waiting_for_connection">Oczekiwanie na połączenie…</string>
+    <string name="upload_progress">%1$s · %2$s z %3$s</string>
+    <string name="cancel_upload">Anuluj przesyłanie</string>
+    <string name="already_exists_one">„%s” już istnieje</string>
+    <string name="already_exist_many">Liczba istniejących już plików: %d</string>
+    <string name="upload_conflict_note">„Zastąp” zachowuje starą kopię jako poprzednią wersję. „Zachowaj oba” przesyła pod nową nazwą.</string>
+    <plurals name="move_conflict_title">
+        <item quantity="one">%d nazwa jest już zajęta</item>
+        <item quantity="few">%d nazwy są już zajęte</item>
+        <item quantity="many">%d nazw jest już zajętych</item>
+        <item quantity="other">%d nazwy jest już zajęte</item>
+    </plurals>
+    <string name="move_conflict_note">W folderze %s. „Zachowaj oba” nadaje nowym elementom wolną nazwę. „Zastąp” przenosi stare pliki do kosza (foldery są zawsze zachowywane). „Pomiń” pomija te elementy.</string>
+    <string name="move_conflict_note_no_replace">W folderze %s. „Zachowaj oba” nadaje nowym elementom wolną nazwę. „Pomiń” pomija te elementy.</string>
+    <string name="replace">Zastąp</string>
+    <string name="keep_both">Zachowaj oba</string>
+    <string name="skip">Pomiń</string>
+
+    <!-- Offline files -->
+    <string name="offline_files">Pliki offline</string>
+    <string name="nothing_saved_yet">Nic jeszcze nie zapisano</string>
+    <plurals name="offline_summary">
+        <item quantity="one">%1$d plik · %2$s na tym urządzeniu</item>
+        <item quantity="few">%1$d pliki · %2$s na tym urządzeniu</item>
+        <item quantity="many">%1$d plików · %2$s na tym urządzeniu</item>
+        <item quantity="other">%1$d pliku · %2$s na tym urządzeniu</item>
+    </plurals>
+    <string name="no_offline_files">Brak plików offline</string>
+    <string name="no_offline_files_hint">Otwórz menu pliku i wybierz „Zachowaj offline” lub włącz „Dostępne offline” dla folderu, aby mieć go tutaj bez połączenia.</string>
+    <string name="remove_from_device">Usuń z urządzenia</string>
+    <string name="offline_covered">Część folderu offline</string>
+    <string name="offline_no_room">Na tym telefonie pozostałoby mniej niż 1 GB wolnego miejsca. Zwolnij miejsce lub wybierz coś mniejszego.</string>
+    <string name="offline_switched_on">%s: zostanie zachowane na tym telefonie</string>
+    <string name="offline_switched_off">%s: nie jest już zachowywane na tym telefonie</string>
+    <string name="offline_not_here_yet">Jeszcze nie na tym telefonie</string>
+    <string name="offline_copy_may_be_outdated">Wyświetlana jest kopia z tego telefonu, może być nieaktualna</string>
+    <string name="offline_banner">Brak połączenia: wyświetlane są kopie z tego telefonu</string>
+    <string name="offline_prompt_title">Zachować „%s” offline?</string>
+    <string name="offline_counting">Liczenie plików…</string>
+    <string name="offline_too_many_folders">Ten folder ma zbyt wiele podfolderów, aby można było zachować go offline.</string>
+    <string name="offline_free_space">Wolne na tym telefonie: %s</string>
+    <plurals name="offline_root_files">
+        <item quantity="one">%1$d plik, %2$s</item>
+        <item quantity="few">%1$d pliki, %2$s</item>
+        <item quantity="many">%1$d plików, %2$s</item>
+        <item quantity="other">%1$d pliku, %2$s</item>
+    </plurals>
+    <string name="offline_state_synced">Aktualne</string>
+    <string name="offline_state_waiting_wifi">Oczekiwanie na Wi-Fi</string>
+    <string name="offline_state_waiting">Oczekiwanie na synchronizację</string>
+    <string name="offline_state_syncing">Synchronizacja…</string>
+    <string name="offline_state_error">Synchronizacja nie powiodła się, ponowna próba później</string>
+    <string name="offline_state_gone">Nie ma już na serwerze</string>
+    <string name="offline_state_storage_full">Pamięć prawie pełna</string>
+    <string name="offline_last_sync">Ostatnia synchronizacja %s</string>
+    <string name="offline_mobile_data">Foldery offline także przez sieć komórkową</string>
+    <string name="offline_mobile_data_hint">W przeciwnym razie synchronizują się tylko przez Wi-Fi</string>
+    <string name="ok">OK</string>
+
+    <!-- Search -->
+    <string name="close_search">Zamknij wyszukiwanie</string>
+    <string name="clear">Wyczyść</string>
+    <string name="everywhere">Wszędzie</string>
+    <string name="search_hint">Wpisz tekst, aby szukać według nazwy pliku</string>
+    <string name="no_files_match">Brak plików pasujących do „%s”</string>
+
+    <!-- Share link -->
+    <string name="link_expires">Link wygasa</string>
+    <string name="never">Nigdy</string>
+    <plurals name="days">
+        <item quantity="one">%d dzień</item>
+        <item quantity="few">%d dni</item>
+        <item quantity="many">%d dni</item>
+        <item quantity="other">%d dnia</item>
+    </plurals>
+    <string name="download_limit">Limit pobrań</string>
+    <string name="unlimited">Bez limitu</string>
+    <string name="require_password">Wymagaj hasła</string>
+    <string name="password_in_link">Zawarte w linku; odbiorcy otwierają go bez wpisywania hasła</string>
+    <string name="anyone_with_link">Każdy, kto ma link, może go otworzyć</string>
+    <string name="create_link_failed">Nie udało się utworzyć linku</string>
+    <!-- Fylvo: error texts for refused requests (util/ErrorText) -->
+    <string name="error_locked">Ten plik jest właśnie przesyłany lub edytowany. Spróbuj ponownie później.</string>
+    <string name="error_locked_upload">Ten plik jest właśnie przesyłany lub edytowany. Spróbuj ponownie później. Niedokończone przesyłania są automatycznie usuwane po 48 godzinach.</string>
+    <string name="error_not_found">Ten plik lub folder już nie istnieje. Odśwież listę.</string>
+    <string name="error_exists">Istnieje tu już plik lub folder o tej nazwie.</string>
+    <string name="error_other_file">Niektóre elementy zostały w międzyczasie zastąpione i nie zostały zmienione. Lista jest teraz aktualna.</string>
+    <string name="error_name_case_taken">Istnieje tu już plik lub folder o tej samej nazwie, zapisanej innymi wielkimi i małymi literami.</string>
+    <string name="error_quota">Za mało wolnego miejsca.</string>
+    <string name="error_permission">Nie masz do tego uprawnień.</string>
+    <string name="error_login_required">Twoja sesja wygasła. Zaloguj się ponownie.</string>
+    <string name="error_too_many_attempts">Zbyt wiele prób. Poczekaj chwilę i spróbuj ponownie.</string>
+    <string name="error_bad_name">Ta nazwa jest niedozwolona.</string>
+    <string name="error_too_many_items">Zbyt wiele elementów naraz. Wybierz mniej.</string>
+    <string name="error_file_too_large">Ten plik jest większy, niż dozwolono.</string>
+    <string name="error_file_type">Ten typ pliku nie jest tu dozwolony.</string>
+    <string name="error_feature_off">Ta funkcja jest wyłączona na serwerze.</string>
+    <string name="error_server">Serwer ma teraz problem. Spróbuj ponownie później.</string>
+    <string name="error_network">Brak połączenia z serwerem. Sprawdź połączenie z internetem.</string>
+    <string name="error_generic_code">Coś poszło nie tak (błąd %1$d)</string>
+    <string name="error_generic">Coś poszło nie tak. Spróbuj ponownie.</string>
+    <string name="uploading_file">Przesyłanie…</string>
+    <string name="uploading_note">To przesyłanie nie zostało zakończone. Niedokończone przesyłania są automatycznie usuwane po 48 godzinach.</string>
+    <string name="create_link">Utwórz link</string>
+    <string name="link_copied">Link skopiowany</string>
+    <string name="copy">Kopiuj</string>
+    <string name="share">Udostępnij</string>
+    <string name="share_file">Udostępnij %s</string>
+
+    <!-- Preview -->
+    <string name="copy_share_link">Kopiuj link udostępniania</string>
+    <string name="open_with_another_app">Otwórz w innej aplikacji</string>
+    <string name="no_preview">Brak podglądu dla tego typu pliku</string>
+    <string name="image_load_failed">Nie udało się załadować obrazu</string>
+    <string name="preview_load_failed">Nie udało się załadować podglądu (%s)</string>
+    <string name="pdf_read_failed">Nie udało się odczytać tego pliku PDF</string>
+    <string name="page_n">Strona %d</string>
+    <string name="text_truncated">(skrócono)</string>
+
+    <!-- Account -->
+    <string name="signed_in">Zalogowano</string>
+    <string name="storage">Pamięć</string>
+    <string name="storage_used">Użyto %1$s z %2$s</string>
+    <string name="offline_files_hint">Pliki i foldery zachowane na tym telefonie</string>
+    <string name="offline_count">Na tym telefonie: %d</string>
+    <string name="folder_sync">Kopia zapasowa folderu</string>
+    <string name="mirror_local_folder">Twórz kopię zapasową folderu telefonu</string>
+    <string name="local_folder">Na telefonie: %s</string>
+    <string name="pick_device_folder">Nowe i edytowane pliki są przesyłane automatycznie</string>
+    <string name="wifi_only">Tylko Wi-Fi</string>
+    <string name="folder_in_my_files">Folder w Moich plikach</string>
+    <string name="last_folder_sync">Ostatnia kopia zapasowa %s</string>
+    <string name="backup_now">Utwórz kopię teraz</string>
+    <string name="backup_unreadable">Nie można już odczytać folderu telefonu. Dotknij, aby wybrać go ponownie.</string>
+    <string name="backup_not_sent">Nie udało się odczytać lub wysłać pliku. Nastąpi ponowna próba.</string>
+    <plurals name="backup_failed">
+        <item quantity="one">Nie udało się utworzyć kopii zapasowej %d pliku</item>
+        <item quantity="few">Nie udało się utworzyć kopii zapasowej %d plików</item>
+        <item quantity="many">Nie udało się utworzyć kopii zapasowej %d plików</item>
+        <item quantity="other">Nie udało się utworzyć kopii zapasowej %d pliku</item>
+    </plurals>
+    <string name="sync_now">Synchronizuj teraz</string>
+    <string name="notifications">Powiadomienia</string>
+    <string name="notify_finished_tasks">Powiadamiaj o zakończonych zadaniach</string>
+    <string name="notify_finished_tasks_hint">Gdy zadanie na serwerze się zakończy</string>
+    <string name="notify_inbox">Powiadamiaj o udostępnieniach i otrzymanych plikach</string>
+    <string name="notify_inbox_hint">Gdy ktoś udostępni Ci folder lub prześle pliki przez Twój link</string>
+    <string name="language">Język</string>
+    <string name="language_device">Język urządzenia</string>
+    <string name="app_version">Wersja aplikacji</string>
+    <string name="update_check">Sprawdź aktualizacje</string>
+    <string name="update_checking">Sprawdzanie…</string>
+    <string name="update_up_to_date">Aktualna</string>
+    <string name="update_check_failed">Nie udało się sprawdzić aktualizacji</string>
+    <string name="update_to">Aktualizuj do %s</string>
+    <string name="update_install">Zainstaluj</string>
+    <string name="update_downloading">Pobieranie… %d%%</string>
+    <string name="update_download_failed">Pobieranie nie powiodło się</string>
+    <string name="update_checksum_failed">Suma kontrolna się nie zgadza, spróbuj ponownie</string>
+    <string name="update_changed">Aktualizacja na serwerze się zmieniła, spróbuj ponownie</string>
+    <string name="update_not_installed">Aktualizacja nie została zainstalowana. Jeśli Play Protect wyświetlił ostrzeżenie, dotknij ponownie „Zainstaluj” i wybierz „Zainstaluj mimo to”.</string>
+    <string name="update_invalid">Aktualizacja jest nieprawidłowa</string>
+    <string name="update_allow_install">Zezwól Fylvo na instalowanie aplikacji, a potem dotknij ponownie „Zainstaluj”</string>
+    <string name="sign_out">Wyloguj się</string>
+    <string name="sign_out_title">Wylogować się?</string>
+    <string name="sign_out_text">Aby synchronizować pliki, trzeba będzie zalogować się ponownie.</string>
+    <string name="sign_out_uploads">Pliki są nadal przesyłane. Wylogowanie się teraz przerwie przesyłanie.</string>
+    <string name="sign_out_uploads_failed">Niektórych plików nie udało się przesłać.</string>
+    <string name="sign_out_after_uploads">Dokończ przesyłanie, potem wyloguj</string>
+    <string name="sign_out_finishing">Kończenie przesyłania</string>
+    <string name="sign_out_now">Wyloguj się teraz</string>
+
+    <!-- Sign-in -->
+    <string name="sign_in_to_server">Zaloguj się na swój serwer</string>
+    <string name="server">Serwer</string>
+    <string name="email">E-mail</string>
+    <string name="hide_password">Ukryj hasło</string>
+    <string name="show_password">Pokaż hasło</string>
+    <string name="sign_in">Zaloguj się</string>
+    <string name="two_step_verification">Weryfikacja dwuetapowa</string>
+    <string name="enter_code">Wpisz 6-cyfrowy kod z aplikacji uwierzytelniającej</string>
+    <string name="verification_code">Kod weryfikacyjny</string>
+    <string name="verify">Zweryfikuj</string>
+    <string name="use_different_account">Użyj innego konta</string>
+    <string name="fill_in_login">Wpisz serwer, adres e-mail i hasło</string>
+    <string name="login_failed">Logowanie nie powiodło się</string>
+    <string name="login_wrong_password">Nieprawidłowy adres e-mail lub hasło.</string>
+    <string name="login_too_many_attempts">Zbyt wiele błędnych prób. Logowanie na to konto jest zablokowane na 15 minut.</string>
+    <string name="login_wrong_code">Nieprawidłowy kod. Sprawdź aplikację uwierzytelniającą i spróbuj ponownie.</string>
+    <string name="new_password_title">Ustaw nowe hasło</string>
+    <string name="new_password_hint">Zanim przejdziesz dalej, musisz ustawić nowe hasło do konta.</string>
+    <string name="new_password">Nowe hasło</string>
+    <string name="new_password_repeat">Powtórz</string>
+    <string name="new_password_save">Zapisz i zaloguj się</string>
+    <string name="new_password_length">Użyj od 6 do 128 znaków.</string>
+    <string name="new_password_mismatch">Hasła nie są identyczne.</string>
+    <string name="new_password_same">Wybierz hasło inne niż obecne.</string>
+    <string name="login_account_blocked">To konto jest zablokowane.</string>
+    <string name="login_account_inactive">To konto nie zostało jeszcze aktywowane.</string>
+    <string name="login_failed_code">Logowanie nie powiodło się (błąd %d)</string>
+    <string name="upload_could_not_start">Nie udało się rozpocząć przesyłania. Czy pamięć telefonu jest pełna?</string>
+    <string name="login_failed_http">Logowanie nie powiodło się (HTTP %d)</string>
+    <string name="two_factor_without_session">Serwer zażądał 2FA bez identyfikatora sesji</string>
+    <string name="https_only">Fylvo łączy się tylko przez https. Użyj adresu https:// swojego serwera.</string>
+    <string name="secure_connection_failed">Nie udało się nawiązać bezpiecznego połączenia. Sprawdź adres i certyfikat serwera.</string>
+    <string name="server_not_found">Nie znaleziono serwera. Sprawdź adres.</string>
+    <string name="server_unreachable">Nie udało się połączyć z serwerem. Czy jest online?</string>
+    <string name="server_timeout">Serwer zbyt długo nie odpowiadał.</string>
+    <string name="sign_in_timed_out">Czas logowania minął, wpisz hasło ponownie</string>
+
+    <!-- Notifications from background work -->
+    <string name="task_completed">%s: ukończono</string>
+    <string name="task_canceled">%s: anulowano</string>
+    <string name="task_failed">%s: niepowodzenie</string>
+    <string name="task_failed_reason">%1$s: niepowodzenie: %2$s</string>
+    <string name="channel_task_updates">Informacje o zadaniach</string>
+    <string name="channel_uploads">Przesyłanie</string>
+    <string name="channel_inbox">Udostępnienia i otrzymane pliki</string>
+    <string name="inbox_shared">Udostępniono Ci</string>
+    <string name="inbox_shared_by">%1$s udostępnia Ci ten folder</string>
+    <plurals name="inbox_uploaded">
+        <item quantity="one">%1$d nowy plik przez Twój link</item>
+        <item quantity="few">%1$d nowe pliki przez Twój link</item>
+        <item quantity="many">%1$d nowych plików przez Twój link</item>
+        <item quantity="other">%1$d nowego pliku przez Twój link</item>
+    </plurals>
+    <plurals name="inbox_uploaded_by">
+        <item quantity="one">%1$d nowy plik od: %2$s</item>
+        <item quantity="few">%1$d nowe pliki od: %2$s</item>
+        <item quantity="many">%1$d nowych plików od: %2$s</item>
+        <item quantity="other">%1$d nowego pliku od: %2$s</item>
+    </plurals>
+    <string name="file_exists_in_folder">%s już istnieje w tym folderze</string>
+    <string name="not_enough_storage">Za mało miejsca na %s</string>
+    <string name="could_not_read_file">Nie udało się odczytać %s. Wybierz plik ponownie.</string>
+    <string name="upload_waits_for_network">Oczekiwanie na połączenie, aby przesłać resztę.</string>
+    <string name="could_not_upload">Nie udało się przesłać %s</string>
+    <!-- Fylvo: editing offline files on the phone (1.3) -->
+    <string name="edit">Edytuj</string>
+    <string name="edit_finish">Zakończ edycję</string>
+    <string name="edit_discard">Odrzuć zmiany</string>
+    <string name="edit_conflict_label">konflikt z telefonu</string>
+    <string name="edit_badge">Edytowano</string>
+    <string name="edit_state_uploading">przesyłanie</string>
+    <string name="edit_state_synced">przesłano</string>
+    <string name="edit_state_conflict">utworzono kopię konfliktu</string>
+    <string name="edit_state_error">błąd</string>
+    <string name="edit_not_ready">Jeszcze nieaktualne. Spróbuj ponownie po synchronizacji.</string>
+    <string name="edit_no_editor">Nie znaleziono aplikacji do edycji tego pliku</string>
+    <string name="edit_opened_to_view">Żadna aplikacja nie oferuje edycji, otwarto do podglądu. To, co zostanie tam zapisane, też będzie przesłane.</string>
+    <string name="edit_uploading_now">Przesyłanie zmian…</string>
+    <string name="edit_finished">Zakończono edycję %s</string>
+    <string name="edit_discard_failed">Nie udało się odrzucić zmian w %s</string>
+    <string name="edit_unsent_lost">Wersja, która nie została przesłana, również zostanie odrzucona.</string>
+    <string name="edit_stray_label">Kopia z telefonu</string>
+    <string name="edit_discarded">Odrzucono zmiany w %s</string>
+    <string name="edit_discard_title">Odrzucić zmiany w „%s”?</string>
+    <string name="edit_discard_text">Nieprzesłane zmiany zostaną utracone. Tej operacji nie można cofnąć.</string>
+    <string name="edit_not_uploaded_title">Jeszcze nie przesłano</string>
+    <string name="edit_not_uploaded_text">Zmian w %1$s nie ma jeszcze na serwerze. %2$s</string>
+    <string name="edit_reason_offline">Brak połączenia dozwolonego w ustawieniach offline.</string>
+    <string name="edit_reason_pending">Trwa jeszcze porządkowanie po wcześniejszym przesyłaniu.</string>
+    <string name="edit_reason_missing">Na tym telefonie brakuje pliku.</string>
+    <string name="edit_reason_refused">Serwer odrzucił przesyłanie.</string>
+    <string name="edit_reason_refused_code">Serwer odrzucił przesyłanie (kod %d).</string>
+    <string name="edit_reason_failed">Przesyłanie nie powiodło się.</string>
+    <string name="edit_retry_later">Spróbuj później</string>
+    <string name="edit_upload_first">Najpierw prześlij</string>
+    <plurals name="edit_unuploaded_title">
+        <item quantity="one">%d edytowany plik nie został jeszcze przesłany</item>
+        <item quantity="few">%d edytowane pliki nie zostały jeszcze przesłane</item>
+        <item quantity="many">%d edytowanych plików nie zostało jeszcze przesłanych</item>
+        <item quantity="other">%d edytowanego pliku nie zostało jeszcze przesłane</item>
+    </plurals>
+    <string name="edit_root_text">Przesłać zmiany przed wyłączeniem „%s” czy je odrzucić?</string>
+    <string name="edit_sign_out_text">Przesłać zmiany przed wylogowaniem czy je odrzucić?</string>
+    <string name="edit_upload_failed">Nie udało się przesłać wszystkich zmian. %s</string>
+    <string name="edit_section">Edytowane pliki</string>
+    <string name="edit_problem_missing">Brak pliku</string>
+    <string name="edit_problem_server_full">Pamięć na serwerze jest pełna, ponowna próba później</string>
+    <string name="edit_problem_stalled">Przesyłanie zatrzymano kilka razy, ponowna próba przy następnej synchronizacji</string>
+    <string name="edit_problem_refused">Odrzucone przez serwer (kod %d)</string>
+    <string name="edit_conflict_notice">Utworzono kopię konfliktu: %s</string>
+    <string name="edit_retired_waiting">Zakończono, późniejsza zmiana zostanie przesłana jako kopia konfliktu</string>
+    <string name="edit_waiting">Oczekuje na przesłanie</string>
+    <string name="edit_dismiss_notice">Ukryj informację</string>
+    <string name="edit_retry_now">Spróbuj ponownie teraz</string>
+
+    <!-- Fylvo: connected storages (Google Drive, OneDrive shown through the server) -->
+    <string name="connected_storages">Podłączone chmury</string>
+    <string name="connected_storage">Podłączona chmura</string>
+    <string name="connected_connect_title">Podłącz Dysk Google lub OneDrive</string>
+    <string name="connected_connect_hint">Wystarczy zrobić to raz w aplikacji internetowej Fylvo, w Ustawieniach</string>
+    <string name="connected_status_reconnect">Wymaga ponownego podłączenia</string>
+    <string name="connected_status_unavailable">Teraz niedostępna</string>
+    <string name="connected_usage">Użyto %1$s z %2$s</string>
+    <string name="connected_usage_only">Użyto %1$s</string>
+    <string name="connected_reconnect_title">Podłącz ponownie %1$s</string>
+    <string name="connected_reconnect_text">Dostawca nie akceptuje już dostępu Fylvo do tej chmury. Podłącz ją ponownie w aplikacji internetowej Fylvo, w Ustawieniach, Podłączone chmury. Twoje pliki pozostaną na swoim miejscu.</string>
+    <string name="connected_reconnect_text_app">Dostawca nie akceptuje już dostępu Fylvo do tej chmury. Logowanie otworzy się w przeglądarce. Twoje pliki pozostaną na swoim miejscu.</string>
+    <string name="connected_unavailable_text">Nie można teraz korzystać z tej chmury. Spróbuj ponownie później lub sprawdź ją w aplikacji internetowej Fylvo, w Ustawieniach, Podłączone chmury.</string>
+    <string name="connected_open_web_app">Otwórz aplikację internetową</string>
+    <string name="connected_open_at_provider">Otwórz u dostawcy</string>
+    <string name="connected_open_office">Otwórz jako plik .%1$s</string>
+    <string name="connected_duplicate_subtitle">Nazwa występuje więcej niż raz, nie można jej użyć</string>
+    <string name="connected_duplicate_note">Ta nazwa występuje w tym folderze więcej niż raz. Zmień nazwę jednego z elementów u dostawcy, aby używać go w Fylvo.</string>
+    <string name="connected_link">Skrót</string>
+    <string name="connected_link_note">Skrót, tylko do odczytu</string>
+    <string name="connected_not_downloadable">Tego elementu nie można otworzyć w Fylvo.</string>
+    <plurals name="connected_omitted">
+        <item quantity="one">Ukryto %d element o nazwie, której Fylvo nie może wyświetlić</item>
+        <item quantity="few">Ukryto %d elementy o nazwach, których Fylvo nie może wyświetlić</item>
+        <item quantity="many">Ukryto %d elementów o nazwach, których Fylvo nie może wyświetlić</item>
+        <item quantity="other">Ukryto %d elementu o nazwach, których Fylvo nie może wyświetlić</item>
+    </plurals>
+    <string name="error_connected_unsupported">W podłączonej chmurze nie jest to możliwe.</string>
+    <string name="error_connected_reconnect">Tę chmurę trzeba podłączyć ponownie.</string>
+    <string name="error_connected_unavailable">Podłączone chmury nie są dostępne na tym serwerze dla Twojego konta.</string>
+    <string name="error_connected_busy">Dostawca jest zajęty. Spróbuj ponownie za chwilę.</string>
+    <string name="error_connected_listing_expired">Lista wygasła. Odśwież ją.</string>
+    <string name="error_connected_item">Tego elementu nie można użyć.</string>
+    <string name="error_connected_ambiguous">Ta nazwa występuje w folderze więcej niż raz. Zmień nazwę jednego z elementów u dostawcy.</string>
+    <string name="error_connected_changed">Plik został zmieniony. Spróbuj ponownie.</string>
+    <string name="error_connected_forbidden">Dostawca nie zezwala na dostęp do tego pliku.</string>
+    <string name="error_connected_flagged">Dostawca zablokował ten plik.</string>
+    <string name="error_connected_export_too_large">Ten dokument jest za duży, aby dostawca mógł go wyeksportować.</string>
+    <string name="error_connected_daily_limit">Osiągnięto dzienny limit dostawcy dla tego pliku. Spróbuj ponownie jutro.</string>
+    <string name="error_connected_too_large">Ten folder zawiera zbyt wiele elementów, aby można było go wyświetlić w Fylvo.</string>
+    <string name="customize">Dostosuj</string>
+    <string name="customize_entry_hint">Karty, przesuwanie, strona startowa, wygląd</string>
+    <string name="customize_save_failed">Nie udało się zapisać zmiany.</string>
+    <string name="customize_needs_server">Dostosowanie wymaga nowszego serwera Fylvo.</string>
+    <string name="customize_loading">Ładowanie ustawień…</string>
+    <string name="customize_account_hint">Te ustawienia należą do Twojego konta i obowiązują także w przeglądarce.</string>
+    <string name="customize_appearance">Wygląd</string>
+    <string name="customize_accent">Kolor akcentu</string>
+    <string name="customize_density">Gęstość</string>
+    <string name="theme_system">Jak w urządzeniu</string>
+    <string name="theme_light">Jasny</string>
+    <string name="theme_dark">Ciemny</string>
+    <string name="density_compact">Kompaktowa</string>
+    <string name="density_normal">Normalna</string>
+    <string name="density_comfortable">Przestronna</string>
+    <!-- Fylvo: writing in connected storages -->
+    <string name="connected_delete">Przenieś do kosza</string>
+    <string name="connected_delete_note">Trafi do kosza %1$s. W razie potrzeby przywróć tam usunięte elementy; Fylvo nie może tego zrobić.</string>
+    <string name="connected_deleted_one">Przeniesiono %1$s do kosza %2$s</string>
+    <string name="connected_deleted_many">Przeniesiono elementy (%1$d) do kosza %2$s</string>
+    <string name="connected_partly_done">Wykonano %1$d z %2$d. %3$s</string>
+    <string name="error_connected_full">Pamięć u dostawcy jest pełna.</string>
+    <string name="error_connected_outcome_unknown">Nie wiadomo, czy ta zmiana dotarła. Nie została powtórzona; sprawdź folder.</string>
+    <string name="upload_outcome_unknown">%1$s: nie wiadomo, czy plik dotarł. Nie został wysłany ponownie; pozostaje na telefonie. Sprawdź folder.</string>
+    <string name="could_not_upload_reason">%1$s: %2$s</string>
+    <string name="uploaded_some_failed_reason">Przesłano: %1$d, niepowodzenia: %2$d. %3$s</string>
+    <string name="upload_conflict_note_connected">„Zachowaj oba” przesyła pod nową nazwą. „Pomiń” pozostawia te pliki bez przesyłania.</string>
+    <string name="favorite">Ulubione</string>
+    <string name="add_to_favorites">Dodaj do ulubionych</string>
+    <string name="remove_from_favorites">Usuń z ulubionych</string>
+    <string name="folder_color">Kolor</string>
+    <string name="color_default">Bez koloru</string>
+    <string name="tags">Tagi</string>
+    <string name="tags_none_yet">Brak tagów. Dodaj pierwszy poniżej.</string>
+    <string name="tag_new">Nowy tag</string>
+    <string name="tag_name">Nazwa</string>
+    <string name="favorites">Ulubione</string>
+    <string name="tab_offline">Offline</string>
+    <string name="no_favorites">Brak ulubionych</string>
+    <string name="no_favorites_hint">Oznacz pliki i foldery gwiazdką, a pojawią się tutaj.</string>
+    <string name="no_tags">Brak tagów</string>
+    <string name="no_tags_hint">Nadaj plikom tag w ich menu, a Twoje tagi pojawią się tutaj.</string>
+    <plurals name="favorites_unavailable">
+        <item quantity="one">%d ulubiony element nie jest już dostępny (usunięty lub już nieudostępniany).</item>
+        <item quantity="few">%d ulubione elementy nie są już dostępne (usunięte lub już nieudostępniane).</item>
+        <item quantity="many">%d ulubionych elementów nie jest już dostępnych (usunięte lub już nieudostępniane).</item>
+        <item quantity="other">%d ulubionego elementu nie jest już dostępne (usunięte lub już nieudostępniane).</item>
+    </plurals>
+    <string name="home_links">Skróty</string>
+    <string name="customize_tabs">Karty na dole</string>
+    <string name="add_tab">Dodaj kartę</string>
+    <string name="tabs_hint">Maksymalnie pięć; Pliki i Konto zawsze pozostają.</string>
+    <string name="tabs_full">Maksymalnie pięć kart. Usuń jedną, aby dodać inną.</string>
+    <string name="remove_tab">Usuń kartę %1$s</string>
+    <string name="move_up">Przesuń %1$s w górę</string>
+    <string name="move_down">Przesuń %1$s w dół</string>
+    <string name="customize_swipe">Przesuwanie na listach</string>
+    <string name="swipe_right">Przesunięcie w prawo</string>
+    <string name="swipe_left">Przesunięcie w lewo</string>
+    <string name="swipe_none">Nic</string>
+    <string name="customize_start">Strona startowa</string>
+    <string name="customize_home_widgets">Strona Start</string>
+    <string name="customize_home_default">Start pokazuje tylko Ostatnie, dopóki nie zmienisz czegoś tutaj lub w przeglądarce.</string>
+    <string name="customize_view">Domyślny widok Moich plików</string>
+    <string name="customize_reset">Zresetuj wszystko</string>
+    <string name="customize_reset_text">Karty, przesuwanie, strona startowa, strona Start, pasek boczny, wygląd i gęstość wrócą do ustawień domyślnych dla całego konta, także w przeglądarce. Skróty, ulubione i widok folderów pozostaną.</string>
+    <string name="customize_reset_confirm">Zresetuj</string>
+    <string name="view_saved_account">Zapisano widok tego folderu; obowiązuje także w przeglądarce.</string>
+    <string name="upload_target_changed">Wybrany folder został przeniesiony lub zastąpiony. Nic nie przesłano do innego folderu; udostępnij ponownie.</string>
+    <string name="widget_search">Szukaj w Fylvo</string>
+    <string name="widget_upload">Prześlij</string>
+    <string name="widget_description">Wyszukiwanie, przesyłanie i ulubione</string>
+    <string name="widget_signed_out">Zaloguj się do Fylvo, aby zobaczyć ulubione.</string>
+    <string name="shortcut_search">Szukaj</string>
+    <string name="shortcut_upload">Prześlij</string>
+    <string name="shortcut_signed_out">Wylogowano z Fylvo</string>
+    <string name="pin_to_home_screen">Dodaj do ekranu głównego</string>
+    <string name="share_into_fylvo">Zapisz w Fylvo</string>
+    <string name="share_last_used">Ostatnio używane</string>
+    <string name="share_other_places">Inne miejsca</string>
+    <string name="share_pick_folder">Wybierz inny folder…</string>
+    <string name="share_save_here">Zapisz w %1$s</string>
+    <string name="share_folder_changed">Ten folder został przeniesiony lub zastąpiony. Wybierz folder ponownie.</string>
+    <string name="upload">Prześlij</string>
+    <plurals name="share_files_count">
+        <item quantity="one">%d plik</item>
+        <item quantity="few">%d pliki</item>
+        <item quantity="many">%d plików</item>
+        <item quantity="other">%d pliku</item>
+    </plurals>
+    <string name="share_folder_unchecked">Nie udało się sprawdzić tego folderu (brak połączenia?). Wybierz go ponownie lub wybierz inny.</string>
+    <string name="share_chosen">Wybrano</string>
+    <string name="customize_load_failed">Nie udało się załadować ustawień. Sprawdź połączenie.</string>
+</resources>

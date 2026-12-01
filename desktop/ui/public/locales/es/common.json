@@ -1,19 +1,21 @@
 {
   "addDrive": {
     "title": "Agregar unidad",
-    "description": "Ingrese la URL de su sitio Fylvo para conectarse",
-    "siteUrl": "URL del sitio",
+    "description": "Ingrese la dirección de su servidor Fylvo para conectarse.",
+    "siteUrl": "Dirección de Fylvo",
     "siteUrlPlaceholder": "https://cloud.example.com",
     "connect": "Conectar",
     "waitingTitle": "Inicie sesión para continuar",
     "waitingDescription": "Complete el proceso de inicio de sesión en su navegador para conectar su unidad.",
     "reopenBrowser": "Abrir navegador de nuevo",
+    "copyLink": "Copiar enlace",
+    "linkCopied": "Enlace copiado, péguelo en su navegador",
     "back": "Atrás",
-    "finalSetupTitle": "Configuración final",
-    "finalSetupDescription": "Elija una carpeta local donde se montará su unidad en la nube.",
+    "finalSetupTitle": "Último paso",
+    "finalSetupDescription": "Elija una carpeta local vacía donde aparecerá su unidad de Fylvo.",
     "localPath": "Ruta local",
-    "localDriveName": "Nombre del montaje",
-    "localPathPlaceholder": "C:\\CloudDrive",
+    "localDriveName": "Nombre de la unidad",
+    "localPathPlaceholder": "C:\\Fylvo",
     "browse": "Examinar",
     "selectFolder": "Seleccionar carpeta",
     "folderNotEmpty": "La carpeta seleccionada no está vacía. Por favor, elija una carpeta vacía.",
@@ -32,9 +34,13 @@
       "versionTooLow": "La versión del servidor {{version}} es inferior al mínimo requerido {{minVersion}}",
       "connectionFailed": "Error de conexión: {{message}}",
       "stateMismatch": "Error de autenticación: discordancia de estado. Por favor, inténtelo de nuevo.",
-      "addDriveFailed": "Error al agregar: {{message}}",
+      "addDriveFailed": "Error al agregar la unidad: {{message}}",
       "userIdMismatch": "La cuenta utilizada para la reautorización no coincide con el propietario original de la unidad. Por favor, inicie sesión con la misma cuenta."
-    }
+    },
+    "modeDrive": "Cargar los archivos al abrirlos (recomendado)",
+    "modeDriveHint": "Se muestran todos los archivos y solo ocupan espacio los que abre. Las carpetas se pueden conservar sin conexión.",
+    "modeSync": "Mantener una copia completa en este equipo",
+    "modeSyncHint": "Todos los archivos se descargan y ocupan espacio en este equipo."
   },
   "popup": {
     "allDrives": "Todas",
@@ -45,6 +51,11 @@
     "recent": "Reciente",
     "syncingStatus": "Sincronizando {{count}} archivo(s)...",
     "upToDate": "Sus archivos están actualizados.",
+    "openFolder": "Abrir carpeta",
+    "deletionHeld": "Revisar eliminación pendiente",
+    "someFilesFailed": "Algunos archivos no se pudieron sincronizar",
+    "reconnecting": "Reconectando…",
+    "statusUnavailable": "No se pudo leer el estado de sincronización. Inténtelo de nuevo",
     "waiting": "Esperando...",
     "processing": "Procesando..."
   },
@@ -57,7 +68,7 @@
     "noDrives": "No hay unidades configuradas. Agregue una unidad para comenzar.",
     "launchSettings": "Inicio",
     "autoStart": "Iniciar con el sistema",
-    "autoStartDescription": "Iniciar automáticamente al iniciar sesión en su computadora",
+    "autoStartDescription": "Iniciar automáticamente al iniciar sesión en su equipo",
     "fastPopupLaunch": "Inicio rápido de ventana emergente",
     "fastPopupLaunchDescription": "Mantener la ventana emergente en memoria para una apertura más rápida",
     "languageSettings": "Idioma",
@@ -80,9 +91,14 @@
     "storage": "Almacenamiento",
     "openFolder": "Abrir carpeta",
     "openSite": "Abrir sitio",
-    "reauthorize": "Reautorizar",
-    "deleteDrive": "Eliminar",
-    "deleteDriveConfirm": "¿Está seguro de que desea eliminar \"{{name}}\"?",
+    "reauthorize": "Volver a iniciar sesión",
+    "deleteDrive": "Desconectar unidad",
+    "deleteDriveConfirm": "¿Desconectar {{name}} de este equipo? Primero se terminarán las subidas pendientes. Sus archivos en el servidor se conservan.",
+    "finishingUploads": "Terminando las subidas…",
+    "filesNotUploaded": "Estos archivos no llegaron al servidor:\n{{files}}",
+    "moreFiles": "y {{n}} más",
+    "disconnectAnywayConfirm": "¿Desconectar {{name}} de todos modos? Los archivos de la carpeta de sincronización permanecen en este equipo. Los cambios de una unidad virtual se guardan en la carpeta “Fylvo not uploaded”.",
+    "disconnectAnyway": "Desconectar de todos modos",
     "ignorePatterns": "Patrones de exclusión",
     "ignorePatternsTitle": "Editar patrones de exclusión",
     "ignorePatternsDescription": "Ingrese patrones estilo gitignore, uno por línea. Los archivos que coincidan no se sincronizarán.",
@@ -91,6 +107,12 @@
     "save": "Guardar",
     "cancel": "Cancelar",
     "readOnlyHint": "Compartido con usted solo para lectura. Los cambios en este PC no se suben.",
+    "driveLetter": {
+      "title": "Mostrar como letra de unidad",
+      "off": "Muestra esta carpeta además como unidad propia en el Explorador, por ejemplo F:.",
+      "active": "También se muestra como {{letter}}: en el Explorador.",
+      "conflict": "Otra unidad usa la letra {{letter}}:. Elija otra letra."
+    },
     "heldDeletion": {
       "message": {
         "server": "Se eliminaron {{count}} elementos en este PC. Se conservan en el servidor hasta que decida.",
@@ -109,13 +131,31 @@
     "driveStatus": {
       "active": "Activo",
       "eventPushLost": "Pérdida de notificaciones en tiempo real",
-      "credentialExpired": "Credenciales expiradas"
+      "credentialExpired": "Credenciales expiradas",
+      "unavailable": "Carpeta de sincronización no disponible",
+      "unavailableHint": "La unidad continúa en cuanto su propia carpeta vuelva a estar en este lugar. ¿Movió o restauró la carpeta? Entonces desconecte la unidad y agréguela de nuevo con una carpeta vacía. Los archivos de la carpeta anterior se conservan."
+    },
+    "vfs": {
+      "title": "Unidades",
+      "cache": "Caché de esta unidad: {{used}} (límite para todas las unidades: {{limit}})",
+      "pinnedSize": "conservado sin conexión: {{size}}",
+      "offline": "sin conexión",
+      "changesWaiting": "Archivos modificados pendientes de subir: {{count}}.",
+      "changesFailed": "Archivos modificados que aún no se pudieron subir: {{count}}. La aplicación lo sigue intentando.",
+      "pinned": "Se conserva siempre en este dispositivo:",
+      "unpin": "No conservar sin conexión",
+      "pinHint": "Haga clic derecho en una carpeta en el administrador de archivos y elija \"Fylvo: Conservar siempre en este dispositivo\" para tenerla sin conexión.",
+      "freeSpace": "Liberar espacio",
+      "mountAsDrive": "También como unidad (archivos cargados al abrirlos)",
+      "cacheLimit": "Tamaño de la caché",
+      "cacheLimitDescription": "Los archivos abiertos se conservan hasta este tamaño; los más antiguos se quitan primero. Las carpetas conservadas sin conexión no cuentan."
     }
   },
   "about": {
     "homepage": "Página principal",
     "preview": "Vista previa",
-    "reportIssue": "Reportar problema"
+    "reportIssue": "Reportar problema",
+    "basedOn": "Basado en Cloudreve Desktop, licencia MIT, Copyright (c) 2025 Cloudreve."
   },
   "timeAgo": {
     "justNow": "Ahora mismo",
@@ -131,5 +171,21 @@
     "monthsAgo": "Hace {{value}} meses",
     "yearAgo": "Hace {{value}} año",
     "yearsAgo": "Hace {{value}} años"
+  },
+  "updates": {
+    "title": "Actualizaciones",
+    "auto": "Actualizar automáticamente",
+    "autoDescription": "Instala las versiones nuevas por sí sola cuando no hay ninguna sincronización en curso. La aplicación se reinicia durante unos segundos.",
+    "version": "Versión {{version}}",
+    "checkNow": "Buscar ahora",
+    "idle": "Aún no comprobado",
+    "checking": "Buscando actualizaciones...",
+    "no_drive": "Primero agregue una unidad: las actualizaciones vienen de su servidor Fylvo",
+    "up_to_date": "Fylvo Desktop está actualizado",
+    "downloading": "Descargando la versión {{version}}...",
+    "waiting": "La versión {{version}} está lista y espera a que termine la sincronización",
+    "installing": "Instalando la versión {{version}}...",
+    "failed": "Error al actualizar a {{version}}: {{reason}}",
+    "unsupported": "Las actualizaciones solo están disponibles en la aplicación instalada"
   }
 }

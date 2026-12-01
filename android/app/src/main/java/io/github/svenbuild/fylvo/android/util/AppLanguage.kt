@@ -15,7 +15,12 @@ import androidx.core.os.LocaleListCompat
 enum class AppLanguage(val tag: String) {
     DEVICE(""),
     ENGLISH("en"),
-    GERMAN("de");
+    GERMAN("de"),
+    FRENCH("fr"),
+    SPANISH("es"),
+    PORTUGUESE("pt-BR"),
+    ITALIAN("it"),
+    POLISH("pl");
 
     fun apply() = AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
 
@@ -23,11 +28,7 @@ enum class AppLanguage(val tag: String) {
         fun current(): AppLanguage {
             val locales = AppCompatDelegate.getApplicationLocales()
             if (locales.isEmpty) return DEVICE
-            return when (locales[0]?.language) {
-                "de" -> GERMAN
-                "en" -> ENGLISH
-                else -> DEVICE
-            }
+            return entries.find { it != DEVICE && it.tag.substringBefore('-') == locales[0]?.language } ?: DEVICE
         }
     }
 }

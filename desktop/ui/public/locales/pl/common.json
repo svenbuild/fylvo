@@ -1,19 +1,21 @@
 {
   "addDrive": {
     "title": "Dodaj dysk",
-    "description": "Wprowadź adres URL swojej witryny Fylvo, aby się połączyć",
-    "siteUrl": "Adres URL witryny",
+    "description": "Wprowadź adres swojego serwera Fylvo, aby się połączyć.",
+    "siteUrl": "Adres Fylvo",
     "siteUrlPlaceholder": "https://cloud.example.com",
     "connect": "Połącz",
     "waitingTitle": "Zaloguj się, aby kontynuować",
     "waitingDescription": "Zakończ proces logowania w przeglądarce, aby połączyć dysk.",
     "reopenBrowser": "Otwórz przeglądarkę ponownie",
+    "copyLink": "Kopiuj link",
+    "linkCopied": "Link skopiowany, wklej go w przeglądarce",
     "back": "Wstecz",
     "finalSetupTitle": "Ostateczna konfiguracja",
-    "finalSetupDescription": "Wybierz folder lokalny, w którym zostanie zamontowany dysk chmurowy.",
+    "finalSetupDescription": "Wybierz pusty folder lokalny, w którym pojawi się Twój dysk Fylvo.",
     "localPath": "Ścieżka lokalna",
-    "localDriveName": "Nazwa montowania",
-    "localPathPlaceholder": "C:\\CloudDrive",
+    "localDriveName": "Nazwa dysku",
+    "localPathPlaceholder": "C:\\Fylvo",
     "browse": "Przeglądaj",
     "selectFolder": "Wybierz folder",
     "folderNotEmpty": "Wybrany folder nie jest pusty. Proszę wybrać pusty folder.",
@@ -23,7 +25,7 @@
     "openDrive": "Otwórz {{name}}",
     "close": "Zamknij",
     "reauthorizeTitle": "Potwierdź ponowną autoryzację",
-    "reauthorizeDescription": "Kliknij potwierdź, aby zaktualizować dane uwierzytelniające tego dysku.",
+    "reauthorizeDescription": "Kliknij „Potwierdź”, aby zaktualizować dane uwierzytelniające tego dysku.",
     "reauthorizeConfirm": "Potwierdź",
     "reauthorizeSuccessTitle": "Ponowna autoryzacja zakończona!",
     "errors": {
@@ -34,7 +36,11 @@
       "stateMismatch": "Uwierzytelnianie nie powiodło się: niezgodność stanu. Spróbuj ponownie.",
       "addDriveFailed": "Dodawanie nie powiodło się: {{message}}",
       "userIdMismatch": "Konto użyte do ponownej autoryzacji nie odpowiada pierwotnemu właścicielowi dysku. Proszę zalogować się tym samym kontem."
-    }
+    },
+    "modeDrive": "Wczytuj pliki przy otwieraniu (zalecane)",
+    "modeDriveHint": "Widoczne są wszystkie pliki, ale miejsce zajmują tylko te, które otworzysz. Foldery można zachować offline.",
+    "modeSync": "Zachowaj pełną kopię na tym komputerze",
+    "modeSyncHint": "Każdy plik jest pobierany i zajmuje tu miejsce."
   },
   "popup": {
     "allDrives": "Wszystkie",
@@ -45,6 +51,11 @@
     "recent": "Ostatnie",
     "syncingStatus": "Synchronizacja {{count}} plik(ów)...",
     "upToDate": "Twoje pliki są aktualne.",
+    "openFolder": "Otwórz folder",
+    "deletionHeld": "Sprawdź oczekujące usunięcie",
+    "someFilesFailed": "Niektórych plików nie udało się zsynchronizować",
+    "reconnecting": "Ponowne łączenie…",
+    "statusUnavailable": "Nie udało się odczytać stanu synchronizacji. Spróbuj ponownie",
     "waiting": "Oczekiwanie...",
     "processing": "Przetwarzanie..."
   },
@@ -66,9 +77,9 @@
     "languageAuto": "Domyślny systemowy",
     "notificationSettings": "Powiadomienia",
     "notifyCredentialExpired": "Powiadomienie o wygaśnięciu danych uwierzytelniających",
-    "notifyCredentialExpiredDescription": "Pokaż powiadomienie gdy dane uwierzytelniające dysku wygasną",
+    "notifyCredentialExpiredDescription": "Pokaż powiadomienie, gdy dane uwierzytelniające dysku wygasną",
     "notifyFileConflict": "Powiadomienie o konflikcie plików",
-    "notifyFileConflictDescription": "Pokaż powiadomienie gdy wystąpią konflikty plików",
+    "notifyFileConflictDescription": "Pokaż powiadomienie, gdy wystąpią konflikty plików",
     "logSettings": "Dzienniki",
     "logFolder": "Folder dzienników",
     "logToFile": "Zapisuj dzienniki do pliku",
@@ -80,9 +91,14 @@
     "storage": "Pamięć",
     "openFolder": "Otwórz folder",
     "openSite": "Otwórz witrynę",
-    "reauthorize": "Ponownie autoryzuj",
-    "deleteDrive": "Usuń",
-    "deleteDriveConfirm": "Czy na pewno chcesz usunąć „{{name}}”?",
+    "reauthorize": "Zaloguj się ponownie",
+    "deleteDrive": "Odłącz dysk",
+    "deleteDriveConfirm": "Odłączyć {{name}} od tego komputera? Najpierw zakończą się oczekujące przesyłania. Twoje pliki na serwerze pozostaną.",
+    "finishingUploads": "Kończenie przesyłania…",
+    "filesNotUploaded": "Te pliki nie dotarły na serwer:\n{{files}}",
+    "moreFiles": "i jeszcze {{n}}",
+    "disconnectAnywayConfirm": "Odłączyć {{name}} mimo to? Pliki w folderze synchronizacji pozostaną na tym komputerze. Zmiany na dysku wirtualnym zostaną zapisane w folderze „Fylvo not uploaded”.",
+    "disconnectAnyway": "Odłącz mimo to",
     "ignorePatterns": "Wzorce wykluczeń",
     "ignorePatternsTitle": "Edytuj wzorce wykluczeń",
     "ignorePatternsDescription": "Wprowadź wzorce w stylu gitignore, po jednym w wierszu. Pasujące pliki nie będą synchronizowane.",
@@ -91,10 +107,16 @@
     "save": "Zapisz",
     "cancel": "Anuluj",
     "readOnlyHint": "Udostępniono Ci tylko do odczytu. Zmiany na tym komputerze nie są przesyłane.",
+    "driveLetter": {
+      "title": "Pokaż jako literę dysku",
+      "off": "Pokazuje ten folder dodatkowo jako osobny dysk w Eksploratorze, na przykład F:.",
+      "active": "Widoczny także jako {{letter}}: w Eksploratorze.",
+      "conflict": "Litera {{letter}}: jest używana przez inny dysk. Wybierz inną literę."
+    },
     "heldDeletion": {
       "message": {
-        "server": "Na tym komputerze usunięto {{count}} elementów. Pozostaną na serwerze, dopóki nie zdecydujesz.",
-        "local": "Na serwerze usunięto {{count}} elementów. Pozostaną na tym komputerze, dopóki nie zdecydujesz. Plików dostępnych tylko online nie da się już otworzyć."
+        "server": "Elementy usunięte na tym komputerze: {{count}}. Pozostaną na serwerze, dopóki nie zdecydujesz.",
+        "local": "Elementy usunięte na serwerze: {{count}}. Pozostaną na tym komputerze, dopóki nie zdecydujesz. Plików dostępnych tylko online nie da się już otworzyć."
       },
       "confirm": "Usuń",
       "cancel": {
@@ -102,34 +124,68 @@
         "local": "Na razie zachowaj"
       },
       "confirmQuestion": {
-        "server": "Usunąć {{count}} elementów także na serwerze? Trafią do kosza serwera.",
-        "local": "Usunąć {{count}} elementów także na tym komputerze? Pliki z danymi lokalnymi trafią do kosza."
+        "server": "Usunąć elementy ({{count}}) także na serwerze? Trafią do kosza serwera.",
+        "local": "Usunąć elementy ({{count}}) także na tym komputerze? Pliki z danymi lokalnymi trafią do kosza."
       }
     },
     "driveStatus": {
       "active": "Aktywny",
       "eventPushLost": "Utracono połączenie z powiadomieniami w czasie rzeczywistym",
-      "credentialExpired": "Dane uwierzytelniające wygasły"
+      "credentialExpired": "Dane uwierzytelniające wygasły",
+      "unavailable": "Folder synchronizacji niedostępny",
+      "unavailableHint": "Dysk wznowi pracę, gdy jego własny folder znów będzie w tym miejscu. Folder został przeniesiony lub przywrócony? W takim razie odłącz dysk i dodaj go ponownie z pustym folderem. Pliki w starym folderze pozostaną."
+    },
+    "vfs": {
+      "title": "Dyski",
+      "cache": "Pamięć podręczna tego dysku: {{used}} (limit dla wszystkich dysków: {{limit}})",
+      "pinnedSize": "zachowane offline: {{size}}",
+      "offline": "offline",
+      "changesWaiting": "Zmienione pliki oczekujące na przesłanie: {{count}}.",
+      "changesFailed": "Zmienione pliki, których nie udało się jeszcze przesłać: {{count}}. Aplikacja ponawia próby.",
+      "pinned": "Zawsze zachowywane na tym urządzeniu:",
+      "unpin": "Nie zachowuj offline",
+      "pinHint": "Kliknij folder prawym przyciskiem w menedżerze plików i wybierz „Fylvo: Zawsze zachowuj na tym urządzeniu”, aby mieć go offline.",
+      "freeSpace": "Zwolnij miejsce",
+      "mountAsDrive": "Także jako dysk (pliki wczytywane przy otwieraniu)",
+      "cacheLimit": "Rozmiar pamięci podręcznej",
+      "cacheLimitDescription": "Otwarte pliki są przechowywane do tego rozmiaru; najstarsze są usuwane jako pierwsze. Foldery zachowane offline się nie liczą."
     }
   },
   "about": {
     "homepage": "Strona główna",
     "preview": "Wersja podglądowa",
-    "reportIssue": "Zgłoś problem"
+    "reportIssue": "Zgłoś problem",
+    "basedOn": "Oparte na Cloudreve Desktop, licencja MIT, Copyright (c) 2025 Cloudreve."
   },
   "timeAgo": {
     "justNow": "Przed chwilą",
     "minuteAgo": "{{value}} minutę temu",
-    "minutesAgo": "{{value}} minut temu",
+    "minutesAgo": "{{value}} min temu",
     "hourAgo": "{{value}} godzinę temu",
-    "hoursAgo": "{{value}} godzin temu",
+    "hoursAgo": "{{value}} godz. temu",
     "dayAgo": "{{value}} dzień temu",
     "daysAgo": "{{value}} dni temu",
     "weekAgo": "{{value}} tydzień temu",
-    "weeksAgo": "{{value}} tygodni temu",
+    "weeksAgo": "{{value}} tyg. temu",
     "monthAgo": "{{value}} miesiąc temu",
-    "monthsAgo": "{{value}} miesięcy temu",
+    "monthsAgo": "{{value}} mies. temu",
     "yearAgo": "{{value}} rok temu",
-    "yearsAgo": "{{value}} lat temu"
+    "yearsAgo": "Lata temu: {{value}}"
+  },
+  "updates": {
+    "title": "Aktualizacje",
+    "auto": "Aktualizuj automatycznie",
+    "autoDescription": "Instaluje nowe wersje samodzielnie, gdy nie trwa synchronizacja. Aplikacja uruchamia się ponownie w kilka sekund.",
+    "version": "Wersja {{version}}",
+    "checkNow": "Sprawdź teraz",
+    "idle": "Jeszcze nie sprawdzono",
+    "checking": "Sprawdzanie aktualizacji...",
+    "no_drive": "Najpierw dodaj dysk: aktualizacje pochodzą z Twojego serwera Fylvo",
+    "up_to_date": "Fylvo Desktop jest aktualny",
+    "downloading": "Pobieranie wersji {{version}}...",
+    "waiting": "Wersja {{version}} jest gotowa i czeka na zakończenie synchronizacji",
+    "installing": "Instalowanie wersji {{version}}...",
+    "failed": "Aktualizacja do {{version}} nie powiodła się: {{reason}}",
+    "unsupported": "Aktualizacje są dostępne tylko w zainstalowanej aplikacji"
   }
 }

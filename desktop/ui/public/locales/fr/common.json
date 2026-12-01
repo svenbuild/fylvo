@@ -1,19 +1,21 @@
 {
   "addDrive": {
     "title": "Ajouter un disque",
-    "description": "Entrez l'URL de votre site Fylvo pour vous connecter",
-    "siteUrl": "URL du site",
+    "description": "Entrez l'adresse de votre serveur Fylvo pour vous connecter.",
+    "siteUrl": "Adresse Fylvo",
     "siteUrlPlaceholder": "https://cloud.example.com",
     "connect": "Connecter",
     "waitingTitle": "Connectez-vous pour continuer",
     "waitingDescription": "Terminez le processus de connexion dans votre navigateur pour connecter votre disque.",
     "reopenBrowser": "Rouvrir le navigateur",
+    "copyLink": "Copier le lien",
+    "linkCopied": "Lien copié, collez-le dans votre navigateur",
     "back": "Retour",
-    "finalSetupTitle": "Configuration finale",
-    "finalSetupDescription": "Choisissez un dossier local où votre disque cloud sera monté.",
+    "finalSetupTitle": "Dernière étape",
+    "finalSetupDescription": "Choisissez un dossier local vide où votre disque Fylvo apparaîtra.",
     "localPath": "Chemin local",
-    "localDriveName": "Nom du montage",
-    "localPathPlaceholder": "C:\\CloudDrive",
+    "localDriveName": "Nom du disque",
+    "localPathPlaceholder": "C:\\Fylvo",
     "browse": "Parcourir",
     "selectFolder": "Sélectionner un dossier",
     "folderNotEmpty": "Le dossier sélectionné n'est pas vide. Veuillez choisir un dossier vide.",
@@ -34,7 +36,11 @@
       "stateMismatch": "Échec de l'authentification : incohérence d'état. Veuillez réessayer.",
       "addDriveFailed": "Échec de l'ajout : {{message}}",
       "userIdMismatch": "Le compte utilisé pour la réautorisation ne correspond pas au propriétaire d'origine du disque. Veuillez vous connecter avec le même compte."
-    }
+    },
+    "modeDrive": "Charger les fichiers à l'ouverture (recommandé)",
+    "modeDriveHint": "Tous les fichiers sont affichés, seuls ceux que vous ouvrez prennent de la place. Les dossiers peuvent être conservés hors ligne.",
+    "modeSync": "Conserver une copie complète sur cet ordinateur",
+    "modeSyncHint": "Chaque fichier est téléchargé et prend de la place ici."
   },
   "popup": {
     "allDrives": "Tous",
@@ -45,6 +51,11 @@
     "recent": "Récent",
     "syncingStatus": "Synchronisation de {{count}} fichier(s)...",
     "upToDate": "Vos fichiers sont à jour.",
+    "openFolder": "Ouvrir le dossier",
+    "deletionHeld": "Vérifier la suppression en attente",
+    "someFilesFailed": "Certains fichiers n'ont pas pu être synchronisés",
+    "reconnecting": "Reconnexion…",
+    "statusUnavailable": "Impossible de lire l'état de la synchronisation. Réessayez",
     "waiting": "En attente...",
     "processing": "Traitement..."
   },
@@ -80,9 +91,14 @@
     "storage": "Stockage",
     "openFolder": "Ouvrir le dossier",
     "openSite": "Ouvrir le site",
-    "reauthorize": "Réautoriser",
-    "deleteDrive": "Supprimer",
-    "deleteDriveConfirm": "Êtes-vous sûr de vouloir supprimer « {{name}} » ?",
+    "reauthorize": "Se reconnecter",
+    "deleteDrive": "Déconnecter le disque",
+    "deleteDriveConfirm": "Déconnecter {{name}} de cet ordinateur ? Les envois en attente sont d'abord terminés. Vos fichiers sur le serveur restent.",
+    "finishingUploads": "Finalisation des envois…",
+    "filesNotUploaded": "Ces fichiers ne sont pas arrivés sur le serveur :\n{{files}}",
+    "moreFiles": "et {{n}} de plus",
+    "disconnectAnywayConfirm": "Déconnecter {{name}} quand même ? Les fichiers du dossier de synchronisation restent sur cet ordinateur. Les modifications d'un disque virtuel sont enregistrées dans le dossier « Fylvo not uploaded ».",
+    "disconnectAnyway": "Déconnecter quand même",
     "ignorePatterns": "Filtres d'exclusion",
     "ignorePatternsTitle": "Modifier les filtres d'exclusion",
     "ignorePatternsDescription": "Saisissez des motifs de type gitignore, un par ligne. Les fichiers correspondants ne seront pas synchronisés.",
@@ -91,6 +107,12 @@
     "save": "Enregistrer",
     "cancel": "Annuler",
     "readOnlyHint": "Partagé avec vous en lecture seule. Les modifications sur ce PC ne sont pas envoyées.",
+    "driveLetter": {
+      "title": "Afficher comme lettre de lecteur",
+      "off": "Affiche aussi ce dossier comme lecteur à part dans l'Explorateur, par exemple F:.",
+      "active": "S'affiche aussi comme {{letter}}: dans l'Explorateur.",
+      "conflict": "{{letter}}: est utilisée par un autre lecteur. Veuillez choisir une autre lettre."
+    },
     "heldDeletion": {
       "message": {
         "server": "{{count}} éléments ont été supprimés sur ce PC. Ils restent sur le serveur jusqu'à votre décision.",
@@ -108,14 +130,32 @@
     },
     "driveStatus": {
       "active": "Actif",
-      "eventPushLost": "Perte du push d'événements en temps réel",
-      "credentialExpired": "Identifiants expirés"
+      "eventPushLost": "Connexion en temps réel perdue",
+      "credentialExpired": "Identifiants expirés",
+      "unavailable": "Dossier de synchronisation indisponible",
+      "unavailableHint": "Le disque reprend dès que son propre dossier est de retour à cet emplacement. Avez-vous déplacé ou restauré le dossier ? Dans ce cas, déconnectez le disque et ajoutez-le à nouveau avec un dossier vide. Les fichiers de l'ancien dossier sont conservés."
+    },
+    "vfs": {
+      "title": "Disques",
+      "cache": "Cache de ce disque : {{used}} (limite pour tous les disques : {{limit}})",
+      "pinnedSize": "conservé hors ligne : {{size}}",
+      "offline": "hors ligne",
+      "changesWaiting": "{{count}} fichier(s) modifié(s) en attente d'envoi.",
+      "changesFailed": "{{count}} fichier(s) modifié(s) n'ont pas encore pu être envoyés. L'application continue d'essayer.",
+      "pinned": "Toujours conservés sur cet appareil :",
+      "unpin": "Ne pas conserver hors ligne",
+      "pinHint": "Faites un clic droit sur un dossier dans le gestionnaire de fichiers et choisissez « Fylvo: Toujours conserver sur cet appareil » pour l'avoir hors ligne.",
+      "freeSpace": "Libérer de l'espace",
+      "mountAsDrive": "Aussi comme disque (fichiers chargés à l'ouverture)",
+      "cacheLimit": "Taille du cache",
+      "cacheLimitDescription": "Les fichiers ouverts sont conservés jusqu'à cette taille ; les plus anciens sont retirés du cache en premier. Les dossiers conservés hors ligne ne comptent pas."
     }
   },
   "about": {
     "homepage": "Page d'accueil",
     "preview": "Aperçu",
-    "reportIssue": "Signaler un problème"
+    "reportIssue": "Signaler un problème",
+    "basedOn": "Basé sur Cloudreve Desktop, licence MIT, Copyright (c) 2025 Cloudreve."
   },
   "timeAgo": {
     "justNow": "À l'instant",
@@ -131,5 +171,21 @@
     "monthsAgo": "Il y a {{value}} mois",
     "yearAgo": "Il y a {{value}} an",
     "yearsAgo": "Il y a {{value}} ans"
+  },
+  "updates": {
+    "title": "Mises à jour",
+    "auto": "Mettre à jour automatiquement",
+    "autoDescription": "Installer automatiquement les nouvelles versions quand aucune synchronisation n'est en cours. L'application redémarre en quelques secondes.",
+    "version": "Version {{version}}",
+    "checkNow": "Vérifier maintenant",
+    "idle": "Pas encore vérifié",
+    "checking": "Recherche de mises à jour...",
+    "no_drive": "Ajoutez d'abord un disque : les mises à jour proviennent de votre serveur Fylvo",
+    "up_to_date": "Fylvo Desktop est à jour",
+    "downloading": "Téléchargement de la version {{version}}...",
+    "waiting": "La version {{version}} est prête et attend la fin de la synchronisation",
+    "installing": "Installation de la version {{version}}...",
+    "failed": "Échec de la mise à jour vers {{version}} : {{reason}}",
+    "unsupported": "Les mises à jour ne sont disponibles que dans l'application installée"
   }
 }
