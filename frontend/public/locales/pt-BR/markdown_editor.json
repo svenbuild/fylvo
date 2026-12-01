@@ -13,7 +13,7 @@
     "dialogTitle": "Enviar imagem",
     "uploadInstructions": "Envie uma imagem do seu dispositivo:",
     "addViaUrlInstructions": "Ou adicione uma imagem de uma URL / caminho relativo (relativo ao arquivo atual):",
-    "autoCompletePlaceholder": "Selecione ou cole um src de imagem",
+    "autoCompletePlaceholder": "Selecione ou cole a URL de uma imagem",
     "addViaUrlInstructionsNoUpload": "URL da imagem:",
     "alt": "Texto alternativo:",
     "title": "Título:"
@@ -31,7 +31,7 @@
   },
   "linkPreview": {
     "open": "Abrir {{url}} em nova janela",
-    "edit": "Editar URL do link",
+    "edit": "Editar link",
     "copyToClipboard": "Copiar para área de transferência",
     "copied": "Copiado!",
     "remove": "Remover link"
@@ -66,15 +66,15 @@
     "bold": "Negrito",
     "removeItalic": "Remover itálico",
     "italic": "Itálico",
-    "underline": "Remover sublinhado",
-    "removeUnderline": "Sublinhado",
+    "underline": "Sublinhado",
+    "removeUnderline": "Remover sublinhado",
     "removeInlineCode": "Remover formato de código",
     "inlineCode": "Formato de código inline",
     "link": "Criar link",
     "richText": "Texto rico",
     "diffMode": "Modo diff",
     "source": "Modo código-fonte",
-    "admonition": "Inserir admoestação",
+    "admonition": "Inserir caixa de aviso",
     "codeBlock": "Inserir bloco de código",
     "editFrontmatter": "Editar frontmatter",
     "insertFrontmatter": "Inserir frontmatter",
@@ -101,8 +101,8 @@
     "danger": "Perigo",
     "info": "Informação",
     "caution": "Cuidado",
-    "changeType": "Selecionar tipo de admoestação",
-    "placeholder": "Tipo de admoestação"
+    "changeType": "Selecionar tipo de caixa de aviso",
+    "placeholder": "Tipo de caixa de aviso"
   },
   "codeBlock": {
     "language": "Linguagem do bloco de código",
