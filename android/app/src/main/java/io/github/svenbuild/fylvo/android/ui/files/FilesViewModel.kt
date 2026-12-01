@@ -1908,7 +1908,31 @@ class FilesViewModel(
                     )
                     reload()
                 }
-                .onFailure { reportFailure(it, paths) }
+                .onFailure {
+                    reportFailure(it, paths)
+                    if (!CrUri.isShare(paths[0])) offerUndoOfRest(it, paths, trashed)
+                }
+        }
+    }
+
+    /** Fylvo: a deletion refused in part says what is still there, and Undo takes back the rest. */
+    private fun offerUndoOfRest(e: Throwable, paths: List<String>, trashed: Map<String, String>?) {
+        if (e !is ApiException || e.code != ErrorText.CODE_BATCH_NOT_COMPLETED) return
+        val failed = e.failedPaths.mapTo(HashSet(), CrUri::canonical)
+        val (left, gone) = paths.partition { CrUri.canonical(it) in failed }
+        // Without the files' ids Undo could take back an older file of the same name.
+        val ids = trashed?.filterValues { it in gone }?.keys.orEmpty()
+        if (left.size != failed.size || gone.isEmpty() || ids.size != gone.size) return
+        val names = left.take(3).joinToString { CrUri.fileName(it) } + if (left.size > 3) ", …" else ""
+        _state.update {
+            it.copy(
+                selected = it.selected - gone.toSet(),
+                snackbar = UiMessage(
+                    text = UiText.Res(R.string.moved_to_trash_some, gone.size, names, failure(e, left).text),
+                    actionLabel = UiText.Res(R.string.undo),
+                    action = { undoDelete(gone, ids) },
+                ),
+            )
         }
     }
 

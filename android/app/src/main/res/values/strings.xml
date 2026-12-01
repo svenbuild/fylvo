@@ -118,6 +118,7 @@
     <string name="move_already_here">Already in this folder.</string>
     <string name="moved_to_trash_one">%s moved to trash</string>
     <string name="moved_to_trash_many">%d items moved to trash</string>
+    <string name="moved_to_trash_some">%1$d moved to trash, not: %2$s. %3$s</string>
     <string name="moved_to_owner_trash_one">%s moved to the owner\'s trash</string>
     <string name="moved_to_owner_trash_many">%d items moved to the owner\'s trash</string>
     <string name="undo">Undo</string>

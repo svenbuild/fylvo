@@ -316,12 +316,33 @@ class MoveAndDeleteTest {
     @Test fun aReplacedFileIsNotDeletedAndTheListFollows() {
         replaced()
         vm.deletePaths(listOf("cloudreve://my/A/x", "cloudreve://my/A/y"))
-        waitFor(R.string.error_other_file)
+        waitFor(R.string.moved_to_trash_some)
         assertEquals(mapOf("cloudreve://my/A/x" to "9", "cloudreve://my/A/old" to "1"), files.toMap())
         waitUntil("the list is as on the server") { vm.state.value.files.associate { it.name to it.id } == mapOf("x" to "9", "old" to "1") }
         // Now it is the file that is shown.
         vm.deletePaths(listOf("cloudreve://my/A/x"))
         waitFor(R.string.moved_to_trash_one)
+    }
+
+    @Test fun theRestOfARefusedDeletionCanBeUndone() {
+        replaced()
+        vm.deletePaths(listOf("cloudreve://my/A/x", "cloudreve://my/A/y"))
+        waitFor(R.string.moved_to_trash_some)
+        val message = vm.state.value.snackbar!!
+        val args = (message.text as UiText.Res).args
+        assertEquals(listOf<Any>(1, "x"), args.take(2))
+        assertEquals(R.string.error_other_file, (args[2] as UiText.Res).id)
+        message.action!!()
+        waitFor(R.string.restored)
+        assertEquals(mapOf("cloudreve://my/A/x" to "9", "cloudreve://my/A/old" to "1", "cloudreve://my/A/y" to "2"), files.toMap())
+        assertEquals(emptyMap<String, Any>(), trash.toMap())
+    }
+
+    @Test fun nothingIsToUndoWhenEverythingWasRefused() {
+        replaced()
+        vm.deletePaths(listOf("cloudreve://my/A/x"))
+        waitFor(R.string.error_other_file)
+        assertEquals(null, vm.state.value.snackbar!!.action)
     }
 
     @Test fun aReplacedFileIsNotMoved() {

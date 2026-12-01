@@ -117,6 +117,7 @@
     <string name="move_already_here">Liegt schon in diesem Ordner.</string>
     <string name="moved_to_trash_one">%s in den Papierkorb verschoben</string>
     <string name="moved_to_trash_many">%d Elemente in den Papierkorb verschoben</string>
+    <string name="moved_to_trash_some">%1$d in den Papierkorb verschoben, nicht: %2$s. %3$s</string>
     <string name="moved_to_owner_trash_one">%s in den Papierkorb des Besitzers verschoben</string>
     <string name="moved_to_owner_trash_many">%d Elemente in den Papierkorb des Besitzers verschoben</string>
     <string name="undo">Rückgängig</string>
