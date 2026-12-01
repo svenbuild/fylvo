@@ -266,7 +266,7 @@
     "newFileAction": "Azioni nuovo file",
     "newFileActionDes": "Aggiungendo questa mappatura, gli utenti vedranno questa opzione applicazione quando cliccano il pulsante \"Nuovo\".",
     "addNewFileAction": "Aggiungi una mappatura",
-    "builtinViewerType": "Applicazione integrata",
+    "builtinViewerType": "Integrata",
     "wopiViewerType": "WOPI",
     "customViewerType": "Personalizzato",
     "nMapping": "{{num}} mappatura/e",
@@ -597,7 +597,7 @@
     "invalidThemePreview": "Configurazione tema non valida per l'anteprima",
     "duplicateThemeColor": "Un tema con questo colore primario esiste già. Scegli un colore diverso.",
     "themeDes": "Le configurazioni complete disponibili possono essere consultate su <0>Visualizzatore tema predefinito - Material-UI</0>.",
-    "defaultTheme": "Predefinito",
+    "defaultTheme": "Standard",
     "event": {
       "file_imported": "File esterno importato",
       "server_start": "Avvio server",

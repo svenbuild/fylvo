@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fylvo: the app lock (data/AppLock.kt). -->
+<resources>
+    <string name="app_lock">Blocco app</string>
+    <string name="app_lock_hint">Apre Fylvo solo con impronta digitale, volto o PIN del telefono. La panoramica delle app non mostra contenuti e gli screenshot sono bloccati. Finché Fylvo è bloccato, le altre app e il selettore di file di Android non ricevono nessuno dei suoi file.</string>
+    <string name="app_lock_delay">Blocca dopo l\'uscita dall\'app</string>
+    <string name="app_lock_at_once">Subito</string>
+    <string name="app_lock_no_screen_lock">Il blocco app usa il blocco schermo di questo telefono, ma non ne è configurato nessuno. Configura prima un PIN, una sequenza o una password.</string>
+    <string name="app_lock_gone">Questo telefono non ha più un blocco schermo. Configurane uno per aprire Fylvo.</string>
+    <string name="app_lock_set_up">Configura blocco schermo</string>
+    <string name="app_lock_locked">Fylvo è bloccato</string>
+    <string name="app_lock_unlock">Sblocca</string>
+    <string name="app_lock_prompt">Sblocca Fylvo</string>
+    <string name="app_lock_prompt_off">Disattiva il blocco app</string>
+    <string name="app_lock_offer">Vuoi proteggere Fylvo con l\'impronta digitale, il volto o il PIN del telefono?</string>
+    <string name="app_lock_offer_yes">Configura</string>
+    <string name="app_lock_offer_no">Non ora</string>
+    <plurals name="app_lock_minutes">
+        <item quantity="one">Dopo %1$d minuto</item>
+        <item quantity="many">Dopo %1$d minuti</item>
+        <item quantity="other">Dopo %1$d minuti</item>
+    </plurals>
+</resources>
