@@ -335,8 +335,14 @@ func ErrDeprecated(errCode int, msg string, err error) Response {
 	return res
 }
 
+// OnError sees every error that is answered (Fylvo, see pkg/alerts). Set before the first request.
+var OnError func(err error)
+
 // ErrWithDetails generic error handling
 func ErrWithDetails(c context.Context, errCode int, msg string, err error) Response {
+	if OnError != nil && err != nil {
+		OnError(err)
+	}
 	res := Response{
 		Code:          errCode,
 		Msg:           msg,

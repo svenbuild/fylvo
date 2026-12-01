@@ -9,6 +9,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/stretchr/testify/require"
+	"github.com/wneessen/go-mail"
 )
 
 func testPool(size int) *SMTPPool {
@@ -25,6 +26,17 @@ func TestSendIntoAClosedPool(t *testing.T) {
 	client.Close()
 	require.ErrorIs(t, client.Send(context.Background(), "b@fylvo.test", "2", ""), ErrChanNotOpen)
 	require.Len(t, client.ch, 1, "what was accepted is still sent")
+}
+
+func TestAReplacedPoolSaysNothing(t *testing.T) {
+	t.Cleanup(func() { status.Store(working) })
+	client := testPool(1)
+	client.note(&mail.SendError{Reason: mail.ErrSMTPMailFrom})
+	require.True(t, Failing())
+	client.Close()
+	status.Store(working)
+	client.note(&mail.SendError{Reason: mail.ErrSMTPMailFrom})
+	require.False(t, Failing())
 }
 
 func TestSendWhileThePoolIsReplaced(t *testing.T) {

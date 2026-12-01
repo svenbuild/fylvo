@@ -12,6 +12,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
+	"github.com/cloudreve/Cloudreve/v4/pkg/alerts"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
@@ -31,12 +32,15 @@ const (
 
 	inboxShare  = "share"
 	inboxUpload = "upload"
+	inboxAlert  = "alert"
 )
 
 type (
 	InboxParamCtx struct{}
 	InboxService  struct {
 		Since string `form:"since"`
+		// Alerts: the client knows messages about the server, which go to admins only.
+		Alerts bool `form:"alerts"`
 	}
 
 	InboxItem struct {
@@ -57,10 +61,18 @@ type (
 )
 
 // List returns the folders shared with the account and the uploads of visitors into its links
-// after Since, newest first. Without Since it only tells where to start.
+// after Since, newest first, and for admins what the server needs help with, for as long as it
+// does. Without Since it otherwise only tells where to start.
 func (s *InboxService) List(c *gin.Context) (*InboxResponse, error) {
 	now := time.Now().UTC().Add(-inboxDelay)
 	res := &InboxResponse{Now: now, Items: []InboxItem{}}
+	dep := dependency.FromContext(c)
+	u := inventory.UserFromContext(c)
+	if s.Alerts && u.Edges.Group.Permissions.Enabled(int(types.GroupPermissionIsAdmin)) {
+		for _, alert := range alerts.Active(c) {
+			res.Items = append(res.Items, InboxItem{Kind: inboxAlert, ID: string(alert.Kind), At: alert.Since, Count: 1})
+		}
+	}
 	if s.Since == "" {
 		return res, nil
 	}
@@ -74,8 +86,6 @@ func (s *InboxService) List(c *gin.Context) (*InboxResponse, error) {
 	}
 	isNew := func(at time.Time) bool { return at.After(since) && !at.After(now) }
 
-	dep := dependency.FromContext(c)
-	u := inventory.UserFromContext(c)
 	m := manager.NewFileManager(dep, u)
 	defer m.Recycle()
 
@@ -87,7 +97,7 @@ func (s *InboxService) List(c *gin.Context) (*InboxResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	res.Items = append(shares, uploads...)
+	res.Items = append(append(res.Items, shares...), uploads...)
 	slices.SortStableFunc(res.Items, func(a, b InboxItem) int { return b.At.Compare(a.At) })
 	return res, nil
 }

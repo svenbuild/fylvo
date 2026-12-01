@@ -219,6 +219,12 @@ also counts as unhealthy; nothing is ended because of it, a long migration goes 
 lines to an older file of yours), `docker ps` shows the result. Docker alone restarts
 nothing because of it.
 
+**Messages to admins.** Fylvo tells its admins when the disk of the data folder is nearly full, when
+background tasks keep failing, when the database reports errors and when mails cannot be sent: under
+the bell of the web app for as long as it lasts (problems with mails until the next one was sent),
+and when SMTP is set up a mail is tried too, which may get lost. Each problem is told once until it is solved, and once a
+day at most when it comes and goes. The switch is in the settings under "Server".
+
 ## 5. Connect the apps
 
 Download the apps from the [releases](https://github.com/svenbuild/fylvo/releases). When you sign

@@ -15,6 +15,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
+	"github.com/cloudreve/Cloudreve/v4/pkg/alerts"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
@@ -63,6 +64,8 @@ type server struct {
 	stopThumbPregen context.CancelFunc
 	thumbPregenDone <-chan struct{}
 	gate            *gate
+	stopAlerts      context.CancelFunc
+	alertsDone      <-chan struct{}
 }
 
 func (s *server) PrintBanner() {
@@ -123,6 +126,11 @@ func (s *server) Start() error {
 		if err := workflows.ForgetArchiveSecrets(context.Background(), s.dep.DBClient()); err != nil {
 			s.logger.Warning("Failed to clear the passwords of finished archive tasks: %s", err)
 		}
+
+		// Fylvo: messages to the admins when the server needs help.
+		alertsCtx, stopAlerts := context.WithCancel(context.Background())
+		s.stopAlerts = stopAlerts
+		s.alertsDone = alerts.Start(alertsCtx, s.dep)
 
 		// Start all queues
 		s.dep.MediaMetaQueue(context.Background()).Start()
@@ -241,6 +249,15 @@ func (s *server) Close() {
 		defer cancel()
 	}
 
+	if s.stopAlerts != nil {
+		s.stopAlerts()
+		// Not for long: a data folder that does not answer holds up its checks.
+		select {
+		case <-s.alertsDone:
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
 	s.dep.EventHub().Close()
 	if s.stopThumbPregen != nil {
 		s.stopThumbPregen()
