@@ -73,6 +73,18 @@ Neither project is affiliated with or endorses Fylvo.
   screen, and a home screen widget (search, upload, up to four favourites). Sign-out empties the
   widget and switches pinned folders off; they only open for the account they were made for.
 
+- App lock (Account, off by default, only on this phone, removed at sign-out): fingerprint, face or the
+  phone's PIN at every start of the app and after it was left (at once, 1 or 5 minutes); no content in
+  the app overview, no screenshots (`data/AppLock.kt`, `LockActivity.kt`). Switching it on or off asks
+  too. Shares (up to 500 files, if Android ends the app meanwhile), shortcuts, the widget and the way
+  back from a storage's sign-in go on after the unlock, and so do files on their way to another app. While
+  locked, other apps and Android's file picker get no Fylvo files and offer to open Fylvo (with "at once"
+  it is always locked for them, unless both are visible; the files can be shared from Fylvo instead). On
+  Android 9 an open dialog can be seen for a moment when coming back. Uploads, offline files,
+  folder backup, notifications and the widget stay as they are: notifications and the widget still
+  show names of files. Files already handed to another app stay readable there. It protects from people
+  who hold the unlocked phone; the files on the phone are not encrypted by it.
+
 - Only on this phone and removed at sign-out: unsaved text of the text editor (kept as a draft per
   account, offered again after the app was closed or crashed; it stays after an expired sign-in),
   where each video was left, and the folders files were moved to last. Addresses with a share

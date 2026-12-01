@@ -28,6 +28,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/cloudreve/Cloudreve/v4/routers"
+	fylvosvc "github.com/cloudreve/Cloudreve/v4/service/fylvo"
 	"github.com/gin-gonic/gin"
 	"github.com/robfig/cron/v3"
 )
@@ -282,6 +283,8 @@ func (s *server) Close() {
 			s.logger.Warning("The indexing did not stop in time.")
 		}
 	}
+
+	fylvosvc.StopSpace()
 
 	// Shutdown http server
 	if s.server != nil {

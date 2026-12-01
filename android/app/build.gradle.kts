@@ -96,6 +96,8 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    // Fylvo: the app lock (data/AppLock.kt).
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     // Installs the shipped baseline profile on sideloaded installs; 1.3 refuses Android 15 and newer.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")

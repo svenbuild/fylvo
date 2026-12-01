@@ -391,6 +391,7 @@ fun AccountScreen(
             )
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            AppLockRows(app.appLock)
             ListItem(
                 modifier = Modifier.clickable { chooseLanguage = true },
                 headlineContent = { Text(stringResource(R.string.language)) },
@@ -632,7 +633,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun SwitchRow(
+internal fun SwitchRow(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,

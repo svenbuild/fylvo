@@ -143,6 +143,33 @@ internal fun withRecent(stored: String?, uri: String, id: String): String =
 /** Fylvo: requests that wait for the screen (process lifetime, survives a rebuilt activity). */
 object IncomingQueue {
     val pending = MutableStateFlow<Incoming?>(null)
+    /** With the app lock: what to open after the shared files that wait for the unlock. */
+    private var next: Incoming? = null
+
+    /** What waits besides shared files. */
+    val request: Incoming? get() = pending.value.takeIf { it !is Incoming.Share } ?: next
+
+    /** [lock]: the app lock is on, so requests may have to wait: none of them replaces shared files. */
+    fun ask(request: Incoming, lock: Boolean) {
+        val before = pending.value
+        if (!lock || before == null || (before is Incoming.Share) == (request is Incoming.Share)) pending.value = request
+        else if (request is Incoming.Share) {
+            next = before
+            pending.value = request
+        } else next = request
+    }
+
+    /** [pending] was taken: what waits behind it. */
+    fun taken() {
+        pending.value = next
+        next = null
+    }
+
+    fun clear() {
+        next = null
+        pending.value = null
+    }
+
     /** The session the waiting request (and the share sheet) belongs to; another one drops them. */
     @Volatile var session: io.github.svenbuild.fylvo.android.api.SessionTag? = null
     /** Files waiting in the sheet "Save in Fylvo" (kept while the screen is rebuilt). */

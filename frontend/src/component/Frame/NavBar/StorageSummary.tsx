@@ -1,6 +1,7 @@
-import { LinearProgress, linearProgressClasses, Skeleton, styled, Typography } from "@mui/material";
+import { ButtonBase, LinearProgress, linearProgressClasses, Skeleton, styled, Typography } from "@mui/material";
 import { memo, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
 import { updateUserCapacity } from "../../../redux/thunks/filemanager.ts";
 import { sizeToString } from "../../../util";
@@ -31,7 +32,8 @@ const BorderLinearProgress = styled(LinearProgress)<{ warning: boolean }>(({ the
   marginBlock: "4px",
 }));
 
-const StorageSummary = memo(() => {
+// link: leads to what needs space.
+const StorageSummary = memo(({ link }: { link?: boolean }) => {
   const { t } = useTranslation("application");
   const dispatch = useAppDispatch();
   const capacity = useAppSelector((state) => state.fileManager[0].capacity);
@@ -41,8 +43,8 @@ const StorageSummary = memo(() => {
       return;
     }
   }, [capacity]);
-  return (
-    <StyledBox withBorder>
+  const summary = (
+    <StyledBox withBorder sx={{ width: "100%" }}>
       <StorageHeaderContainer>
         <Typography variant="caption" color="text.secondary" fontWeight={600}>
           {t("application:navbar.storage")}
@@ -64,6 +66,23 @@ const StorageSummary = memo(() => {
         )}
       </Typography>
     </StyledBox>
+  );
+  return link ? (
+    <ButtonBase
+      component={Link}
+      to="/settings?tab=storage"
+      sx={{
+        width: "100%",
+        flexShrink: 0,
+        textAlign: "left",
+        borderRadius: 1,
+        "&:hover > *": { borderColor: "text.secondary" },
+      }}
+    >
+      {summary}
+    </ButtonBase>
+  ) : (
+    summary
   );
 });
 

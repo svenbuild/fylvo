@@ -85,6 +85,8 @@ class FylvoApp : Application(), ImageLoaderFactory {
     /** Fylvo: unsaved text of the editor, and where videos were left. */
     val drafts by lazy { io.github.svenbuild.fylvo.android.data.DraftStore(filesDir.resolve("drafts")) }
     val playback by lazy { io.github.svenbuild.fylvo.android.data.PlaybackPositions(this) }
+    /** Fylvo: the optional app lock of this phone. */
+    val appLock by lazy { io.github.svenbuild.fylvo.android.data.AppLock(this) }
     /** Fylvo: what others shared with the account or uploaded for it. */
     val inbox by lazy { io.github.svenbuild.fylvo.android.data.Inbox(this, apiClient, sessionManager) }
     /** Fylvo 1.6: the account's own shares. */
@@ -106,6 +108,7 @@ class FylvoApp : Application(), ImageLoaderFactory {
         connect = io.github.svenbuild.fylvo.android.ui.files.ConnectController(
             apiClient, connectRepo, io.github.svenbuild.fylvo.android.data.ConnectAttemptStore(this),
             reload = { reloadConnected?.invoke() },
+            locked = { appLock.isLocked() },
         )
         security = io.github.svenbuild.fylvo.android.data.SecurityRepository(apiClient, account, sessionManager)
         favoritesStore = FavoritesStore(this)
@@ -214,7 +217,7 @@ class FylvoApp : Application(), ImageLoaderFactory {
             step { connect.clear() }
             step { io.github.svenbuild.fylvo.android.widget.FolderShortcuts.disableAll(this@FylvoApp) }
             step { NotificationManagerCompat.from(this@FylvoApp).cancelAll() }
-            io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.pending.value = null
+            io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.clear()
             io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.share.value = null
             io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.shareTarget.value = null
             io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.session = null
@@ -264,6 +267,8 @@ class FylvoApp : Application(), ImageLoaderFactory {
             }
             } finally {
                 if (expired) sessionManager.clearSession() else sessionManager.clear()
+                // Fylvo: an expired sign-in keeps the app lock; a sign-out leaves nothing to lock.
+                if (!expired) step { appLock.setEnabled(false) }
             }
         } }
     }
