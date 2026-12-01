@@ -183,6 +183,7 @@ let delete_req = DeleteFileService {
     uris: vec!["/MyFolder/file.txt".to_string()],
     unlink: None,
     skip_soft_delete: None,
+    ids: None,
 };
 client.delete_files(&delete_req).await?;
 
@@ -191,6 +192,7 @@ let move_req = MoveFileService {
     uris: vec!["/OldFolder/file.txt".to_string()],
     dst: "/NewFolder".to_string(),
     copy: Some(false),
+    ids: None,
 };
 client.move_files(&move_req).await?;
 

@@ -28,6 +28,8 @@ class EditPassTest {
         /** What each upload sent: folder/name, previous, bytes. */
         val sent = ArrayList<Triple<String, String, String>>()
         var onUpload: (target: String, previous: String, session: (String, String, String) -> Unit) -> Unit = { _, _, _ -> }
+        /** The file ids sent with the uploads. */
+        val sentIds = ArrayList<String>()
         var cancelCode: Int? = 0
         var cancels = 0
         /** Where cancels went; a cancel at an address without a file answers 40016. */
@@ -35,8 +37,9 @@ class EditPassTest {
 
         override suspend fun lookup(uri: String): FileObject? = files[uri]
 
-        override suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, onSession: (String, String, String) -> Unit) {
+        override suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, fileId: String, onSession: (String, String, String) -> Unit) {
             val target = CrUri.join(folder, name)
+            sentIds += fileId
             sent += Triple(target, previous, file.readText())
             onUpload(target, previous, onSession)
         }
@@ -91,6 +94,7 @@ class EditPassTest {
         assertEquals(sha("v2"), after.confirmed?.sha256)
         assertNull(after.pending)
         assertEquals(listOf(Triple(uri, "e1", "v2")), server.sent)
+        assertEquals(listOf("f1"), server.sentIds)
         assertFalse(store.snapshotOf(entry).exists())
     }
 

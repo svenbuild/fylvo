@@ -170,6 +170,7 @@ interface ApiService {
         @Query("uri") uri: String,
         @Query("previous") previous: String?,
         @Query("previous_required") previousRequired: Boolean?,
+        @Query("file_id") fileId: String?,
         @Body body: RequestBody,
         @Tag session: SessionTag,
     ): Response<ApiResponse<FileObject>>

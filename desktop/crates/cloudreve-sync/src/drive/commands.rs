@@ -514,6 +514,9 @@ impl Mount {
             return Ok(());
         }
 
+        let source_uri =
+            local_path_to_cr_uri(source.clone(), sync_path.clone(), remote_path.clone())?
+                .to_string();
         // if target and src under the same dir, trigger rename call
         let target_parent = target.parent().context("root cannot be moved")?;
         let source_parent = source.parent().context("root cannot be moved")?;
@@ -521,12 +524,13 @@ impl Mount {
             match self
                 .cr_client
                 .rename_file(&RenameFileService {
-                    uri: local_path_to_cr_uri(source.clone(), sync_path, remote_path)?.to_string(),
+                    uri: source_uri.clone(),
                     new_name: target
                         .file_name()
                         .context("target cannot be moved")?
                         .to_string_lossy()
                         .to_string(),
+                    ids: self.ids_of([(&source_uri, &source)]),
                 })
                 .await
             {
@@ -542,6 +546,7 @@ impl Mount {
                 }
                 Err(e) => {
                     tracing::error!(target: "drive::commands", error = %e, "Failed to rename file");
+                    self.report_other_file(&source, &e);
                     let e = e.into();
                     report_name_case_taken(&target, &e);
                     return Err(e);
@@ -553,10 +558,8 @@ impl Mount {
         match self
             .cr_client
             .move_files(&MoveFileService {
-                uris: vec![
-                    local_path_to_cr_uri(source.clone(), sync_path.clone(), remote_path.clone())?
-                        .to_string(),
-                ],
+                ids: self.ids_of([(&source_uri, &source)]),
+                uris: vec![source_uri],
                 dst: local_path_to_cr_uri(
                     target_parent.to_path_buf(),
                     sync_path.clone(),
@@ -577,10 +580,46 @@ impl Mount {
             }
             Err(e) => {
                 tracing::error!(target: "drive::commands", error = %e, "Failed to move file");
+                self.report_other_file(&source, &e);
                 let e = e.into();
                 report_name_case_taken(&target, &e);
                 return Err(e);
             }
+        }
+    }
+
+    /// Fylvo: the ids the server gave synced files, by address, for a request that must not
+    /// change another file that took an address meanwhile. Rows of old versions have none.
+    pub(crate) fn ids_of<'a>(
+        &self,
+        files: impl IntoIterator<Item = (&'a String, &'a PathBuf)>,
+    ) -> Option<HashMap<String, String>> {
+        let uris: HashMap<&str, &String> = files.into_iter().filter_map(|(uri, path)| Some((path.to_str()?, uri))).collect();
+        let paths: Vec<&str> = uris.keys().copied().collect();
+        let ids: HashMap<String, String> = self
+            .inventory
+            .query_by_paths(&paths)
+            .ok()?
+            .into_iter()
+            .filter_map(|mut row| {
+                let id = row.metadata.remove(crate::drive::case::FILE_ID_KEY)?;
+                let uri = uris.get(row.local_path.as_str())?;
+                (!id.is_empty()).then(|| (uri.to_string(), id))
+            })
+            .collect();
+        (!ids.is_empty()).then_some(ids)
+    }
+
+    /// Fylvo: when the server refused because another file is at `path` there, that file is
+    /// synced and the user is told.
+    fn report_other_file(&self, path: &Path, error: &ApiError) {
+        if error.is_other_file() {
+            let _ = self.command_tx.send(MountCommand::Sync {
+                local_paths: vec![path.to_path_buf()],
+                mode: SyncMode::PathOnly,
+                user_initiated: false,
+            });
+            notify_other_file(error);
         }
     }
 
@@ -1121,6 +1160,7 @@ impl Mount {
                 unlink: None,
                 // Fylvo: always into the server's trash, never deleted for good.
                 skip_soft_delete: Some(false),
+                ids: self.ids_of(&path_uri_mappings),
             })
             .await;
 
@@ -1141,6 +1181,7 @@ impl Mount {
                     error = %e,
                     "Batch delete operation failed"
                 );
+                notify_other_file(&e);
                 self.handle_delete_error(e, &path_uri_mappings).await?
             }
         };
@@ -1202,6 +1243,7 @@ impl Mount {
             ApiError::BatchError {
                 message: _,
                 aggregated_errors: Some(errors),
+                ..
             } => {
                 // Collect failed URIs
                 let failed_uris: std::collections::HashSet<_> = errors.keys().cloned().collect();
@@ -1293,6 +1335,13 @@ impl Mount {
         }
 
         Ok(())
+    }
+}
+
+/// Fylvo: tell the user about a change the server refused because it has another file there.
+fn notify_other_file(error: &ApiError) {
+    if error.is_other_file() {
+        toast::send_warning_toast(&t!("otherFileTitle"), &t!("otherFileMessage"));
     }
 }
 

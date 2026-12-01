@@ -344,8 +344,8 @@ class FileRepository(private val api: ApiClient) {
     }
 
     /**
-     * Fylvo: [ids] (row ids by address) are required inside connected storages and only sent
-     * there. Writes there use the client without transport replay, so a lost answer is seen.
+     * Fylvo: [ids] (row ids by address) are required inside connected storages. Writes there use
+     * the client without transport replay, so a lost answer is seen.
      */
     suspend fun rename(uri: String, newName: String, ids: Map<String, String>? = null) {
         writeService(uri).renameFile(RenameFileRequest(uri = uri, newName = newName, ids = ids?.takeIf { it.isNotEmpty() })).unwrapEmpty()
@@ -405,8 +405,8 @@ class FileRepository(private val api: ApiClient) {
     }
 
     /** Puts trashed items (cloudreve://trash/… URIs) back where they came from. */
-    suspend fun restore(uris: List<String>) {
-        api.service().restoreFiles(RestoreFileRequest(uris)).unwrapEmpty()
+    suspend fun restore(uris: List<String>, ids: Map<String, String>? = null) {
+        api.service().restoreFiles(RestoreFileRequest(uris, ids?.takeIf { it.isNotEmpty() })).unwrapEmpty()
     }
 
     suspend fun createUploadSession(
@@ -417,6 +417,7 @@ class FileRepository(private val api: ApiClient) {
         overwrite: Boolean = false,
         previous: String = "",
         previousRequired: Boolean = false,
+        fileId: String = "",
         service: ApiService? = null,
         /** Fylvo 1.6: the session the upload belongs to (not sent once it ended). */
         tag: io.github.svenbuild.fylvo.android.api.SessionTag? = null,
@@ -432,6 +433,7 @@ class FileRepository(private val api: ApiClient) {
                 entityType = if (overwrite) "version" else "",
                 previous = previous,
                 previousRequired = previousRequired,
+                fileId = fileId,
             )
         ).unwrap()
 
@@ -537,6 +539,7 @@ class FileRepository(private val api: ApiClient) {
         lastModified: Long = localFile.lastModified(),
         previous: String = "",
         previousRequired: Boolean = false,
+        fileId: String = "",
         strict: Boolean = false,
         /** Fylvo 1.6: every request of this upload belongs to this session. */
         tag: io.github.svenbuild.fylvo.android.api.SessionTag? = null,
@@ -559,6 +562,7 @@ class FileRepository(private val api: ApiClient) {
             overwrite = overwrite,
             previous = previous,
             previousRequired = previousRequired,
+            fileId = fileId,
             service = svc,
             tag = tag,
         )

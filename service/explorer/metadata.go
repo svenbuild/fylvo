@@ -13,6 +13,8 @@ type (
 	PatchMetadataService struct {
 		Uris    []string           `json:"uris" binding:"required"`
 		Patches []fs.MetadataPatch `json:"patches" binding:"required,dive"`
+		// Ids are the ids of the rows as last listed, by address (Fylvo), see connectedIDs.
+		Ids connectedIDs `json:"ids"`
 	}
 
 	PatchMetadataParameterCtx struct{}
@@ -33,5 +35,5 @@ func (s *PatchMetadataService) Patch(c *gin.Context) error {
 		return serializer.NewError(serializer.CodeParamErr, "unknown uri", err)
 	}
 
-	return m.PatchMedata(c, uris, s.Patches...)
+	return m.PatchMedata(s.Ids.expected(c, dep.HashIDEncoder()), uris, s.Patches...)
 }

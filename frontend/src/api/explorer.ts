@@ -278,7 +278,7 @@ export interface DeleteFileService {
   uris: string[];
   unlink?: boolean;
   skip_soft_delete?: boolean;
-  // Fylvo: in a connected storage, the id of each listed row by the address sent for it
+  // Fylvo: the id of each listed row by the address sent for it, required in a connected storage
   // (rename, move and delete act on exactly the row the user saw).
   ids?: { [uri: string]: string };
 }
@@ -307,7 +307,7 @@ export interface UnlockFileService {
 export interface RenameFileService {
   uri: string;
   new_name: string;
-  // Fylvo: in a connected storage, the id of each listed row by the address sent for it
+  // Fylvo: the id of each listed row by the address sent for it, required in a connected storage
   // (rename, move and delete act on exactly the row the user saw).
   ids?: { [uri: string]: string };
 }
@@ -345,7 +345,7 @@ export interface MoveFileService extends MultipleUriService {
   report_conflicts?: boolean;
   // Fylvo: with "replace", the names the user was asked about; another one is answered with 40909 again.
   replace_names?: string[];
-  // Fylvo: in a connected storage, the id of each listed row by the address sent for it
+  // Fylvo: the id of each listed row by the address sent for it, required in a connected storage
   // (rename, move and delete act on exactly the row the user saw).
   ids?: { [uri: string]: string };
 }
@@ -365,6 +365,8 @@ export interface MetadataPatch {
 
 export interface PatchMetadataService extends MultipleUriService {
   patches: MetadataPatch[];
+  // Fylvo: the id of each listed row by the address sent for it.
+  ids?: { [uri: string]: string };
 }
 
 export interface ShareCreateService {
@@ -490,6 +492,8 @@ export interface FileUpdateService {
   previous?: string;
   // Fylvo: refuse (40904) instead of creating the file when it is gone.
   previous_required?: boolean;
+  // Fylvo: refuse (40076) when another file is at the address now.
+  file_id?: string;
 }
 
 export interface ViewerSession {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
+	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/lock"
@@ -199,8 +200,9 @@ func (f *DBFS) acquireByPath(ctx context.Context, duration time.Duration,
 	}
 
 	// Check if any ancestor is modified during `getFileByPath` and `lock`.
-	if err := f.ensureConsistency(
+	if err := ensureConsistency(
 		ctx,
+		f.fileClient,
 		lo.Map(lockedRequest, func(item *LockByPath, index int) *File {
 			return item.ClosestAncestor
 		})...,
@@ -232,7 +234,7 @@ func (f *DBFS) Release(ctx context.Context, session *LockSession) error {
 
 // ensureConsistency queries database for all given files and its ancestors, make sure there's no modification in
 // between. This is to make sure there's no modification between navigator's first query and lock acquisition.
-func (f *DBFS) ensureConsistency(ctx context.Context, files ...*File) error {
+func ensureConsistency(ctx context.Context, fc inventory.FileClient, files ...*File) error {
 	if len(files) == 0 {
 		return nil
 	}
@@ -252,24 +254,46 @@ func (f *DBFS) ensureConsistency(ctx context.Context, files ...*File) error {
 
 	page := 0
 	fileIds := lo.Keys(uniqueFiles)
+	// Fylvo: a row that is gone has changed too for a request that names its files.
+	same := make(map[int]bool, len(uniqueFiles))
+	if len(expectedIDs(ctx)) == 0 {
+		same = lo.MapValues(uniqueFiles, func(*File, int) bool { return true })
+	}
+	// Fylvo: the versions now, for a request that names them.
+	entities := make(map[int]int)
 	for page >= 0 {
-		files, next, err := f.fileClient.GetByIDs(ctx, fileIds, page)
+		files, next, err := fc.GetByIDs(ctx, fileIds, page)
 		if err != nil {
 			return fmt.Errorf("failed to check file consistency: %w", err)
 		}
 
 		for _, file := range files {
 			latest := uniqueFiles[file.ID].Model
-			if file.Name != latest.Name ||
-				file.FileChildren != latest.FileChildren ||
-				file.OwnerID != latest.OwnerID ||
-				file.Type != latest.Type {
-				return fs.ErrModified.
-					WithError(fmt.Errorf("file %s has been modified before lock acquisition", file.Name))
+			same[file.ID] = file.Name == latest.Name &&
+				file.FileChildren == latest.FileChildren &&
+				file.OwnerID == latest.OwnerID &&
+				file.Type == latest.Type
+			if len(expectedVersions(ctx)) > 0 {
+				entities[file.ID] = file.PrimaryEntity
 			}
 		}
 
 		page = next
+	}
+
+	changed := make(changedFiles)
+	for _, file := range files {
+		for root := file; root != nil; root = root.Parent {
+			if !same[root.Model.ID] {
+				changed[file.ID()] = ErrOtherFile
+			}
+		}
+		if entity, ok := entities[file.ID()]; ok && changed[file.ID()] == nil && entity != file.PrimaryEntityID() {
+			changed[file.ID()] = fs.ErrStaleVersion
+		}
+	}
+	if len(changed) > 0 {
+		return fs.ErrModified.WithError(changed)
 	}
 
 	return nil

@@ -148,7 +148,7 @@ fun FilesScreen(
     var movePick by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
     /** Fylvo: the folders the picker offers first (My files only). */
     val shareTargets = remember { io.github.svenbuild.fylvo.android.data.prefs.ShareTargetStore(context.applicationContext) }
-    /** Fylvo: row ids of a connected storage, taken when a move or delete of several rows starts. */
+    /** Fylvo: row ids, taken when a move or delete starts. */
     var actionIds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     /** Folder the search was opened from (scope chip), null when opened at root/home. */
     var searchOpenedFrom by remember { mutableStateOf<String?>(null) }
@@ -754,13 +754,13 @@ fun FilesScreen(
             }
             SelectionAction.DELETE -> when {
                 one != null -> deleteFile(one)
-                paths.isNotEmpty() -> if (paths.all(::hasOwnTrash)) viewModel.deletePaths(paths) else deleteSelectedTarget = paths
+                paths.isNotEmpty() -> if (paths.all(::hasOwnTrash)) viewModel.deletePaths(paths, actionIds) else deleteSelectedTarget = paths
             }
             SelectionAction.MOVE -> if (paths.isNotEmpty()) movePick = paths to false
             SelectionAction.COPY -> if (paths.isNotEmpty()) movePick = paths to true
             SelectionAction.RENAME -> one?.let { renameTarget = it }
             SelectionAction.OFFLINE -> one?.let { viewModel.toggleOffline(it) }
-            SelectionAction.RESTORE -> viewModel.restore(paths)
+            SelectionAction.RESTORE -> viewModel.restore(paths, actionIds)
             SelectionAction.DELETE_FOREVER -> if (paths.isNotEmpty()) deleteForeverTarget = paths
             SelectionAction.EDIT -> one?.let { editFile(it) }
             SelectionAction.FINISH_EDIT -> one?.let(state::editOf)?.let(viewModel::finishEditing)
@@ -1680,8 +1680,8 @@ fun FilesScreen(
             onToggleOffline = { sheetTarget = null; viewModel.toggleOffline(file) },
             onRename = { sheetTarget = null; renameTarget = file },
             onDelete = { sheetTarget = null; deleteFile(file) },
-            onMove = { sheetTarget = null; movePick = listOf(file.path) to false },
-            onCopy = { sheetTarget = null; movePick = listOf(file.path) to true },
+            onMove = { sheetTarget = null; actionIds = Connected.idsOf(listOf(file)); movePick = listOf(file.path) to false },
+            onCopy = { sheetTarget = null; actionIds = Connected.idsOf(listOf(file)); movePick = listOf(file.path) to true },
             onDetails = { sheetTarget = null; detailsTarget = file },
             canModify = Permissions.canModifyFile(file) && !limited,
             canShare = Permissions.canShare(file, groupShare) && !limited,
@@ -1689,8 +1689,8 @@ fun FilesScreen(
             onExtra = { action -> sheetTarget = null; runMore(action, file) },
             // Fylvo: a sheet from a page (favourites) belongs to that page, never to the trash below it.
             inTrash = state.inTrash && page == null,
-            onRestore = { sheetTarget = null; viewModel.restore(listOf(file.path)) },
-            onDeleteForever = { sheetTarget = null; deleteForeverTarget = listOf(file.path) },
+            onRestore = { sheetTarget = null; viewModel.restore(listOf(file.path), Connected.idsOf(listOf(file))) },
+            onDeleteForever = { sheetTarget = null; actionIds = Connected.idsOf(listOf(file)); deleteForeverTarget = listOf(file.path) },
             canEdit = state.canEdit(file) && !limited,
             canDownload = !limited,
             edited = state.editOf(file) != null,
@@ -1743,7 +1743,7 @@ fun FilesScreen(
             onPick = { dst ->
                 movePick = null
                 viewModel.pickerFolderId(dst)?.let { id -> scope.launch { shareTargets.addRecent(dst, id) } }
-                viewModel.moveTo(paths, dst, copy, ids = actionIds.takeIf { Connected.isConnected(dst) }, dstId = viewModel.pickerFolderId(dst))
+                viewModel.moveTo(paths, dst, copy, ids = actionIds, dstId = viewModel.pickerFolderId(dst))
             },
             onDismiss = { movePick = null },
         )
@@ -1849,7 +1849,7 @@ fun FilesScreen(
             title = { Text(pluralStringResource(R.plurals.delete_forever_title, n, n)) },
             text = { Text(stringResource(R.string.cannot_be_undone)) },
             confirmButton = {
-                TextButton(onClick = { viewModel.deleteForever(paths); deleteForeverTarget = null }) {
+                TextButton(onClick = { viewModel.deleteForever(paths, actionIds); deleteForeverTarget = null }) {
                     Text(stringResource(R.string.delete_forever), color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -1863,7 +1863,7 @@ fun FilesScreen(
             title = pluralStringResource(R.plurals.delete_items_title, n, n),
             note = connectedDeleteNote(paths.first()),
             onConfirm = {
-                viewModel.deletePaths(paths, actionIds.takeIf { Connected.isConnected(paths.first()) })
+                viewModel.deletePaths(paths, actionIds)
                 deleteSelectedTarget = null
             },
             onDismiss = { deleteSelectedTarget = null },
@@ -2187,7 +2187,7 @@ fun FilesScreen(
                     val patch = io.github.svenbuild.fylvo.android.api.MetadataPatch(
                         key = io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs.ICON_COLOR, value = hex.orEmpty(), remove = hex == null,
                     )
-                    customizeResult(prefsRepo.patchMetadata(folders.map { it.path }, listOf(patch)))
+                    customizeResult(prefsRepo.patchMetadata(folders, listOf(patch)))
                     viewModel.reload()
                 }
             },
@@ -2203,7 +2203,7 @@ fun FilesScreen(
                     val patch = io.github.svenbuild.fylvo.android.api.MetadataPatch(
                         key = io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs.TAG_PREFIX + name, value = color, remove = !on,
                     )
-                    customizeResult(prefsRepo.patchMetadata(files.map { it.path }, listOf(patch)))
+                    customizeResult(prefsRepo.patchMetadata(files, listOf(patch)))
                 }
             },
             onDismiss = {

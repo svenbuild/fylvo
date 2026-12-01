@@ -53,6 +53,8 @@ pub enum ErrorCode {
     PurchaseRequired = 40083,
     /// Fylvo: the folder has the name already in other upper/lower case.
     NameCaseTaken = 40905,
+    /// Fylvo: another file is at the address than the one the request names by its id.
+    OtherFile = 40915,
     LoginRequired = 401,
     PermissionDenied = 403,
     NotFound = 404,
@@ -73,6 +75,7 @@ impl ErrorCode {
             40089 => Some(Self::SessionExpired),
             40083 => Some(Self::PurchaseRequired),
             40905 => Some(Self::NameCaseTaken),
+            40915 => Some(Self::OtherFile),
             401 => Some(Self::LoginRequired),
             403 => Some(Self::PermissionDenied),
             404 => Some(Self::NotFound),
@@ -114,6 +117,8 @@ pub enum ApiError {
     BatchError {
         message: String,
         aggregated_errors: Option<HashMap<String, String>>,
+        /// Fylvo: the codes of the errors.
+        codes: Vec<i32>,
     },
 
     /// Login required or credential invalid (401, 40020)
@@ -173,12 +178,18 @@ impl ApiError {
                 detail: None, // Will be populated by the client when parsing raw response
             },
             Some(ErrorCode::BatchOperationNotFullyCompleted) => {
+                let codes = response
+                    .aggregated_error
+                    .iter()
+                    .flat_map(|errors| errors.values().map(|e| e.code))
+                    .collect();
                 let aggregated = response
                     .aggregated_error
                     .map(|errors| errors.into_iter().map(|(k, v)| (k, v.msg)).collect());
                 ApiError::BatchError {
                     message: response.msg,
                     aggregated_errors: aggregated,
+                    codes,
                 }
             }
             Some(ErrorCode::LoginRequired)
@@ -193,6 +204,16 @@ impl ApiError {
                     .aggregated_error
                     .map(|errors| errors.into_iter().map(|(k, v)| (k, v.msg)).collect()),
             },
+        }
+    }
+
+    /// Fylvo: whether another file is at an address than the one the request names by its id.
+    pub fn is_other_file(&self) -> bool {
+        const CODE: i32 = ErrorCode::OtherFile as i32;
+        match self {
+            ApiError::ApiError { code, .. } => *code == CODE,
+            ApiError::BatchError { codes, .. } => codes.contains(&CODE),
+            _ => false,
         }
     }
 

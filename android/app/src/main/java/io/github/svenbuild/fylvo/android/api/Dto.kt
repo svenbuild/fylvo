@@ -202,7 +202,7 @@ data class CreateFileRequest(
 data class RenameFileRequest(
     val uri: String,
     @SerialName("new_name") val newName: String,
-    /** Fylvo: inside a connected storage the row id per address (`{uri: id}`); not sent elsewhere. */
+    /** Fylvo: the row id per address (`{uri: id}`), see Connected.idsOf. */
     val ids: Map<String, String>? = null,
 )
 
@@ -211,7 +211,7 @@ data class MoveFileRequest(
     val uris: List<String>,
     val dst: String,
     val copy: Boolean = false,
-    /** Fylvo: inside a connected storage the row id per address, also for [dst]; not sent elsewhere. */
+    /** Fylvo: the row id per address, inside a connected storage also for [dst]. */
     val ids: Map<String, String>? = null,
     /** Fylvo: what happens to taken names (see [ON_CONFLICT_KEEP_BOTH]); an older server ignores it. */
     @SerialName("on_conflict") val onConflict: String? = null,
@@ -232,12 +232,16 @@ data class DeleteFileRequest(
     val unlink: Boolean = false,
     /** Bypass the trash and remove right away (used from the trash view). */
     @SerialName("skip_soft_delete") val skipSoftDelete: Boolean = false,
-    /** Fylvo: inside a connected storage the row id per address; not sent elsewhere. */
+    /** Fylvo: the row id per address. */
     val ids: Map<String, String>? = null,
 )
 
 @Serializable
-data class RestoreFileRequest(val uris: List<String>)
+data class RestoreFileRequest(
+    val uris: List<String>,
+    /** Fylvo: the row id per address. */
+    val ids: Map<String, String>? = null,
+)
 
 @Serializable
 data class CreateUploadSessionRequest(
@@ -251,6 +255,8 @@ data class CreateUploadSessionRequest(
     val previous: String = "",
     /** Fylvo: with [previous], fail with 40904 instead of creating the file when it is gone. */
     @SerialName("previous_required") val previousRequired: Boolean = false,
+    /** Fylvo: the file to replace; the server refuses with 40076 when another one is there. */
+    @SerialName("file_id") val fileId: String = "",
 )
 
 @Serializable

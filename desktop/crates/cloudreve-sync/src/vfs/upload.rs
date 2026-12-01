@@ -289,6 +289,7 @@ async fn upload_to(
         last_modified: Some(mtime * 1000),
         overwrite: base.is_some(),
         previous_version: base.map(|b| b.version.clone()).unwrap_or_default(),
+        file_id: base.map(|b| b.id.clone()).filter(|id| !id.is_empty()),
         content: content.map(str::to_string),
         task_id: format!("vfs-{}", uuid::Uuid::new_v4().simple()),
         drive_id: drive.info.id.clone(),
@@ -566,6 +567,56 @@ pub(super) mod tests {
 
     fn chunks(server: &FakeServer) -> usize {
         server.lock().log.iter().filter(|line| line.starts_with("chunk")).count()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_save_does_not_go_over_a_copy_that_took_the_place() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let server = FakeServer::start().await;
+        server.put("a.txt", "as it was", "v1");
+        server.lock().files.get_mut("a.txt").unwrap().id = "another".into();
+        let drive = drive(&server.url, dir.path()).await;
+        let ino = changed(&drive, "a.txt", Some("v1"), "mine");
+        upload(&drive, ino).await;
+        assert_eq!(server.content("a.txt").as_deref(), Some("as it was"));
+        assert_eq!(server.finished().len(), 2, "a conflict copy");
+    }
+
+    /// a.txt is replaced by another device right after it was checked, and then renamed over b.txt.
+    async fn refused_replace(down: &[&'static str]) -> FakeServer {
+        let dir = tempfile::tempdir().unwrap();
+        let server = FakeServer::start().await;
+        server.put("a.txt", "a", "v1");
+        server.put("b.txt", "b", "v1");
+        let drive = drive(&server.url, dir.path()).await;
+        for name in ["a.txt", "b.txt"] {
+            let mut node = Node::new(ROOT, name, false);
+            node.remote = Some(Remote { id: format!("id-{name}"), version: "v1".into() });
+            drive.tree().add(ROOT, node);
+        }
+        server.lock().replaced_after_info = Some("a.txt".into());
+        server.lock().down.extend(down.iter().copied());
+        let refused = drive.rename(ROOT, "a.txt", ROOT, "b.txt", false, || false).await;
+        assert_eq!(refused, Err(Errno::ENOENT));
+        assert_eq!(server.lock().files["a.txt"].id, "another");
+        server
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_target_of_a_refused_replace_comes_back() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let server = refused_replace(&[]).await;
+        assert_eq!(server.lock().files["b.txt"].id, "id-b.txt");
+        assert!(server.lock().trash.is_empty());
+        assert_eq!(server.lock().log.iter().filter(|line| line.starts_with("restore")).count(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_restore_that_fails_leaves_the_target_in_the_trash() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let server = refused_replace(&["restore"]).await;
+        assert_eq!(server.lock().trash["b.txt"].id, "id-b.txt");
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -308,6 +308,18 @@ renameRefusedTitle:
 renameRefusedMessage:
   en-US: "The server refused the rename or move, so it was undone here. You may not have the rights for this folder."
   de: "Der Server hat das Umbenennen oder Verschieben abgelehnt, deshalb wurde es hier rückgängig gemacht. Vermutlich fehlen Ihnen in diesem Ordner die Rechte."
+otherFileTitle:
+  en-US: "Another file is on the server"
+  de: "Auf dem Server ist eine andere Datei"
+otherFileMessage:
+  en-US: "Files or folders were replaced on the server meanwhile, so they were not changed. They are synced again."
+  de: "Dateien oder Ordner wurden auf dem Server inzwischen ersetzt und deshalb nicht verändert. Sie werden neu abgeglichen."
+vfsNotRestoredTitle:
+  en-US: "File still in the trash"
+  de: "Datei noch im Papierkorb"
+vfsNotRestoredMessage:
+  en-US: "%{name} was not replaced and could not be restored from the server's trash. Restore it there."
+  de: "%{name} wurde nicht ersetzt und konnte nicht aus dem Papierkorb des Servers wiederhergestellt werden. Bitte dort wiederherstellen."
 heldDeletionBusy:
   en-US: "This deletion is being handled already."
   de: "Diese Löschung wird bereits ausgeführt."

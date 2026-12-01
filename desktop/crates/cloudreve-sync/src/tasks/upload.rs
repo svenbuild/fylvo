@@ -327,6 +327,12 @@ impl<'a> UploadTask<'a> {
         }
     }
 
+    /// The file this one was last synced with.
+    fn file_id(&self) -> Option<String> {
+        let row = self.inventory_meta.as_ref()?;
+        row.metadata.get(FILE_ID_KEY).filter(|id| !id.is_empty()).cloned()
+    }
+
     async fn clear_file_content(&mut self) -> Result<()> {
         info!(
             target: "tasks::upload",
@@ -349,6 +355,7 @@ impl<'a> UploadTask<'a> {
                 &FileUpdateService {
                     uri,
                     previous: Some(etag),
+                    file_id: self.file_id(),
                 },
                 Bytes::new(),
             )
@@ -396,6 +403,7 @@ impl<'a> UploadTask<'a> {
                 .last_modified
                 .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
                 .map(|t| t.as_millis() as i64),
+            file_id: self.file_id().filter(|_| !previous_version.is_empty()),
             overwrite: !previous_version.is_empty(),
             previous_version,
             content: self.content(),

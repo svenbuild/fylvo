@@ -109,6 +109,7 @@ data class OauthGrant(
 data class MetadataPatchRequest(
     val uris: List<String>,
     val patches: List<MetadataPatch>,
+    val ids: Map<String, String>? = null,
 )
 
 @Serializable

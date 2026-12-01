@@ -41,6 +41,13 @@ pub(crate) struct Remote {
     pub version: String,
 }
 
+impl Remote {
+    /// The `ids` of a request that means this file, at `uri`.
+    fn ids(&self, uri: &str) -> Option<HashMap<String, String>> {
+        (!self.id.is_empty()).then(|| HashMap::from([(uri.to_string(), self.id.clone())]))
+    }
+}
+
 /// A local change of a file not uploaded yet.
 pub(crate) struct Change {
     pub cell: Arc<Cell>,
@@ -260,6 +267,7 @@ fn parse_time(text: &str) -> SystemTime {
 /// What a server answer means for the program that asked.
 pub(crate) fn errno_of(error: &ApiError) -> Errno {
     match error {
+        e if e.is_other_file() => Errno::ENOENT,
         ApiError::RequestError(_) => Errno::ENETUNREACH,
         ApiError::LockConflict { .. } => Errno::EBUSY,
         ApiError::LoginRequired(_) | ApiError::RefreshTokenExpired => Errno::EACCES,
@@ -1594,6 +1602,29 @@ impl Drive {
         Ok(uri)
     }
 
+    /// The file at `path` went to the trash for a rename the server then refused: exactly that
+    /// file comes back. In a shared folder it is in the owner's trash and stays there.
+    async fn put_back(self: &Arc<Self>, path: &str, remote: &Remote) {
+        if !self.info.remote_base.starts_with("cloudreve://my") || remote.id.is_empty() {
+            return;
+        }
+        let by_id = GetFileInfoService { uri: None, id: Some(remote.id.clone()), extended: None, folder_summary: None };
+        let restored = match self.client.get_file_info(&by_id).await {
+            Ok(info) if info.path.starts_with("cloudreve://trash") => {
+                let ids = remote.ids(&info.path);
+                self.client.restore_files(&DeleteFileService { ids, uris: vec![info.path], unlink: None, skip_soft_delete: None }).await
+            }
+            // Someone else restored it already.
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = restored {
+            tracing::warn!(target: "vfs", path = %path, error = %e, "A replaced file could not be restored from the trash");
+            crate::utils::toast::send_warning_toast(&t!("vfsNotRestoredTitle"), &t!("vfsNotRestoredMessage", "name" => path));
+        }
+        self.mark_stale(names::parent_of(path));
+    }
+
     /// Wait (up to `limit`) until no upload of `ino` or a node below it runs.
     async fn wait_for_upload(&self, ino: u64, limit: Duration) -> Result<(), Errno> {
         let until = Instant::now() + limit;
@@ -1688,7 +1719,7 @@ impl Drive {
             }
             if let Err(e) = self
                 .client
-                .delete_files(&DeleteFileService { uris: vec![uri], unlink: None, skip_soft_delete: None })
+                .delete_files(&DeleteFileService { ids: remote.ids(&uri), uris: vec![uri], unlink: None, skip_soft_delete: None })
                 .await
             {
                 self.mark_stale(names::parent_of(&path));
@@ -1802,17 +1833,22 @@ impl Drive {
             return Err(Errno::EXDEV);
         }
         let remote = remote.expect("checked");
+        let target_remote = replaced.as_ref().and_then(|(_, target_remote)| target_remote.as_ref());
+        let target_uri = match target_remote {
+            Some(target_remote) => Some(self.check_same(&new_path, target_remote).await?),
+            None => None,
+        };
+        // Last, so that little can happen to the file between this check and its rename.
         let uri = self.check_same(&old_path, &remote).await?;
         // The file replaced goes to the server's trash first (the server cannot rename over a
         // file). If the rename fails afterwards, it can be restored from there.
-        if let Some((_, Some(target_remote))) = &replaced {
-            let target_uri = self.check_same(&new_path, target_remote).await?;
+        if let (Some(target_remote), Some(target_uri)) = (target_remote, target_uri) {
             if expired() {
                 return Err(Errno::EIO);
             }
             if let Err(e) = self
                 .client
-                .delete_files(&DeleteFileService { uris: vec![target_uri], unlink: None, skip_soft_delete: None })
+                .delete_files(&DeleteFileService { ids: target_remote.ids(&target_uri), uris: vec![target_uri], unlink: None, skip_soft_delete: None })
                 .await
             {
                 self.mark_stale(names::parent_of(&new_path));
@@ -1824,13 +1860,13 @@ impl Drive {
         }
         let result = if same_folder {
             self.client
-                .rename_file(&RenameFileService { uri: uri.clone(), new_name: new_name.to_string() })
+                .rename_file(&RenameFileService { uri: uri.clone(), new_name: new_name.to_string(), ids: remote.ids(&uri) })
                 .await
                 .map(|_| ())
         } else {
             let dst = self.uri_of(names::parent_of(&new_path))?;
             self.client
-                .move_files(&MoveFileService { uris: vec![uri.clone()], dst, copy: None })
+                .move_files(&MoveFileService { uris: vec![uri.clone()], dst, copy: None, ids: remote.ids(&uri) })
                 .await
         };
         if let Err(e) = result {
@@ -1838,6 +1874,9 @@ impl Drive {
             self.mark_stale(names::parent_of(&old_path));
             self.mark_stale(names::parent_of(&new_path));
             let errno = self.api_failed(&e);
+            if let (Some(target_remote), true) = (target_remote, e.is_other_file()) {
+                self.put_back(&new_path, target_remote).await;
+            }
             if errno == Errno::EEXIST && may_retry && replaced.is_none() && !no_replace {
                 return Err(RETRY_RENAME);
             }

@@ -2,6 +2,8 @@ mod db;
 mod models;
 pub(crate) mod schema;
 
+#[cfg(test)]
+pub(crate) use db::CONNECTIONS;
 pub use db::{InventoryDb, RecentTasks};
 pub use models::{
     ConflictState, DriveProps, DrivePropsUpdate, FileMetadata, MetadataEntry, NewTaskRecord,

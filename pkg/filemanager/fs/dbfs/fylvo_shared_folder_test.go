@@ -64,7 +64,7 @@ func newSharedFolderEnv(t *testing.T) *sharedFolderEnv {
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
-	client := enttest.NewClient(t, enttest.WithOptions(ent.Driver(entsql.OpenDB(dialect.SQLite, db))))
+	client := enttest.NewClient(t, enttest.WithOptions(ent.Driver(countQueries(entsql.OpenDB(dialect.SQLite, db)))))
 	t.Cleanup(func() { _ = client.Close() })
 	client, err = inventory.InitializeDBClient(logger, client, kv, "4.19.1")
 	require.NoError(t, err)
