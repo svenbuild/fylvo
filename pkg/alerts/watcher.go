@@ -207,7 +207,8 @@ func (w *watcher) loadRecipients(ctx context.Context) error {
 	return nil
 }
 
-// checksumState: switched off, nothing is looked after and so nothing is told.
+// checksumState: switched off, nothing is looked after and so nothing is told. An open
+// alert ends with the one write that notes it; after that note writes nothing.
 func (w *watcher) checksumState(ctx context.Context) State {
 	damaged, known := checksums.Damaged()
 	switch {
