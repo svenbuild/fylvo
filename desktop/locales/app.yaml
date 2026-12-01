@@ -220,6 +220,9 @@ syncFailedTitle:
 syncFolderUnavailable:
   en-US: "The sync folder is unavailable."
   de: "Der Sync-Ordner ist nicht verfügbar."
+fileInUse:
+  en-US: "The file is open in another program. Fylvo tries again by itself."
+  de: "Die Datei ist in einem anderen Programm geöffnet. Fylvo versucht es von selbst erneut."
 driveWillRetry:
   en-US: "%{name} stays configured. Fylvo will try to connect again."
   de: "%{name} bleibt eingerichtet. Fylvo versucht erneut, das Laufwerk zu verbinden."

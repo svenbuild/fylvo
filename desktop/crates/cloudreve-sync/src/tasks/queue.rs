@@ -616,7 +616,7 @@ impl TaskQueue {
                     &task.task_id,
                     TaskUpdate {
                         status: Some(TaskStatus::Failed),
-                        error: Some(Some(format!("{:?}", err))),
+                        error: Some(Some(crate::tasks::upload::failure_text(&err))),
                         ..Default::default()
                     },
                 ) {
