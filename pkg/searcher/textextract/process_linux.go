@@ -1,0 +1,38 @@
+package textextract
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime/debug"
+	"syscall"
+)
+
+const lowestPriority = 19
+
+// prepareProcess: the process ends with the server.
+func prepareProcess(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
+}
+
+// limitProcess limits the process it is called in, before it looks at a document.
+func limitProcess() error {
+	// The other programs of the machine go first, also when memory runs out. The group is this
+	// process with all its threads.
+	_ = syscall.Setpriority(syscall.PRIO_PGRP, 0, lowestPriority)
+	_ = os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0)
+
+	debug.SetMaxStack(64 << 20)
+	seconds := uint64(timeLimit.Seconds())
+	for what, limit := range map[int]uint64{
+		syscall.RLIMIT_DATA:  memoryLimit,
+		syscall.RLIMIT_CPU:   seconds,
+		syscall.RLIMIT_FSIZE: 0,
+		syscall.RLIMIT_CORE:  0,
+	} {
+		if err := syscall.Setrlimit(what, &syscall.Rlimit{Cur: limit, Max: limit}); err != nil {
+			return fmt.Errorf("failed to set limit %d: %w", what, err)
+		}
+	}
+	return nil
+}
