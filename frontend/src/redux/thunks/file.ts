@@ -1,7 +1,7 @@
 import { loadTags } from "./fylvo.ts";
 import dayjs from "dayjs";
 import i18next from "i18next";
-import { closeSnackbar, enqueueSnackbar, SnackbarAction, SnackbarKey } from "notistack";
+import { enqueueSnackbar } from "notistack";
 import {
   getFileDirectLinks,
   getFileEntityUrl,
@@ -54,7 +54,6 @@ import { Tag } from "../../component/FileManager/Dialogs/Tags.tsx";
 import { DragItem, DropEffect, DropResult } from "../../component/FileManager/Dnd/DndWrappedFile.tsx";
 import { FileManagerIndex } from "../../component/FileManager/FileManager.tsx";
 import { MinPageSize } from "../../component/FileManager/TopBar/ViewOptionPopover.tsx";
-import { loadingDebounceMs } from "../../constants";
 import { defaultPath } from "../../hooks/useNavigation.tsx";
 import { UploadTarget } from "../../component/Uploader/core";
 import SessionManager, { UserSettings } from "../../session";
@@ -121,8 +120,10 @@ import {
 } from "../../api/connected.ts";
 import { rowUnsupported } from "../../component/FileManager/Connected/ConnectedMark.tsx";
 import { BusyState, codeOf, ProviderGaveUp, retryBusy } from "../../component/FileManager/Connected/providerRetry.ts";
+import { longRunningTaskWithSnackbar } from "./longTask.ts";
 import { isMacbook } from "../../util/platform.ts";
 
+export { longRunningTaskWithSnackbar } from "./longTask.ts";
 export { isMac, isMacbook } from "../../util/platform.ts";
 
 const contextMenuCloseAnimationDelay = 250;
@@ -1268,39 +1269,6 @@ export function emptyTrash(index: number): AppThunk {
       });
     }
   };
-}
-
-export async function longRunningTaskWithSnackbar<T>(
-  task: Promise<T>,
-  textKey: string,
-  action?: SnackbarAction,
-): Promise<T> {
-  let loadingId: SnackbarKey | undefined = undefined;
-  const delayedLoading = setTimeout(() => {
-    loadingId = enqueueSnackbar({
-      message: i18next.t(textKey),
-      variant: "loading",
-      persist: true,
-      action: action,
-    });
-  }, loadingDebounceMs);
-  let result: T;
-  try {
-    result = await task;
-    clearTimeout(delayedLoading);
-    if (loadingId) {
-      closeSnackbar(loadingId);
-    }
-  } catch (e) {
-    throw e;
-  } finally {
-    clearTimeout(delayedLoading);
-    if (loadingId) {
-      closeSnackbar(loadingId);
-    }
-  }
-
-  return result;
 }
 
 export function patchFileMetadata(index: number, files: FileResponse[], patches: MetadataPatch[]): AppThunk {
