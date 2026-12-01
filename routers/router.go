@@ -790,6 +790,7 @@ func InitRouter(dep dependency.Dep) *gin.Engine {
 				fylvoPrefs.GET("space", middleware.RequiredScopes(types.ScopeUserInfoRead),
 					controllers.FromQuery[fylvosvc.SpaceService](fylvosvc.SpaceParamCtx{}),
 					controllers.FylvoSpace)
+				fylvoPrefs.GET("duplicates", middleware.RequiredScopes(types.ScopeUserInfoRead), controllers.FylvoDuplicates)
 				// What is new for the account, people to share with, leaving a shared folder
 				fylvoPrefs.GET("inbox",
 					controllers.FromQuery[fylvosvc.InboxService](fylvosvc.InboxParamCtx{}),

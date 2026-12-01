@@ -86,13 +86,15 @@ type (
 		// Counting tells to ask again; the rest is not there yet.
 		Counting bool `json:"counting,omitempty"`
 		// TrashPartial tells that not all of the trash was read.
-		TrashPartial bool        `json:"trash_partial,omitempty"`
-		CalculatedAt time.Time   `json:"calculated_at"`
-		Used         int64       `json:"used"`
-		Parts        []SpacePart `json:"parts"`
-		Folders      []SpaceItem `json:"folders"`
-		Files        []SpaceItem `json:"files"`
-		Versions     []SpaceItem `json:"versions"`
+		TrashPartial bool      `json:"trash_partial,omitempty"`
+		CalculatedAt time.Time `json:"calculated_at"`
+		Used         int64     `json:"used"`
+		// Duplicates tells that files with the same content can be listed.
+		Duplicates bool        `json:"duplicates,omitempty"`
+		Parts      []SpacePart `json:"parts"`
+		Folders    []SpaceItem `json:"folders"`
+		Files      []SpaceItem `json:"files"`
+		Versions   []SpaceItem `json:"versions"`
 	}
 
 	// spaceFolder is a folder that is read; size and files include the folders below.
@@ -169,7 +171,9 @@ func (s *SpaceService) Get(c *gin.Context) (*SpaceResponse, error) {
 		if slot.err != nil {
 			return nil, serializer.NewError(serializer.CodeDBError, "Failed to count what needs space", slot.err)
 		}
-		return slot.res, nil
+		res := *slot.res
+		res.Duplicates = dep.SettingProvider().ChecksumsEnabled(c)
+		return &res, nil
 	case <-time.After(spaceWait):
 		return &SpaceResponse{Counting: true}, nil
 	case <-c.Request.Context().Done():
