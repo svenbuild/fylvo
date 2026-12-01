@@ -455,6 +455,7 @@ var DefaultSettings = map[string]string{
 	"smtpPass":                                   ``,
 	"smtpEncryption":                             `1`,
 	AdminAlertsSetting:                           "1", // Fylvo: see pkg/alerts
+	ChecksumsSetting:                             "0", // Fylvo: see pkg/checksums
 	"ban_time":                                   `604800`,
 	"maxEditSize":                                `52428800`,
 	"archive_timeout":                            `600`,

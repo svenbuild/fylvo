@@ -17,6 +17,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
 	"github.com/cloudreve/Cloudreve/v4/pkg/alerts"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
+	"github.com/cloudreve/Cloudreve/v4/pkg/checksums"
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
 	"github.com/cloudreve/Cloudreve/v4/pkg/crontab"
@@ -68,6 +69,8 @@ type server struct {
 	stopLocalSearch context.CancelFunc
 	localSearchDone <-chan struct{}
 	gate            *gate
+	stopChecksums   context.CancelFunc
+	checksumsDone   <-chan struct{}
 	stopAlerts      context.CancelFunc
 	alertsDone      <-chan struct{}
 }
@@ -164,6 +167,11 @@ func (s *server) Start() error {
 	searchCtx, stopSearch := context.WithCancel(context.Background())
 	s.stopLocalSearch = stopSearch
 	s.localSearchDone = manager.StartLocalSearch(searchCtx, s.dep)
+
+	// Fylvo: checksums of files, off by default.
+	checksumsCtx, stopChecksums := context.WithCancel(context.Background())
+	s.stopChecksums = stopChecksums
+	s.checksumsDone = checksums.Start(checksumsCtx, s.dep)
 
 	// Start node pool
 	if _, err := s.dep.NodePool(context.Background()); err != nil {
@@ -281,6 +289,17 @@ func (s *server) Close() {
 		case <-ctx.Done():
 		case <-time.After(10 * time.Second):
 			s.logger.Warning("The indexing did not stop in time.")
+		}
+	}
+
+	if s.stopChecksums != nil {
+		s.stopChecksums()
+		// It ends at once, and nothing is lost if it does not.
+		select {
+		case <-s.checksumsDone:
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			s.logger.Warning("The checksums did not stop in time.")
 		}
 	}
 

@@ -122,6 +122,8 @@ type (
 		ThumbPregenEnabled(ctx context.Context) bool
 		// AdminAlertsEnabled returns true if admins are told when the server needs help (Fylvo).
 		AdminAlertsEnabled(ctx context.Context) bool
+		// ChecksumsEnabled returns true if checksums of files are kept (Fylvo).
+		ChecksumsEnabled(ctx context.Context) bool
 		// FFMpegPath returns the path of ffmpeg executable.
 		FFMpegPath(ctx context.Context) string
 		// FFMpegThumbGeneratorEnabled returns true if ffmpeg thumb generator is enabled.
@@ -545,6 +547,10 @@ func (s *settingProvider) ThumbPregenEnabled(ctx context.Context) bool {
 
 func (s *settingProvider) AdminAlertsEnabled(ctx context.Context) bool {
 	return s.getBoolean(ctx, "admin_alerts_enabled", true)
+}
+
+func (s *settingProvider) ChecksumsEnabled(ctx context.Context) bool {
+	return s.getBoolean(ctx, "fylvo_checksums_enabled", false)
 }
 
 func (s *settingProvider) TempPath(ctx context.Context) string {
