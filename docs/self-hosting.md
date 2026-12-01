@@ -124,7 +124,7 @@ bash -euc '
   B=$HOME/fylvo-backup-$(date +%F-%H%M%S).tar.gz
   docker compose stop fylvo
   trap "docker compose start fylvo" EXIT
-  sudo sh -c "umask 077 && tar -czf $B.part --exclude=fylvo/data/search-index -C $HOME fylvo && mv $B.part $B"
+  sudo sh -c "umask 077 && tar -czf $B.part -C $HOME fylvo && mv $B.part $B"
   echo "Backup: $B"
 '
 ```
@@ -296,8 +296,7 @@ right to list each of these folders.
 The index is in `data/search-index`, apart from the database, and needs about four times as much space as
 the text in the files. It holds that text, so protect it like the files. A hit is shown only while the size and the date of its file on the disk are those
 that were read. A backup does not need it
-(the one of step 3 leaves it out, and the folder is marked with `CACHEDIR.TAG`): if it is missing,
-Fylvo makes it again. Indexing stops while less than
+(the folder is marked with `CACHEDIR.TAG`): if it is missing, Fylvo makes it again. Indexing stops while less than
 1 GB of disk space is free or the index takes more than a quarter of the space that it and the free
 space are together, and for 15 minutes at a time when a storage does not answer. Copies come
 in and the text of deleted files leaves the index within a day, not while indexing is paused. Switching the

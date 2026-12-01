@@ -147,7 +147,8 @@ func ensureLocalSearch(l logging.Logger, client *ent.Client, ctx context.Context
 	}
 	if n == 0 {
 		l.Info("Adding the setting %q.", LocalSearchPausedSetting)
-		if err := client.Setting.Create().SetName(LocalSearchPausedSetting).SetValue("0").Exec(ctx); err != nil {
+		// Another instance with the same database may have added it just now.
+		if err := client.Setting.Create().SetName(LocalSearchPausedSetting).SetValue("0").Exec(ctx); err != nil && !ent.IsConstraintError(err) {
 			return fmt.Errorf("failed to add setting %q: %w", LocalSearchPausedSetting, err)
 		}
 	}
