@@ -51,6 +51,32 @@ docker compose up -d && sudo systemctl reload caddy
   `X-Forwarded-For` and `X-Forwarded-Proto`, allow WebSockets, and do not limit the size of
   request bodies (uploads come in chunks, but WebDAV clients send whole files).
 
+**While Fylvo starts** (after an update the database may be migrated first) it already answers:
+browsers get a page that reloads itself until the server is ready. Everything else (apps, WebDAV)
+gets no answer, as while nothing listens (the container is being replaced): then the proxy answers.
+It must do so with 502, 503 or 504, never with 200 or 404: the apps try again after a 5xx, while any other answer is taken as the
+server's word. Caddy and nginx answer 502 by themselves. Traefik does when the address is written
+down (file provider). When it finds the container by its labels, it answers 404 while the container
+does not run, and also while Docker calls it starting or unhealthy: leave the `healthcheck` of
+`docker-compose.yml` out there. To show people a page instead, keep the status and leave the API
+and WebDAV alone, with Caddy:
+
+```caddy
+cloud.example.com {
+	reverse_proxy 127.0.0.1:5212
+	handle_errors 502 503 504 {
+		@page header Accept *text/html*
+		header Retry-After 5
+		header @page Content-Type "text/html; charset=utf-8"
+		respond @page `<!doctype html><meta http-equiv="refresh" content="5"><title>Fylvo is starting</title><p>Fylvo is starting.` {err.status_code}
+		respond "" {err.status_code}
+	}
+}
+```
+
+Only what the proxy itself could not reach goes through `handle_errors`; Fylvo's own answers pass
+unchanged.
+
 ## 2. Office in the browser
 
 Fylvo has two office engines. Files open in the default one; the other is under "Open with".
@@ -184,6 +210,14 @@ docker compose up -d
 The image tag `1` in `docker-compose.yml` follows all 1.x releases. A new major version (2.x) is
 announced in the [release notes](https://github.com/svenbuild/fylvo/releases) with the steps it
 needs; you switch to it by changing the tag. With office, add `--profile office` to both commands.
+
+**Health.** `/healthz` answers without a login and without details: 200 (`ok`, or `starting` while
+Fylvo starts) or 503 (`unhealthy`) when for longer than a minute the database does not answer, the
+data folder cannot be written or its disk has no free block. A start that takes longer than an hour
+also counts as unhealthy; nothing is ended because of it, a long migration goes on.
+`docker-compose.yml` has it checked every 30 seconds with `healthcheck.sh` of the image (add the
+lines to an older file of yours), `docker ps` shows the result. Docker alone restarts
+nothing because of it.
 
 ## 5. Connect the apps
 
