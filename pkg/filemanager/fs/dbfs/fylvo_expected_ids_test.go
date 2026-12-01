@@ -3,6 +3,7 @@ package dbfs
 import (
 	"context"
 	"fmt"
+	"path"
 	"testing"
 	"time"
 
@@ -542,6 +543,22 @@ func TestAReplacedTargetRefusesEverything(t *testing.T) {
 			requireCode(t, changes[name](ctx, slow, []*fs.URI{e.uri(expDoc), e.uri(expOther)}), serializer.CodeConflict)
 			require.Equal(t, other, e.state(expOther))
 			e.requireNames("cloudreve://my/Shared/sub")
+		})
+	}
+}
+
+// A member whose right is taken away in the same moment a file changes moves nothing at all.
+func TestAChangeInAShareRefusesEverything(t *testing.T) {
+	for _, name := range []string{"move", "copy"} {
+		t.Run(name, func(t *testing.T) {
+			e := newSharedFolderEnv(t)
+			e.upload(e.as(e.owner), expOther, 1)
+			other := e.state(expOther)
+			doc, second := e.shared("/doc.txt"), e.shared("/"+path.Base(expOther))
+			ctx := e.expecting(map[string]int{doc.String(): e.id(expDoc), second.String(): e.id(expOther)})
+			slow := e.asInterleaved(e.editor, "doc.txt", func() { e.replace("renamed") })
+			requireCode(t, changes[name](ctx, slow, []*fs.URI{doc, second}), serializer.CodeConflict)
+			require.Equal(t, other, e.state(expOther))
 		})
 	}
 }

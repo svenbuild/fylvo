@@ -95,7 +95,7 @@ func (f *DBFS) PatchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.Me
 	})
 	ls, err := f.acquireByPath(ctx, -1, f.user, true, fs.LockApp(fs.ApplicationUpdateMetadata), lockTargets...)
 	defer func() { _ = f.Release(ctx, ls) }()
-	if targets, err = keepUnchanged(ctx, err, targets, addresses, ae); err != nil {
+	if targets, err = f.keepUnchanged(ctx, err, targets, addresses, ae); err != nil {
 		return err
 	}
 	if len(targets) == 0 {

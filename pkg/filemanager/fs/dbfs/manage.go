@@ -231,7 +231,7 @@ func (f *DBFS) Rename(ctx context.Context, path *fs.URI, newName string) (fs.Fil
 		&LockByPath{target.Uri(true), target, target.Type(), ""})
 	defer func() { _ = f.Release(ctx, ls) }()
 	if err != nil {
-		rest, err := keepUnchanged(ctx, err, []*File{target}, map[*File]*fs.URI{target: path}, serializer.NewAggregateError())
+		rest, err := f.keepUnchanged(ctx, err, []*File{target}, map[*File]*fs.URI{target: path}, serializer.NewAggregateError())
 		if err == nil && len(rest) == 0 {
 			err = ErrOtherFile
 		}
@@ -330,7 +330,7 @@ func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 	})
 	ls, err := f.acquireByPath(ctx, -1, f.user, false, fs.LockApp(fs.ApplicationSoftDelete), lockTargets...)
 	defer func() { _ = f.Release(ctx, ls) }()
-	if targets, err = keepUnchanged(ctx, err, targets, addresses, ae); err != nil {
+	if targets, err = f.keepUnchanged(ctx, err, targets, addresses, ae); err != nil {
 		return err
 	}
 	if len(targets) == 0 {
@@ -456,7 +456,7 @@ func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([
 	})
 	ls, err := f.acquireByPath(ctx, -1, f.user, false, fs.LockApp(fs.ApplicationDelete), lockTargets...)
 	defer func() { _ = f.Release(ctx, ls) }()
-	if targets, err = keepUnchanged(ctx, err, targets, addresses, ae); err != nil {
+	if targets, err = f.keepUnchanged(ctx, err, targets, addresses, ae); err != nil {
 		return nil, nil, err
 	}
 	if len(targets) == 0 {
@@ -762,7 +762,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 		ls, err := f.acquireByPath(ctx, -1, f.user, false, fs.LockApp(fs.ApplicationMoveCopy), allLockTargets...)
 		defer func() { _ = f.Release(ctx, ls) }()
 		checked := targets
-		if targets, err = keepUnchanged(ctx, err, targets, addresses, ae); err != nil {
+		if targets, err = f.keepUnchanged(ctx, err, targets, addresses, ae, destination); err != nil {
 			return nil, err
 		}
 		plan.drop(checked, targets)
@@ -784,7 +784,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 		// Fylvo: the sources of a copy are not locked.
 		if isCopy && len(expectedIDs(ctx)) > 0 {
 			checked = targets
-			targets, err = keepUnchanged(ctx, ensureConsistency(ctx, fc, targets...), targets, addresses, ae)
+			targets, err = f.keepUnchanged(ctx, ensureConsistency(ctx, fc, targets...), targets, addresses, ae, destination)
 			if err != nil {
 				_ = inventory.Rollback(tx)
 				return nil, err

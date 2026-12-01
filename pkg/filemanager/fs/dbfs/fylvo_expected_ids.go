@@ -87,11 +87,17 @@ func (c changedFiles) Error() string {
 
 // keepUnchanged takes the files a client named, and err says have changed, out of targets and
 // adds their answers to ae. addresses are those of the targets. When anything else changed, as
-// the destination or a file without an id, err stays the answer to everything.
-func keepUnchanged(ctx context.Context, err error, targets []*File, addresses map[*File]*fs.URI, ae *serializer.AggregateError) ([]*File, error) {
+// the destination or a file without an id, err stays the answer to everything. So it does in
+// folders of somebody else: who took a right away and changed a file in one go has the last word.
+func (f *DBFS) keepUnchanged(ctx context.Context, err error, targets []*File, addresses map[*File]*fs.URI, ae *serializer.AggregateError, others ...*File) ([]*File, error) {
 	var changed changedFiles
 	if !errors.As(err, &changed) {
 		return targets, err
+	}
+	for _, file := range append(others, targets...) {
+		if file.OwnerID() != f.user.ID {
+			return nil, err
+		}
 	}
 
 	rest := make([]*File, 0, len(targets))
