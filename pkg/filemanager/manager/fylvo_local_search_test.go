@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudreve/Cloudreve/v4/ent/storagepolicy"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
@@ -240,6 +241,56 @@ func TestLocalSearchIndexesOnlyLocalFiles(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, status.Available)
 	require.Equal(t, 1, status.Files)
+}
+
+func TestLocalSearchFollowsNoLinkInThePath(t *testing.T) {
+	// The folder of the storage itself is behind a link.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	real := filepath.Join(dir, "real")
+	require.NoError(t, os.Mkdir(real, 0700))
+	link := filepath.Join(dir, "uploads")
+	require.NoError(t, os.Symlink(real, link))
+	e := newSearchEnv(t)
+	_, err = e.client.StoragePolicy.Update().Where(storagepolicy.Type(types.PolicyTypeLocal)).SetDirNameRule(link + "/{uid}/{path}").Save(e.ctx)
+	require.NoError(t, err)
+	require.NoError(t, e.kv.DeleteAll())
+	e.put("fine/a.txt", "erlaubt", nil)
+
+	// A folder that was replaced by a link out of the storage, and one to another folder in it.
+	for name, to := range map[string]string{"out": filepath.Join(dir, "elsewhere"), "in": filepath.Join(real, "2", "private"),
+		"near": filepath.Join(real, "1", "private")} {
+		source := util.RelativePath(e.put(name+"/a.txt", "erlaubt", nil).PrimaryEntity().Source())
+		require.True(t, strings.HasPrefix(source, link), source)
+		require.NoError(t, os.MkdirAll(to, 0700))
+		require.NoError(t, os.Rename(source, filepath.Join(to, filepath.Base(source))))
+		require.NoError(t, os.WriteFile(filepath.Join(to, filepath.Base(source)), []byte("fremd"), 0600))
+		require.NoError(t, os.Remove(filepath.Dir(source)))
+		if name != "out" {
+			to, err = filepath.Rel(filepath.Join(real, "1"), to)
+			require.NoError(t, err)
+		}
+		require.NoError(t, os.Symlink(to, filepath.Dir(source)))
+		content, err := os.ReadFile(source)
+		require.NoError(t, err)
+		require.Equal(t, "fremd", string(content))
+	}
+
+	// What lies elsewhere, as an imported file, is read if there is no link on the way.
+	library := filepath.Join(dir, "library")
+	require.NoError(t, os.Mkdir(library, 0700))
+	require.NoError(t, os.Symlink(library, filepath.Join(dir, "link")))
+	require.NoError(t, os.WriteFile(filepath.Join(library, "b.txt"), []byte("importiert"), 0600))
+	for name, source := range map[string]string{"b.txt": "library/b.txt", "c.txt": "link/b.txt"} {
+		file := e.put(name, "nichts", nil)
+		require.NoError(t, e.client.Entity.UpdateOneID(file.PrimaryEntityID()).SetSource(filepath.Join(dir, source)).Exec(e.ctx))
+	}
+
+	e.walk()
+	require.Equal(t, []string{"/fine/a.txt"}, e.found("erlaubt"))
+	require.Empty(t, e.found("fremd"))
+	require.Equal(t, []string{"/b.txt"}, e.found("importiert"))
+	require.Equal(t, 2, e.indexed())
 }
 
 func TestLocalSearchOnlyDoesWhatChanged(t *testing.T) {

@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -476,7 +478,7 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 
 // one indexes one file. Errors are those of the index; a file that cannot be read is none.
 func (p *localSearch) one(ctx context.Context, x *localindex.Index, f inventory.SearchableFile, tries int) error {
-	source, err := openRegular(util.RelativePath(f.Source))
+	source, err := openRegular(util.RelativePath(f.Root), util.RelativePath(f.Source))
 	if err != nil {
 		// Tried again with every walk.
 		p.l.Debug("File %d is not there to be indexed: %s", f.ID, err)
@@ -505,16 +507,49 @@ func (p *localSearch) one(ctx context.Context, x *localindex.Index, f inventory.
 	return x.Put(ctx, doc, text)
 }
 
-// openRegular opens a file, but nothing a symbolic link leads to and no device.
-func openRegular(path string) (*os.File, error) {
-	before, err := os.Lstat(path)
+// openRegular opens a file, but no device and nothing a symbolic link leads to. The folder of the
+// storage may lie behind links, what is in it must not. What is stored elsewhere (imported files) must
+// have none in its whole path.
+func openRegular(root, path string) (*os.File, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if path, err = filepath.Abs(path); err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		root = filepath.VolumeName(path) + string(filepath.Separator)
+		if rel, err = filepath.Rel(root, path); err != nil {
+			return nil, err
+		}
+	}
+
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	names := strings.Split(rel, string(filepath.Separator))
+	for _, name := range names[:len(names)-1] {
+		next, err := openFolder(dir, name)
+		_ = dir.Close()
+		if err != nil {
+			return nil, err
+		}
+		dir = next
+	}
+	defer dir.Close()
+
+	name := names[len(names)-1]
+	before, err := dir.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
 	if !before.Mode().IsRegular() {
 		return nil, fmt.Errorf("%q is no regular file", path)
 	}
-	f, err := os.Open(path)
+	f, err := dir.Open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -523,4 +558,24 @@ func openRegular(path string) (*os.File, error) {
 		return nil, fmt.Errorf("%q was replaced", path)
 	}
 	return f, nil
+}
+
+// openFolder opens a folder in dir that is no link. A root alone follows those that stay inside of it.
+func openFolder(dir *os.Root, name string) (*os.Root, error) {
+	before, err := dir.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.IsDir() {
+		return nil, fmt.Errorf("%q is no folder", name)
+	}
+	next, err := dir.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	if opened, err := next.Stat("."); err != nil || !os.SameFile(before, opened) {
+		_ = next.Close()
+		return nil, fmt.Errorf("%q was replaced", name)
+	}
+	return next, nil
 }

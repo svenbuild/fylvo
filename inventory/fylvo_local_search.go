@@ -3,6 +3,8 @@ package inventory
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/entity"
@@ -26,6 +28,8 @@ type SearchableFile struct {
 	OwnerID int
 	Name    string
 	Source  string
+	// Root is the folder of the storage, above the parts of it that differ from file to file.
+	Root string
 	// Version is another one whenever the content is. It also tells files apart that got the same
 	// id, after an older backup of the database was restored.
 	Version string
@@ -102,6 +106,7 @@ func (f *fileClient) searchable(ctx context.Context, files []*ent.File) ([]Searc
 			entity.UploadSessionIDIsNil(),
 			entity.HasStoragePolicyWith(storagepolicy.Type(types.PolicyTypeLocal)),
 		).
+		WithStoragePolicy().
 		All(ctx)
 	if err != nil {
 		return nil, err
@@ -111,15 +116,25 @@ func (f *fileClient) searchable(ctx context.Context, files []*ent.File) ([]Searc
 	res := make([]SearchableFile, 0, len(files))
 	for _, item := range files {
 		e, ok := byID[item.PrimaryEntity]
-		if !ok || item.IsSymbolic || e.Size == 0 || e.Props != nil && e.Props.EncryptMetadata != nil {
+		if !ok || item.IsSymbolic || e.Edges.StoragePolicy == nil || e.Size == 0 || e.Props != nil && e.Props.EncryptMetadata != nil {
 			continue
 		}
 		res = append(res, SearchableFile{
 			ID: item.ID, OwnerID: item.OwnerID, Name: item.Name, Source: e.Source,
+			Root:    storageRoot(e.Edges.StoragePolicy.DirNameRule),
 			Version: fmt.Sprintf("%d.%d.%d", e.ID, e.Size, e.CreatedAt.UnixNano()),
 		})
 	}
 	return res, nil
+}
+
+// storageRoot returns the part of a naming rule before the first folder with a variable in it.
+func storageRoot(rule string) string {
+	rule, _, variable := strings.Cut(filepath.ToSlash(rule), "{")
+	if !variable {
+		return rule
+	}
+	return rule[:strings.LastIndex(rule, "/")+1]
 }
 
 // ensureLocalSearch adds the setting to installations from before it.
