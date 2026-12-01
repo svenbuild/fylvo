@@ -6,7 +6,6 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/samber/lo"
 )
 
 // Fylvo: a change can name the file it means. An address with an expected id stands for that
@@ -56,6 +55,11 @@ func expectedIDs(ctx context.Context) ExpectedIDs {
 	return ids
 }
 
+func expectedVersions(ctx context.Context) ExpectedIDs {
+	versions, _ := ctx.Value(expectedVersionsCtx{}).(ExpectedIDs)
+	return versions
+}
+
 // getExpectedFile is getFileByPath for a file that is going to be changed.
 func (f *DBFS) getExpectedFile(ctx context.Context, navigator Navigator, path *fs.URI) (*File, error) {
 	file, err := f.getFileByPath(ctx, navigator, path)
@@ -63,117 +67,58 @@ func (f *DBFS) getExpectedFile(ctx context.Context, navigator Navigator, path *f
 		return nil, err
 	}
 
-	if id, ok := expectedIDs(ctx)[expectedKey(path)]; ok && (file == nil || file.ID() != id) {
+	key := expectedKey(path)
+	if id, ok := expectedIDs(ctx)[key]; ok && (file == nil || file.ID() != id) {
 		return nil, ErrOtherFile
+	}
+	if version, ok := expectedVersions(ctx)[key]; ok && (file == nil || file.PrimaryEntityID() != version) {
+		return nil, fs.ErrStaleVersion
 	}
 	return file, nil
 }
 
-// changedFiles are the ids of files that changed, or lie in something that changed, after they
-// were read. It is the cause of an ErrModified.
-type changedFiles map[int]bool
+// changedFiles are files, by id, that changed after they were read, with the answer for a client
+// that named them. It is the cause of an ErrModified.
+type changedFiles map[int]error
 
 func (c changedFiles) Error() string {
 	return "files have been modified before lock acquisition"
 }
 
-// staleAddresses are the addresses of files that have another version than the expected one.
-type staleAddresses []*fs.URI
-
-func (s staleAddresses) Error() string {
-	return "files have another version now"
-}
-
-// checkVersions reads the files with an expected version again, under their locks: a version
-// saved before the lock is seen, one saved later needs the lock. What was refused before is left out.
-func (f *DBFS) checkVersions(ctx context.Context, path []*fs.URI, refused *serializer.AggregateError, capabilities ...NavigatorCapability) error {
-	versions, _ := ctx.Value(expectedVersionsCtx{}).(ExpectedIDs)
-	var stale staleAddresses
-	for _, p := range path {
-		version, ok := versions[expectedKey(p)]
-		if _, done := refused.Raw()[p.String()]; !ok || done {
-			continue
-		}
-		navigator, err := f.getNavigator(ctx, p, capabilities...)
-		if err != nil {
-			return err
-		}
-		file, err := f.getExpectedFile(ctx, navigator, p)
-		if err != nil {
-			return err
-		}
-		if file.PrimaryEntityID() != version {
-			stale = append(stale, p)
-		}
-	}
-	if len(stale) > 0 {
-		return stale
-	}
-	return nil
-}
-
-// refuseChanged takes the addresses out of path whose expected file err names as changed.
-func refuseChanged(ctx context.Context, path []*fs.URI, err error) (rest, refused []*fs.URI) {
+// keepUnchanged takes the files a client named, and err says have changed, out of targets and
+// adds their answers to ae. addresses are those of the targets. When anything else changed, as
+// the destination or a file without an id, err stays the answer to everything.
+func keepUnchanged(ctx context.Context, err error, targets []*File, addresses map[*File]*fs.URI, ae *serializer.AggregateError) ([]*File, error) {
 	var changed changedFiles
-	errors.As(err, &changed)
-	for _, p := range path {
-		if id, ok := expectedIDs(ctx)[expectedKey(p)]; ok && changed[id] {
-			refused = append(refused, p)
-		} else {
-			rest = append(rest, p)
+	if !errors.As(err, &changed) {
+		return targets, err
+	}
+
+	rest := make([]*File, 0, len(targets))
+	refused := make(map[*File]error)
+	known := make(map[int]bool)
+	for _, target := range targets {
+		answer, isChanged := changed[target.ID()]
+		known[target.ID()] = true
+		key := expectedKey(addresses[target])
+		_, hasID := expectedIDs(ctx)[key]
+		_, hasVersion := expectedVersions(ctx)[key]
+		switch {
+		case !isChanged, answer == fs.ErrStaleVersion && !hasVersion:
+			rest = append(rest, target)
+		case answer == ErrOtherFile && !hasID:
+			return nil, err
+		default:
+			refused[target] = answer
 		}
 	}
-	return rest, refused
-}
-
-// eachExpected runs a change of path. Nothing was done when a file changed before it was locked:
-// its address is refused and the change runs again for the others.
-func eachExpected(ctx context.Context, path []*fs.URI, run func(path []*fs.URI) error) error {
-	ae := serializer.NewAggregateError()
-	for {
-		err := run(path)
-		rest, refused := refuseChanged(ctx, path, err)
-		for _, p := range refused {
-			ae.Add(p.String(), ErrOtherFile)
+	for id := range changed {
+		if !known[id] {
+			return nil, err
 		}
-		var stale staleAddresses
-		if errors.As(err, &stale) {
-			rest, refused = lo.Without(path, stale...), stale
-			for _, p := range stale {
-				ae.Add(p.String(), fs.ErrStaleVersion)
-			}
-		}
-		if len(refused) > 0 && len(rest) > 0 {
-			path = rest
-			continue
-		}
-		if len(refused) == 0 && err != nil && !ae.Merge(err) {
-			return err
-		}
-		return ae.Aggregate()
 	}
-}
-
-func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
-	return eachExpected(ctx, path, func(path []*fs.URI) error { return f.softDelete(ctx, path...) })
-}
-
-func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) (stale []fs.Entity, diff *fs.IndexDiff, err error) {
-	err = eachExpected(ctx, path, func(path []*fs.URI) (err error) {
-		stale, diff, err = f.delete(ctx, path, opts...)
-		return err
-	})
-	return stale, diff, err
-}
-
-func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCopy bool, opts ...fs.Option) (diff *fs.IndexDiff, err error) {
-	err = eachExpected(ctx, path, func(path []*fs.URI) (err error) {
-		diff, err = f.moveOrCopy(ctx, path, dst, isCopy, opts...)
-		return err
-	})
-	return diff, err
-}
-
-func (f *DBFS) PatchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.MetadataPatch) error {
-	return eachExpected(ctx, path, func(path []*fs.URI) error { return f.patchMetadata(ctx, path, metas...) })
+	for target, answer := range refused {
+		ae.Add(addresses[target].String(), answer)
+	}
+	return rest, nil
 }

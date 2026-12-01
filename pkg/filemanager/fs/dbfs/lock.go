@@ -259,6 +259,8 @@ func ensureConsistency(ctx context.Context, fc inventory.FileClient, files ...*F
 	if len(expectedIDs(ctx)) == 0 {
 		same = lo.MapValues(uniqueFiles, func(*File, int) bool { return true })
 	}
+	// Fylvo: the versions now, for a request that names them.
+	entities := make(map[int]int)
 	for page >= 0 {
 		files, next, err := fc.GetByIDs(ctx, fileIds, page)
 		if err != nil {
@@ -271,6 +273,9 @@ func ensureConsistency(ctx context.Context, fc inventory.FileClient, files ...*F
 				file.FileChildren == latest.FileChildren &&
 				file.OwnerID == latest.OwnerID &&
 				file.Type == latest.Type
+			if len(expectedVersions(ctx)) > 0 {
+				entities[file.ID] = file.PrimaryEntity
+			}
 		}
 
 		page = next
@@ -280,8 +285,11 @@ func ensureConsistency(ctx context.Context, fc inventory.FileClient, files ...*F
 	for _, file := range files {
 		for root := file; root != nil; root = root.Parent {
 			if !same[root.Model.ID] {
-				changed[file.ID()] = true
+				changed[file.ID()] = ErrOtherFile
 			}
+		}
+		if entity, ok := entities[file.ID()]; ok && changed[file.ID()] == nil && entity != file.PrimaryEntityID() {
+			changed[file.ID()] = fs.ErrStaleVersion
 		}
 	}
 	if len(changed) > 0 {

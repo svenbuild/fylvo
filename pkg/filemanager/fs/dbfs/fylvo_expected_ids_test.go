@@ -524,3 +524,24 @@ func TestSavesNameTheirFile(t *testing.T) {
 	// A client that names no file, as before.
 	require.NoError(t, save(0, e.version(expDoc)))
 }
+
+// The target is replaced by another folder of its name: nothing goes into that one.
+func TestAReplacedTargetRefusesEverything(t *testing.T) {
+	for _, name := range []string{"move", "copy"} {
+		t.Run(name, func(t *testing.T) {
+			e := newSharedFolderEnv(t)
+			e.upload(e.as(e.owner), expOther, 1)
+			other := e.state(expOther)
+			ctx := e.expecting(map[string]int{expDoc: e.id(expDoc), expOther: e.id(expOther)})
+			slow := e.asInterleaved(e.owner, "doc.txt", func() {
+				e.replace("renamed")
+				require.NoError(t, e.rename(e.as(e.owner), "cloudreve://my/Shared/sub", "before"))
+				_, err := e.as(e.owner).Create(e.ctx, e.uri("cloudreve://my/Shared/sub"), types.FileTypeFolder)
+				require.NoError(t, err)
+			})
+			requireCode(t, changes[name](ctx, slow, []*fs.URI{e.uri(expDoc), e.uri(expOther)}), serializer.CodeConflict)
+			require.Equal(t, other, e.state(expOther))
+			e.requireNames("cloudreve://my/Shared/sub")
+		})
+	}
+}

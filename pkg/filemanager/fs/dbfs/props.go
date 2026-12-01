@@ -54,9 +54,10 @@ func (f *DBFS) PatchProps(ctx context.Context, uri *fs.URI, props *types.FilePro
 	return nil
 }
 
-func (f *DBFS) patchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.MetadataPatch) error {
+func (f *DBFS) PatchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.MetadataPatch) error {
 	ae := serializer.NewAggregateError()
 	targets := make([]*File, 0, len(path))
+	addresses := make(map[*File]*fs.URI, len(path))
 	for _, p := range path {
 		navigator, err := f.getNavigator(ctx, p, NavigatorCapabilityUpdateMetadata, NavigatorCapabilityLockFile)
 		if err != nil {
@@ -81,6 +82,7 @@ func (f *DBFS) patchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.Me
 		}
 
 		targets = append(targets, target)
+		addresses[target] = p
 	}
 
 	if len(targets) == 0 {
@@ -93,8 +95,11 @@ func (f *DBFS) patchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.Me
 	})
 	ls, err := f.acquireByPath(ctx, -1, f.user, true, fs.LockApp(fs.ApplicationUpdateMetadata), lockTargets...)
 	defer func() { _ = f.Release(ctx, ls) }()
-	if err != nil {
+	if targets, err = keepUnchanged(ctx, err, targets, addresses, ae); err != nil {
 		return err
+	}
+	if len(targets) == 0 {
+		return ae.Aggregate()
 	}
 
 	metadataMap := make(map[string]string)
