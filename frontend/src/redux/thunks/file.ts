@@ -1573,7 +1573,7 @@ export function getEntityContent(file: FileResponse, version?: string): AppThunk
         throw new Error(`Failed to load file, response code ${data.status}`);
       }
 
-      return data.arrayBuffer();
+      return await data.arrayBuffer();
     } catch (e) {
       enqueueSnackbar({
         message: i18next.t("application:fileManager.failedToLoadFile", {
@@ -1582,7 +1582,8 @@ export function getEntityContent(file: FileResponse, version?: string): AppThunk
         variant: "error",
         action: DefaultCloseAction,
       });
-      return new ArrayBuffer(0);
+      // Fylvo: never an empty file instead, an editor would save over the one that is there.
+      throw e;
     }
   };
 }

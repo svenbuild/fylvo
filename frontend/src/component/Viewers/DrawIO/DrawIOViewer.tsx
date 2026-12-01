@@ -114,6 +114,10 @@ const DrawIOViewer = () => {
       case "init":
         try {
           const content = await dispatch(getEntityContent(viewerState.file, viewerState.version));
+          // Fylvo: only into the editor that asked for it.
+          if (frame.current?.contentWindow !== e.source) {
+            break;
+          }
           const contentStr = new TextDecoder().decode(content);
           pp.current?.contentWindow?.postMessage(
             JSON.stringify({
@@ -139,8 +143,10 @@ const DrawIOViewer = () => {
           if (supportUpdate.current) {
             pp.current?.contentWindow?.postMessage(JSON.stringify({ action: "remoteInvokeReady" }), "*");
           }
-        } catch (e) {
-          onClose();
+        } catch (_err) {
+          if (frame.current?.contentWindow === e.source) {
+            onClose();
+          }
         }
         break;
     }

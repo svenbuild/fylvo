@@ -11,9 +11,13 @@ export interface LoadAnewOptions {
   notice?: string;
 }
 
+// Added before any other: the listeners of the window are called in the order they were added.
+let leaving = false;
+window.addEventListener("beforeunload", (e) => leaving && e.stopImmediatePropagation(), { capture: true });
+
 export const loadAnew = (url?: string, { agreed, notice }: LoadAnewOptions = {}) => {
   if (agreed) {
-    window.addEventListener("beforeunload", (e) => e.stopImmediatePropagation(), { capture: true });
+    leaving = true;
   }
   if (notice) {
     try {

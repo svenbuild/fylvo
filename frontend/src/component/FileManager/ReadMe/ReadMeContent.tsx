@@ -36,6 +36,7 @@ const ReadMeContent = () => {
           setLoading(false);
         })
         .catch(() => {
+          setValue("");
           setLoading(false);
         });
     }

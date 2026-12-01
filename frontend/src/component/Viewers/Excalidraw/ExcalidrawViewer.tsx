@@ -53,6 +53,8 @@ const ExcalidrawViewer = () => {
   const lastChange = useRef<string | undefined>(undefined);
   // The state that is stored: as first reported after loading, or as saved.
   const stored = useRef<string | undefined>(undefined);
+  // Fylvo: counts openings and closings, so a late answer changes nothing in the next drawing.
+  const opened = useRef(0);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const saveFunction = useRef(() => {});
 
@@ -62,19 +64,26 @@ const ExcalidrawViewer = () => {
     }
 
     setLoaded(false);
+    const of = opened.current;
     dispatch(getEntityContent(viewerState.file, viewerState.version))
       .then((res) => {
+        if (of != opened.current) {
+          return;
+        }
         const content = new TextDecoder().decode(res);
         setValue(content);
         setChangedValue(content);
         setLoaded(true);
       })
       .catch(() => {
-        onClose();
+        if (of == opened.current) {
+          onClose();
+        }
       });
   }, [viewerState]);
 
   useEffect(() => {
+    opened.current++;
     if (!viewerState || !viewerState.open) {
       return;
     }

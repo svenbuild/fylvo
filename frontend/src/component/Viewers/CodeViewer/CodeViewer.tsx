@@ -129,8 +129,13 @@ const CodeViewer = () => {
 
       setLoaded(false);
       setOptionAnchorEl(null);
+      // Fylvo: an answer that comes after the editor was closed changes nothing in the next one.
+      const of = draft.opened();
       dispatch(getEntityContent(viewerState.file, viewerState.version))
         .then((res) => {
+          if (of != draft.opened()) {
+            return;
+          }
           const content = new TextDecoder(charset).decode(res);
           const kept = opened ? draft.open(content) : undefined;
           setValue(kept ?? content);
@@ -138,7 +143,9 @@ const CodeViewer = () => {
           setLoaded(true);
         })
         .catch(() => {
-          closeViewer();
+          if (of == draft.opened()) {
+            closeViewer();
+          }
         });
     },
     [viewerState, closeViewer],

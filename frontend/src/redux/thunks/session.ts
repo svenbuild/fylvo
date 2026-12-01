@@ -21,11 +21,11 @@ export function confirmLeaving(): AppThunk<Promise<void>> {
   };
 }
 
-// Fylvo: a place on this site.
+// Fylvo: a place on this site, as the complete address that was checked: its path alone can lead elsewhere (//).
 const ownPage = (url: string | null): string | undefined => {
   try {
-    const { origin, pathname, search, hash } = new URL(url ?? "", window.location.origin);
-    return url && origin == window.location.origin ? pathname + search + hash : undefined;
+    const { href } = new URL(url ?? "", window.location.origin);
+    return url && href.startsWith(window.location.origin + "/") ? href : undefined;
   } catch (e) {
     return undefined;
   }
