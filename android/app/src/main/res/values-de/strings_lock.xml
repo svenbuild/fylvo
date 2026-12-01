@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fylvo: the app lock (data/AppLock.kt). -->
+<resources>
+    <string name="app_lock">App-Sperre</string>
+    <string name="app_lock_hint">Öffnet Fylvo nur mit Fingerabdruck, Gesicht oder der PIN des Handys. Die App-Übersicht zeigt keine Inhalte, Bildschirmfotos sind gesperrt. Solange Fylvo gesperrt ist, bekommen andere Apps und die Dateiauswahl von Android keine Fylvo-Dateien.</string>
+    <string name="app_lock_delay">Sperren nach dem Verlassen</string>
+    <string name="app_lock_at_once">Sofort</string>
+    <plurals name="app_lock_minutes">
+        <item quantity="one">Nach %1$d Minute</item>
+        <item quantity="other">Nach %1$d Minuten</item>
+    </plurals>
+    <string name="app_lock_no_screen_lock">Die App-Sperre nutzt die Displaysperre des Handys, es ist aber keine eingerichtet. Richte zuerst eine PIN, ein Muster oder ein Passwort ein.</string>
+    <string name="app_lock_gone">Dieses Handy hat keine Displaysperre mehr. Richte eine ein, um Fylvo zu öffnen.</string>
+    <string name="app_lock_set_up">Displaysperre einrichten</string>
+    <string name="app_lock_locked">Fylvo ist gesperrt</string>
+    <string name="app_lock_unlock">Entsperren</string>
+    <string name="app_lock_prompt">Fylvo entsperren</string>
+    <string name="app_lock_prompt_off">App-Sperre ausschalten</string>
+</resources>

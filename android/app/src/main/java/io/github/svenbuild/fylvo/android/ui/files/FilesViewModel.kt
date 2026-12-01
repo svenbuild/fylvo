@@ -2048,7 +2048,7 @@ class FilesViewModel(
      * Fylvo: "Bearbeiten": makes (or reopens) the working copy of [file], then [open] hands it to an
      * editor. Not offered for a copy that is not the current version yet.
      */
-    fun startEditing(file: FileObject, open: (File) -> Unit) {
+    fun startEditing(file: FileObject, open: suspend (File) -> Unit) {
         viewModelScope.launch {
             // Fylvo 1.6: a file not kept offline gets its working copy from the server first.
             val standalone = !_state.value.isOffline(file) && _state.value.editOf(file) == null

@@ -462,7 +462,8 @@ private fun TwoFaSetup(secret: String, email: String, onDone: () -> Unit, onCanc
     DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        // The app lock needs it on every page.
+        onDispose { if (!app.appLock.enabled.value) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
     BackHandler(onBack = onCancel)
     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {

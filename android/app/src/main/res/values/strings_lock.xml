@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fylvo: the app lock (data/AppLock.kt). -->
+<resources>
+    <string name="app_lock">App lock</string>
+    <string name="app_lock_hint">Opens Fylvo only with fingerprint, face or the phone\'s PIN. The app overview shows no content, and screenshots are blocked. While Fylvo is locked, other apps and Android\'s file picker get none of its files.</string>
+    <string name="app_lock_delay">Lock after leaving the app</string>
+    <string name="app_lock_at_once">At once</string>
+    <plurals name="app_lock_minutes">
+        <item quantity="one">After %1$d minute</item>
+        <item quantity="other">After %1$d minutes</item>
+    </plurals>
+    <string name="app_lock_no_screen_lock">The app lock uses the screen lock of this phone, and none is set up. Set up a PIN, pattern or password first.</string>
+    <string name="app_lock_gone">This phone has no screen lock any more. Set one up to open Fylvo.</string>
+    <string name="app_lock_set_up">Set up screen lock</string>
+    <string name="app_lock_locked">Fylvo is locked</string>
+    <string name="app_lock_unlock">Unlock</string>
+    <string name="app_lock_prompt">Unlock Fylvo</string>
+    <string name="app_lock_prompt_off">Turn off the app lock</string>
+</resources>

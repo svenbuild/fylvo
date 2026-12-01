@@ -72,6 +72,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -446,9 +447,17 @@ fun FilesScreen(
     }
 
 
+    /** Fylvo: with the app lock another app opens only after the unlock, and not after a sign-out meanwhile. */
+    suspend fun unlocked(): Boolean {
+        val tag = app.sessionManager.sessionTag()
+        app.appLock.awaitUnlock()
+        return app.sessionManager.isCurrent(tag)
+    }
+
     /** Fylvo: "Bearbeiten": the working copy goes to an editor; a message when none takes it. */
     fun editFile(file: FileObject) {
         viewModel.startEditing(file) { local ->
+            if (app.appLock.isLocked() && !unlocked()) return@startEditing
             val message = when (openForEdit(context, local)) {
                 Editor.EDIT -> null
                 Editor.VIEW -> R.string.edit_opened_to_view
@@ -459,6 +468,10 @@ fun FilesScreen(
     }
 
     fun openLocal(local: File) {
+        if (app.appLock.isLocked()) {
+            viewModel.viewModelScope.launch { if (unlocked()) openLocal(local) }
+            return
+        }
         if (!openWithSystem(context, local)) scope.launch { snackbar.showSnackbar(context.getString(R.string.no_app_for_file)) }
     }
 
@@ -854,17 +867,19 @@ fun FilesScreen(
             io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.share.value = uris
         }
     }
-    LaunchedEffect(incoming, prefsState.supported, prefsState.prefs != null, prefsState.loadFailed) {
-        val request = incoming ?: return@LaunchedEffect
+    // Fylvo: with the app lock it waits for the unlock.
+    val locked by app.appLock.locked.collectAsState()
+    LaunchedEffect(incoming, prefsState.supported, prefsState.prefs != null, prefsState.loadFailed, locked) {
+        val request = incoming?.takeIf { !locked } ?: return@LaunchedEffect
         // A request from before a sign-out or account change is dropped.
         val requestSession = io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.session
         if (requestSession == null || !app.sessionManager.isCurrent(requestSession)) {
-            io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.pending.value = null
+            io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.clear()
             return@LaunchedEffect
         }
         // Favourites: wait until it is known whether the server has them (cached copy or answer).
         if (request == io.github.svenbuild.fylvo.android.data.prefs.Incoming.Favorites && prefsState.supported == null && prefsState.prefs == null && !prefsState.loadFailed) return@LaunchedEffect
-        io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.pending.value = null
+        io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.taken()
         // A request decides where the app is; the start tab does not move it any more.
         startApplied = true
         menuOpen = false
@@ -1833,7 +1848,8 @@ fun FilesScreen(
     }
     // Only while the app is in front: another app cannot be opened from the background.
     LifecycleResumeEffect(state.toSend) {
-        state.toSend?.let { files ->
+        // Fylvo: and unlocked; after the unlock it resumes again.
+        state.toSend?.takeIf { !app.appLock.isLocked() }?.let { files ->
             viewModel.sendTaken()
             if (!sendToApp(context, files)) scope.launch { snackbar.showSnackbar(context.getString(R.string.no_app_for_file)) }
         }
