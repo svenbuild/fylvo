@@ -47,6 +47,9 @@ jobs:
       - name: Type check of the web app
         run: cd frontend && corepack yarn tsc --noEmit
 
+      - name: Tests of the security scan
+        run: node --test scripts/security/scan.test.mjs
+
       - name: Go tests
         run: scripts/test.sh
 

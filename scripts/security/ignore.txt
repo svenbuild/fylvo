@@ -1,0 +1,4 @@
+# Known security problems that scan.mjs does not report, one per line:
+#   <ID> <until, YYYY-MM-DD> <reason>
+# The ID is the one in the report or another name of it (GHSA-..., CVE-..., GO-..., RUSTSEC-...).
+# The reason says why Fylvo is not affected, or why there is no update yet. After the day it is reported again.
