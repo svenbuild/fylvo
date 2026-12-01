@@ -77,8 +77,9 @@ class ConnectedWriteTest {
         val ids = Connected.idsOf(listOf(row("notes.txt"), row("Docs")))
         assertEquals(row("notes.txt").id, ids[row("notes.txt").path])
         assertEquals(2, ids.size)
-        // Rows of own files never carry ids.
-        assertTrue(Connected.idsOf(listOf(FileObject(id = "x", path = "cloudreve://my/a.txt"))).isEmpty())
+        // Own files too; a row that is only a place has none.
+        val own = listOf(FileObject(id = "x", path = "cloudreve://my/a.txt"), FileObject(path = "cloudreve://my/b"))
+        assertEquals(mapOf("cloudreve://my/a.txt" to "x"), Connected.idsOf(own))
     }
 
     @Test

@@ -28,24 +28,44 @@ pub(crate) struct FakeFile {
     /// The upload that is not finished.
     pub session: Option<String>,
     size: usize,
+    folder: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Inner {
     /// By name.
     pub files: BTreeMap<String, FakeFile>,
+    /// Deleted files, by name.
+    pub trash: BTreeMap<String, FakeFile>,
     /// What was asked for: `create a.txt`, `chunk s1`, `cancel s1`, `share a.txt`.
     pub log: Vec<String>,
     /// Kinds of requests (as in the log) answered with 503.
     pub down: HashSet<&'static str>,
-    /// Kinds of requests that are carried out, but answered with 503 (`chunk` only).
+    /// Kinds of requests that are carried out, but answered with 503 (`chunk` and `create`).
     pub lost: HashSet<&'static str>,
+    /// Clients may choose the ids of their upload sessions, each once (older servers: not).
+    pub named: bool,
+    used: HashSet<String>,
+    /// A cancel is refused: the file is locked (an older server, asked for an id it does not know).
+    pub locked: bool,
+    /// Kinds of requests that are never answered (`create` is carried out, `chunk` is not).
+    pub stuck: HashSet<&'static str>,
+    /// Kinds of requests whose answer waits until they are taken out (`list` as it was when asked).
+    pub held: HashSet<&'static str>,
+    /// Runs after a listing was made, before it is answered.
+    pub on_list: Option<Box<dyn Fn() + Send>>,
+    /// The clients that sent content, as they named themselves.
+    pub uploaders: Vec<Option<String>>,
     /// Uploads are refused with this code.
     pub refuse: Option<i32>,
     /// A program writes to this file while it uploads.
     pub written: Option<std::path::PathBuf>,
     /// Another device replaces a file while its link is made.
     pub replaced: bool,
+    /// Another device replaces this file right after it was asked for.
+    pub replaced_after_info: Option<String>,
+    /// An older server: ids of changes are not looked at.
+    pub ignores_ids: bool,
     count: usize,
 }
 
@@ -77,7 +97,7 @@ fn error(code: i32) -> Response {
 
 fn file_json(name: &str, file: &FakeFile) -> Value {
     json!({
-        "type": 0, "id": file.id, "name": name, "created_at": DATE,
+        "type": file.folder as i32, "id": file.id, "name": name, "created_at": DATE,
         "updated_at": DATE, "size": file.content.len(), "path": format!("{ROOT}/{name}"),
         "primary_entity": file.version,
         "metadata": file.session.as_ref().map(|s| json!({ "sys:upload_session_id": s })),
@@ -95,7 +115,9 @@ impl FakeServer {
             inner: Default::default(),
         };
         let app = Router::new()
-            .route("/api/v4/file", get(list))
+            .route("/api/v4/file", get(list).delete(delete))
+            .route("/api/v4/file/rename", post(rename))
+            .route("/api/v4/file/restore", post(restore))
             .route("/api/v4/file/info", get(info))
             .route("/api/v4/file/url", post(file_url))
             .route("/api/v4/file/upload", put(create).delete(cancel))
@@ -113,7 +135,7 @@ impl FakeServer {
 
     pub(crate) fn put(&self, name: &str, content: &str, version: &str) {
         let id = format!("id-{name}");
-        let file = FakeFile { id, content: content.into(), version: version.into(), session: None, size: 0 };
+        let file = FakeFile { id, content: content.into(), version: version.into(), session: None, size: 0, folder: false };
         self.lock().files.insert(name.into(), file);
     }
 
@@ -132,6 +154,7 @@ impl FakeServer {
             version: NO_VERSION.into(),
             session: Some(session.into()),
             size,
+            folder: false,
         };
         self.lock().files.insert(name.into(), file);
     }
@@ -150,6 +173,27 @@ impl FakeServer {
         format!("s{n}-{}", self.url.rsplit(':').next().unwrap())
     }
 
+    async fn wait_if_stuck(&self, kind: &'static str) {
+        if self.lock().stuck.contains(kind) {
+            std::future::pending::<()>().await;
+        }
+        while self.lock().held.contains(kind) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    pub(crate) fn put_folder(&self, name: &str) {
+        self.put(name, "", "");
+        let mut inner = self.lock();
+        let folder = inner.files.get_mut(name).unwrap();
+        (folder.folder, folder.id) = (true, format!("folder-{name}"));
+    }
+
+    /// How many requests of this kind came.
+    pub(crate) fn count(&self, kind: &str) -> usize {
+        self.lock().log.iter().filter(|line| line.split(' ').next() == Some(kind)).count()
+    }
+
     /// Note a request; `Some`: it is not answered.
     fn note(&self, kind: &'static str, what: &str) -> Option<Response> {
         let mut inner = self.lock();
@@ -163,6 +207,10 @@ async fn list(State(server): Shared) -> Response {
         return down;
     }
     let files: Vec<Value> = server.lock().files.iter().map(|(name, file)| file_json(name, file)).collect();
+    server.wait_if_stuck("list").await;
+    if let Some(run) = &server.lock().on_list {
+        run();
+    }
     ok(json!({
         "files": files,
         "pagination": { "page": 0, "page_size": 1000 },
@@ -171,14 +219,89 @@ async fn list(State(server): Shared) -> Response {
 }
 
 async fn info(State(server): Shared, Query(params): Params) -> Response {
+    if let Some(id) = params.get("id") {
+        let inner = server.lock();
+        let Some((name, file)) = inner.trash.iter().find(|(_, file)| &file.id == id) else {
+            return error(40016);
+        };
+        let mut answer = file_json(name, file);
+        answer["path"] = json!(format!("cloudreve://trash/{id}"));
+        return ok(answer);
+    }
     let name = name_of(&params["uri"]);
     if let Some(down) = server.note("info", &name) {
         return down;
     }
-    match server.lock().files.get(&name) {
+    server.wait_if_stuck("info").await;
+    let mut inner = server.lock();
+    let answer = match inner.files.get(&name) {
         Some(file) => ok(file_json(&name, file)),
         None => error(40016),
+    };
+    if inner.replaced_after_info.as_ref() == Some(&name) {
+        inner.files.get_mut(&name).unwrap().id = "another".into();
     }
+    answer
+}
+
+impl Inner {
+    /// What is wrong with a change of the file at `uri` that names it by its id.
+    fn refusal(&self, uri: &str, request: &Value) -> Option<i32> {
+        let Some(file) = self.files.get(&name_of(uri)) else {
+            return Some(40016);
+        };
+        let other = request["ids"][uri].as_str().is_some_and(|id| id != file.id);
+        (other && !self.ignores_ids).then_some(40915)
+    }
+}
+
+async fn delete(State(server): Shared, Json(request): Json<Value>) -> Response {
+    let mut inner = server.lock();
+    let mut errors = HashMap::new();
+    for uri in request["uris"].as_array().unwrap() {
+        let uri = uri.as_str().unwrap();
+        inner.log.push(format!("delete {}", name_of(uri)));
+        match inner.refusal(uri, &request) {
+            Some(code) => {
+                errors.insert(uri.to_string(), json!({ "code": code, "msg": "refused" }));
+            }
+            None => {
+                let name = name_of(uri);
+                if let Some(file) = inner.files.remove(&name) {
+                    inner.trash.insert(name, file);
+                }
+            }
+        }
+    }
+    let code = if errors.is_empty() { 0 } else { 40081 };
+    Json(json!({ "code": code, "msg": "", "aggregated_error": errors })).into_response()
+}
+
+async fn rename(State(server): Shared, Json(request): Json<Value>) -> Response {
+    let mut inner = server.lock();
+    let uri = request["uri"].as_str().unwrap();
+    inner.log.push(format!("rename {}", name_of(uri)));
+    if let Some(code) = inner.refusal(uri, &request) {
+        return error(code);
+    }
+    let name = request["new_name"].as_str().unwrap().to_string();
+    let file = inner.files.remove(&name_of(uri)).unwrap();
+    let answer = ok(file_json(&name, &file));
+    inner.files.insert(name, file);
+    answer
+}
+
+async fn restore(State(server): Shared, Json(request): Json<Value>) -> Response {
+    let uri = request["uris"][0].as_str().unwrap();
+    if let Some(down) = server.note("restore", uri) {
+        return down;
+    }
+    let mut inner = server.lock();
+    let id = request["ids"][uri].as_str().unwrap().to_string();
+    let name = inner.trash.iter().find(|(_, file)| file.id == id).unwrap().0.clone();
+    let file = inner.trash.remove(&name).unwrap();
+    inner.files.insert(name, file);
+    ok(Value::Null)
 }
 
 async fn file_url(State(server): Shared, Json(request): Json<Value>) -> Response {
@@ -186,14 +309,26 @@ async fn file_url(State(server): Shared, Json(request): Json<Value>) -> Response
     ok(json!({ "urls": [{ "url": format!("{}/raw/{name}", server.url) }], "expires": DATE }))
 }
 
-async fn raw(State(server): Shared, UrlPath(name): UrlPath<String>) -> Response {
-    match server.content(&name) {
-        Some(content) => content.into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+async fn raw(State(server): Shared, UrlPath(name): UrlPath<String>, headers: axum::http::HeaderMap) -> Response {
+    let range = headers.get("range").and_then(|range| range.to_str().ok()?.strip_prefix("bytes=")?.split_once('-'));
+    match (server.content(&name), range) {
+        (Some(content), Some((from, to))) => {
+            let part = content[from.parse().unwrap()..=to.parse().unwrap()].to_string();
+            let header = format!("bytes {from}-{to}/{}", content.len());
+            (StatusCode::PARTIAL_CONTENT, [("content-range", header)], part).into_response()
+        }
+        (Some(content), None) => content.into_response(),
+        (None, _) => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
-async fn create(State(server): Shared, Json(request): Json<Value>) -> Response {
+async fn create(server: Shared, request: Json<Value>) -> Response {
+    let answer = create_now(State(server.0.clone()), request);
+    server.wait_if_stuck("create").await;
+    answer
+}
+
+fn create_now(State(server): Shared, Json(request): Json<Value>) -> Response {
     let name = name_of(request["uri"].as_str().unwrap());
     if let Some(down) = server.note("create", &name) {
         return down;
@@ -203,11 +338,17 @@ async fn create(State(server): Shared, Json(request): Json<Value>) -> Response {
         return error(code);
     }
     inner.count += 1;
-    let session = server.session(inner.count);
+    let session = match request["session_id"].as_str().filter(|_| inner.named) {
+        Some(id) if !inner.used.insert(id.to_string()) => return error(409),
+        Some(id) => id.to_string(),
+        None => server.session(inner.count),
+    };
+    let lost = inner.lost.contains("create");
     let size = request["size"].as_u64().unwrap() as usize;
     match inner.files.get_mut(&name) {
-        Some(_) if request["entity_type"].is_null() => return error(40004),
+        Some(file) if file.folder || request["entity_type"].is_null() => return error(40004),
         Some(file) if request["previous"].as_str().is_some_and(|v| v != file.version) => return error(40076),
+        Some(file) if request["file_id"].as_str().is_some_and(|id| id != file.id) => return error(40076),
         Some(file) if file.session.is_some() => return error(40073),
         Some(file) => {
             file.session = Some(session.clone());
@@ -220,9 +361,13 @@ async fn create(State(server): Shared, Json(request): Json<Value>) -> Response {
                 version: NO_VERSION.into(),
                 session: Some(session.clone()),
                 size,
+                folder: false,
             };
             inner.files.insert(name.clone(), file);
         }
+    }
+    if lost {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     ok(json!({
         "session_id": session, "expires": 4_000_000_000i64, "chunk_size": 0,
@@ -243,10 +388,18 @@ async fn share(State(server): Shared, Json(request): Json<Value>) -> Response {
     ok(json!(format!("https://fylvo.test/s/{name}")))
 }
 
-async fn chunk(State(server): Shared, UrlPath((session, _)): UrlPath<(String, usize)>, body: Bytes) -> Response {
+async fn chunk(
+    State(server): Shared,
+    UrlPath((session, _)): UrlPath<(String, usize)>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Response {
+    let uploader = headers.get("x-cr-client-id").map(|id| id.to_str().unwrap().to_string());
+    server.lock().uploaders.push(uploader);
     if let Some(down) = server.note("chunk", &session) {
         return down;
     }
+    server.wait_if_stuck("chunk").await;
     let mut inner = server.lock();
     let Some(file) = inner.files.values_mut().find(|file| file.session.as_deref() == Some(&session)) else {
         return error(40011);
@@ -273,6 +426,7 @@ async fn cancel(State(server): Shared, Json(request): Json<Value>) -> Response {
     let mut inner = server.lock();
     let name = inner.files.iter().find(|(_, f)| f.session.as_deref() == Some(&session)).map(|(n, _)| n.clone());
     match name {
+        None if inner.locked => return error(40073),
         None => return error(404),
         Some(name) if inner.files[&name].version == NO_VERSION => {
             inner.files.remove(&name);

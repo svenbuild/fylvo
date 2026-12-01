@@ -340,7 +340,6 @@ func (handler *Driver) Token(ctx context.Context, uploadSession *fs.UploadSessio
 
 	// generate the callback URL
 	siteURL := handler.settings.SiteURL(setting.UseFirstSiteUrl(ctx))
-	// create the upload session on the slave node
 	uploadSession.ChunkSize = handler.chunkSize
 	uploadSession.Callback = routes.MasterSlaveCallbackUrl(siteURL, types.PolicyTypeS3, uploadSession.Props.UploadSessionID, uploadSession.CallbackSecret).String()
 

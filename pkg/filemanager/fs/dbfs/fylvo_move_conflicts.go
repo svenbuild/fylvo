@@ -47,6 +47,18 @@ func (p *conflictPlan) replacedLocks() []*LockByPath {
 	})
 }
 
+// drop leaves the files alone that those of targets would have replaced that are not in rest.
+func (p *conflictPlan) drop(targets, rest []*File) {
+	_, dropped := lo.Difference(rest, targets)
+	names := make(map[string]bool, len(dropped))
+	for _, target := range dropped {
+		if _, renamed := p.names[target.ID()]; !renamed {
+			names[inventory.FoldName(target.DisplayName())] = true
+		}
+	}
+	p.replaced = lo.Reject(p.replaced, func(file *File, _ int) bool { return names[inventory.FoldName(file.Name())] })
+}
+
 // trashReplaced moves the files that are replaced to the trash, unless one of them was moved or
 // renamed since the conflicts were resolved: then its place is not what the user decided about.
 func (p *conflictPlan) trashReplaced(ctx context.Context, fc inventory.FileClient, destination *File) error {

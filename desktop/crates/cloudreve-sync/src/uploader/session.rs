@@ -88,6 +88,27 @@ impl UploadSession {
         }
     }
 
+    /// Fylvo: an upload that was asked for under the id `session_id` and never answered: the server
+    /// may have begun it. Without chunks, only there to be taken back.
+    pub fn unanswered(params: &super::UploadParams, session_id: String) -> Self {
+        let credential = UploadCredential {
+            session_id,
+            expires: Utc::now().timestamp() + 48 * 60 * 60,
+            uri: params.remote_uri.clone(),
+            ..Default::default()
+        };
+        let local_path = params.local_path.to_string_lossy().to_string();
+        let (task, drive, uri) = (params.task_id.clone(), params.drive_id.clone(), params.remote_uri.clone());
+        let mut session = Self::new(task, drive, local_path, uri, params.file_size, credential);
+        session.chunk_progress.clear();
+        session.previous = Some(params.previous_version.clone());
+        session
+    }
+
+    pub fn is_unanswered(&self) -> bool {
+        self.chunk_progress.is_empty()
+    }
+
     /// Calculate number of chunks for a file
     fn calculate_num_chunks(file_size: u64, chunk_size: u64) -> usize {
         if file_size == 0 || chunk_size == 0 {
@@ -220,21 +241,6 @@ impl UploadSession {
     /// Get the callback secret
     pub fn callback_secret(&self) -> &str {
         &self.credential.callback_secret
-    }
-
-    /// Get the upload credential string
-    pub fn credential_string(&self) -> &str {
-        &self.credential.credential
-    }
-
-    /// Get upload policy (for Upyun)
-    pub fn upload_policy(&self) -> Option<&str> {
-        self.credential.upload_policy.as_deref()
-    }
-
-    /// Get MIME type
-    pub fn mime_type(&self) -> Option<&str> {
-        self.credential.mime_type.as_deref()
     }
 
     /// Check if encryption is enabled

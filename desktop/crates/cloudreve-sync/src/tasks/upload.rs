@@ -327,6 +327,12 @@ impl<'a> UploadTask<'a> {
         }
     }
 
+    /// The file this one was last synced with.
+    fn file_id(&self) -> Option<String> {
+        let row = self.inventory_meta.as_ref()?;
+        row.metadata.get(FILE_ID_KEY).filter(|id| !id.is_empty()).cloned()
+    }
+
     async fn clear_file_content(&mut self) -> Result<()> {
         info!(
             target: "tasks::upload",
@@ -349,6 +355,7 @@ impl<'a> UploadTask<'a> {
                 &FileUpdateService {
                     uri,
                     previous: Some(etag),
+                    file_id: self.file_id(),
                 },
                 Bytes::new(),
             )
@@ -396,9 +403,11 @@ impl<'a> UploadTask<'a> {
                 .last_modified
                 .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
                 .map(|t| t.as_millis() as i64),
+            file_id: self.file_id().filter(|_| !previous_version.is_empty()),
             overwrite: !previous_version.is_empty(),
             previous_version,
             content: self.content(),
+            session_id: None,
             task_id: self.task.task_id.clone(),
             drive_id: self.drive_id.to_string(),
         };
@@ -692,6 +701,20 @@ pub(crate) fn is_temporary(error: &anyhow::Error) -> bool {
             None => cause.is::<std::io::Error>(),
         }
     })
+}
+
+/// What the user reads about a failed transfer; all of it is in the log.
+pub(crate) fn failure_text(error: &anyhow::Error) -> String {
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+    let in_use = cfg!(windows)
+        && error.chain().any(|cause| {
+            let io = cause.downcast_ref::<std::io::Error>();
+            matches!(io.and_then(|io| io.raw_os_error()), Some(32 | 33))
+        });
+    match in_use {
+        true => t!("fileInUse").to_string(),
+        false => error.root_cause().to_string(),
+    }
 }
 
 /// Whether the server's file is the start of an upload that is not finished. (A finished empty

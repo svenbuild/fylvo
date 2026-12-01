@@ -27,6 +27,9 @@ const (
 	// CodeNameTakenBatch names of a move or copy are taken in the destination and nothing was
 	// changed; data holds the first of them and how many there are. Only sent when asked for.
 	CodeNameTakenBatch = 40909
+	// CodeOtherFile a change names the id of the file it means ("ids"), and another file is at
+	// its address now
+	CodeOtherFile = 40915
 
 	// 40920 to 40929: connected storages (pkg/connected).
 

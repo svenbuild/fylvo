@@ -168,7 +168,6 @@ export function checkOpenViewerQuery(index: number): AppThunk {
 
     const { files: list, pagination } = getState().fileManager[index]?.list ?? {};
     if (list) {
-      debugger;
       // Find readme file from highest to lowest priority
       const found = list.find((file) => file.id === fileId || file.path === fileId);
       if (found) {
@@ -392,12 +391,13 @@ export function loadMorePages(index: number): AppThunk {
   };
 }
 
-export function loadChild(index: number, path: string, beforeLoad?: () => void): AppThunk {
+// again: also when the children are there already (Fylvo).
+export function loadChild(index: number, path: string, beforeLoad?: () => void, again?: boolean): AppThunk {
   return async (dispatch, getState) => {
     let listRes: ListResponse | null = null;
     const { fileManager } = getState();
     const current = fileManager[index].tree[path];
-    if (current && current.children) {
+    if (current && current.children && !again) {
       return;
     }
     try {

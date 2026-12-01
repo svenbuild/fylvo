@@ -286,7 +286,6 @@ const TaskList = () => {
                 <NoWrapTableCell width={400}>{t("task.content")}</NoWrapTableCell>
                 <NoWrapTableCell width={150}>{t("task.status")}</NoWrapTableCell>
                 <NoWrapTableCell width={150}>{t("file.creator")}</NoWrapTableCell>
-                <NoWrapTableCell width={100}>{t("task.node")}</NoWrapTableCell>
                 <NoWrapTableCell width={180}>
                   <TableSortLabel
                     active={orderBy === "created_at"}

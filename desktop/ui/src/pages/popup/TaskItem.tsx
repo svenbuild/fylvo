@@ -105,7 +105,8 @@ export default function TaskItem({ task, isActive = false }: TaskItemProps) {
         </IconButton>
       )}
       sx={{
-        px: 2,
+        pl: 2,
+        pr: isActive ? 2 : 7,
         py: 1,
         "&:hover": {
           bgcolor: "action.hover",

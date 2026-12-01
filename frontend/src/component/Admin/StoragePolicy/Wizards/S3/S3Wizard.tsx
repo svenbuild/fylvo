@@ -26,7 +26,6 @@ const S3Wizard = ({ onSubmit }: AddWizardProps) => {
   const formRef = useRef<HTMLFormElement>(null);
   const [policy, setPolicy] = useState<StoragePolicy>({
     id: 0,
-    node_id: 0,
     name: "",
     type: PolicyType.s3,
     is_private: true,
@@ -91,7 +90,6 @@ const S3Wizard = ({ onSubmit }: AddWizardProps) => {
         <SettingForm title={t("policy.bucketType")} lgWidth={12}>
           <FormControl fullWidth>
             <BucketACLInput
-              phraseVariant={policy.type}
               value={policy.is_private ?? false}
               onChange={(value) => setPolicy({ ...policy, is_private: value })}
             />

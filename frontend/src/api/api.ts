@@ -21,7 +21,6 @@ import {
   HomepageSummary,
   ListEntityResponse,
   ListFileResponse,
-  ListNodeResponse,
   ListOAuthClientResponse,
   ListStoragePolicyResponse,
   ListTaskResponse,
@@ -32,13 +31,11 @@ import {
   SetSettingService,
   Share as ShareEnt,
   Task,
-  TestNodeDownloaderService,
-  TestNodeService,
   TestSMTPService,
   ThumbGeneratorTestService,
   UpsertFileService,
   UpsertGroupService,
-  UpsertNodeService,
+  NodeService,
   UpsertOAuthClientService,
   UpsertStoragePolicyService,
   UpsertUserService,
@@ -1541,25 +1538,11 @@ export function upsertStoragePolicy(args: UpsertStoragePolicyService): ThunkResp
   };
 }
 
-export function getNodeList(args: AdminListService): ThunkResponse<ListNodeResponse> {
+export function getNode(): ThunkResponse<Node> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
         `/admin/node`,
-        { method: "POST", data: args },
-        {
-          ...defaultOpts,
-        },
-      ),
-    );
-  };
-}
-
-export function getNodeDetail(id: number): ThunkResponse<Node> {
-  return async (dispatch, _getState) => {
-    return await dispatch(
-      send(
-        `/admin/node/${id}`,
         {
           method: "GET",
         },
@@ -1571,11 +1554,11 @@ export function getNodeDetail(id: number): ThunkResponse<Node> {
   };
 }
 
-export function upsertNode(args: UpsertNodeService): ThunkResponse<Node> {
+export function updateNode(args: NodeService): ThunkResponse<Node> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(
-        `/admin/node${args.node.id ? `/${args.node.id}` : ""}`,
+        `/admin/node`,
         {
           method: "PUT",
           data: args,
@@ -1742,35 +1725,7 @@ export function deleteGroup(id: number): ThunkResponse<void> {
   };
 }
 
-export function deleteNode(id: number): ThunkResponse<void> {
-  return async (dispatch, _getState) => {
-    return await dispatch(
-      send(
-        `/admin/node/${id}`,
-        { method: "DELETE" },
-        {
-          ...defaultOpts,
-        },
-      ),
-    );
-  };
-}
-
-export function testNode(args: TestNodeService): ThunkResponse<void> {
-  return async (dispatch, _getState) => {
-    return await dispatch(
-      send(
-        `/admin/node/test`,
-        { method: "POST", data: args },
-        {
-          ...defaultOpts,
-        },
-      ),
-    );
-  };
-}
-
-export function testNodeDownloader(args: TestNodeDownloaderService): ThunkResponse<string> {
+export function testNodeDownloader(args: NodeService): ThunkResponse<string> {
   return async (dispatch, _getState) => {
     return await dispatch(
       send(

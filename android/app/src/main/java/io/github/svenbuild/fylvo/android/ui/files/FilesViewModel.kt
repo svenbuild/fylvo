@@ -118,7 +118,9 @@ data class EditPrompt(
 data class RootEditPrompt(val rootId: String, val name: String, val entries: List<EditEntry>, val busy: Boolean = false)
 
 /** Fylvo: names of a move or copy that are taken in [dst]; nothing was moved yet, the user is asked. */
-data class MoveConflict(val paths: List<String>, val dst: String, val copy: Boolean, val clash: NameClash = NameClash()) {
+data class MoveConflict(
+    val paths: List<String>, val dst: String, val copy: Boolean, val clash: NameClash = NameClash(), val ids: Map<String, String> = emptyMap(),
+) {
     /** Replacing goes through the trash, which only the own files have, and takes only names that were asked about. */
     val canReplace: Boolean get() = CrUri.root(dst) == CrUri.MY_PREFIX && clash.total <= clash.names.size
 }
@@ -1344,12 +1346,16 @@ class FilesViewModel(
 
     /**
      * Fylvo: a failed request on [paths]. A batch that failed only in part changed the folder
-     * anyway, so the listing is reloaded too (the message stays).
+     * anyway, and one that names files that are not there (any more) shows that the lists are old:
+     * what is on screen is loaded again (the message stays).
      */
     private fun reportFailure(e: Throwable, paths: List<String>) {
         _state.value = _state.value.copy(snackbar = failure(e, paths))
-        if (e is ApiException && e.code == ErrorText.CODE_BATCH_NOT_COMPLETED) refresh()
+        if (isOutdated(e)) reload()
     }
+
+    private fun isOutdated(e: Throwable): Boolean =
+        (e as? ApiException)?.code in setOf(ErrorText.CODE_BATCH_NOT_COMPLETED, ErrorText.CODE_OTHER_FILE, ApiException.CODE_PATH_NOT_EXIST, 409)
 
     /** Fylvo: true once the one-time selection hint was asked for in this run. */
     private var selectionHintAsked = false
@@ -1395,7 +1401,8 @@ class FilesViewModel(
         }
         viewModelScope.launch {
             // All in one request, so none of them replaces another one.
-            val all = MoveConflict(if (copy) paths else others, dst, copy)
+            val sent = if (copy) paths else others
+            val all = MoveConflict(sent, dst, copy, ids = idsFor(sent, ids))
             transfer(all, ON_CONFLICT_KEEP_BOTH.takeIf { others.isEmpty() }, own = if (copy) here.size else 0)
         }
     }
@@ -1421,7 +1428,7 @@ class FilesViewModel(
         val rows = if (undo && (paths + dst).all { CrUri.root(it) == CrUri.MY_PREFIX }) rowIds(paths) else null
         try {
             repo.move(
-                paths, dst, copy, onConflict = onConflict, reportConflicts = onConflict == null,
+                paths, dst, copy, ids = m.ids, onConflict = onConflict, reportConflicts = onConflict == null,
                 replaceNames = m.clash.names.takeIf { onConflict == ON_CONFLICT_REPLACE },
             )
         } catch (e: CancellationException) {
@@ -1468,7 +1475,7 @@ class FilesViewModel(
                 found.groupBy { CrUri.parent(rows.getValue(it.id)) }.forEach { (parent, files) ->
                     listingCache.remove(parent)
                     try {
-                        repo.move(files.map { it.path }, parent, copy = false, onConflict = ON_CONFLICT_KEEP_BOTH)
+                        repo.move(files.map { it.path }, parent, copy = false, ids = Connected.idsOf(files), onConflict = ON_CONFLICT_KEEP_BOTH)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -1481,7 +1488,7 @@ class FilesViewModel(
                         val name = CrUri.fileName(rows.getValue(f.id))
                         if (f.name == name) return@forEach
                         try {
-                            repo.fileById(f.id)?.let { repo.rename(it.path, name) }
+                            repo.fileById(f.id)?.let { repo.rename(it.path, name, Connected.idsOf(listOf(it))) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -1511,6 +1518,14 @@ class FilesViewModel(
         val s = _state.value
         val known = (if (s.home && s.searchQuery == null) s.recent else s.shownFiles).associate { it.path to it.id }
         return paths.associateBy { known[it].orEmpty() }.takeIf { "" !in it && it.size == paths.size }
+    }
+
+    /** Fylvo: the ids to send for [paths]: those taken when the action started ([taken]), else those of the rows on screen. */
+    private fun idsFor(paths: List<String>, taken: Map<String, String>?): Map<String, String> {
+        val s = _state.value
+        val ids = taken ?: Connected.idsOf(if (s.home && s.searchQuery == null) s.recent else s.shownFiles)
+        val wanted = paths.toSet()
+        return ids.filterKeys { it in wanted }
     }
 
     /** Fylvo: [paths] are not where they were any more: they leave every list at once. */
@@ -1844,7 +1859,7 @@ class FilesViewModel(
                 .onFailure {
                     _state.value = _state.value.copy(snackbar = failure(it, listOf(file.path)))
                     // Fylvo: a row that changed meanwhile is shown as it is now.
-                    if (Connected.isConnected(file.path)) refresh()
+                    if (Connected.isConnected(file.path)) refresh() else if (isOutdated(it)) reload()
                 }
         }
     }
@@ -1867,10 +1882,11 @@ class FilesViewModel(
         }
         // Fylvo: known before the rows go, so Undo takes back exactly these files.
         val trashed = rows.filter { it.id.isNotEmpty() }.associate { it.id to it.path }.ifEmpty { rowIds(paths) }
+        val sentIds = idsFor(paths, ids)
         // Own files are not asked about: the same files cannot be deleted twice while it runs.
         if (hasOwnTrash(paths[0])) _state.update { it.copy(selected = it.selected - paths.toSet()) }
         viewModelScope.launch {
-            runCatching { repo.delete(paths) }
+            runCatching { repo.delete(paths, ids = sentIds) }
                 .onSuccess {
                     dropRows(paths)
                     val n = paths.size
@@ -1892,7 +1908,31 @@ class FilesViewModel(
                     )
                     reload()
                 }
-                .onFailure { reportFailure(it, paths) }
+                .onFailure {
+                    reportFailure(it, paths)
+                    if (!CrUri.isShare(paths[0])) offerUndoOfRest(it, paths, trashed)
+                }
+        }
+    }
+
+    /** Fylvo: a deletion refused in part says what is still there, and Undo takes back the rest. */
+    private fun offerUndoOfRest(e: Throwable, paths: List<String>, trashed: Map<String, String>?) {
+        if (e !is ApiException || e.code != ErrorText.CODE_BATCH_NOT_COMPLETED) return
+        val failed = e.failedPaths.mapTo(HashSet(), CrUri::canonical)
+        val (left, gone) = paths.partition { CrUri.canonical(it) in failed }
+        // Without the files' ids Undo could take back an older file of the same name.
+        val ids = trashed?.filterValues { it in gone }?.keys.orEmpty()
+        if (left.size != failed.size || gone.isEmpty() || ids.size != gone.size) return
+        val names = left.take(3).joinToString { CrUri.fileName(it) } + if (left.size > 3) ", …" else ""
+        _state.update {
+            it.copy(
+                selected = it.selected - gone.toSet(),
+                snackbar = UiMessage(
+                    text = UiText.Res(R.string.moved_to_trash_some, gone.size, names, failure(e, left).text),
+                    actionLabel = UiText.Res(R.string.undo),
+                    action = { undoDelete(gone, ids) },
+                ),
+            )
         }
     }
 
@@ -1903,17 +1943,17 @@ class FilesViewModel(
                 val wanted = originalPaths.toSet()
                 // The just-deleted items sit at the top of the trash; page
                 // through in case they are more than one page.
-                val trashed = mutableSetOf<String>()
+                val trashed = mutableMapOf<String, String>()
                 var token: String? = null
                 do {
                     val page = repo.list(
                         Category.TRASH.uri, pageToken = token,
                         orderBy = "updated_at", orderDirection = "desc", pageSize = 200,
                     )
-                    trashed += page.files.filter { if (ids != null) it.id in ids else it.restoreUri in wanted }.map { it.path }
+                    trashed += page.files.filter { if (ids != null) it.id in ids else it.restoreUri in wanted }.associate { it.path to it.id }
                     token = page.pagination.nextToken
                 } while (trashed.size < wanted.size && !token.isNullOrEmpty())
-                if (trashed.isNotEmpty()) repo.restore(trashed.toList())
+                if (trashed.isNotEmpty()) repo.restore(trashed.keys.toList(), trashed)
                 trashed.size
             }
                 .onSuccess { found ->
@@ -2122,10 +2162,11 @@ class FilesViewModel(
     suspend fun offlineFile(uri: String): File? = offline.localCopy(uri)
 
     /** Trash: put items back where they were. */
-    fun restore(paths: List<String>) {
+    fun restore(paths: List<String>, ids: Map<String, String>? = null) {
         if (paths.isEmpty()) return
+        val sentIds = idsFor(paths, ids)
         viewModelScope.launch {
-            runCatching { repo.restore(paths) }
+            runCatching { repo.restore(paths, sentIds) }
                 .onSuccess {
                     listingCache.clear()
                     _state.value = _state.value.copy(
@@ -2139,10 +2180,11 @@ class FilesViewModel(
     }
 
     /** Trash: remove for good. */
-    fun deleteForever(paths: List<String>) {
+    fun deleteForever(paths: List<String>, ids: Map<String, String>? = null) {
         if (paths.isEmpty()) return
+        val sentIds = idsFor(paths, ids)
         viewModelScope.launch {
-            runCatching { repo.delete(paths, permanently = true) }
+            runCatching { repo.delete(paths, permanently = true, ids = sentIds) }
                 .onSuccess {
                     _state.value = _state.value.copy(
                         selected = _state.value.selected - paths.toSet(),

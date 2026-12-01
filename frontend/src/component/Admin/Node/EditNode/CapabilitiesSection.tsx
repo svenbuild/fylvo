@@ -3,7 +3,7 @@ import { useSnackbar } from "notistack";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { testNodeDownloader } from "../../../../api/api";
-import { DownloaderProvider, Node, NodeType } from "../../../../api/dashboard";
+import { DownloaderProvider, Node } from "../../../../api/dashboard";
 import { NodeCapability } from "../../../../api/workflow";
 import { useAppDispatch } from "../../../../redux/hooks";
 import Boolset from "../../../../util/boolset";
@@ -15,7 +15,6 @@ import { Code } from "../../../Common/Code.tsx";
 import { EndpointInput } from "../../Common/EndpointInput";
 import { NoMarginHelperText, SettingSection, SettingSectionContent } from "../../Settings/Settings";
 import { NodeSettingContext } from "./NodeSettingWrapper";
-import StoreFilesHintDialog from "./StoreFilesHintDialog";
 const MonacoEditor = lazy(() => import("../../../Viewers/CodeViewer/MonacoEditor"));
 
 const CapabilitiesSection = () => {
@@ -28,7 +27,6 @@ const CapabilitiesSection = () => {
   const [editedConfigAria2, setEditedConfigAria2] = useState("");
   const [editedConfigQbittorrent, setEditedConfigQbittorrent] = useState("");
   const [testDownloaderLoading, setTestDownloaderLoading] = useState(false);
-  const [storeFilesHintDialogOpen, setStoreFilesHintDialogOpen] = useState(false);
 
   const capabilities = useMemo(() => {
     return new Boolset(values.capabilities ?? "");
@@ -327,13 +325,8 @@ const CapabilitiesSection = () => {
       });
   }, [values]);
 
-  const onStoreFilesClick = useCallback(() => {
-    setStoreFilesHintDialogOpen(true);
-  }, []);
-
   return (
     <>
-      <StoreFilesHintDialog open={storeFilesHintDialogOpen} onClose={() => setStoreFilesHintDialogOpen(false)} />
       <SettingSection>
         <Typography variant="h6" gutterBottom>
           {t("node.features")}
@@ -381,23 +374,6 @@ const CapabilitiesSection = () => {
               <NoMarginHelperText>{t("node.remoteDownloadDes")}</NoMarginHelperText>
             </FormControl>
           </SettingForm>
-          {values.type === NodeType.slave && (
-            <SettingForm lgWidth={5}>
-              <FormControl fullWidth>
-                <FormControlLabel
-                  control={
-                    <Switch
-                      onChange={onStoreFilesClick}
-                      disabled={(values.edges?.storage_policy?.length ?? 0) > 0}
-                      checked={(values.edges?.storage_policy?.length ?? 0) > 0}
-                    />
-                  }
-                  label={t("node.storeFiles")}
-                />
-                <NoMarginHelperText>{t("node.storeFilesDes")}</NoMarginHelperText>
-              </FormControl>
-            </SettingForm>
-          )}
         </SettingSectionContent>
       </SettingSection>
 

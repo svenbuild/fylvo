@@ -173,6 +173,7 @@ async fn server_to_linux_folder() {
             uris: vec![s.server.uri("a.txt")],
             unlink: None,
             skip_soft_delete: None,
+            ids: None,
         })
         .await
         .unwrap();
@@ -415,6 +416,8 @@ async fn conflicts_and_unfinished_uploads() {
             mime_type: None,
             encryption_supported: None,
             previous: None,
+            file_id: None,
+            session_id: None,
         })
         .await
         .unwrap();

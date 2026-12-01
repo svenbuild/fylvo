@@ -3,7 +3,7 @@ import { StoragePolicy } from "../../../../api/explorer.ts";
 import { AppError, Code, Response } from "../../../../api/request.ts";
 import i18next from "../../../../i18n";
 import { sizeToString } from "../../../../util";
-import { OneDriveError, QiniuError, UpyunError } from "../types";
+import { OneDriveError } from "../types";
 
 export enum UploaderErrorName {
   InvalidFile = "InvalidFile",
@@ -13,7 +13,6 @@ export enum UploaderErrorName {
   FailedDeleteUploadSession = "FailedDeleteUploadSession",
   HTTPRequestFailed = "HTTPRequestFailed",
   LocalChunkUploadFailed = "LocalChunkUploadFailed",
-  SlaveChunkUploadFailed = "SlaveChunkUploadFailed",
   WriteCtxFailed = "WriteCtxFailed",
   RemoveCtxFailed = "RemoveCtxFailed",
   ReadCtxFailed = "ReadCtxFailed",
@@ -25,12 +24,6 @@ export enum UploaderErrorName {
   FailedFinishOneDriveUpload = "FailedFinishOneDriveUpload",
   S3LikeChunkUploadFailed = "S3LikeChunkUploadFailed",
   S3LikeUploadCallbackFailed = "S3LikeUploadCallbackFailed",
-  COSUploadCallbackFailed = "COSUploadCallbackFailed",
-  COSPostUploadFailed = "COSPostUploadFailed",
-  UpyunPostUploadFailed = "UpyunPostUploadFailed",
-  QiniuChunkUploadFailed = "QiniuChunkUploadFailed",
-  FailedFinishOSSUpload = "FailedFinishOSSUpload",
-  FailedFinishQiniuUpload = "FailedFinishQiniuUpload",
   FailedTransformResponse = "FailedTransformResponse",
   LoadBalancePolicyNoAvailable = "LoadBalancePolicyNoAvailable",
 }
@@ -39,7 +32,6 @@ const RETRY_ERROR_LIST = [
   UploaderErrorName.FailedCreateUploadSession,
   UploaderErrorName.HTTPRequestFailed,
   UploaderErrorName.LocalChunkUploadFailed,
-  UploaderErrorName.SlaveChunkUploadFailed,
   UploaderErrorName.ProcessingTaskDuplicated,
   UploaderErrorName.FailedTransformResponse,
 ];
@@ -226,23 +218,6 @@ export class LocalChunkUploadError extends APIError {
   }
 }
 
-// slave chunk upload failed
-export class SlaveChunkUploadError extends APIError {
-  constructor(
-    response: Response<any>,
-    protected chunkIndex: number,
-  ) {
-    super(UploaderErrorName.SlaveChunkUploadFailed, "", response);
-  }
-
-  public Message(): string {
-    this.message = i18next.t(`uploader.chunkUploadError`, {
-      index: this.chunkIndex,
-    });
-    return super.Message();
-  }
-}
-
 // upload task conflict
 export class ProcessingTaskDuplicatedError extends UploaderError {
   constructor() {
@@ -327,89 +302,6 @@ export class S3LikeFinishUploadError extends UploaderError {
     return i18next.t(`uploader.ossFinishUploadError`, {
       msg: this.message,
       code: this.response.getElementsByTagName("Code")[0].innerHTML,
-    });
-  }
-}
-
-export interface ObsJsonError {
-  message: string;
-  code: string;
-}
-
-export class ObsFinishUploadError extends UploaderError {
-  constructor(public response: ObsJsonError) {
-    super(UploaderErrorName.S3LikeChunkUploadFailed, response.message);
-  }
-
-  public Message(): string {
-    return i18next.t(`uploader.ossFinishUploadError`, {
-      msg: this.message,
-      code: this.response.code,
-    });
-  }
-}
-
-// qiniu chunk upload failed
-export class QiniuChunkError extends UploaderError {
-  constructor(public response: QiniuError) {
-    super(UploaderErrorName.QiniuChunkUploadFailed, response.error);
-  }
-
-  public Message(): string {
-    return i18next.t(`uploader.chunkUploadErrorWithMsg`, {
-      msg: this.message,
-    });
-  }
-}
-
-// qiniu upload completion failed
-export class QiniuFinishUploadError extends UploaderError {
-  constructor(public response: QiniuError) {
-    super(UploaderErrorName.FailedFinishQiniuUpload, response.error);
-  }
-
-  public Message(): string {
-    return i18next.t(`uploader.finishUploadErrorWithMsg`, {
-      msg: this.message,
-    });
-  }
-}
-
-// COS upload failed
-export class COSUploadError extends UploaderError {
-  constructor(public response: Document) {
-    super(UploaderErrorName.COSPostUploadFailed, response.getElementsByTagName("Message")[0].innerHTML);
-  }
-
-  public Message(): string {
-    return i18next.t(`uploader.cosUploadFailed`, {
-      msg: this.message,
-      code: this.response.getElementsByTagName("Code")[0].innerHTML,
-    });
-  }
-}
-
-// COS cannot complete the upload callback
-export class COSUploadCallbackError extends APIError {
-  constructor(response: Response<any>) {
-    super(UploaderErrorName.COSUploadCallbackFailed, "", response);
-  }
-
-  public Message(): string {
-    this.message = i18next.t("uploader.finishUploadError");
-    return super.Message();
-  }
-}
-
-// Upyun upload failed
-export class UpyunUploadError extends UploaderError {
-  constructor(public response: UpyunError) {
-    super(UploaderErrorName.UpyunPostUploadFailed, response.message);
-  }
-
-  public Message(): string {
-    return i18next.t("uploader.upyunUploadFailed", {
-      msg: this.message,
     });
   }
 }

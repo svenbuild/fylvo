@@ -17,7 +17,6 @@ import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link as RouterLink } from "react-router-dom";
 import { Task } from "../../../../api/dashboard";
 import { FileType } from "../../../../api/explorer";
 import { TaskStatus, TaskSummary, TaskType } from "../../../../api/workflow";
@@ -92,18 +91,6 @@ const TaskForm = ({ values }: { values: Task }) => {
             <Typography variant={"body2"} color={"textSecondary"}>
               {getTaskStatusText(values?.status ?? TaskStatus.queued, t)}
             </Typography>
-          </SettingForm>
-
-          <SettingForm title={t("task.node")} noContainer lgWidth={2}>
-            <NoWrapTypography variant={"body2"} color={"textSecondary"}>
-              {values?.node?.name ? (
-                <Link component={RouterLink} to={`/admin/node/${values?.node?.id}`} underline="hover">
-                  {values?.node?.name}
-                </Link>
-              ) : (
-                "-"
-              )}
-            </NoWrapTypography>
           </SettingForm>
 
           <SettingForm title={t("file.creator")} noContainer lgWidth={4}>
@@ -237,7 +224,6 @@ const TaskForm = ({ values }: { values: Task }) => {
                 taskStatus={values.status?.toString() ?? ""}
                 taskType={values.type ?? ""}
                 summary={values.summary}
-                node={values.node ? { type: values.node.type?.toString() ?? "" } : undefined}
               />
             </SettingForm>
           )}

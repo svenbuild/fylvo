@@ -94,7 +94,7 @@ func (s *ConnectedCopyService) CreateConnectedCopy(c *gin.Context) (*TaskRespons
 	if err := dep.IoIntenseQueue(c).QueueTask(c, t); err != nil {
 		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to queue task", err)
 	}
-	return BuildTaskResponse(t, nil, hasher), nil
+	return BuildTaskResponse(t, hasher), nil
 }
 
 // checkEnd checks one address of a copy: that it is there and that the account may read

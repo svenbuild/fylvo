@@ -40,9 +40,9 @@ internal interface EditServer {
 
     /**
      * Uploads [file] as [name] into [folder]: with [previous] as a new version of exactly that
-     * version of the file (previous_required), without as a new file that replaces nothing.
+     * version of exactly the file [fileId] (previous_required), without as a new file that replaces nothing.
      */
-    suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, onSession: (String, String, String) -> Unit)
+    suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, fileId: String, onSession: (String, String, String) -> Unit)
 
     /** Cancels an upload session; the server's parsed code, or null without a clear answer. */
     suspend fun cancel(sessionId: String, uri: String): Int?
@@ -57,10 +57,10 @@ internal open class RepoEditServer(
 
     override suspend fun lookupById(id: String): FileObject? = repo.fileById(id)
 
-    override suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, onSession: (String, String, String) -> Unit) {
+    override suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, fileId: String, onSession: (String, String, String) -> Unit) {
         repo.uploadFile(
             file, folder, name, overwrite = previous.isNotEmpty(), lastModified = lastModified,
-            previous = previous, previousRequired = previous.isNotEmpty(), strict = true, tag = tag, onSession = onSession,
+            previous = previous, previousRequired = previous.isNotEmpty(), fileId = fileId, strict = true, tag = tag, onSession = onSession,
         )
     }
 
@@ -367,7 +367,7 @@ internal class EditPass(
         val sent = send(entry.id) {
             server.upload(
                 store.snapshotOf(entry), CrUri.parent(entry.uri), CrUri.fileName(entry.uri), snapshot.mtime,
-                previous = entry.baseEntity, onSession = sessionNoted(entry.id),
+                previous = entry.baseEntity, fileId = entry.fileId, onSession = sessionNoted(entry.id),
             )
         }
         if (sent == Sent.Done) return
@@ -401,7 +401,7 @@ internal class EditPass(
             val marker = EditMarker(UploadKind.Conflict, snapshot, target = folder, name = name, at = clock())
             put(current.copy(pending = marker, state = EditState.Uploading, attempts = 0))
             val sent = send(entry.id) {
-                server.upload(store.snapshotOf(entry), folder, name, snapshot.mtime, previous = "", onSession = sessionNoted(entry.id))
+                server.upload(store.snapshotOf(entry), folder, name, snapshot.mtime, previous = "", fileId = "", onSession = sessionNoted(entry.id))
             }
             // Network trouble: the marker stays, a later recovery sends the same snapshot again.
             if (sent == Sent.Done) return

@@ -246,7 +246,7 @@ func (m *manager) RecycleEntities(ctx context.Context, force bool, entityIDs ...
 				if session, ok := m.kv.Get(UploadSessionCachePrefix + sid.String()); ok {
 					session := session.(fs.UploadSession)
 					if err := d.CancelToken(ctx, &session); err != nil {
-						m.l.Warning("Failed to cancel upload session for %q: %s, this is expected if it's remote policy.", session.Props.Uri.String(), err)
+						m.l.Warning("Failed to cancel upload session for %q: %s.", session.Props.Uri.String(), err)
 					}
 					_ = m.kv.Delete(UploadSessionCachePrefix, sid.String())
 				}

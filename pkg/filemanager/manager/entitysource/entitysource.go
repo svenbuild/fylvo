@@ -233,7 +233,7 @@ func (f *entitySource) CloneToLocalSrc(t types.EntityType, src string) (EntitySo
 	}
 
 	policy := &ent.StoragePolicy{Type: types.PolicyTypeLocal}
-	handler := local.New(policy, f.l, f.config)
+	handler := local.New(policy, f.l)
 
 	newSrc := NewEntitySource(e, handler, policy, f.generalAuth, f.settings, f.hasher, f.c, f.l, f.config, f.mime, f.encryptorFactory).(*entitySource)
 	newSrc.o = f.o

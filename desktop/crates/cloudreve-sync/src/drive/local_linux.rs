@@ -45,6 +45,15 @@ pub fn sync_root_of(path: &Path) -> Option<PathBuf> {
     roots.iter().find(|root| path.starts_with(root)).cloned()
 }
 
+/// Fylvo: `check_file_system` for a sync folder that may not be there yet.
+pub fn check_new_folder(folder: &Path) -> Result<()> {
+    let existing = folder.ancestors().find(|path| path.exists()).unwrap_or(folder);
+    if existing == folder {
+        return check_file_system(folder);
+    }
+    check_file_system(&existing.canonicalize()?)
+}
+
 /// Fylvo: the file systems a sync folder may be on: only those whose inode numbers stay the
 /// same (the local state in the inventory is keyed by them). FAT, exFAT, NTFS through FUSE and
 /// network shares are refused.

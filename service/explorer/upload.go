@@ -3,13 +3,11 @@ package explorer
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
@@ -34,6 +32,14 @@ type (
 		Previous            string            `json:"previous" form:"previous"`
 		// Fylvo: fail with 40904 instead of creating the file when there is none to replace.
 		PreviousRequired bool `json:"previous_required" form:"previous_required"`
+		// Fylvo: the id of the file to replace, see fs.UploadProps.
+		FileID string `json:"file_id"`
+		// Fylvo: the id the session gets, chosen by the client: a new random v4 UUID (lower case, with
+		// dashes) for every request, so that the client can cancel the upload (DELETE /file/upload) even
+		// if the answer gets lost. Refused with 409 if the id is in use or was used, whoever by. Anything
+		// else than such a UUID is ignored and the server makes the id, as without this field. Older
+		// servers and connected storages always do, so the id in the answer is the one to go on with.
+		SessionID string `json:"session_id"`
 	}
 )
 
@@ -77,8 +83,10 @@ func (service *CreateUploadSessionService) Create(c context.Context) (*UploadSes
 			Uri:  uri,
 			Size: service.Size,
 
+			UploadSessionID:        service.SessionID,
 			PreviousVersion:        service.Previous,
 			PreviousRequired:       service.PreviousRequired,
+			ExpectedFileID:         expectedFileID(service.FileID, hasher),
 			MimeType:               service.MimeType,
 			Metadata:               service.Metadata,
 			EntityType:             entityType,
@@ -103,7 +111,7 @@ func (service *CreateUploadSessionService) Create(c context.Context) (*UploadSes
 
 type (
 	UploadParameterCtx struct{}
-	// UploadService upload service for local and slave policies
+	// UploadService upload service for local policies
 	UploadService struct {
 		ID    string `uri:"sessionId" binding:"required"`
 		Index int    `uri:"index" form:"index" binding:"min=0"`
@@ -143,28 +151,6 @@ func (service *UploadService) LocalUpload(c *gin.Context) error {
 	return processChunkUpload(c, m, &uploadSession, service.Index, placeholder, fs.ModeOverwrite)
 }
 
-// SlaveUpload handles slave file part uploads
-func (service *UploadService) SlaveUpload(c *gin.Context) error {
-	dep := dependency.FromContext(c)
-	kv := dep.KV()
-
-	uploadSessionRaw, ok := kv.Get(manager.UploadSessionCachePrefix + service.ID)
-	if !ok {
-		return serializer.NewError(serializer.CodeUploadSessionExpired, "", nil)
-	}
-
-	uploadSession := uploadSessionRaw.(fs.UploadSession)
-	uploadSession.Props.ClientSideEncrypted = true
-
-	// Parse chunk index from query
-	service.Index, _ = strconv.Atoi(c.Query("chunk"))
-
-	m := manager.NewFileManager(dep, nil)
-	defer m.Recycle()
-
-	return processChunkUpload(c, m, &uploadSession, service.Index, nil, fs.ModeOverwrite)
-}
-
 func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.UploadSession, index int, file fs.File, mode fs.WriteMode) error {
 	// get the file size and check that it meets the part requirements
 	chunkSize := session.ChunkSize
@@ -196,8 +182,7 @@ func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.Uploa
 	}
 
 	// run the upload
-	ctx := context.WithValue(c, cluster.SlaveNodeIDCtx{}, strconv.Itoa(session.Policy.NodeID))
-	err = m.Upload(ctx, req, session.Policy, session)
+	err = m.Upload(c, req, session.Policy, session)
 	if err != nil {
 		return err
 	}
@@ -213,12 +198,12 @@ func processChunkUpload(c *gin.Context, m manager.FileManager, session *fs.Uploa
 	// uploads chunks concurrently the last-indexed chunk can arrive before some
 	// earlier chunks; relying solely on isLastChunk would trigger CompleteUpload
 	// prematurely and truncate later-arriving chunks.
-	allReceived, err := m.MarkChunkUploaded(ctx, session, index)
+	allReceived, err := m.MarkChunkUploaded(c, session, index)
 	if err != nil {
 		return err
 	}
 	if allReceived {
-		_, err := m.CompleteUpload(ctx, session)
+		_, err := m.CompleteUpload(c, session)
 		if err != nil {
 			return fmt.Errorf("failed to complete upload: %w", err)
 		}

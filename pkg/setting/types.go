@@ -101,7 +101,6 @@ var (
 	QueueTypeIOIntense      = QueueType("io_intense")
 	QueueTypeThumb          = QueueType("thumb")
 	QueueTypeEntityRecycle  = QueueType("recycle")
-	QueueTypeSlave          = QueueType("slave")
 	QueueTypeRemoteDownload = QueueType("remote_download")
 )
 

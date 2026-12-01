@@ -1,5 +1,7 @@
 //! Which parts of a cached file are loaded: one bit per 1 MiB chunk.
 
+use std::ops::RangeBounds;
+
 /// Size of one chunk.
 pub(crate) const CHUNK: u64 = 1 << 20;
 /// How far ahead of a read the file is loaded in the background.
@@ -97,7 +99,7 @@ pub(crate) fn partly_written(start: u64, end: u64, remote_len: u64) -> Vec<u64> 
 
 /// Whether a `Content-Range` header answers a request for bytes `start..=end` of a file of
 /// `total` bytes.
-pub(crate) fn content_range_matches(header: &str, start: u64, end: u64, total: u64) -> bool {
+pub(crate) fn content_range_matches(header: &str, start: u64, end: u64, total: impl RangeBounds<u64>) -> bool {
     let Some(rest) = header.trim().strip_prefix("bytes ") else {
         return false;
     };
@@ -109,7 +111,7 @@ pub(crate) fn content_range_matches(header: &str, start: u64, end: u64, total: u
     };
     first.trim().parse::<u64>().ok() == Some(start)
         && last.trim().parse::<u64>().ok() == Some(end)
-        && (size.trim() == "*" || size.trim().parse::<u64>().ok() == Some(total))
+        && (size.trim() == "*" || size.trim().parse::<u64>().is_ok_and(|size| total.contains(&size)))
 }
 
 #[cfg(test)]
@@ -150,10 +152,12 @@ mod tests {
 
     #[test]
     fn content_range_must_match_the_request() {
-        assert!(content_range_matches("bytes 0-99/1000", 0, 99, 1000));
-        assert!(content_range_matches("bytes 100-199/*", 100, 199, 1000));
-        assert!(!content_range_matches("bytes 0-999/1000", 0, 99, 1000));
-        assert!(!content_range_matches("bytes 0-99/2000", 0, 99, 1000));
-        assert!(!content_range_matches("0-99/1000", 0, 99, 1000));
+        assert!(content_range_matches("bytes 0-99/1000", 0, 99, 1000..=1000));
+        assert!(content_range_matches("bytes 100-199/*", 100, 199, 1000..=1000));
+        assert!(!content_range_matches("bytes 0-999/1000", 0, 99, 1000..=1000));
+        assert!(!content_range_matches("bytes 0-99/2000", 0, 99, 1000..=1000));
+        assert!(content_range_matches("bytes 0-99/2000", 0, 99, 1000..));
+        assert!(!content_range_matches("bytes 0-99/999", 0, 99, 1000..));
+        assert!(!content_range_matches("0-99/1000", 0, 99, 1000..=1000));
     }
 }

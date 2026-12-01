@@ -1,7 +1,7 @@
 import { Box, Stepper, useMediaQuery, useTheme } from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NodeTypes, TaskStatus, TaskSummary, TaskType } from "../../../api/workflow.ts";
+import { TaskStatus, TaskSummary, TaskType } from "../../../api/workflow.ts";
 import PieceProgress from "./PieceProgress.tsx";
 import TaskProgressStep from "./TaskProgressStep.tsx";
 
@@ -10,9 +10,6 @@ export interface TaskProgressProps {
   taskStatus: string;
   taskType: string;
   summary?: TaskSummary;
-  node?: {
-    type: string;
-  };
 }
 
 interface StepModel {
@@ -37,27 +34,6 @@ const stepOptions: {
 } = {
   [TaskType.remote_download]: [
     // Master
-    [
-      queueingStep,
-      {
-        title: "fileManager.download",
-        state: "monitor",
-        description: "setting.downloadDes",
-      },
-      {
-        title: "setting.transferring",
-        state: "transfer",
-        description: "setting.downloadTransferDes",
-        supportProgress: true,
-      },
-      {
-        title: "setting.awaitSeeding",
-        state: "seeding",
-        description: "setting.awaitSeedingDes",
-      },
-      completedStep,
-    ],
-    // Slave
     [
       queueingStep,
       {
@@ -120,21 +96,6 @@ const stepOptions: {
         supportProgress: true,
       },
     ],
-    // Slave
-    [
-      queueingStep,
-      {
-        title: "setting.sendTask",
-        description: "setting.sendTaskDes",
-        state: "",
-      },
-      {
-        title: "setting.extractingFiles",
-        state: "await_slave_complete",
-        description: "setting.extractingFilesDes",
-        supportProgress: true,
-      },
-    ],
   ],
   [TaskType.full_text_rebuild]: [
     // Master
@@ -176,41 +137,15 @@ const stepOptions: {
         supportProgress: true,
       },
     ],
-    // Slave
-    [
-      queueingStep,
-      {
-        title: "setting.indexingFiles",
-        state: "",
-        description: "setting.indexForArchiveDes",
-      },
-      {
-        title: "setting.compressFiles",
-        state: "await_slave_compressing",
-        description: "setting.compressFilesDes",
-        supportProgress: true,
-      },
-      {
-        title: "setting.transferring",
-        state: "await_slave_uploading",
-        description: "setting.uploadArchiveFileDes",
-        supportProgress: true,
-      },
-      {
-        title: "setting.committingChanges",
-        state: "complete_upload",
-        description: "setting.createArchiveFinishing",
-      },
-    ],
   ],
 };
 
-const TaskProgress = ({ taskId, taskStatus, taskType, summary, node }: TaskProgressProps) => {
+const TaskProgress = ({ taskId, taskStatus, taskType, summary }: TaskProgressProps) => {
   const { t } = useTranslation();
   const [activeStep, setActiveStep] = useState(0);
   const steps = useMemo((): StepModel[] => {
-    return stepOptions[taskType]?.[node?.type == NodeTypes.slave ? 1 : 0] ?? [];
-  }, [taskId, node?.type]);
+    return stepOptions[taskType]?.[0] ?? [];
+  }, [taskId]);
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
 

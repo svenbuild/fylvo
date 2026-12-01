@@ -136,19 +136,8 @@ func AdminUpdatePolicy(c *gin.Context) {
 	c.JSON(200, serializer.Response{Data: res})
 }
 
-func AdminListNodes(c *gin.Context) {
-	service := ParametersFromContext[*admin.AdminListService](c, admin.AdminListServiceParamsCtx{})
-	res, err := service.Nodes(c)
-	if err != nil {
-		c.JSON(200, serializer.Err(c, err))
-		return
-	}
-	c.JSON(200, serializer.Response{Data: res})
-}
-
 func AdminGetNode(c *gin.Context) {
-	service := ParametersFromContext[*admin.SingleNodeService](c, admin.SingleNodeParamCtx{})
-	res, err := service.Get(c)
+	res, err := admin.GetNode(c)
 	if err != nil {
 		c.JSON(200, serializer.Err(c, err))
 		return
@@ -364,31 +353,10 @@ func AdminDeleteGroup(c *gin.Context) {
 	c.JSON(200, serializer.Response{})
 }
 
-// AdminTestSlave tests slave availability
-func AdminTestSlave(c *gin.Context) {
-	service := ParametersFromContext[*admin.TestNodeService](c, admin.TestNodeParamCtx{})
-	err := service.Test(c)
-	if err != nil {
-		c.JSON(200, serializer.Err(c, err))
-		return
-	}
-	c.JSON(200, serializer.Response{})
-}
-
 // AdminTestDownloader tests the downloader connection
 func AdminTestDownloader(c *gin.Context) {
-	service := ParametersFromContext[*admin.TestNodeDownloaderService](c, admin.TestNodeDownloaderParamCtx{})
-	res, err := service.Test(c)
-	if err != nil {
-		c.JSON(200, serializer.Err(c, err))
-		return
-	}
-	c.JSON(200, serializer.Response{Data: res})
-}
-
-func AdminCreateNode(c *gin.Context) {
-	service := ParametersFromContext[*admin.UpsertNodeService](c, admin.UpsertNodeParamCtx{})
-	res, err := service.Create(c)
+	service := ParametersFromContext[*admin.NodeService](c, admin.NodeParamCtx{})
+	res, err := service.TestDownloader(c)
 	if err != nil {
 		c.JSON(200, serializer.Err(c, err))
 		return
@@ -397,23 +365,13 @@ func AdminCreateNode(c *gin.Context) {
 }
 
 func AdminUpdateNode(c *gin.Context) {
-	service := ParametersFromContext[*admin.UpsertNodeService](c, admin.UpsertNodeParamCtx{})
+	service := ParametersFromContext[*admin.NodeService](c, admin.NodeParamCtx{})
 	res, err := service.Update(c)
 	if err != nil {
 		c.JSON(200, serializer.Err(c, err))
 		return
 	}
 	c.JSON(200, serializer.Response{Data: res})
-}
-
-func AdminDeleteNode(c *gin.Context) {
-	service := ParametersFromContext[*admin.SingleNodeService](c, admin.SingleNodeParamCtx{})
-	err := service.Delete(c)
-	if err != nil {
-		c.JSON(200, serializer.Err(c, err))
-		return
-	}
-	c.JSON(200, serializer.Response{})
 }
 
 // AdminDeleteUser deletes users in batch

@@ -1,31 +1,15 @@
 import { Box, ListItemText, OutlinedSelectProps, Typography } from "@mui/material";
-import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { PolicyType } from "../../../../api/explorer";
 import { DenseSelect } from "../../../Common/StyledComponents";
 import { SquareMenuItem } from "../../../FileManager/ContextMenu/ContextMenu";
 
 export interface BucketACLInputProps extends OutlinedSelectProps {
   value?: boolean;
-  phraseVariant?: PolicyType;
   onChange: (value: boolean) => void;
 }
 
-const BucketACLInput = ({ value, phraseVariant = PolicyType.oss, onChange, ...props }: BucketACLInputProps) => {
+const BucketACLInput = ({ value, onChange, ...props }: BucketACLInputProps) => {
   const { t } = useTranslation("dashboard");
-  const { privateLocale, publicLocale } = useMemo(() => {
-    switch (phraseVariant) {
-      case PolicyType.oss:
-      case PolicyType.obs:
-        return { privateLocale: "policy.privateBucket", publicLocale: "policy.publicBucket" };
-      case PolicyType.cos:
-        return { privateLocale: "policy.accessTypePrivate", publicLocale: "policy.accessTypePulic" };
-      case PolicyType.upyun:
-        return { privateLocale: "policy.tokenEnabled", publicLocale: "policy.tokenDisabled" };
-      default:
-        return { privateLocale: "policy.privateBucket", publicLocale: "policy.publicBucket" };
-    }
-  }, [phraseVariant]);
   return (
     <DenseSelect
       value={value ? "1" : "0"}
@@ -35,7 +19,7 @@ const BucketACLInput = ({ value, phraseVariant = PolicyType.oss, onChange, ...pr
             primary: { variant: "body2" },
           }}
         >
-          {value === "1" ? t(privateLocale) : t(publicLocale)}
+          {value === "1" ? t("policy.privateBucket") : t("policy.publicBucket")}
         </ListItemText>
       )}
       onChange={(e) => onChange(e.target.value === "1")}
@@ -59,7 +43,7 @@ const BucketACLInput = ({ value, phraseVariant = PolicyType.oss, onChange, ...pr
           }}
         >
           <Typography variant={"body2"} fontWeight={600}>
-            {t(privateLocale)}
+            {t("policy.privateBucket")}
           </Typography>
           <Typography variant={"caption"} color={"textSecondary"}>
             {t("policy.privateDes")}
@@ -74,7 +58,7 @@ const BucketACLInput = ({ value, phraseVariant = PolicyType.oss, onChange, ...pr
           }}
         >
           <Typography variant={"body2"} fontWeight={600}>
-            {t(publicLocale)}
+            {t("policy.publicBucket")}
           </Typography>
           <Typography variant={"caption"} color={"textSecondary"}>
             {t("policy.publicDes")}

@@ -286,7 +286,7 @@ type (
 	RenameFileService      struct {
 		Uri     string `json:"uri" binding:"required"`
 		NewName string `json:"new_name" binding:"required,min=1,max=255"`
-		// Ids is for addresses of a connected storage (Fylvo): the id of the row as last listed.
+		// Ids is the id of the row as last listed, by address (Fylvo), see connectedIDs.
 		Ids connectedIDs `json:"ids"`
 	}
 )
@@ -305,7 +305,7 @@ func (service *RenameFileService) Rename(c *gin.Context) (*FileResponse, error) 
 		return nil, serializer.NewError(serializer.CodeParamErr, "unknown uri", err)
 	}
 
-	file, err := m.Rename(c, uri, service.NewName)
+	file, err := m.Rename(service.Ids.expected(c, dep.HashIDEncoder()), uri, service.NewName)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +319,7 @@ type (
 		Uris []string `json:"uris" binding:"required,min=1"`
 		Dst  string   `json:"dst" binding:"required"`
 		Copy bool     `json:"copy"`
-		// Ids is for addresses of a connected storage (Fylvo): the ids of the rows as last listed.
+		// Ids are the ids of the rows as last listed, by address (Fylvo), see connectedIDs.
 		Ids connectedIDs `json:"ids"`
 		// Fylvo: what happens to names the destination already holds, see fs.WithOnConflict.
 		// Not for connected storages.
@@ -361,7 +361,7 @@ func (s *MoveFileService) Move(c *gin.Context) error {
 		return serializer.NewError(serializer.CodeParamErr, "unknown destination uri", err)
 	}
 
-	return m.MoveOrCopy(c, uris, dst, s.Copy, fs.WithOnConflict(s.OnConflict), fs.WithReportConflicts(s.ReportConflicts),
+	return m.MoveOrCopy(s.Ids.expected(c, dep.HashIDEncoder()), uris, dst, s.Copy, fs.WithOnConflict(s.OnConflict), fs.WithReportConflicts(s.ReportConflicts),
 		fs.WithReplaceNames(s.ReplaceNames))
 }
 
@@ -372,6 +372,8 @@ type (
 		Previous string `form:"previous"`
 		// Fylvo: fail with 40904 instead of creating the file when there is none to replace.
 		PreviousRequired bool `form:"previous_required"`
+		// Fylvo: the id of the file to replace, see fs.UploadProps.
+		FileID string `form:"file_id"`
 	}
 )
 
@@ -408,6 +410,7 @@ func (service *FileUpdateService) PutContent(c *gin.Context, ls fs.LockSession) 
 			Uri:              uri,
 			PreviousVersion:  service.Previous,
 			PreviousRequired: service.PreviousRequired,
+			ExpectedFileID:   expectedFileID(service.FileID, dep.HashIDEncoder()),
 			Size:             fileSize,
 		},
 		File: rc,
@@ -651,8 +654,11 @@ type (
 		Uris           []string `json:"uris" binding:"required,min=1"`
 		UnlinkOnly     bool     `json:"unlink"`
 		SkipSoftDelete bool     `json:"skip_soft_delete"`
-		// Ids is for addresses of a connected storage (Fylvo): the ids of the rows as last listed.
+		// Ids are the ids of the rows as last listed, by address (Fylvo), see connectedIDs.
 		Ids connectedIDs `json:"ids"`
+		// Versions are the primary entities of files as last listed, by address (Fylvo), see
+		// dbfs.WithExpectedVersions. Not for connected storages.
+		Versions connectedIDs `json:"versions"`
 	}
 )
 
@@ -685,7 +691,8 @@ func (s *DeleteFileService) Delete(c *gin.Context) error {
 	}
 
 	// Delete file
-	if err = m.Delete(c, uris, fs.WithUnlinkOnly(s.UnlinkOnly), fs.WithSkipSoftDelete(s.SkipSoftDelete)); err != nil {
+	ctx := dbfs.WithExpectedVersions(s.Ids.expected(c, dep.HashIDEncoder()), s.Versions.decode(dep.HashIDEncoder(), hashid.EntityID))
+	if err = m.Delete(ctx, uris, fs.WithUnlinkOnly(s.UnlinkOnly), fs.WithSkipSoftDelete(s.SkipSoftDelete)); err != nil {
 		return fmt.Errorf("failed to delete file: %w", err)
 	}
 
@@ -704,7 +711,7 @@ func (s *DeleteFileService) Restore(c *gin.Context) error {
 	}
 
 	// Delete file
-	if err = m.Restore(c, uris...); err != nil {
+	if err = m.Restore(s.Ids.expected(c, dep.HashIDEncoder()), uris...); err != nil {
 		return fmt.Errorf("failed to restore file: %w", err)
 
 	}

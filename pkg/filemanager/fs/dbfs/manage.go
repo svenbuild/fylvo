@@ -190,7 +190,7 @@ func (f *DBFS) Rename(ctx context.Context, path *fs.URI, newName string) (fs.Fil
 
 	// Get target file
 	ctx = context.WithValue(ctx, inventory.LoadFileMetadata{}, true)
-	target, err := f.getFileByPath(ctx, navigator, path)
+	target, err := f.getExpectedFile(ctx, navigator, path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get target file: %w", err)
 	}
@@ -231,7 +231,13 @@ func (f *DBFS) Rename(ctx context.Context, path *fs.URI, newName string) (fs.Fil
 		&LockByPath{target.Uri(true), target, target.Type(), ""})
 	defer func() { _ = f.Release(ctx, ls) }()
 	if err != nil {
-		return nil, nil, err
+		rest, err := f.keepUnchanged(ctx, err, []*File{target}, map[*File]*fs.URI{target: path}, serializer.NewAggregateError())
+		if err == nil && len(rest) == 0 {
+			err = ErrOtherFile
+		}
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	// Rename target
@@ -284,6 +290,7 @@ func (f *DBFS) Rename(ctx context.Context, path *fs.URI, newName string) (fs.Fil
 func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 	ae := serializer.NewAggregateError()
 	targets := make([]*File, 0, len(path))
+	addresses := make(map[*File]*fs.URI, len(path))
 	for _, p := range path {
 		// Get navigator
 		navigator, err := f.getNavigator(ctx, p, NavigatorCapabilitySoftDelete)
@@ -293,7 +300,7 @@ func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 		}
 
 		// Get target file
-		target, err := f.getFileByPath(ctx, navigator, p)
+		target, err := f.getExpectedFile(ctx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get target file: %w", err))
 			continue
@@ -311,6 +318,7 @@ func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 		}
 
 		targets = append(targets, target)
+		addresses[target] = p
 	}
 
 	if len(targets) == 0 {
@@ -322,8 +330,11 @@ func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 	})
 	ls, err := f.acquireByPath(ctx, -1, f.user, false, fs.LockApp(fs.ApplicationSoftDelete), lockTargets...)
 	defer func() { _ = f.Release(ctx, ls) }()
-	if err != nil {
+	if targets, err = f.keepUnchanged(ctx, err, targets, addresses, ae); err != nil {
 		return err
+	}
+	if len(targets) == 0 {
+		return ae.Aggregate()
 	}
 
 	// Fylvo: taken before, the trash renames the files and drops their folder.
@@ -397,6 +408,7 @@ func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([
 
 	ae := serializer.NewAggregateError()
 	fileNavGroup := make(map[Navigator][]*File)
+	addresses := make(map[*File]*fs.URI, len(path))
 	ctx = context.WithValue(ctx, inventory.LoadFileEntity{}, true)
 	// Fylvo: for the real name of files in the trash, see activityEntry.
 	ctx = context.WithValue(ctx, inventory.LoadFileMetadata{}, true)
@@ -410,7 +422,7 @@ func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([
 		}
 
 		// Get target file
-		target, err := f.getFileByPath(ctx, navigator, p)
+		target, err := f.getExpectedFile(ctx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get target file: %w", err))
 			continue
@@ -431,6 +443,7 @@ func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([
 			fileNavGroup[navigator] = make([]*File, 0)
 		}
 		fileNavGroup[navigator] = append(fileNavGroup[navigator], target)
+		addresses[target] = p
 	}
 
 	targets := lo.Flatten(lo.Values(fileNavGroup))
@@ -443,8 +456,15 @@ func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([
 	})
 	ls, err := f.acquireByPath(ctx, -1, f.user, false, fs.LockApp(fs.ApplicationDelete), lockTargets...)
 	defer func() { _ = f.Release(ctx, ls) }()
-	if err != nil {
+	if targets, err = f.keepUnchanged(ctx, err, targets, addresses, ae); err != nil {
 		return nil, nil, err
+	}
+	if len(targets) == 0 {
+		return nil, nil, ae.Aggregate()
+	}
+	kept := lo.SliceToMap(targets, func(file *File) (*File, bool) { return file, true })
+	for navigator, files := range fileNavGroup {
+		fileNavGroup[navigator] = lo.Filter(files, func(file *File, _ int) bool { return kept[file] })
 	}
 
 	deleted := lo.Map(targets, func(target *File, _ int) activity.Entry {
@@ -573,7 +593,7 @@ func (f *DBFS) Restore(ctx context.Context, path ...*fs.URI) error {
 		}
 
 		// Get target file
-		target, err := f.getFileByPath(ctx, navigator, p)
+		target, err := f.getExpectedFile(ctx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get file: %w", err))
 			continue
@@ -624,6 +644,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 	}
 
 	targets := make([]*File, 0, len(path))
+	addresses := make(map[*File]*fs.URI, len(path))
 	dstNavigator, err := f.getNavigator(ctx, dst, NavigatorCapabilityLockFile)
 	if err != nil {
 		return nil, err
@@ -665,7 +686,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 		}
 
 		// Get target file
-		target, err := f.getFileByPath(ctx, navigator, p)
+		target, err := f.getExpectedFile(ctx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get file: %w", err))
 			continue
@@ -698,6 +719,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 		}
 
 		targets = append(targets, target)
+		addresses[target] = p
 		navigators[target] = navigator
 	}
 
@@ -739,20 +761,14 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 		allLockTargets = append(allLockTargets, plan.replacedLocks()...)
 		ls, err := f.acquireByPath(ctx, -1, f.user, false, fs.LockApp(fs.ApplicationMoveCopy), allLockTargets...)
 		defer func() { _ = f.Release(ctx, ls) }()
-		if err != nil {
+		checked := targets
+		if targets, err = f.keepUnchanged(ctx, err, targets, addresses, ae, destination); err != nil {
 			return nil, err
 		}
-
-		// Fylvo: where each target comes from, before moving changes it.
-		before := lo.Map(targets, func(target *File, _ int) movedFrom {
-			_, restored := target.Metadata()[MetadataRestoreUri]
-			return movedFrom{parent: target.Model.FileChildren, folder: folderName(target.Parent), restored: restored,
-				entry: f.activityEntry(activity.FileMove, target, nil)}
-		})
-
-		trashed := lo.Map(plan.replaced, func(replaced *File, _ int) activity.Entry {
-			return f.activityEntry(activity.FileTrash, replaced, nil)
-		})
+		plan.drop(checked, targets)
+		if len(targets) == 0 {
+			return indexDiff, ae.Aggregate()
+		}
 
 		// Start transaction to move files
 		fc, tx, ctx, err := inventory.WithTx(ctx, f.fileClient)
@@ -765,6 +781,31 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 			storageDiff         inventory.StorageDiff
 			indexDiffBatch      *fs.IndexDiff
 		)
+		// Fylvo: the sources of a copy are not locked.
+		if isCopy && len(expectedIDs(ctx)) > 0 {
+			checked = targets
+			targets, err = f.keepUnchanged(ctx, ensureConsistency(ctx, fc, targets...), targets, addresses, ae, destination)
+			if err != nil {
+				_ = inventory.Rollback(tx)
+				return nil, err
+			}
+			plan.drop(checked, targets)
+			if len(targets) == 0 {
+				_ = inventory.Rollback(tx)
+				return indexDiff, ae.Aggregate()
+			}
+		}
+		// Fylvo: where each target comes from, before moving changes it.
+		before := lo.Map(targets, func(target *File, _ int) movedFrom {
+			_, restored := target.Metadata()[MetadataRestoreUri]
+			return movedFrom{parent: target.Model.FileChildren, folder: folderName(target.Parent), restored: restored,
+				entry: f.activityEntry(activity.FileMove, target, nil)}
+		})
+
+		trashed := lo.Map(plan.replaced, func(replaced *File, _ int) activity.Entry {
+			return f.activityEntry(activity.FileTrash, replaced, nil)
+		})
+
 		if err = plan.trashReplaced(ctx, fc, destination); err != nil {
 			_ = inventory.Rollback(tx)
 			return nil, err

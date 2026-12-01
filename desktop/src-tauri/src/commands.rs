@@ -9,7 +9,7 @@ use tauri::TitleBarStyle;
 use tauri::{
     utils::{config::WindowEffectsConfig, WindowEffect},
     webview::WebviewWindowBuilder,
-    AppHandle, Manager, State, WebviewUrl,
+    AppHandle, Emitter, Manager, State, WebviewUrl,
 };
 use tauri_plugin_frame::WebviewWindowExt;
 use tauri_plugin_positioner::{Position, WindowExt};
@@ -188,6 +188,8 @@ pub async fn add_drive(
 
     // Only create a folder for a new drive.
     if drive_config.mode == cloudreve_sync::DriveMode::Sync {
+        #[cfg(target_os = "linux")]
+        cloudreve_sync::check_new_folder(&drive_config.sync_path).map_err(|e| format!("{e:#}"))?;
         std::fs::create_dir_all(&drive_config.sync_path).map_err(|e| e.to_string())?;
     }
 
@@ -573,6 +575,7 @@ const SYSTEM_TITLE_BAR: bool = cfg!(target_os = "linux");
 fn show_drive_window_internal(app: &AppHandle, title: &str, url_path: &str) {
     // Check if window already exists
     if let Some(window) = app.get_webview_window("add-drive") {
+        let _ = window.emit_to("add-drive", "drive-window", url_path);
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();

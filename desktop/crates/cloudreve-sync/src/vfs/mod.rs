@@ -747,7 +747,6 @@ fn start_invalidation_thread(drive: &Arc<Drive>, notifier: fuser::Notifier) {
 async fn events(drive: Arc<Drive>) {
     use cloudreve_api::api::explorer::FileEventsApi;
     use cloudreve_api::models::explorer::FileEvent;
-    let base = cloudreve_api::models::uri::CrUri::new(&drive.info.remote_base).ok();
     loop {
         if drive.stopping.load(Ordering::SeqCst) {
             return;
@@ -759,14 +758,7 @@ async fn events(drive: Arc<Drive>) {
                 loop {
                     match subscription.next_event().await {
                         Ok(Some(FileEvent::Event(events))) => {
-                            for event in events {
-                                for uri in [&event.from, &event.to] {
-                                    if let Some(path) = relative_of(base.as_ref(), uri) {
-                                        drive.mark_stale(&path);
-                                        drive.mark_stale(names::parent_of(&path));
-                                    }
-                                }
-                            }
+                            changed_on_server(&drive, &events);
                             drive.pin_wake.notify_one();
                         }
                         Ok(Some(FileEvent::ReconnectRequired)) | Ok(None) => break,
@@ -783,14 +775,11 @@ async fn events(drive: Arc<Drive>) {
     }
 }
 
-fn relative_of(base: Option<&cloudreve_api::models::uri::CrUri>, uri: &str) -> Option<String> {
-    if uri.is_empty() {
-        return None;
+/// Events name paths in the drive's folder, as "/a/b".
+fn changed_on_server(drive: &Drive, events: &[cloudreve_api::models::explorer::FileEventData]) {
+    for path in events.iter().flat_map(|event| [&event.from, &event.to]).filter(|path| !path.is_empty()) {
+        drive.changed_at(path.trim_matches('/'));
     }
-    let base = base?;
-    let target = cloudreve_api::models::uri::CrUri::new(uri).ok()?;
-    let relative = crate::drive::utils::remote_path_to_local_relative_path(&target, base).ok()?;
-    Some(relative.to_string_lossy().trim_matches('/').to_string())
 }
 
 /// Load pinned folders fully and keep them current: at start, after server events and when
@@ -802,11 +791,14 @@ async fn pin_loop(drive: Arc<Drive>) {
         }
         if drive.is_online() {
             let pins = drive.pins.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let mut incomplete = false;
             for pin in pins {
                 if let Err(e) = load_pinned(&drive, &pin).await {
+                    incomplete = true;
                     tracing::info!(target: "vfs", path = %pin, error = ?e, "An offline folder is not complete yet");
                 }
             }
+            drive.pins_incomplete.store(incomplete, Ordering::SeqCst);
         }
         // Several events in a row lead to one pass.
         drive.pin_wake.notified().await;

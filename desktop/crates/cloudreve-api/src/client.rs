@@ -23,6 +23,9 @@ pub struct ClientConfig {
     pub client_id: String,
     /// User agent string for HTTP requests
     pub user_agent: Option<String>,
+    /// Fylvo: the content of uploads names the client too, so the server does not report them
+    /// back to it as events.
+    pub hide_own_uploads: bool,
 }
 
 impl ClientConfig {
@@ -33,6 +36,7 @@ impl ClientConfig {
             timeout_seconds: 60,
             client_id: "".to_string(),
             user_agent: None,
+            hide_own_uploads: false,
         }
     }
 

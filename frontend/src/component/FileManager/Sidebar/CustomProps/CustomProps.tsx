@@ -3,8 +3,11 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { TransitionGroup } from "react-transition-group";
 import { sendMetadataPatch } from "../../../../api/api.ts";
+import { rowIds } from "../../../../api/connected.ts";
 import { CustomProps as CustomPropsType, FileResponse } from "../../../../api/explorer.ts";
+import { FileManagerIndex } from "../../FileManager.tsx";
 import { useAppDispatch, useAppSelector } from "../../../../redux/hooks.ts";
+import { showCurrent } from "../../../../redux/thunks/file.ts";
 import { DisplayOption } from "../../ContextMenu/useActionDisplayOpt.ts";
 import AddButton from "./AddButton.tsx";
 import CustomPropsCard from "./CustomPropsItem.tsx";
@@ -59,6 +62,7 @@ const CustomProps = ({ file, setTarget, targetDisplayOptions }: CustomPropsProps
           value: prop.value,
           remove,
         })),
+        ids: rowIds([file]),
       }),
     )
       .then(() => {
@@ -78,6 +82,7 @@ const CustomProps = ({ file, setTarget, targetDisplayOptions }: CustomPropsProps
           });
         }
       })
+      .catch((e) => dispatch(showCurrent(FileManagerIndex.main, [file], e)))
       .finally(() => {
         setLoading(false);
       });

@@ -240,7 +240,7 @@ internal class FolderBackup(
         val mine = !found.isFolder && found.owned == true && !found.isUploading && found.path.startsWith(CrUri.MY_PREFIX + "/")
         if (!mine || found.primaryEntity != r.entity) return false
         return try {
-            send(file, tmp, CrUri.parent(found.path), CrUri.fileName(found.path), previous = r.entity)
+            send(file, tmp, CrUri.parent(found.path), CrUri.fileName(found.path), previous = r.entity, fileId = r.fileId)
             true
         } catch (e: ApiException) {
             // Changed or gone in this very moment.
@@ -269,9 +269,9 @@ internal class FolderBackup(
         send(file, tmp, folder, UploadWorker.uniqueName(file.name, server.namesIn(folder) + file.name), previous = "")
     }
 
-    private suspend fun send(file: PhoneFile, tmp: File, folder: String, name: String, previous: String) {
+    private suspend fun send(file: PhoneFile, tmp: File, folder: String, name: String, previous: String, fileId: String = "") {
         if (!stillWanted()) throw IOException("Session ended or another backup")
-        server.upload(tmp, folder, name, file.modified, previous) { session, uri, entity ->
+        server.upload(tmp, folder, name, file.modified, previous, fileId) { session, uri, entity ->
             records.put(records[file.uri].copy(session = session, sessionUri = uri, sessionEntity = entity, sessionSignature = file.signature))
         }
         val sent = records[file.uri]

@@ -110,8 +110,6 @@ type Dep interface {
 	ForkWithLogger(ctx context.Context, l logging.Logger) context.Context
 	// MediaMetaQueue Get a singleton queue.Queue instance for media metadata processing.
 	MediaMetaQueue(ctx context.Context) queue.Queue
-	// SlaveQueue Get a singleton queue.Queue instance for slave tasks.
-	SlaveQueue(ctx context.Context) queue.Queue
 	// MediaMetaExtractor Get a singleton mediameta.Extractor instance for media metadata extraction.
 	MediaMetaExtractor(ctx context.Context) mediameta.Extractor
 	// ThumbPipeline Get a singleton thumb.Generator instance for chained thumbnail generation.
@@ -180,7 +178,6 @@ type dependency struct {
 	thumbQueue            queue.Queue
 	mediaMetaQueue        queue.Queue
 	entityRecycleQueue    queue.Queue
-	slaveQueue            queue.Queue
 	remoteDownloadQueue   queue.Queue
 	ioIntenseQueueTask    queue.Task
 	mediaMeta             mediameta.Extractor
@@ -467,29 +464,16 @@ func (d *dependency) SettingProvider() setting.Provider {
 		return d.settingProvider
 	}
 
-	if d.ConfigProvider().System().Mode == conf.MasterMode {
-		// For master mode, setting value will be retrieved in order:
-		// Env overwrite -> KV Store -> DB Setting Store
-		d.settingProvider = setting.NewProvider(
-			setting.NewEnvOverrideStore(
-				setting.NewKvSettingStore(d.KV(),
-					setting.NewDbSettingStore(d.SettingClient(), nil),
-				),
-				d.Logger(),
+	// Setting value will be retrieved in order:
+	// Env overwrite -> KV Store -> DB Setting Store
+	d.settingProvider = setting.NewProvider(
+		setting.NewEnvOverrideStore(
+			setting.NewKvSettingStore(d.KV(),
+				setting.NewDbSettingStore(d.SettingClient(), nil),
 			),
-		)
-	} else {
-		// For slave mode, setting value will be retrieved in order:
-		// Env overwrite -> Config file overwrites -> Setting defaults in DB schema
-		d.settingProvider = setting.NewProvider(
-			setting.NewEnvOverrideStore(
-				setting.NewConfSettingStore(d.ConfigProvider(),
-					setting.NewDbDefaultStore(nil),
-				),
-				d.Logger(),
-			),
-		)
-	}
+			d.Logger(),
+		),
+	)
 
 	return d.settingProvider
 }
@@ -524,17 +508,12 @@ func (d *dependency) NodePool(ctx context.Context) (cluster.NodePool, error) {
 		return d.nodePool, nil
 	}
 
-	if d.ConfigProvider().System().Mode == conf.MasterMode {
-		np, err := cluster.NewNodePool(ctx, d.Logger(), d.ConfigProvider(), d.SettingProvider(), d.NodeClient())
-		if err != nil {
-			return nil, err
-		}
-
-		d.nodePool = np
-	} else {
-		d.nodePool = cluster.NewSlaveDummyNodePool(ctx, d.ConfigProvider(), d.SettingProvider())
+	np, err := cluster.NewNodePool(ctx, d.NodeClient())
+	if err != nil {
+		return nil, err
 	}
 
+	d.nodePool = np
 	return d.nodePool, nil
 }
 
@@ -601,14 +580,7 @@ func (d *dependency) ThumbQueue(ctx context.Context) queue.Queue {
 
 	settings := d.SettingProvider()
 	queueSetting := settings.Queue(context.Background(), setting.QueueTypeThumb)
-	var (
-		t inventory.TaskClient
-	)
-	if d.ConfigProvider().System().Mode == conf.MasterMode {
-		t = d.TaskClient()
-	}
-
-	d.thumbQueue = queue.New(d.Logger(), t, nil, d,
+	d.thumbQueue = queue.New(d.Logger(), d.TaskClient(), nil, d,
 		queue.WithBackoffFactor(queueSetting.BackoffFactor),
 		queue.WithMaxRetry(queueSetting.MaxRetry),
 		queue.WithBackoffMaxDuration(queueSetting.BackoffMaxDuration),
@@ -747,48 +719,12 @@ func (d *dependency) EntityRecycleQueue(ctx context.Context) queue.Queue {
 	return d.entityRecycleQueue
 }
 
-func (d *dependency) SlaveQueue(ctx context.Context) queue.Queue {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	_, reload := ctx.Value(ReloadCtx{}).(bool)
-	if d.slaveQueue != nil && !reload {
-		return d.slaveQueue
-	}
-
-	if d.slaveQueue != nil {
-		d.slaveQueue.Shutdown()
-	}
-
-	settings := d.SettingProvider()
-	queueSetting := settings.Queue(context.Background(), setting.QueueTypeSlave)
-
-	d.slaveQueue = queue.New(d.Logger(), nil, nil, d,
-		queue.WithBackoffFactor(queueSetting.BackoffFactor),
-		queue.WithMaxRetry(queueSetting.MaxRetry),
-		queue.WithBackoffMaxDuration(queueSetting.BackoffMaxDuration),
-		queue.WithRetryDelay(queueSetting.RetryDelay),
-		queue.WithWorkerCount(queueSetting.WorkerNum),
-		queue.WithName("SlaveQueue"),
-		queue.WithMaxTaskExecution(queueSetting.MaxExecution),
-	)
-	return d.slaveQueue
-}
-
 func (d *dependency) GeneralAuth() auth.Auth {
 	if d.generalAuth != nil {
 		return d.generalAuth
 	}
 
-	var secretKey string
-	if d.ConfigProvider().System().Mode == conf.MasterMode {
-		secretKey = d.SettingProvider().SecretKey(context.Background())
-	} else {
-		secretKey = d.ConfigProvider().Slave().Secret
-		if secretKey == "" {
-			d.panicError(errors.New("SlaveSecret is not set, please specify it in config file"))
-		}
-	}
+	secretKey := d.SettingProvider().SecretKey(context.Background())
 
 	d.generalAuth = auth.HMACAuth{
 		SecretKey: []byte(secretKey),
@@ -856,11 +792,7 @@ func (d *dependency) CredManager() credmanager.CredManager {
 		return d.credManager
 	}
 
-	if d.ConfigProvider().System().Mode == conf.MasterMode {
-		d.credManager = credmanager.New(d.KV())
-	} else {
-		d.credManager = credmanager.NewSlaveManager(d.KV(), d.ConfigProvider())
-	}
+	d.credManager = credmanager.New(d.KV())
 	return d.credManager
 }
 
@@ -946,14 +878,6 @@ func (d *dependency) Shutdown(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			d.entityRecycleQueue.Shutdown()
-			defer wg.Done()
-		}()
-	}
-
-	if d.slaveQueue != nil {
-		wg.Add(1)
-		go func() {
-			d.slaveQueue.Shutdown()
 			defer wg.Done()
 		}()
 	}

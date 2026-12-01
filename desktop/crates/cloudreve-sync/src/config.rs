@@ -60,7 +60,7 @@ pub struct AppConfig {
     pub log_level: LogLevel,
     /// Maximum number of log files to keep
     pub log_max_files: usize,
-    /// Language/locale setting (e.g., "en-US", "zh-CN"). None means use system default.
+    /// Language/locale setting (e.g., "en-US", "de"). None means use system default.
     pub language: Option<String>,
     /// Fylvo: look for updates and install them by itself (desktop/UPDATER.md)
     pub auto_update: bool,

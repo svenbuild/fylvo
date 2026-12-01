@@ -1,7 +1,7 @@
 import { Box, Checkbox, IconButton, Link, Skeleton, TableCell, TableRow } from "@mui/material";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { batchDeleteTasks } from "../../../api/api";
 import { Task } from "../../../api/dashboard";
 import { useAppDispatch } from "../../../redux/hooks";
@@ -165,17 +165,6 @@ const TaskRow = ({
             </NoWrapTypography>
           </Box>
         )}
-      </NoWrapTableCell>
-      <NoWrapTableCell>
-        <NoWrapTypography variant="inherit">
-          {task?.node?.name ? (
-            <Link component={RouterLink} to={`/admin/node/${task?.node?.id}`} underline="hover">
-              {task?.node?.name}
-            </Link>
-          ) : (
-            "-"
-          )}
-        </NoWrapTypography>
       </NoWrapTableCell>
       <NoWrapTableCell>
         <TimeBadge datetime={task?.created_at ?? ""} variant="inherit" timeAgoThreshold={0} />

@@ -19,7 +19,7 @@ we can agree on it before you spend time on a pull request.
 ```bash
 scripts/build.sh                             # web app + release/fylvo-linux-amd64
 FYLVO_ARCH="amd64 arm64" scripts/build.sh    # several architectures
-scripts/test.sh                              # the Go tests the CI runs
+scripts/test.sh                              # the tests the CI runs
 cd frontend && yarn install && yarn dev      # web app with hot reload against a server on :5212
 ```
 

@@ -54,30 +54,6 @@ export interface OneDriveChunkResponse {
   nextExpectedRanges: string[];
 }
 
-export interface QiniuChunkResponse {
-  etag: string;
-  md5: string;
-}
-
-export interface QiniuError {
-  error: string;
-}
-
-export interface QiniuPartsInfo {
-  etag: string;
-  partNumber: number;
-}
-
-export interface QiniuFinishUploadRequest {
-  parts: QiniuPartsInfo[];
-  mimeType?: string;
-}
-
-export interface UpyunError {
-  message: string;
-  code: number;
-}
-
 export interface S3Part {
   ETag: string;
   PartNumber: number;

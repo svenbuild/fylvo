@@ -75,14 +75,6 @@ pub enum UploadError {
     #[error("S3 error ({code}): {message}")]
     S3Error { code: String, message: String },
 
-    /// Qiniu error response
-    #[error("Qiniu error: {0}")]
-    QiniuError(String),
-
-    /// Upyun error response
-    #[error("Upyun error ({code}): {message}")]
-    UpyunError { code: i32, message: String },
-
     /// Callback to Cloudreve server failed
     #[error("Upload callback failed: {0}")]
     CallbackFailed(String),
@@ -128,14 +120,6 @@ impl UploadError {
     pub fn s3_error(code: impl Into<String>, message: impl Into<String>) -> Self {
         UploadError::S3Error {
             code: code.into(),
-            message: message.into(),
-        }
-    }
-
-    /// Create an Upyun error
-    pub fn upyun_error(code: i32, message: impl Into<String>) -> Self {
-        UploadError::UpyunError {
-            code,
             message: message.into(),
         }
     }

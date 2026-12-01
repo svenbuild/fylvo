@@ -178,17 +178,13 @@ impl Share {
 pub enum PolicyType {
     #[default]
     Local,
-    Remote,
-    Oss,
-    Qiniu,
     Onedrive,
-    Cos,
-    Upyun,
     S3,
-    Ks3,
-    Obs,
     #[serde(rename = "load_balance")]
     LoadBalance,
+    /// Fylvo: a type this app does not know, such as one of an older server
+    #[serde(other)]
+    Unsupported,
 }
 
 /// Storage policy
@@ -286,6 +282,10 @@ pub struct DeleteFileService {
     pub unlink: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skip_soft_delete: Option<bool>,
+    /// Fylvo: the ids of the files meant, by address. The server refuses an address where
+    /// another file is now (`ErrorCode::OtherFile`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<HashMap<String, String>>,
 }
 
 /// Unlock file service
@@ -299,6 +299,9 @@ pub struct UnlockFileService {
 pub struct RenameFileService {
     pub uri: String,
     pub new_name: String,
+    /// Fylvo: see `DeleteFileService`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<HashMap<String, String>>,
 }
 
 /// Move file service
@@ -308,6 +311,9 @@ pub struct MoveFileService {
     pub dst: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copy: Option<bool>,
+    /// Fylvo: see `DeleteFileService`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<HashMap<String, String>>,
 }
 
 /// Metadata patch
@@ -417,6 +423,9 @@ pub struct FileUpdateService {
     pub uri: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
+    /// Fylvo: the file to replace; the server refuses (`StaleVersion`) when another one is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
 }
 
 /// Upload credential
@@ -432,11 +441,6 @@ pub struct UploadCredential {
     #[serde(default)]
     pub upload_id: String,
     pub callback_secret: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ak: Option<String>,
-    #[serde(rename = "keyTime")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key_time: Option<String>,
     #[serde(rename = "completeURL")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub complete_url: Option<String>,
@@ -445,8 +449,6 @@ pub struct UploadCredential {
     pub uri: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub upload_policy: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encrypt_metadata: Option<EncryptMetadata>,
     /// Fylvo: the version (entity) this upload creates. Not sent by older servers.
@@ -508,6 +510,13 @@ pub struct UploadSessionRequest {
     pub encryption_supported: Option<Vec<EncryptionCipher>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
+    /// Fylvo: the file to replace; the server refuses (`StaleVersion`) when another one is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    /// Fylvo: the id the session gets (a new v4 UUID). Older servers choose one themselves: the
+    /// one in the answer counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// Metadata key constants

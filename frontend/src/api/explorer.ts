@@ -111,15 +111,8 @@ export interface ShareMember {
 
 export enum PolicyType {
   local = "local",
-  remote = "remote",
-  oss = "oss",
-  qiniu = "qiniu",
   onedrive = "onedrive",
-  cos = "cos",
-  upyun = "upyun",
   s3 = "s3",
-  ks3 = "ks3",
-  obs = "obs",
   load_balance = "load_balance",
 }
 
@@ -285,7 +278,7 @@ export interface DeleteFileService {
   uris: string[];
   unlink?: boolean;
   skip_soft_delete?: boolean;
-  // Fylvo: in a connected storage, the id of each listed row by the address sent for it
+  // Fylvo: the id of each listed row by the address sent for it, required in a connected storage
   // (rename, move and delete act on exactly the row the user saw).
   ids?: { [uri: string]: string };
 }
@@ -314,7 +307,7 @@ export interface UnlockFileService {
 export interface RenameFileService {
   uri: string;
   new_name: string;
-  // Fylvo: in a connected storage, the id of each listed row by the address sent for it
+  // Fylvo: the id of each listed row by the address sent for it, required in a connected storage
   // (rename, move and delete act on exactly the row the user saw).
   ids?: { [uri: string]: string };
 }
@@ -352,7 +345,7 @@ export interface MoveFileService extends MultipleUriService {
   report_conflicts?: boolean;
   // Fylvo: with "replace", the names the user was asked about; another one is answered with 40909 again.
   replace_names?: string[];
-  // Fylvo: in a connected storage, the id of each listed row by the address sent for it
+  // Fylvo: the id of each listed row by the address sent for it, required in a connected storage
   // (rename, move and delete act on exactly the row the user saw).
   ids?: { [uri: string]: string };
 }
@@ -372,6 +365,8 @@ export interface MetadataPatch {
 
 export interface PatchMetadataService extends MultipleUriService {
   patches: MetadataPatch[];
+  // Fylvo: the id of each listed row by the address sent for it.
+  ids?: { [uri: string]: string };
 }
 
 export interface ShareCreateService {
@@ -497,6 +492,8 @@ export interface FileUpdateService {
   previous?: string;
   // Fylvo: refuse (40904) instead of creating the file when it is gone.
   previous_required?: boolean;
+  // Fylvo: refuse (40076) when another file is at the address now.
+  file_id?: string;
 }
 
 export interface ViewerSession {
@@ -550,15 +547,12 @@ export interface UploadCredential {
   credential: string;
   uploadID: string;
   callback: string;
-  ak: string;
-  keyTime: string;
   path: string;
   completeURL: string;
   storage_policy?: StoragePolicy;
   uri: string;
   callback_secret: string;
   mime_type?: string;
-  upload_policy?: string;
   encrypt_metadata?: EncryptMetadata;
 }
 

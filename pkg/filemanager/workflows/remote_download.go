@@ -37,7 +37,7 @@ type (
 
 		l        logging.Logger
 		state    *RemoteDownloadTaskState
-		node     cluster.Node
+		node     *cluster.Node
 		d        downloader.Downloader
 		progress queue.Progresses
 	}
@@ -50,8 +50,6 @@ type (
 		Status             *downloader.TaskStatus `json:"status,omitempty"`
 		NodeState          `json:",inline"`
 		Phase              RemoteDownloadTaskPhase `json:"phase,omitempty"`
-		SlaveUploadTaskID  int                     `json:"slave__upload_task_id,omitempty"`
-		SlaveUploadState   *SlaveUploadTaskState   `json:"slave_upload_state,omitempty"`
 		GetTaskStatusTried int                     `json:"get_task_status_tried,omitempty"`
 		Transferred        map[int]interface{}     `json:"transferred,omitempty"`
 		Failed             int                     `json:"failed,omitempty"`
@@ -154,11 +152,7 @@ func (m *RemoteDownloadTask) Do(ctx context.Context) (task.Status, error) {
 	case RemoteDownloadTaskPhaseMonitor, RemoteDownloadTaskPhaseAwaitSeeding:
 		next, err = m.monitor(ctx, dep)
 	case RemoteDownloadTaskPhaseTransfer:
-		if m.node.IsMaster() {
-			next, err = m.masterTransfer(ctx, dep)
-		} else {
-			next, err = m.slaveTransfer(ctx, dep)
-		}
+		next, err = m.masterTransfer(ctx, dep)
 	}
 
 	newStateStr, marshalErr := json.Marshal(m.state)
@@ -323,108 +317,6 @@ func (m *RemoteDownloadTask) monitor(ctx context.Context, dep dependency.Dep) (t
 	}
 
 	m.ResumeAfter(resumeAfter)
-	return task.StatusSuspending, nil
-}
-
-func (m *RemoteDownloadTask) slaveTransfer(ctx context.Context, dep dependency.Dep) (task.Status, error) {
-	u := inventory.UserFromContext(ctx)
-	if m.state.Transferred == nil {
-		m.state.Transferred = make(map[int]interface{})
-	}
-
-	if m.state.SlaveUploadTaskID == 0 {
-		dstUri, err := fs.NewUriFromString(m.state.Dst)
-		if err != nil {
-			return task.StatusError, fmt.Errorf("failed to parse dst uri %q: %s (%w)", m.state.Dst, err, queue.CriticalErr)
-		}
-
-		// Create slave upload task
-		payload := &SlaveUploadTaskState{
-			Files:       []SlaveUploadEntity{},
-			MaxParallel: dep.SettingProvider().MaxParallelTransfer(ctx),
-			UserID:      u.ID,
-		}
-
-		// Construct files to be transferred
-		for _, f := range m.state.Status.Files {
-			if !f.Selected {
-				continue
-			}
-
-			// Skip already transferred
-			if _, ok := m.state.Transferred[f.Index]; ok {
-				continue
-			}
-
-			dst := dstUri.JoinRaw(sanitizeFileName(f.Name))
-			src := path.Join(m.state.Status.SavePath, f.Name)
-			payload.Files = append(payload.Files, SlaveUploadEntity{
-				Src:   src,
-				Uri:   dst,
-				Size:  f.Size,
-				Index: f.Index,
-			})
-		}
-
-		payloadStr, err := json.Marshal(payload)
-		if err != nil {
-			return task.StatusError, fmt.Errorf("failed to marshal payload: %w", err)
-		}
-
-		taskId, err := m.node.CreateTask(ctx, queue.SlaveUploadTaskType, string(payloadStr))
-		if err != nil {
-			return task.StatusError, fmt.Errorf("failed to create slave task: %w", err)
-		}
-
-		m.state.NodeState.progress = nil
-		m.state.SlaveUploadTaskID = taskId
-		m.ResumeAfter(0)
-		return task.StatusSuspending, nil
-	}
-
-	m.l.Info("Checking slave upload task %d...", m.state.SlaveUploadTaskID)
-	t, err := m.node.GetTask(ctx, m.state.SlaveUploadTaskID, true)
-	if err != nil {
-		return task.StatusError, fmt.Errorf("failed to get slave task: %w", err)
-	}
-
-	m.Lock()
-	m.state.NodeState.progress = t.Progress
-	m.Unlock()
-
-	m.state.SlaveUploadState = &SlaveUploadTaskState{}
-	if err := json.Unmarshal([]byte(t.PrivateState), m.state.SlaveUploadState); err != nil {
-		return task.StatusError, fmt.Errorf("failed to unmarshal slave compress state: %s (%w)", err, queue.CriticalErr)
-	}
-
-	if t.Status == task.StatusError || t.Status == task.StatusCompleted {
-		if len(m.state.SlaveUploadState.Transferred) < len(m.state.SlaveUploadState.Files) {
-			// Not all files transferred, retry
-			slaveTaskId := m.state.SlaveUploadTaskID
-			m.state.SlaveUploadTaskID = 0
-			for i, _ := range m.state.SlaveUploadState.Transferred {
-				m.state.Transferred[m.state.SlaveUploadState.Files[i].Index] = struct{}{}
-			}
-
-			m.l.Warning("Slave task %d failed to transfer %d files, retrying...", slaveTaskId, len(m.state.SlaveUploadState.Files)-len(m.state.SlaveUploadState.Transferred))
-			return task.StatusError, fmt.Errorf(
-				"slave task failed to transfer %d files, first 5 errors: %s",
-				len(m.state.SlaveUploadState.Files)-len(m.state.SlaveUploadState.Transferred),
-				m.state.SlaveUploadState.First5TransferErrors,
-			)
-		} else {
-			m.state.Phase = RemoteDownloadTaskPhaseAwaitSeeding
-			m.ResumeAfter(0)
-			return task.StatusSuspending, nil
-		}
-	}
-
-	if t.Status == task.StatusCanceled {
-		return task.StatusError, fmt.Errorf("slave task canceled (%w)", queue.CriticalErr)
-	}
-
-	m.l.Info("Slave task %d is still uploading, resume after 30s.", m.state.SlaveUploadTaskID)
-	m.ResumeAfter(time.Second * 30)
 	return task.StatusSuspending, nil
 }
 
@@ -596,13 +488,19 @@ func (m *RemoteDownloadTask) validateFiles(ctx context.Context, dep dependency.D
 }
 
 func (m *RemoteDownloadTask) Cleanup(ctx context.Context) error {
+	// Fylvo: the queue ends what runs when the server shuts down. Its state stays as it was stored,
+	// the download goes on after the restart.
+	if ctx.Err() != nil {
+		return nil
+	}
+
 	if m.state.Handle != nil {
 		if err := m.d.Cancel(ctx, m.state.Handle); err != nil {
 			m.l.Warning("failed to cancel download task: %s", err)
 		}
 	}
 
-	if m.state.Status != nil && m.node.IsMaster() && m.state.Status.SavePath != "" {
+	if m.state.Status != nil && m.state.Status.SavePath != "" {
 		if err := os.RemoveAll(m.state.Status.SavePath); err != nil {
 			m.l.Warning("failed to remove download temp folder: %s", err)
 		}
@@ -645,11 +543,6 @@ func (m *RemoteDownloadTask) Summarize(hasher hashid.Encoder) *queue.Summary {
 		status.SavePath = ""
 	}
 
-	failed := m.state.Failed
-	if m.state.SlaveUploadState != nil && m.state.Phase != RemoteDownloadTaskPhaseTransfer {
-		failed = len(m.state.SlaveUploadState.Files) - len(m.state.SlaveUploadState.Transferred)
-	}
-
 	return &queue.Summary{
 		Phase:  string(m.state.Phase),
 		NodeID: m.state.NodeID,
@@ -657,7 +550,7 @@ func (m *RemoteDownloadTask) Summarize(hasher hashid.Encoder) *queue.Summary {
 			SummaryKeySrcStr:         m.state.SrcUri,
 			SummaryKeySrc:            m.state.SrcFileUri,
 			SummaryKeyDst:            m.state.Dst,
-			SummaryKeyFailed:         failed,
+			SummaryKeyFailed:         m.state.Failed,
 			SummaryKeyDownloadStatus: status,
 		},
 	}
@@ -670,12 +563,6 @@ func (m *RemoteDownloadTask) Progress(ctx context.Context) queue.Progresses {
 	merged := make(queue.Progresses)
 	for k, v := range m.progress {
 		merged[k] = v
-	}
-
-	if m.state.NodeState.progress != nil {
-		for k, v := range m.state.NodeState.progress {
-			merged[k] = v
-		}
 	}
 
 	return merged

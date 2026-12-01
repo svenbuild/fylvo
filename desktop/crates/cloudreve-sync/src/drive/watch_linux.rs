@@ -407,6 +407,7 @@ enum ServerAnswer {
 
 fn classify(error: anyhow::Error) -> ServerAnswer {
     match error.downcast_ref::<ApiError>() {
+        Some(err) if err.is_other_file() => ServerAnswer::Gone,
         Some(ApiError::ApiError { code, .. })
             if *code == ErrorCode::NotFound as i32 || *code == ErrorCode::ParentNotExist as i32 =>
         {
@@ -521,12 +522,16 @@ impl Mount {
             return ServerAnswer::Failed(anyhow::anyhow!("a sync folder cannot be renamed"));
         };
         let to_name = to_name.to_string_lossy().to_string();
+        // A moved file keeps its id, so both steps name the same one.
         let mut current = from.to_path_buf();
+        let row_of = current.clone();
+        let ids = |uri: &String| self.ids_of([(uri, &row_of)]);
         if from_parent != to_parent {
             let (Ok(source), Ok(target)) = (uri(from), uri(to_parent)) else {
                 return ServerAnswer::Failed(anyhow::anyhow!("path outside the sync folder"));
             };
             let request = MoveFileService {
+                ids: ids(&source),
                 uris: vec![source],
                 dst: target.clone(),
                 copy: None,
@@ -562,6 +567,7 @@ impl Mount {
             let renamed = self
                 .cr_client
                 .rename_file(&RenameFileService {
+                    ids: ids(&source),
                     uri: source,
                     new_name: to_name,
                 })

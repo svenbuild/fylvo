@@ -15,6 +15,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
+	"github.com/cloudreve/Cloudreve/v4/pkg/alerts"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
@@ -62,6 +63,9 @@ type server struct {
 	// stopThumbPregen ends the background thumbnail maker, which closes thumbPregenDone (Fylvo).
 	stopThumbPregen context.CancelFunc
 	thumbPregenDone <-chan struct{}
+	gate            *gate
+	stopAlerts      context.CancelFunc
+	alertsDone      <-chan struct{}
 }
 
 func (s *server) PrintBanner() {
@@ -78,6 +82,16 @@ func (s *server) Start() error {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	// Fylvo: the address is open before the database is migrated, see gate.
+	serve, err := s.listen()
+	if err != nil {
+		return err
+	}
+	served := make(chan error, 1)
+	go func() { served <- serve() }()
+
+	// Fylvo: before the cache, reading its file deletes it. A database that is refused leaves both.
+	s.dbClient = s.dep.DBClient()
 	s.kv = s.dep.KV()
 	// delete all cached settings
 	_ = s.kv.Delete(setting.KvSettingPrefix)
@@ -86,71 +100,70 @@ func (s *server) Start() error {
 	}
 
 	// TODO: make sure redis is connected in dep before user traffic.
-	if s.config.System().Mode == conf.MasterMode {
-		s.dbClient = s.dep.DBClient()
-		// TODO: make sure all dep is initialized before server start.
-		s.dep.LockSystem()
-		// Fylvo: the activity log writer, before any request can record.
-		s.activity = activity.Start(inventory.NewActivityClient(s.dbClient), s.logger)
+	// TODO: make sure all dep is initialized before server start.
+	s.dep.LockSystem()
+	// Fylvo: the activity log writer, before any request can record.
+	s.activity = activity.Start(inventory.NewActivityClient(s.dbClient), s.logger)
 
-		// Initialize OneDrive credentials
-		credentials, err := onedrive.RetrieveOneDriveCredentials(context.Background(), s.dep.StoragePolicyClient())
-		if err != nil {
-			return fmt.Errorf("faield to retrieve OneDrive credentials for CredManager: %w", err)
-		}
-		if err := s.dep.CredManager().Upsert(context.Background(), credentials...); err != nil {
-			return fmt.Errorf("failed to upsert OneDrive credentials to CredManager: %w", err)
-		}
-		crontab.Register(setting.CronTypeOauthCredRefresh, func(ctx context.Context) {
-			dep := dependency.FromContext(ctx)
-			cred := dep.CredManager()
-			cred.RefreshAll(ctx)
-		})
+	// Initialize OneDrive credentials
+	credentials, err := onedrive.RetrieveOneDriveCredentials(context.Background(), s.dep.StoragePolicyClient())
+	if err != nil {
+		return fmt.Errorf("faield to retrieve OneDrive credentials for CredManager: %w", err)
+	}
+	if err := s.dep.CredManager().Upsert(context.Background(), credentials...); err != nil {
+		return fmt.Errorf("failed to upsert OneDrive credentials to CredManager: %w", err)
+	}
+	crontab.Register(setting.CronTypeOauthCredRefresh, func(ctx context.Context) {
+		dep := dependency.FromContext(ctx)
+		cred := dep.CredManager()
+		cred.RefreshAll(ctx)
+	})
 
-		// Initialize email queue before user traffic starts.
-		_ = s.dep.EmailClient(context.Background())
+	// Initialize email queue before user traffic starts.
+	_ = s.dep.EmailClient(context.Background())
 
-		// Fylvo: archive tasks that finished before they forgot their passwords at the end.
-		if err := workflows.ForgetArchiveSecrets(context.Background(), s.dep.DBClient()); err != nil {
-			s.logger.Warning("Failed to clear the passwords of finished archive tasks: %s", err)
-		}
+	// Fylvo: archive tasks that finished before they forgot their passwords at the end.
+	if err := workflows.ForgetArchiveSecrets(context.Background(), s.dep.DBClient()); err != nil {
+		s.logger.Warning("Failed to clear the passwords of finished archive tasks: %s", err)
+	}
 
-		// Start all queues
-		s.dep.MediaMetaQueue(context.Background()).Start()
-		s.dep.EntityRecycleQueue(context.Background()).Start()
-		s.dep.IoIntenseQueue(context.Background()).Start()
-		s.dep.RemoteDownloadQueue(context.Background()).Start()
+	// Fylvo: messages to the admins when the server needs help.
+	alertsCtx, stopAlerts := context.WithCancel(context.Background())
+	s.stopAlerts = stopAlerts
+	s.alertsDone = alerts.Start(alertsCtx, s.dep)
 
-		// Start cron jobs
-		c, err := crontab.NewCron(context.Background(), s.dep)
-		if err != nil {
-			return err
-		}
-		c.Start()
-		s.cron = c
+	// Start all queues
+	s.dep.MediaMetaQueue(context.Background()).Start()
+	s.dep.EntityRecycleQueue(context.Background()).Start()
+	s.dep.IoIntenseQueue(context.Background()).Start()
+	s.dep.RemoteDownloadQueue(context.Background()).Start()
 
-		// Fylvo: what is kept of previews of connected storages is tidied up now, not
-		// when the first one is asked for: leftovers of a crash, of connections that
-		// ended meanwhile, and of a cache that was switched off.
-		go connected.For(s.dep).TidyThumbnails()
+	// Start cron jobs
+	c, err := crontab.NewCron(context.Background(), s.dep)
+	if err != nil {
+		return err
+	}
+	c.Start()
+	s.cron = c
 
-		// Fylvo: thumbnails made ahead of time.
-		pregenCtx, stopPregen := context.WithCancel(context.Background())
-		s.stopThumbPregen = stopPregen
-		s.thumbPregenDone = manager.StartThumbPregen(pregenCtx, s.dep)
+	// Fylvo: what is kept of previews of connected storages is tidied up now, not
+	// when the first one is asked for: leftovers of a crash, of connections that
+	// ended meanwhile, and of a cache that was switched off.
+	go connected.For(s.dep).TidyThumbnails()
 
-		// Start node pool
-		if _, err := s.dep.NodePool(context.Background()); err != nil {
-			return err
-		}
-	} else {
-		s.dep.SlaveQueue(context.Background()).Start()
+	// Fylvo: thumbnails made ahead of time.
+	pregenCtx, stopPregen := context.WithCancel(context.Background())
+	s.stopThumbPregen = stopPregen
+	s.thumbPregenDone = manager.StartThumbPregen(pregenCtx, s.dep)
+
+	// Start node pool
+	if _, err := s.dep.NodePool(context.Background()); err != nil {
+		return err
 	}
 	s.dep.ThumbQueue(context.Background()).Start()
 
 	api := routers.InitRouter(s.dep)
 	api.TrustedPlatform = s.config.System().ProxyHeader
-	s.server = &http.Server{Handler: api}
 
 	// Start pprof server if configured
 	if pprofAddr := s.config.System().Pprof; pprofAddr != "" {
@@ -166,40 +179,63 @@ func (s *server) Start() error {
 		}()
 	}
 
-	// If using SSL
+	// Fylvo: from now on requests are answered by the server itself.
+	s.gate.open(api)
+	s.logger.Info("Server is ready.")
+	return <-served
+}
+
+// listen opens the address of the configuration (Fylvo: before the rest is started, see gate)
+// and returns what serves it.
+func (s *server) listen() (func() error, error) {
+	s.gate = &gate{health: newHealth(s.checkHealth)}
+	s.server = &http.Server{Handler: s.gate}
+	address, scheme := s.config.System().Listen, "http"
+	open := func() (net.Listener, error) { return net.Listen("tcp", address) }
+	serve := s.server.Serve
 	if s.config.SSL().CertPath != "" {
-		s.logger.Info("Listening to %q", s.config.SSL().Listen)
-		s.server.Addr = s.config.SSL().Listen
-		if err := s.server.ListenAndServeTLS(s.config.SSL().CertPath, s.config.SSL().KeyPath); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("failed to listen to %q: %w", s.config.SSL().Listen, err)
+		address, scheme = s.config.SSL().Listen, "https"
+		serve = func(listener net.Listener) error {
+			return s.server.ServeTLS(listener, s.config.SSL().CertPath, s.config.SSL().KeyPath)
 		}
-
-		return nil
-	}
-
-	// If using Unix
-	if s.config.Unix().Listen != "" {
+	} else if s.config.Unix().Listen != "" {
+		address = s.config.Unix().Listen
 		// delete socket file before listening
-		if _, err := os.Stat(s.config.Unix().Listen); err == nil {
-			if err = os.Remove(s.config.Unix().Listen); err != nil {
-				return fmt.Errorf("failed to delete socket file %q: %w", s.config.Unix().Listen, err)
+		if _, err := os.Stat(address); err == nil {
+			if err = os.Remove(address); err != nil {
+				return nil, fmt.Errorf("failed to delete socket file %q: %w", address, err)
 			}
 		}
-
-		s.logger.Info("Listening to %q", s.config.Unix().Listen)
-		if err := s.runUnix(s.server); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("failed to listen to %q: %w", s.config.Unix().Listen, err)
+		open = s.listenUnix
+		serve = func(listener net.Listener) error {
+			defer os.Remove(address)
+			return s.server.Serve(listener)
 		}
+	}
 
+	s.logger.Info("Listening to %q", address)
+	listener, err := open()
+	if err != nil {
+		return nil, fmt.Errorf("failed to listen to %q: %w", address, err)
+	}
+	writeHealthAddress(scheme, listener)
+	return func() error {
+		defer listener.Close()
+		if err := serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("failed to listen to %q: %w", address, err)
+		}
 		return nil
-	}
+	}, nil
+}
 
-	s.logger.Info("Listening to %q", s.config.System().Listen)
-	s.server.Addr = s.config.System().Listen
-	if err := s.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("failed to listen to %q: %w", s.config.System().Listen, err)
+// checkHealth reads from the database and looks whether the data folder can be written (Fylvo).
+func (s *server) checkHealth(ctx context.Context) error {
+	if s.dbClient != nil {
+		if _, err := s.dbClient.Setting.Query().Exist(ctx); err != nil {
+			return err
+		}
 	}
-	return nil
+	return writable(util.DataPath("."))
 }
 
 func (s *server) Close() {
@@ -210,6 +246,15 @@ func (s *server) Close() {
 		defer cancel()
 	}
 
+	if s.stopAlerts != nil {
+		s.stopAlerts()
+		// Not for long: a data folder that does not answer holds up its checks.
+		select {
+		case <-s.alertsDone:
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
 	s.dep.EventHub().Close()
 	if s.stopThumbPregen != nil {
 		s.stopThumbPregen()
@@ -268,14 +313,11 @@ func (s *server) Close() {
 	}
 }
 
-func (s *server) runUnix(server *http.Server) error {
+func (s *server) listenUnix() (net.Listener, error) {
 	listener, err := net.Listen("unix", s.config.Unix().Listen)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	defer listener.Close()
-	defer os.Remove(s.config.Unix().Listen)
 
 	if conf.UnixConfig.Perm > 0 {
 		err = os.Chmod(conf.UnixConfig.Listen, os.FileMode(s.config.Unix().Perm))
@@ -289,5 +331,5 @@ func (s *server) runUnix(server *http.Server) error {
 		}
 	}
 
-	return server.Serve(listener)
+	return listener, nil
 }

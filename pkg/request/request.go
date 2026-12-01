@@ -1,23 +1,18 @@
 package request
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/constants"
-	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
-	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/samber/lo"
 )
 
@@ -26,10 +21,6 @@ var GeneralClient Client = NewClientDeprecated()
 
 const (
 	CorrelationHeader = constants.CrHeaderPrefix + "Correlation-Id"
-	SiteURLHeader     = constants.CrHeaderPrefix + "Site-Url"
-	SiteVersionHeader = constants.CrHeaderPrefix + "Version"
-	SiteIDHeader      = constants.CrHeaderPrefix + "Site-Id"
-	SlaveNodeIDHeader = constants.CrHeaderPrefix + "Node-Id"
 	ClientIDHeader    = constants.CrHeaderPrefix + "Client-Id"
 	LocalIP           = "localhost"
 )
@@ -156,36 +147,8 @@ func (c *HTTPClient) Request(method, target string, body io.Reader, opts ...Opti
 		req.Header.Add(CorrelationHeader, logging.CorrelationID(options.ctx).String())
 	}
 
-	mode := c.config.System().Mode
-	if options.masterMeta && mode == conf.MasterMode {
-		req.Header.Add(SiteURLHeader, options.siteURL)
-		req.Header.Add(SiteIDHeader, options.siteID)
-		req.Header.Add(SiteVersionHeader, constants.BackendVersion)
-	}
-
-	if options.slaveNodeID > 0 {
-		req.Header.Add(SlaveNodeIDHeader, strconv.Itoa(options.slaveNodeID))
-	}
-
 	if options.contentLength != -1 {
 		req.ContentLength = options.contentLength
-	}
-
-	// sign the request
-	if options.sign != nil {
-		ctx := options.ctx
-		if options.ctx == nil {
-			ctx = context.Background()
-		}
-		expire := time.Now().Add(time.Second * time.Duration(options.signTTL))
-		switch method {
-		case "PUT", "POST", "PATCH":
-			auth.SignRequest(ctx, options.sign, req, &expire)
-		default:
-			if resURL, err := auth.SignURI(ctx, options.sign, req.URL.String(), &expire); err == nil {
-				req.URL = resURL
-			}
-		}
 	}
 
 	if options.tps > 0 {
@@ -256,29 +219,6 @@ func (resp *Response) CheckHTTPResponse(status ...int) *Response {
 		resp.Err = fmt.Errorf("Remote returns unexpected status code: %d", resp.Response.StatusCode)
 	}
 	return resp
-}
-
-// DecodeResponse tries to parse as serializer.Response and check the status code
-func (resp *Response) DecodeResponse() (*serializer.Response, error) {
-	if resp.Err != nil {
-		return nil, resp.Err
-	}
-
-	respString, err := resp.GetResponse()
-	if err != nil {
-		return nil, err
-	}
-
-	var res serializer.Response
-	err = json.Unmarshal([]byte(respString), &res)
-	if err != nil {
-		if resp.l != nil {
-			resp.l.Debug("Failed to parse response: %s", respString)
-		}
-
-		return nil, err
-	}
-	return &res, nil
 }
 
 // NopRSCloser incomplete seeker implementation

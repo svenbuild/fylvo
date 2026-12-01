@@ -19,7 +19,6 @@ export interface TaskResponse {
   id: string;
   status: string;
   type: string;
-  node?: NodeSummary;
   summary?: TaskSummary;
   error?: string;
   error_history?: string[];
@@ -92,18 +91,6 @@ export interface DownloadTaskFile {
   size: number;
   progress: number;
   selected: boolean;
-}
-
-export interface NodeSummary {
-  id: string;
-  name: string;
-  type: NodeTypes;
-  capabilities: string;
-}
-
-export enum NodeTypes {
-  master = "master",
-  slave = "slave",
 }
 
 export const NodeCapability = {

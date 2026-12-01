@@ -2,20 +2,13 @@ package credmanager
 
 import (
 	"context"
-	"encoding/gob"
 	"errors"
 	"fmt"
-	"net/http"
 	"sync"
 	"time"
 
-	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster/routes"
-	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
-	"github.com/cloudreve/Cloudreve/v4/pkg/request"
 )
 
 type (
@@ -37,10 +30,6 @@ type (
 		RefreshedAt() *time.Time
 	}
 )
-
-func init() {
-	gob.Register(CredentialResponse{})
-}
 
 func New(kv cache.Driver) CredManager {
 	return &credManager{
@@ -147,92 +136,4 @@ func (m *credManager) RefreshAll(ctx context.Context) {
 			l.Warning("Failed to update credential in KV for key %q: %s", key, err)
 		}
 	}
-}
-
-type (
-	slaveCredManager struct {
-		kv     cache.Driver
-		client request.Client
-	}
-
-	CredentialResponse struct {
-		Token    string    `json:"token"`
-		ExpireAt time.Time `json:"expire_at"`
-	}
-)
-
-func NewSlaveManager(kv cache.Driver, config conf.ConfigProvider) CredManager {
-	return &slaveCredManager{
-		kv: kv,
-		client: request.NewClient(
-			config,
-			request.WithCredential(auth.HMACAuth{
-				[]byte(config.Slave().Secret),
-			}, int64(config.Slave().SignatureTTL)),
-		),
-	}
-}
-
-func (c CredentialResponse) String() string {
-	return c.Token
-}
-
-func (c CredentialResponse) Refresh(ctx context.Context) (Credential, error) {
-	return c, nil
-}
-
-func (c CredentialResponse) Key() string {
-	return ""
-}
-
-func (c CredentialResponse) Expiry() time.Time {
-	return c.ExpireAt
-}
-
-func (c CredentialResponse) RefreshedAt() *time.Time {
-	return nil
-}
-
-func (m *slaveCredManager) Upsert(ctx context.Context, cred ...Credential) error {
-	return nil
-}
-
-func (m *slaveCredManager) Obtain(ctx context.Context, key string) (Credential, error) {
-	itemRaw, ok := m.kv.Get(key)
-	if !ok {
-		return m.requestCredFromMaster(ctx, key)
-	}
-
-	return itemRaw.(Credential), nil
-}
-
-// No op on slave node
-func (m *slaveCredManager) RefreshAll(ctx context.Context) {}
-
-func (m *slaveCredManager) requestCredFromMaster(ctx context.Context, key string) (Credential, error) {
-	l := logging.FromContext(ctx)
-	l.Info("SlaveCredManager: Requesting credential for key %q from master...", key)
-
-	requestDst := routes.MasterGetCredentialUrl(cluster.MasterSiteUrlFromContext(ctx), key)
-	resp, err := m.client.Request(
-		http.MethodGet,
-		requestDst.String(),
-		nil,
-		request.WithContext(ctx),
-		request.WithLogger(l),
-		request.WithSlaveMeta(cluster.NodeIdFromContext(ctx)),
-		request.WithCorrelationID(),
-	).CheckHTTPResponse(http.StatusOK).DecodeResponse()
-	if err != nil {
-		return nil, fmt.Errorf("failed to request credential from master: %w", err)
-	}
-
-	cred := &CredentialResponse{}
-	resp.GobDecode(&cred)
-
-	if err := m.kv.Set(key, *cred, max(int(time.Until(cred.Expiry()).Seconds()), 1)); err != nil {
-		return nil, fmt.Errorf("failed to update credential in KV for key %q: %w", key, err)
-	}
-
-	return cred, nil
 }

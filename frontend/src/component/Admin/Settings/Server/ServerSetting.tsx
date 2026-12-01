@@ -1,6 +1,7 @@
-import { Box, FormControl, Link, Stack, Typography } from "@mui/material";
+import { Box, FormControl, FormControlLabel, Link, Stack, Switch, Typography } from "@mui/material";
 import { useContext } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { isTrueVal } from "../../../../session/utils.ts";
 import { DenseFilledTextField, SecondaryButton } from "../../../Common/StyledComponents";
 import ArrowSync from "../../../Icons/ArrowSync";
 import SettingForm from "../../../Pages/Setting/SettingForm";
@@ -112,6 +113,27 @@ const ServerSetting = () => {
                     components={[<Link href="https://crontab.guru/" target="_blank" rel="noopener noreferrer" />]}
                   />
                 </NoMarginHelperText>
+              </FormControl>
+            </SettingForm>
+          </SettingSectionContent>
+        </SettingSection>
+        <SettingSection>
+          <Typography variant="h6" gutterBottom>
+            {t("settings.adminAlerts")}
+          </Typography>
+          <SettingSectionContent>
+            <SettingForm lgWidth={5}>
+              <FormControl fullWidth>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={isTrueVal(values.admin_alerts_enabled)}
+                      onChange={(e) => setSettings({ admin_alerts_enabled: e.target.checked ? "1" : "0" })}
+                    />
+                  }
+                  label={t("settings.adminAlertsSwitch")}
+                />
+                <NoMarginHelperText>{t("settings.adminAlertsDes")}</NoMarginHelperText>
               </FormControl>
             </SettingForm>
           </SettingSectionContent>

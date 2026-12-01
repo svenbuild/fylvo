@@ -17,6 +17,8 @@ pub mod vfs;
 // Re-export commonly used types
 pub use config::{AppConfig, ConfigManager};
 pub use drive::manager::{DriveInfo, DriveInfoStatus, DriveManager, StatusSummary, TaskWithProgress};
+#[cfg(target_os = "linux")]
+pub use drive::local_linux::check_new_folder;
 pub use drive::mounts::{Credentials, DriveConfig, DriveMode};
 pub use events::{Event, EventBroadcaster};
 pub use logging::{LogConfig, LogGuard};

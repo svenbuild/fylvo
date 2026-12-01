@@ -46,7 +46,20 @@ class MoveAndDeleteTest {
         """{"type":0,"id":"$id","name":"${path.substringAfterLast('/')}","path":"$path","size":1,"owned":true$extra}"""
 
     private fun answer(request: String, body: String): String {
-        val uris = Regex(""""uris":\[([^]]*)]""").find(body)?.groupValues?.get(1).orEmpty().split(',').map { it.trim('"') }.filter { it.isNotEmpty() }
+        val all = Regex(""""uris":\[([^]]*)]""").find(body)?.groupValues?.get(1).orEmpty().split(',').map { it.trim('"') }.filter { it.isNotEmpty() }
+        val ids = Regex(""""ids":\{([^}]*)}""").find(body)?.groupValues?.get(1).orEmpty()
+        // A newer server changes only the file a request means.
+        val (others, uris) = all.partition { uri ->
+            checksIds && Regex(Regex.escape("\"$uri\":") + "\"([^\"]*)\"").find(ids)?.groupValues?.get(1)?.let { it != (files[uri] ?: trash[uri]?.first) } == true
+        }
+        val answer = answer(request, body, uris)
+        if (others.isEmpty()) return answer
+        return """{"code":40081,"msg":"x","aggregated_error":{${others.joinToString(",") { "\"$it\":{\"code\":40915,\"msg\":\"x\"}" }}}}"""
+    }
+
+    private var checksIds = false
+
+    private fun answer(request: String, body: String, uris: List<String>): String {
         return when {
             request.startsWith("GET /api/v4/file/info?id=") -> {
                 val id = request.substringAfter("id=")
@@ -290,6 +303,93 @@ class MoveAndDeleteTest {
         assertEquals(listOf(2099, 2100), (vm.state.value.snackbar!!.text as UiText.Res).args.toList())
         assertEquals(2099, files.size)
         assertTrue(trash.isEmpty())
+    }
+
+    /** On another device x is renamed and a new x uploaded, while this phone still shows the old one. */
+    private fun replaced() {
+        checksIds = true
+        files["cloudreve://my/A/x"] = "1"; files["cloudreve://my/A/y"] = "2"
+        openFolder("cloudreve://my/A")
+        synchronized(files) { files["cloudreve://my/A/old"] = "1"; files["cloudreve://my/A/x"] = "9" }
+    }
+
+    @Test fun aReplacedFileIsNotDeletedAndTheListFollows() {
+        replaced()
+        vm.deletePaths(listOf("cloudreve://my/A/x", "cloudreve://my/A/y"))
+        waitFor(R.string.moved_to_trash_some)
+        assertEquals(mapOf("cloudreve://my/A/x" to "9", "cloudreve://my/A/old" to "1"), files.toMap())
+        waitUntil("the list is as on the server") { vm.state.value.files.associate { it.name to it.id } == mapOf("x" to "9", "old" to "1") }
+        // Now it is the file that is shown.
+        vm.deletePaths(listOf("cloudreve://my/A/x"))
+        waitFor(R.string.moved_to_trash_one)
+    }
+
+    @Test fun theRestOfARefusedDeletionCanBeUndone() {
+        replaced()
+        vm.deletePaths(listOf("cloudreve://my/A/x", "cloudreve://my/A/y"))
+        waitFor(R.string.moved_to_trash_some)
+        val message = vm.state.value.snackbar!!
+        val args = (message.text as UiText.Res).args
+        assertEquals(listOf<Any>(1, "x"), args.take(2))
+        assertEquals(R.string.error_other_file, (args[2] as UiText.Res).id)
+        message.action!!()
+        waitFor(R.string.restored)
+        assertEquals(mapOf("cloudreve://my/A/x" to "9", "cloudreve://my/A/old" to "1", "cloudreve://my/A/y" to "2"), files.toMap())
+        assertEquals(emptyMap<String, Any>(), trash.toMap())
+    }
+
+    @Test fun nothingIsToUndoWhenEverythingWasRefused() {
+        replaced()
+        vm.deletePaths(listOf("cloudreve://my/A/x"))
+        waitFor(R.string.error_other_file)
+        assertEquals(null, vm.state.value.snackbar!!.action)
+    }
+
+    @Test fun aReplacedFileIsNotMoved() {
+        replaced()
+        // The ids are those of the rows when the action began.
+        val ids = mapOf("cloudreve://my/A/x" to "1", "cloudreve://my/A/y" to "2")
+        refreshed()
+        vm.moveTo(listOf("cloudreve://my/A/x", "cloudreve://my/A/y"), "cloudreve://my/B", copy = false, ids = ids)
+        waitFor(R.string.error_other_file)
+        assertEquals(mapOf("cloudreve://my/A/x" to "9", "cloudreve://my/A/old" to "1", "cloudreve://my/B/y" to "2"), files.toMap())
+    }
+
+    @Test fun aSearchResultThatWasReplacedIsLoadedAgain() {
+        checksIds = true
+        files["cloudreve://my/A/x"] = "1"
+        openFolder("cloudreve://my/A")
+        vm.openSearch()
+        vm.setSearchScope(null)
+        vm.search("x")
+        waitUntil("found") { vm.state.value.let { it.searchResults.map { f -> f.id } == listOf("1") && !it.searchLoading } }
+        synchronized(files) { files["cloudreve://my/A/x"] = "9" }
+        vm.deletePaths(listOf("cloudreve://my/A/x"))
+        waitFor(R.string.error_other_file)
+        waitUntil("the file that is there") { vm.state.value.searchResults.map { it.id } == listOf("9") }
+        vm.deletePaths(listOf("cloudreve://my/A/x"))
+        waitFor(R.string.moved_to_trash_one)
+        vm.clearSearch()
+    }
+
+    @Test fun anOlderServerIgnoresTheIds() {
+        replaced()
+        checksIds = false
+        vm.deletePaths(listOf("cloudreve://my/A/x"))
+        waitFor(R.string.moved_to_trash_one)
+        assertEquals("9", trash.values.single().first)
+    }
+
+    @Test fun trashAndRenameSendTheIdsOfTheirRows() {
+        files["cloudreve://my/A/x"] = "1"; files["cloudreve://my/A/y"] = "2"
+        openFolder("cloudreve://my/A")
+        trash["cloudreve://trash/7"] = "7" to "cloudreve://my/A/seven"
+        fun sent(request: String, ids: String) =
+            waitUntil(ids) { server.requests.any { it.first.startsWith("POST /api/v4/file/$request") && "\"ids\":$ids" in it.second } }
+        vm.rename(vm.state.value.files.first { it.name == "y" }, "z")
+        sent("rename", """{"cloudreve://my/A/y":"2"}""")
+        vm.restore(listOf("cloudreve://trash/7"), mapOf("cloudreve://trash/7" to "7", "cloudreve://trash/8" to "8"))
+        sent("restore", """{"cloudreve://trash/7":"7"}""")
     }
 
     private fun toFront(path: String, id: String) = synchronized(files) {

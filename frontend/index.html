@@ -91,7 +91,7 @@
       (function () {
         try {
           const load = (attrs) => document.head.appendChild(Object.assign(document.createElement("link"), attrs));
-          const lng = localStorage.getItem("i18nextLng");
+          const lng = localStorage.getItem("i18nextLng")?.replace(/^(ar|ja|ko|ru|zh)\b.*/i, "en-US");
           [...new Set([lng, "en-US"])].forEach((l) => {
             if (!lng || localStorage.getItem("i18next_res_" + l + "-application")) return;
             ["common", "application", "dashboard"].forEach((ns) =>

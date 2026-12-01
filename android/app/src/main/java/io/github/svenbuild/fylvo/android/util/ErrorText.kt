@@ -20,6 +20,8 @@ object ErrorText {
     /** The file list of an archive is encrypted / the password for it is wrong. */
     const val CODE_ARCHIVE_ENCRYPTED = 40906
     const val CODE_ARCHIVE_WRONG_PASSWORD = 40907
+    /** Another file is at the address than the one that was shown (see Connected.idsOf). */
+    const val CODE_OTHER_FILE = 40915
 
     private val LOCKED = setOf(CODE_LOCK_CONFLICT, CODE_CONFLICT_UPLOAD_ONGOING)
     private val NOT_FOUND = setOf(404, 40016, 40044, 40077, 40078)
@@ -55,6 +57,7 @@ object ErrorText {
             CODE_NAME_CASE_TAKEN -> R.string.error_name_case_taken
             CODE_ARCHIVE_ENCRYPTED -> R.string.archive_encrypted
             CODE_ARCHIVE_WRONG_PASSWORD -> R.string.archive_password_wrong
+            CODE_OTHER_FILE -> R.string.error_other_file
             40051 -> R.string.error_quota
             40052 -> R.string.error_bad_name
             40049 -> R.string.error_file_too_large
