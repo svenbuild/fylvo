@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
+	"github.com/cloudreve/Cloudreve/v4/ent/node"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cluster"
@@ -33,26 +34,54 @@ func TestNodeSettings(t *testing.T) {
 		URLValidation:      &types.URLValidationSetting{AllowedHosts: []string{"nas.lan"}},
 	}
 
-	// Only the settings and capabilities are taken over, whatever row the request names.
-	saved, err := (&NodeService{Node: &ent.Node{ID: 99, Name: "x", Settings: settings, Capabilities: capabilities}}).Update(e.request())
+	// A page that could not load the settings has no ID. It must not replace them.
+	for _, id := range []int{0, before.ID + 1} {
+		_, err = (&NodeService{Node: &ent.Node{ID: id, Settings: &types.NodeSetting{}, Capabilities: capabilities}}).Update(e.request())
+		require.Error(t, err)
+	}
+	stored, err := GetNode(e.request())
+	require.NoError(t, err)
+	require.Equal(t, before.Settings, stored.Settings)
+	require.Equal(t, before.Capabilities, stored.Capabilities)
+
+	// Only the settings and capabilities are taken over.
+	saved, err := (&NodeService{Node: &ent.Node{ID: before.ID, Name: "x", Settings: settings, Capabilities: capabilities}}).Update(e.request())
 	require.NoError(t, err)
 	require.Equal(t, before.ID, saved.ID)
 	require.Equal(t, before.Name, saved.Name)
 	require.Equal(t, 1, e.client.Node.Query().CountX(ctx))
-	stored, err := GetNode(e.request())
+	stored, err = GetNode(e.request())
 	require.NoError(t, err)
 	require.Equal(t, settings, stored.Settings)
 
 	// Tasks use them at once.
-	node, err := pool.Get(ctx, types.NodeCapabilityExtractArchive)
+	n, err := pool.Get(ctx, types.NodeCapabilityExtractArchive)
 	require.NoError(t, err)
-	require.Equal(t, before.ID, node.ID())
-	require.Equal(t, settings, node.Settings(ctx))
+	require.Equal(t, before.ID, n.ID())
+	require.Equal(t, settings, n.Settings(ctx))
 	_, err = pool.Get(ctx, types.NodeCapabilityRemoteDownload)
 	require.ErrorIs(t, err, cluster.ErrNoAvailableNode)
 
-	_, err = (&NodeService{Node: &ent.Node{Settings: settings}}).Update(e.request())
+	_, err = (&NodeService{Node: &ent.Node{ID: before.ID, Settings: settings}}).Update(e.request())
 	require.Error(t, err)
 	_, err = (&NodeService{Node: &ent.Node{}}).TestDownloader(e.request())
 	require.Error(t, err)
+}
+
+// Older versions could suspend the node of the server, which nothing but saving it can undo now.
+func TestSavingASuspendedNodeActivatesIt(t *testing.T) {
+	e := newInviteEnv(t)
+	ctx := context.Background()
+	e.client.Node.Update().SetStatus(node.StatusSuspended).ExecX(ctx)
+	pool, err := e.dep.NodePool(ctx)
+	require.NoError(t, err)
+	_, err = pool.Get(ctx, types.NodeCapabilityRemoteDownload)
+	require.ErrorIs(t, err, cluster.ErrNoAvailableNode)
+
+	n, err := GetNode(e.request())
+	require.NoError(t, err)
+	_, err = (&NodeService{Node: n}).Update(e.request())
+	require.NoError(t, err)
+	_, err = pool.Get(ctx, types.NodeCapabilityRemoteDownload)
+	require.NoError(t, err)
 }

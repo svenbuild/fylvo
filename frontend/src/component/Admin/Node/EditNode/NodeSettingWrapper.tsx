@@ -7,6 +7,7 @@ import { getNode, updateNode } from "../../../../api/api.ts";
 import { Node } from "../../../../api/dashboard.ts";
 import { useAppDispatch } from "../../../../redux/hooks.ts";
 import FacebookCircularProgress from "../../../Common/CircularProgress.tsx";
+import Nothing from "../../../Common/Nothing.tsx";
 import { SavingFloat } from "../../Settings/SettingWrapper.tsx";
 
 export interface NodeSettingWrapperProps {
@@ -114,7 +115,9 @@ const NodeSettingWrapper = ({ children }: NodeSettingWrapperProps) => {
                 <FacebookCircularProgress />
               </Box>
             )}
-            {!loading && (
+            {/* Without the stored settings there is nothing to edit: saving would replace them by empty ones. */}
+            {!loading && !values.id && <Nothing primary={t("application:download.failedToLoad")} />}
+            {!loading && !!values.id && (
               <Box>
                 {children}
                 <SavingFloat in={showSaveButton} submitting={submitting} revert={revert} submit={submit} />

@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/node"
@@ -13,7 +14,7 @@ type (
 		TxOperator
 		// GetMaster returns the node of this server.
 		GetMaster(ctx context.Context) (*ent.Node, error)
-		// UpdateMaster saves the settings and capabilities of the node of this server.
+		// UpdateMaster saves the settings and capabilities of the node of this server and activates it.
 		UpdateMaster(ctx context.Context, n *ent.Node) (*ent.Node, error)
 	}
 )
@@ -45,8 +46,12 @@ func (c *nodeClient) UpdateMaster(ctx context.Context, n *ent.Node) (*ent.Node, 
 	if err != nil {
 		return nil, err
 	}
+	if n.ID != master.ID {
+		return nil, fmt.Errorf("%d is not the node of this server", n.ID)
+	}
 
 	return c.client.Node.UpdateOne(master).
+		SetStatus(node.StatusActive).
 		SetSettings(n.Settings).
 		SetCapabilities(n.Capabilities).
 		Save(ctx)
