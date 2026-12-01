@@ -13,13 +13,23 @@ import (
 
 // Fylvo: what is stored with a policy of a removed type stays known, whoever cleans up.
 func TestEntitiesOfARemovedPolicyTypeAreKept(t *testing.T) {
+	changes := map[string]func(e *staleEnv){
+		"removed type": func(e *staleEnv) { e.client.StoragePolicy.UpdateOneID(1).SetType("oss").ExecX(e.ctx) },
+		"deleted":      func(e *staleEnv) { e.client.StoragePolicy.DeleteOneID(1).ExecX(e.ctx) },
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) { testEntitiesAreKept(t, change) })
+	}
+}
+
+func testEntitiesAreKept(t *testing.T, change func(e *staleEnv)) {
 	e := newStaleEnv(t)
 	target := e.uri("cloudreve://my/Shared/doc.txt")
 	file, err := e.fs(e.owner).Get(e.ctx, target, dbfs.WithFileEntities())
 	require.NoError(t, err)
 	id := file.PrimaryEntity().ID()
 
-	e.client.StoragePolicy.UpdateOneID(1).SetType("oss").ExecX(e.ctx)
+	change(e)
 	require.NoError(t, e.kv.DeleteAll())
 
 	owner := e.reload(e.owner)

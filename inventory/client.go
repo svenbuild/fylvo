@@ -143,7 +143,7 @@ func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client,
 
 	}
 	db := client.DB()
-	if err := checkRemoved(db, dbConfig.TablePrefix); err != nil {
+	if err := checkRemoved(db, confDBType, dbConfig.TablePrefix); err != nil {
 		return nil, err
 	}
 
