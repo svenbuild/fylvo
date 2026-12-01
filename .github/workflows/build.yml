@@ -19,6 +19,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      artifact: fylvo-${{ steps.commit.outputs.short }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,6 +43,9 @@ jobs:
       # Must run before the tests: the server packages embed assets.zip and do not compile without it.
       - name: Build release
         run: scripts/build.sh
+
+      - name: Type check of the web app
+        run: cd frontend && corepack yarn tsc --noEmit
 
       - name: Go tests
         run: scripts/test.sh
