@@ -252,8 +252,13 @@ check("share link with a password", async ({ open, dir }) => {
   const address = new URL(await link.jsonValue());
   assert.ok(address.pathname.endsWith("/secret42"));
 
-  const visitor = await open(null, address.pathname.replace("/secret42", ""));
+  // For the first visit: who a visitor is comes after the page is drawn.
+  const visitor = await open(null, "/api/v4/site/ping");
+  const config = visitor.page.waitForResponse((r) => r.url().includes("/api/v4/site/config/basic"));
+  await intercept(visitor, "GET", /\/site\/config\/basic/, (r) => setTimeout(() => r.continue(), 2000));
+  await visitor.go(address.pathname.replace("/secret42", ""));
   const password = await visitor.page.waitForSelector("input[type=password]", { visible: true });
+  await config;
   assert.ok(!(await visitor.has("for visitors.txt")));
   await password.type("wrong");
   const answer = visitor.page.waitForResponse((r) => r.url().includes("/api/v4/file?") && r.ok());
