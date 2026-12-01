@@ -3,6 +3,7 @@ import { Badge, IconButton, ListItemText, Menu, Tooltip } from "@mui/material";
 import { AxiosError } from "axios";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { getInbox, InboxItem } from "../../../api/fylvo.ts";
 import { AppError, Code } from "../../../api/request.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
@@ -14,16 +15,23 @@ import { SquareMenuItem } from "../../FileManager/ContextMenu/ContextMenu.tsx";
 import { FileManagerIndex } from "../../FileManager/FileManager.tsx";
 
 // Fylvo: what is new for the account since it last looked here: folders shared with it, and uploads through
-// its links. The bell is there only when there is something.
+// its links, and for admins what the server needs help with. The bell is there only when there is something.
 
 const pollInterval = 5 * 60 * 1000;
 const minInterval = 30 * 1000;
+
+// Where an admin can do something about it.
+const alertPages: { [id: string]: string } = {
+  queue: "/admin/task",
+  mail: "/admin/settings?tab=email",
+};
 
 const itemKey = (item: InboxItem) => `${item.kind}${item.id}${item.at}`;
 
 const Inbox = () => {
   const { t } = useTranslation("application");
   const dispatch = useAppDispatch();
+  const navigate = useNavigate();
   const path = useAppSelector((state) => state.fileManager[FileManagerIndex.main].path);
   const [fresh, setFresh] = useState<InboxItem[]>([]);
   const [seen, setSeen] = useState<InboxItem[]>([]);
@@ -42,7 +50,15 @@ const Inbox = () => {
         setNoted(Noted.InboxSeen, res.now);
       }
       answeredAt.current = res.now;
-      setFresh((res.items ?? []).filter((item) => !seenKeys.current.has(itemKey(item))));
+      const items = res.items ?? [];
+      (getNoted<string[]>(Noted.AlertsSeen) ?? []).forEach((key) => seenKeys.current.add(key));
+      const known = (item: InboxItem) => seenKeys.current.has(itemKey(item));
+      setFresh(items.filter((item) => !known(item)));
+      // A problem of the server is listed until it is solved.
+      setSeen((seen) => [
+        ...items.filter((item) => item.kind == "alert" && known(item)),
+        ...seen.filter((item) => item.kind != "alert"),
+      ]);
     } catch (e) {
       // An older server does not know it.
       return !(
@@ -76,7 +92,9 @@ const Inbox = () => {
   const open = (e: React.MouseEvent<HTMLElement>) => {
     setAnchorEl(e.currentTarget);
     fresh.forEach((item) => seenKeys.current.add(itemKey(item)));
-    setSeen([...fresh, ...seen]);
+    const all = [...fresh, ...seen];
+    setNoted(Noted.AlertsSeen, all.filter((item) => item.kind == "alert").map(itemKey));
+    setSeen(all);
     setFresh([]);
     if (answeredAt.current) {
       setNoted(Noted.InboxSeen, answeredAt.current);
@@ -85,6 +103,10 @@ const Inbox = () => {
 
   const goTo = (item: InboxItem) => {
     setAnchorEl(null);
+    if (item.kind == "alert") {
+      navigate(alertPages[item.id] ?? "/admin/home");
+      return;
+    }
     if (path == item.uri) {
       dispatch(refreshFileList(FileManagerIndex.main));
     }
@@ -96,7 +118,9 @@ const Inbox = () => {
   }
 
   const label = (item: InboxItem) =>
-    t(`inbox.${item.kind == "share" ? "share" : item.who ? "uploadBy" : "upload"}`, {
+    item.kind == "alert"
+      ? t(`inbox.alert.${item.id}`)
+      : t(`inbox.${item.kind == "share" ? "share" : item.who ? "uploadBy" : "upload"}`, {
       who: item.who,
       name: item.name,
       count: item.count,

@@ -108,9 +108,10 @@ export function getContacts(): ThunkResponse<User[]> {
   return async (dispatch) => dispatch(send("/fylvo/contacts", { method: "GET" }, quiet()));
 }
 
-// What others shared with me, and what visitors uploaded through my links.
+// What others shared with me, and what visitors uploaded through my links. Admins also get alerts: the
+// server needs help, id says with what.
 export interface InboxItem {
-  kind: "share" | "upload";
+  kind: "share" | "upload" | "alert";
   id: string;
   at: string;
   who: string;
@@ -125,7 +126,7 @@ export interface InboxResponse {
 }
 
 export function getInbox(since?: string): ThunkResponse<InboxResponse> {
-  return async (dispatch) => dispatch(send("/fylvo/inbox", { method: "GET", params: { since } }, quiet()));
+  return async (dispatch) => dispatch(send("/fylvo/inbox", { method: "GET", params: { since, alerts: true } }, quiet()));
 }
 
 // Takes only oneself out of a folder that was shared with people.

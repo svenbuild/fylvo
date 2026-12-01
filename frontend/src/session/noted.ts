@@ -10,6 +10,8 @@ export enum Noted {
   VideoPositions = "video_positions",
   // Until when the account has looked at what is new (the server's time).
   InboxSeen = "inbox_seen",
+  // Which of the server's open problems an admin has looked at.
+  AlertsSeen = "alerts_seen",
 }
 
 const storeKey = (what: Noted) => `fylvo_${what}_${SessionManager.accountId()}`;
