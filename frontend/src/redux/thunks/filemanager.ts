@@ -168,7 +168,6 @@ export function checkOpenViewerQuery(index: number): AppThunk {
 
     const { files: list, pagination } = getState().fileManager[index]?.list ?? {};
     if (list) {
-      debugger;
       // Find readme file from highest to lowest priority
       const found = list.find((file) => file.id === fileId || file.path === fileId);
       if (found) {
