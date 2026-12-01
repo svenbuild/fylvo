@@ -355,6 +355,7 @@ func (p *localSearch) unchanged(ctx context.Context, page []hitSource, hangs map
 	groups := lo.GroupBy(page, func(hit hitSource) string { return slotOf(hit.file) })
 	answers := make(chan answer, len(groups))
 	waiting := map[string]bool{}
+	lstat := p.lstat
 	for slot, hits := range groups {
 		if hangs[slot] {
 			continue
@@ -371,7 +372,7 @@ func (p *localSearch) unchanged(ctx context.Context, page []hitSource, hangs map
 			defer func() { <-taken.(chan struct{}) }()
 			a := answer{slot, map[int]bool{}}
 			for _, hit := range hits {
-				info, err := p.lstat(util.RelativePath(hit.file.Root), util.RelativePath(hit.file.Source))
+				info, err := lstat(util.RelativePath(hit.file.Root), util.RelativePath(hit.file.Source))
 				a.same[hit.ID] = err == nil && statOf(info) == hit.Stat
 			}
 			answers <- a
@@ -786,17 +787,18 @@ func (p *localSearch) changed(ctx context.Context, x *localindex.Index, files []
 			return res, err
 		}
 		start := time.Now()
-		var ids []int
-		err := p.apart(ctx, func() error {
-			var found []int
-			for _, f := range some {
-				info, err := p.lstat(util.RelativePath(f.Root), util.RelativePath(f.Source))
-				if err == nil && statOf(info) != known[f.ID].Stat {
-					found = append(found, f.ID)
+		lstat := p.lstat
+		sources := lo.Map(some, func(f inventory.SearchableFile, _ int) hitSource {
+			return hitSource{localindex.Hit{ID: f.ID, Stat: known[f.ID].Stat}, f}
+		})
+		ids, err := apart(ctx, p, func() (found []int, err error) {
+			for _, s := range sources {
+				info, err := lstat(util.RelativePath(s.file.Root), util.RelativePath(s.file.Source))
+				if err == nil && statOf(info) != s.Stat {
+					found = append(found, s.ID)
 				}
 			}
-			ids = found
-			return nil
+			return found, nil
 		})
 		if err != nil {
 			return map[int]bool{}, err
@@ -812,35 +814,42 @@ func (p *localSearch) changed(ctx context.Context, x *localindex.Index, files []
 }
 
 // apart runs f, but does not wait for it for ever: reading from a storage that does not answer cannot
-// be stopped. As long as that lasts nothing else is begun, so there is one such f at most. It must not
-// use the index, which may be gone by then.
-func (p *localSearch) apart(ctx context.Context, f func() error) error {
+// be stopped. As long as that lasts nothing else is begun, so there is one such f at most. It gets
+// copies of what it needs and changes nothing but what it returns: it can end long after apart did.
+func apart[T any](ctx context.Context, p *localSearch, f func() (T, error)) (res T, err error) {
 	if p.hangs() {
-		return errStuck
+		return res, errStuck
 	}
 
-	res, ended := make(chan error, 1), make(chan struct{})
+	type answer struct {
+		res T
+		err error
+	}
+	l := p.l
+	answers, ended := make(chan answer, 1), make(chan struct{})
 	go func() {
 		defer close(ended)
 		defer func() {
 			if e := recover(); e != nil {
-				p.l.Error("Panic: %v\n%s", e, debug.Stack())
-				res <- fmt.Errorf("panic: %v", e)
+				l.Error("Panic: %v\n%s", e, debug.Stack())
+				var none T
+				answers <- answer{none, fmt.Errorf("panic: %v", e)}
 			}
 		}()
-		res <- f()
+		res, err := f()
+		answers <- answer{res, err}
 	}()
 	timeout := time.NewTimer(localSearchWait)
 	defer timeout.Stop()
 	select {
-	case err := <-res:
-		return err
+	case a := <-answers:
+		return a.res, a.err
 	case <-ctx.Done():
 		p.stuck = ended
-		return ctx.Err()
+		return res, ctx.Err()
 	case <-timeout.C:
 		p.stuck = ended
-		return errStuck
+		return res, errStuck
 	}
 }
 
@@ -859,19 +868,22 @@ func (p *localSearch) hangs() bool {
 // one indexes one file. Errors are those of the index and of a storage that does not answer; a file
 // that cannot be read is none.
 func (p *localSearch) one(ctx context.Context, x *localindex.Index, f inventory.SearchableFile, tries int) error {
-	var source *os.File
-	var stat string
-	err := p.apart(ctx, func() (err error) {
-		if source, err = p.open(util.RelativePath(f.Root), util.RelativePath(f.Source)); err != nil {
-			return err
-		}
-		info, err := source.Stat()
+	type document struct {
+		*os.File
+		stat string
+	}
+	open := p.open
+	source, err := apart(ctx, p, func() (document, error) {
+		file, err := open(util.RelativePath(f.Root), util.RelativePath(f.Source))
 		if err != nil {
-			_ = source.Close()
-			return err
+			return document{}, err
 		}
-		stat = statOf(info)
-		return nil
+		info, err := file.Stat()
+		if err != nil {
+			_ = file.Close()
+			return document{}, err
+		}
+		return document{file, statOf(info)}, nil
 	})
 	if err != nil && (ctx.Err() != nil || errors.Is(err, errStuck)) {
 		return err
@@ -884,16 +896,14 @@ func (p *localSearch) one(ctx context.Context, x *localindex.Index, f inventory.
 
 	// Counted before, so that a file that takes the server down does so a few times only. This also
 	// takes the text of an older version out.
-	doc := localindex.Doc{ID: f.ID, Owner: f.OwnerID, Version: f.Version, Stat: stat, Tries: tries + 1}
+	doc := localindex.Doc{ID: f.ID, Owner: f.OwnerID, Version: f.Version, Stat: source.stat, Tries: tries + 1}
 	if err := x.Put(ctx, doc, ""); err != nil {
 		_ = source.Close()
 		return err
 	}
-	var text string
-	err = p.apart(ctx, func() (err error) {
+	text, err := apart(ctx, p, func() (string, error) {
 		defer source.Close()
-		text, err = textextract.Extract(ctx, util.Ext(f.Name), source)
-		return err
+		return textextract.Extract(ctx, util.Ext(f.Name), source.File)
 	})
 	switch {
 	case errors.Is(err, errStuck):

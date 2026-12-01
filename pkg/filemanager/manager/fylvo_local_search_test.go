@@ -885,6 +885,55 @@ func TestLocalSearchWalkSeesChangedSources(t *testing.T) {
 	<-e.p.stuck
 }
 
+// What hangs and goes on later finds nothing changed under it, and changes nothing. With -race.
+func TestLocalSearchLateAnswers(t *testing.T) {
+	e := newSearchEnv(t)
+	for i := range 3 {
+		e.put(fmt.Sprintf("%d.txt", i), "erster", nil)
+	}
+	e.walk()
+	old := localSearchWait
+	localSearchWait = 50 * time.Millisecond
+	defer func() { localSearchWait = old }()
+	x := e.p.index.Load()
+	files, _, err := e.dep.FileClient().SearchableFiles(e.ctx, 0, math.MaxInt, 100)
+	require.NoError(t, err)
+
+	// The walk.
+	known := e.docs()
+	answer := make(chan struct{})
+	e.p.lstat = func(root, path string) (os.FileInfo, error) { <-answer; return lstatRegular(root, path) }
+	_, err = e.p.changed(e.ctx, x, files, known)
+	require.ErrorIs(t, err, errStuck)
+	stuck := e.p.stuck
+	close(answer)
+	clear(known)
+	e.p.lstat = lstatRegular
+	<-stuck
+
+	// A search.
+	answer2, ended := make(chan struct{}), make(chan struct{}, 100)
+	e.p.lstat = func(string, string) (os.FileInfo, error) {
+		<-answer2
+		ended <- struct{}{}
+		return nil, os.ErrNotExist
+	}
+	require.Empty(t, e.found("erster"))
+	close(answer2)
+	<-ended
+	e.p.lstat = lstatRegular
+	<-ended
+
+	// Opening.
+	answer3 := make(chan struct{})
+	e.p.open = func(root, path string) (*os.File, error) { <-answer3; return openRegular(root, path) }
+	require.ErrorIs(t, e.p.one(e.ctx, x, files[len(files)-1], 0), errStuck)
+	stuck = e.p.stuck
+	close(answer3)
+	e.p.open = openRegular
+	<-stuck
+}
+
 // What lies outside the folder of its storage shares its slot with the device it is on.
 func TestLocalSearchSlots(t *testing.T) {
 	localSearchMounts = filepath.Join(t.TempDir(), "mountinfo")
