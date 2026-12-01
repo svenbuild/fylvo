@@ -326,7 +326,9 @@ class FileRepository(private val api: ApiClient) {
     }
 
     /** Fylvo: true once the server said this version of the file has no preview. */
-    fun hasNoThumb(file: FileObject): Boolean = !file.mayHaveThumbnail || thumbKey(file) in noThumb
+    fun hasNoThumb(file: FileObject): Boolean = !file.mayHaveThumbnail || thumbKey(file) in noThumb ||
+        // An empty file has none; the server answers with an error, which was asked again three times.
+        (file.size == 0L && !Connected.isConnected(file.path))
 
     /** Fylvo: the session ended; previews of the old account are not kept. */
     fun forgetThumbs() {
@@ -385,7 +387,9 @@ class FileRepository(private val api: ApiClient) {
                     if (parent == null) parent = page.parent
                     out += page.files.filter { it.isFolder }
                     token = page.pagination.nextToken
-                } while (!token.isNullOrEmpty())
+                    // Fylvo: folders come first; after the first file there are none left.
+                    val foldersDone = !page.mixedType && page.files.any { !it.isFolder }
+                } while (!token.isNullOrEmpty() && !foldersDone)
                 return out to parent
             } catch (e: ApiException) {
                 if (e.code != Connected.CODE_LISTING_EXPIRED || restarted) throw e
