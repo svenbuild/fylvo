@@ -7,8 +7,10 @@ import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Point
+import android.os.Binder
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
@@ -46,9 +48,12 @@ class FylvoDocumentsProvider : DocumentsProvider() {
 
     private val ioScope = Dispatchers.IO
 
+    /** Not for the app itself: its folder backup may have a folder of Fylvo as its source. */
+    private fun locked() = app.appLock.isLocked() && Binder.getCallingUid() != Process.myUid()
+
     /** Fylvo: with the app locked nothing is delivered; the system (its Files app) offers to open Fylvo. */
     private fun requireUnlocked() {
-        if (!app.appLock.isLocked()) return
+        if (!locked()) return
         val open = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN), PendingIntent.FLAG_IMMUTABLE,
         )
@@ -153,7 +158,7 @@ class FylvoDocumentsProvider : DocumentsProvider() {
         sizeHint: Point?,
         signal: CancellationSignal?,
     ): android.content.res.AssetFileDescriptor {
-        if (app.appLock.isLocked()) throw FileNotFoundException("Fylvo is locked")
+        if (locked()) throw FileNotFoundException("Fylvo is locked")
         // Fylvo: any failure (network, a busy server) is "no thumbnail" for the system, never a crash.
         val local = try {
             runBlocking(ioScope) {
@@ -166,7 +171,7 @@ class FylvoDocumentsProvider : DocumentsProvider() {
         } catch (e: Exception) {
             throw FileNotFoundException("No thumbnail: ${e.javaClass.simpleName}")
         }
-        if (app.appLock.isLocked()) throw FileNotFoundException("Fylvo is locked")
+        if (locked()) throw FileNotFoundException("Fylvo is locked")
         val pfd = ParcelFileDescriptor.open(local, ParcelFileDescriptor.MODE_READ_ONLY)
         return android.content.res.AssetFileDescriptor(pfd, 0, local.length())
     }

@@ -75,7 +75,10 @@ class AppLockScreensTest {
         signIn()
     }
 
-    @After fun stop() = server.close()
+    @After fun stop() {
+        org.robolectric.shadows.ShadowBinder.reset()
+        server.close()
+    }
 
     private fun lockOn() {
         app.appLock.setEnabled(true)
@@ -309,6 +312,8 @@ class AppLockScreensTest {
     }
 
     private val provider by lazy {
+        // Asked by another app.
+        org.robolectric.shadows.ShadowBinder.setCallingUid(android.os.Process.myUid() + 1)
         Robolectric.buildContentProvider(FylvoDocumentsProvider::class.java).create(
             android.content.pm.ProviderInfo().apply {
                 authority = "${app.packageName}.documents"
@@ -340,6 +345,15 @@ class AppLockScreensTest {
         // The entry itself stays, so that it can be unlocked.
         assertEquals(1, provider.queryRoots(null).count)
         assertEquals(1, provider.queryDocument("cloudreve://my", null).count)
+    }
+
+    /** The folder backup reads a folder of Fylvo through the provider, also while the app is locked. */
+    @Test fun theAppItselfReadsItsDocumentsWhileLocked() {
+        lockOn()
+        val documents = provider
+        org.robolectric.shadows.ShadowBinder.setCallingUid(android.os.Process.myUid())
+        assertEquals(1, documents.queryChildDocuments("cloudreve://my", null, null as String?).count)
+        assertEquals(1, documents.queryDocument(file, null).count)
     }
 
     /** The app is left while the server answers. */
