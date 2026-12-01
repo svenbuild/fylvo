@@ -82,6 +82,13 @@ func (e *searchEnv) write(file fs.File, content string) string {
 	return source
 }
 
+// rewrite is write with a content of the same length, and the date stays.
+func (e *searchEnv) rewrite(file fs.File, content string) {
+	info, err := os.Stat(util.RelativePath(file.PrimaryEntity().Source()))
+	require.NoError(e.t, err)
+	require.NoError(e.t, os.Chtimes(e.write(file, content), info.ModTime(), info.ModTime()))
+}
+
 // walk is the next full walk.
 func (e *searchEnv) walk() {
 	e.p.nextFull = time.Time{}
@@ -401,7 +408,7 @@ func TestLocalSearchOnlyDoesWhatChanged(t *testing.T) {
 	e.walk()
 
 	// Without a new version the file is not read again, also by another run of the server.
-	e.write(file, "zweiter")
+	e.rewrite(file, "zweite")
 	e.p.close()
 	e.walk()
 	require.Len(t, e.found("erster"), 1)
@@ -414,11 +421,11 @@ func TestLocalSearchOnlyDoesWhatChanged(t *testing.T) {
 	doc.Done, doc.Tries = false, localSearchTries-1
 	require.NoError(t, x.Put(e.ctx, doc, ""))
 	e.walk()
-	require.Len(t, e.found("zweiter"), 1)
+	require.Len(t, e.found("zweit"), 1)
 	doc.Tries = localSearchTries
 	require.NoError(t, x.Put(e.ctx, doc, ""))
 	e.walk()
-	require.Empty(t, e.found("zweiter"))
+	require.Empty(t, e.found("zweit"))
 	version := types.EntityTypeVersion
 	e.put("a.txt", "dritter", &version)
 	e.p.step(e.ctx)
@@ -701,6 +708,57 @@ func TestLocalSearchIsNotHeldUp(t *testing.T) {
 	}
 }
 
+// An imported file can be changed or deleted by others, and come back.
+func TestLocalSearchShowsOnlyWhatWasRead(t *testing.T) {
+	e := newSearchEnv(t)
+	library := filepath.Join(t.TempDir(), "library")
+	require.NoError(t, os.Mkdir(library, 0700))
+	source := filepath.Join(library, "a.txt")
+	imported := e.put("a.txt", "x", nil)
+	require.NoError(t, e.client.Entity.UpdateOneID(imported.PrimaryEntityID()).SetSource(source).Exec(e.ctx))
+	e.put("b.txt", "geheim", nil)
+
+	day := time.Now().Add(-24 * time.Hour)
+	for name, change := range map[string]func(){
+		"date": func() { require.NoError(t, os.Chtimes(source, day, day)) },
+		"size": func() {
+			require.NoError(t, os.WriteFile(source, []byte("anderes"), 0600))
+			_ = os.Chtimes(source, day, day)
+		},
+		"gone":   func() { require.NoError(t, os.Remove(source)) },
+		"folder": func() { require.NoError(t, os.Remove(source)); require.NoError(t, os.Mkdir(source, 0700)) },
+		"link": func() {
+			require.NoError(t, os.Rename(library, library+"2"))
+			require.NoError(t, os.Symlink(library+"2", library))
+		},
+	} {
+		require.NoError(t, os.WriteFile(source, []byte("geheim"), 0600))
+		if name == "size" {
+			require.NoError(t, os.Chtimes(source, day, day))
+		}
+		e.walk()
+		require.Len(t, e.found("geheim"), 2, name)
+		change()
+		require.Equal(t, []string{"/b.txt"}, e.found("geheim"), name)
+		require.NotContains(t, e.docs(), imported.ID(), name)
+		if name == "link" {
+			require.NoError(t, os.Remove(library))
+			require.NoError(t, os.Rename(library+"2", library))
+		}
+		require.NoError(t, os.RemoveAll(source))
+	}
+
+	// A storage that does not answer: nothing is shown and nothing is taken out.
+	answer := make(chan struct{})
+	e.p.lstat = func(string, string) (os.FileInfo, error) { <-answer; return nil, errors.New("gone") }
+	before := e.indexed()
+	require.Positive(t, before)
+	require.Empty(t, e.found("geheim"))
+	require.Empty(t, e.found("geheim"))
+	require.Equal(t, before, e.indexed())
+	close(answer)
+}
+
 // Others go first when the database is slow.
 func TestLocalSearchMakesLongerPauses(t *testing.T) {
 	require.Equal(t, localSearchBatchPause, nextPause(time.Second, localSearchSlow))
@@ -823,7 +881,7 @@ func TestLocalSearchForgetsInBatches(t *testing.T) {
 	e.set(inventory.LocalSearchPausedSetting, "0")
 
 	// All of it in the end, without touching the files that are there.
-	e.write(second, "nicht gelesen")
+	e.rewrite(second, "anders")
 	e.walk()
 	require.Equal(t, 2, e.indexed())
 	require.ElementsMatch(t, []string{"/a.txt", "/b.txt"}, e.found("erster"))

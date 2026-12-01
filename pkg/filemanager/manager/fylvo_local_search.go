@@ -60,6 +60,7 @@ const (
 
 	localSearchPage    = 10
 	localSearchTimeout = 15 * time.Second
+	localSearchLstat   = 3 * time.Second
 )
 
 type (
@@ -83,6 +84,9 @@ type (
 		pause               time.Duration
 		freeSpace           func(dir string) int64
 		open                func(root, path string) (*os.File, error)
+		lstat               func(root, path string) (os.FileInfo, error)
+		// checking is full while the sources of hits are looked at.
+		checking chan struct{}
 		// stuck is closed when what apart has left behind ends.
 		stuck chan struct{}
 	}
@@ -122,7 +126,8 @@ func StartLocalSearch(ctx context.Context, dep dependency.Dep) <-chan struct{} {
 
 func newLocalSearch(dep dependency.Dep, dir string) *localSearch {
 	return &localSearch{dep: dep, l: dep.Logger().CopyWithPrefix("[LocalSearch]"), dir: dir, wake: make(chan struct{}, 1),
-		touched: map[int]struct{}{}, nextFull: time.Now().Add(localSearchFirstDelay), freeSpace: localindex.FreeSpace, open: openRegular}
+		touched: map[int]struct{}{}, nextFull: time.Now().Add(localSearchFirstDelay), freeSpace: localindex.FreeSpace, open: openRegular,
+		lstat: lstatRegular, checking: make(chan struct{}, 1)}
 }
 
 // localSearchAvailable: with another database than SQLite there is no search without other services.
@@ -211,15 +216,16 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 
 	// The total is as high as it has to be for the next page: what is behind it is not looked at.
 	res := &FullTextSearchResults{}
-	var page []int
+	var page []hitSource
 	err := x.Search(ctx, m.user.ID, query, localSearchHits, func(hits []localindex.Hit) (bool, error) {
 		files, err := m.dep.FileClient().SearchableFilesByID(ctx, m.user.ID, lo.Map(hits, func(h localindex.Hit, _ int) int { return h.ID }))
 		if err != nil {
 			return false, fmt.Errorf("failed to get the files found: %v", err) // not taken for damage of the index
 		}
-		versions := lo.SliceToMap(files, func(f inventory.SearchableFile) (int, string) { return f.ID, f.Version })
+		byID := lo.KeyBy(files, func(f inventory.SearchableFile) int { return f.ID })
 		for _, hit := range hits {
-			if versions[hit.ID] != hit.Version {
+			file := byID[hit.ID]
+			if file.Version != hit.Version {
 				continue
 			}
 			if res.Total++; res.Total <= int64(offset) {
@@ -228,14 +234,21 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 			if len(page) == localSearchPage {
 				return false, nil
 			}
-			page = append(page, hit.ID)
+			page = append(page, hitSource{hit, file})
 		}
 		return true, nil
 	})
 	if err != nil {
 		return nil, p.noticed(x, err)
 	}
-	for _, id := range page {
+	ids, gone := p.unchanged(ctx, page)
+	res.Total -= int64(len(page) - len(ids))
+	if len(gone) > 0 {
+		if err := x.Delete(ctx, gone...); err != nil {
+			p.l.Warning("Failed to take changed files out of the index: %s", p.noticed(x, err))
+		}
+	}
+	for _, id := range ids {
 		file, err := m.TraverseFile(ctx, id)
 		if err != nil || file.InTrashBin() {
 			continue
@@ -250,6 +263,54 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 		res.Hits = append(res.Hits, FullTextSearchResult{File: file, Content: content})
 	}
 	return res, ctx.Err()
+}
+
+// hitSource is a hit and where its text came from.
+type hitSource struct {
+	localindex.Hit
+	file inventory.SearchableFile
+}
+
+// unchanged returns the hits whose source is still the one that was read, and those that are not: an
+// imported file can be changed or deleted without a new version, and nothing tells which ones are
+// imported. Of a storage that does not answer it returns neither.
+func (p *localSearch) unchanged(ctx context.Context, page []hitSource) (same, gone []int) {
+	if len(page) == 0 {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, localSearchLstat)
+	defer cancel()
+	select {
+	case p.checking <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil
+	}
+
+	type answer struct{ same, gone []int }
+	answers := make(chan answer, 1)
+	go func() {
+		defer func() { <-p.checking }()
+		var a answer
+		for _, hit := range page {
+			info, err := p.lstat(util.RelativePath(hit.file.Root), util.RelativePath(hit.file.Source))
+			if err == nil && statOf(info) == hit.Stat {
+				a.same = append(a.same, hit.ID)
+			} else {
+				a.gone = append(a.gone, hit.ID)
+			}
+		}
+		answers <- a
+	}()
+	select {
+	case a := <-answers:
+		return a.same, a.gone
+	case <-ctx.Done():
+		return nil, nil
+	}
+}
+
+func statOf(info os.FileInfo) string {
+	return fmt.Sprintf("%d.%d", info.Size(), info.ModTime().UnixNano())
 }
 
 func (p *localSearch) run(ctx context.Context) {
@@ -570,9 +631,18 @@ func (p *localSearch) apart(ctx context.Context, f func() error) error {
 // that cannot be read is none.
 func (p *localSearch) one(ctx context.Context, x *localindex.Index, f inventory.SearchableFile, tries int) error {
 	var source *os.File
+	var stat string
 	err := p.apart(ctx, func() (err error) {
-		source, err = p.open(util.RelativePath(f.Root), util.RelativePath(f.Source))
-		return err
+		if source, err = p.open(util.RelativePath(f.Root), util.RelativePath(f.Source)); err != nil {
+			return err
+		}
+		info, err := source.Stat()
+		if err != nil {
+			_ = source.Close()
+			return err
+		}
+		stat = statOf(info)
+		return nil
 	})
 	if err != nil && (ctx.Err() != nil || errors.Is(err, errStuck)) {
 		return err
@@ -585,7 +655,7 @@ func (p *localSearch) one(ctx context.Context, x *localindex.Index, f inventory.
 
 	// Counted before, so that a file that takes the server down does so a few times only. This also
 	// takes the text of an older version out.
-	doc := localindex.Doc{ID: f.ID, Owner: f.OwnerID, Version: f.Version, Tries: tries + 1}
+	doc := localindex.Doc{ID: f.ID, Owner: f.OwnerID, Version: f.Version, Stat: stat, Tries: tries + 1}
 	if err := x.Put(ctx, doc, ""); err != nil {
 		_ = source.Close()
 		return err
@@ -612,41 +682,60 @@ func (p *localSearch) one(ctx context.Context, x *localindex.Index, f inventory.
 	return x.Put(ctx, doc, text)
 }
 
-// openRegular opens a file, but no device and nothing a symbolic link leads to. The folder of the
-// storage may lie behind links, what is in it must not. What is stored elsewhere (imported files) must
+// folderOf opens the folder of a file, but nothing a symbolic link leads to. The folder of the storage may lie behind links, what is in it must not. What is stored elsewhere (imported files) must
 // have none in its whole path.
-func openRegular(root, path string) (*os.File, error) {
-	root, err := filepath.Abs(root)
-	if err != nil {
-		return nil, err
+func folderOf(root, path string) (dir *os.Root, name string, err error) {
+	if root, err = filepath.Abs(root); err != nil {
+		return nil, "", err
 	}
 	if path, err = filepath.Abs(path); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	rel, err := filepath.Rel(root, path)
 	if err != nil || !filepath.IsLocal(rel) {
 		root = filepath.VolumeName(path) + string(filepath.Separator)
 		if rel, err = filepath.Rel(root, path); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, err
+	if dir, err = os.OpenRoot(root); err != nil {
+		return nil, "", err
 	}
 	names := strings.Split(rel, string(filepath.Separator))
 	for _, name := range names[:len(names)-1] {
 		next, err := openFolder(dir, name)
 		_ = dir.Close()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		dir = next
 	}
+	return dir, names[len(names)-1], nil
+}
+
+// lstatRegular tells about the file that openRegular would open.
+func lstatRegular(root, path string) (os.FileInfo, error) {
+	dir, name, err := folderOf(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	info, err := dir.Lstat(name)
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%q is no regular file", path)
+	}
+	return info, err
+}
+
+// openRegular opens a file, but no device, and only what folderOf finds.
+func openRegular(root, path string) (*os.File, error) {
+	dir, name, err := folderOf(root, path)
+	if err != nil {
+		return nil, err
+	}
 	defer dir.Close()
 
-	name := names[len(names)-1]
 	before, err := dir.Lstat(name)
 	if err != nil {
 		return nil, err

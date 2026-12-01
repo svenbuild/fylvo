@@ -22,14 +22,14 @@ import (
 const (
 	fileName      = "index.db"
 	cacheTag      = "CACHEDIR.TAG"
-	schemaVersion = 1
+	schemaVersion = 2
 )
 
 const schema = `
-CREATE TABLE docs (id INTEGER PRIMARY KEY, owner INTEGER NOT NULL, version TEXT NOT NULL, tries INTEGER NOT NULL,
+CREATE TABLE docs (id INTEGER PRIMARY KEY, owner INTEGER NOT NULL, version TEXT NOT NULL, stat TEXT NOT NULL, tries INTEGER NOT NULL,
 	done INTEGER NOT NULL, text TEXT NOT NULL);
 CREATE VIRTUAL TABLE words USING fts5(text, content='', contentless_delete=1, tokenize='trigram case_sensitive 1');
-PRAGMA user_version = 1;`
+PRAGMA user_version = 2;`
 
 type (
 	Index struct {
@@ -43,6 +43,8 @@ type (
 		Owner int
 		// Version tells the content of the file, the index only compares it.
 		Version string
+		// Stat tells the size and the date of what was read.
+		Stat string
 		// Tries counts how often indexing this version began, Done tells that it ended.
 		Tries int
 		Done  bool
@@ -51,6 +53,7 @@ type (
 	Hit struct {
 		ID      int
 		Version string
+		Stat    string
 	}
 )
 
@@ -137,7 +140,7 @@ func (x *Index) Close() error {
 // Docs returns what is known about the files with an id above after, up to and including to: of the
 // first ones, as many as the limit.
 func (x *Index) Docs(ctx context.Context, after, to, limit int) (map[int]Doc, error) {
-	rows, err := x.db.QueryContext(ctx, "SELECT id, owner, version, tries, done FROM docs WHERE id > ? AND id <= ? ORDER BY id LIMIT ?",
+	rows, err := x.db.QueryContext(ctx, "SELECT id, owner, version, stat, tries, done FROM docs WHERE id > ? AND id <= ? ORDER BY id LIMIT ?",
 		after, to, limit)
 	if err != nil {
 		return nil, err
@@ -147,7 +150,7 @@ func (x *Index) Docs(ctx context.Context, after, to, limit int) (map[int]Doc, er
 	res := map[int]Doc{}
 	for rows.Next() {
 		var d Doc
-		if err := rows.Scan(&d.ID, &d.Owner, &d.Version, &d.Tries, &d.Done); err != nil {
+		if err := rows.Scan(&d.ID, &d.Owner, &d.Version, &d.Stat, &d.Tries, &d.Done); err != nil {
 			return nil, err
 		}
 		res[d.ID] = d
@@ -166,8 +169,8 @@ func (x *Index) Put(ctx context.Context, d Doc, text string) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM words WHERE rowid = ?", d.ID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO docs (id, owner, version, tries, done, text) VALUES (?, ?, ?, ?, ?, ?)",
-		d.ID, d.Owner, d.Version, d.Tries, d.Done, text); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO docs (id, owner, version, stat, tries, done, text) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		d.ID, d.Owner, d.Version, d.Stat, d.Tries, d.Done, text); err != nil {
 		return err
 	}
 	if text != "" {
@@ -206,7 +209,7 @@ func (x *Index) Search(ctx context.Context, owner int, query string, size int, e
 		return nil
 	}
 
-	rows, err := x.db.QueryContext(ctx, "SELECT d.id, d.version FROM words JOIN docs d ON d.id = words.rowid "+
+	rows, err := x.db.QueryContext(ctx, "SELECT d.id, d.version, d.stat FROM words JOIN docs d ON d.id = words.rowid "+
 		"WHERE words MATCH ? AND d.owner = ? ORDER BY words.rank", match, owner)
 	if err != nil {
 		return err
@@ -216,7 +219,7 @@ func (x *Index) Search(ctx context.Context, owner int, query string, size int, e
 	var hits []Hit
 	for rows.Next() {
 		var h Hit
-		if err := rows.Scan(&h.ID, &h.Version); err != nil {
+		if err := rows.Scan(&h.ID, &h.Version, &h.Stat); err != nil {
 			return err
 		}
 		if hits = append(hits, h); len(hits) < size {
