@@ -1,6 +1,6 @@
 import { Box, Button, PopoverProps, styled, Tooltip, Typography } from "@mui/material";
 import HoverPopover from "material-ui-popup-state/HoverPopover";
-import { useCallback, useEffect, useState } from "react";
+import { ComponentProps, useCallback, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { User } from "../../../api/user.ts";
 import UserAvatar from "./UserAvatar.tsx";
@@ -102,7 +102,7 @@ const UserPopover = ({ user, open, ...rest }: UserPopoverProps) => {
       onMouseUp={stopPropagation}
       onClick={stopPropagation}
       open={open}
-      {...rest}
+      {...(rest as Omit<ComponentProps<typeof HoverPopover>, "open">)}
       anchorOrigin={{
         vertical: "bottom",
         horizontal: "left",

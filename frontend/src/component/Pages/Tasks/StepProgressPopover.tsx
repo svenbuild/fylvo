@@ -1,6 +1,6 @@
 import { Box, Divider, PopoverProps, Typography } from "@mui/material";
 import HoverPopover from "material-ui-popup-state/HoverPopover";
-import { useCallback, useEffect, useState } from "react";
+import { ComponentProps, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getTasksPhaseProgress } from "../../../api/api.ts";
 import { TaskProgress, TaskProgresses } from "../../../api/workflow.ts";
@@ -221,7 +221,7 @@ const StepProgressPopover = ({ taskId, open, ...rest }: StepProgressPopoverProps
       onMouseDown={stopPropagation}
       onMouseUp={stopPropagation}
       onClick={stopPropagation}
-      {...rest}
+      {...(rest as Omit<ComponentProps<typeof HoverPopover>, "open">)}
       anchorOrigin={{
         vertical: "bottom",
         horizontal: "center",

@@ -60,15 +60,10 @@ export const handleRemoteInvoke = async (
 ) => {
   switch (msg.funtionName) {
     case "getCurrentUser":
-      const currentUser = SessionManager.currentUser();
-      sendResponse(w, msg, [
-        currentUser
-          ? {
-              displayName: currentUser?.user.nickname,
-              uid: currentUser?.user.id,
-            }
-          : null,
-      ]);
+      // Fylvo: the name and ID of the account are not given to the draw.io server.
+      if (!SessionManager.currentUser()) {
+        sendResponse(w, msg, [null]);
+      }
       break;
     case "saveFile":
       if (!writeable) {

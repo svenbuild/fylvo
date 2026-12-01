@@ -1046,7 +1046,7 @@ const BROKEN_IMG_URI =
 const folderOf = (file: FileResponse) => new CrUri(getFileLinkedUri(file)).parent().toString();
 
 export function markdownImagePreviewHandler(imageSource: string, mdFile?: FileResponse): AppThunk<Promise<string>> {
-  return async (dispatch, getState) => {
+  return async (dispatch) => {
     // For URl, return the image source
     if (imageSource.startsWith("http://") || imageSource.startsWith("https://")) {
       return imageSource;

@@ -47,7 +47,7 @@ const MultiTemplatesMenuItems = ({ viewer }: MultiTemplatesMenuItemsProps) => {
   );
 };
 
-const NewFileTemplateMenuItems = (props: SubMenuItemsProps) => {
+const NewFileTemplateMenuItems = (_props: SubMenuItemsProps) => {
   // Fylvo: a connected storage offers templates only of viewers that work there.
   const path = useAppSelector((state) => state.fileManager[0].path);
   const { t } = useTranslation();

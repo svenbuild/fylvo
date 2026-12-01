@@ -10,7 +10,7 @@ export default class Upyun extends Base {
     }
     await upyunFormUploadChunk(
       this.task.session?.upload_urls[0]!,
-      this.task.blob,
+      this.task.blob!,
       this.task.session?.upload_policy!,
       this.task.session?.credential!,
       (p) => {

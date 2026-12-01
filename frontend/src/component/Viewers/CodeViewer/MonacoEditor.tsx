@@ -182,11 +182,19 @@ export interface MonacoDiffEditorProps extends MonacoEditorBaseProps {
   onBlur?: (value: string) => void;
 }
 
-function processSize(size: number | string) {
+function processSize(size?: number | string) {
   return !/^\d+$/.test(size as string) ? size : `${size}px`;
 }
 
 function noop() {}
+
+// The props that have a default, see MonacoEditor.defaultProps.
+type PropsWithDefault = Required<
+  Pick<
+    MonacoEditorProps,
+    "defaultValue" | "language" | "options" | "editorWillMount" | "editorDidMount" | "editorWillUnmount"
+  >
+>;
 
 function MonacoEditor({
   width,
@@ -206,7 +214,7 @@ function MonacoEditor({
   className,
   uri,
   onSave,
-}: MonacoEditorProps) {
+}: MonacoEditorProps & PropsWithDefault) {
   const containerElement = useRef<HTMLDivElement | null>(null);
 
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -234,30 +242,30 @@ function MonacoEditor({
   };
 
   const handleEditorDidMount = () => {
-    editorDidMount(editor.current, monaco);
+    editorDidMount(editor.current!, monaco);
 
-    _subscription.current = editor.current.onDidChangeModelContent((event) => {
+    _subscription.current = editor.current!.onDidChangeModelContent((event) => {
       if (!__prevent_trigger_change_event.current) {
-        onChange?.(editor.current.getValue(), event);
+        onChange?.(editor.current!.getValue(), event);
       }
     });
 
-    _subscriptionBlur.current = editor.current.onDidBlurEditorText((event) => {
-      onBlur?.(editor.current.getValue());
+    _subscriptionBlur.current = editor.current!.onDidBlurEditorText(() => {
+      onBlur?.(editor.current!.getValue());
     });
 
     // Add key binding for Ctrl+S or Meta+S (Cmd+S on Mac)
-    editor.current.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+    editor.current!.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
       onSave?.current();
     });
   };
 
   const handleEditorWillUnmount = () => {
-    editorWillUnmount(editor.current, monaco);
+    editorWillUnmount(editor.current!, monaco);
   };
 
   const initMonaco = () => {
-    const finalValue = value !== null ? value : defaultValue;
+    const finalValue = (value !== null ? value : defaultValue) as string;
 
     if (containerElement.current) {
       // Before initializing monaco editor
@@ -296,7 +304,7 @@ function MonacoEditor({
         return;
       }
 
-      const model = editor.current.getModel();
+      const model = editor.current.getModel()!;
       __prevent_trigger_change_event.current = true;
       editor.current.pushUndoStop();
       // pushEditOperations says it expects a cursorComputer, but doesn't seem to need one.
@@ -305,10 +313,10 @@ function MonacoEditor({
         [
           {
             range: model.getFullModelRange(),
-            text: value,
+            text: value as string | null,
           },
         ],
-        undefined,
+        undefined as unknown as monaco.editor.ICursorStateComputer,
       );
       editor.current.pushUndoStop();
       __prevent_trigger_change_event.current = false;
@@ -317,7 +325,7 @@ function MonacoEditor({
 
   useEffect(() => {
     if (editor.current) {
-      const model = editor.current.getModel();
+      const model = editor.current.getModel()!;
       monaco.editor.setModelLanguage(model, language);
     }
   }, [language]);
@@ -341,7 +349,7 @@ function MonacoEditor({
   }, [width, height]);
 
   useEffect(() => {
-    monaco.editor.setTheme(theme);
+    monaco.editor.setTheme(theme as string);
   }, [theme]);
 
   useEffect(

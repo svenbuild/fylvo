@@ -4,7 +4,14 @@ import Artplayer from "artplayer";
 import artplayerPluginChapter from "artplayer-plugin-chapter";
 import artplayerPluginHlsControl from "artplayer-plugin-hls-control";
 import { CrMaskedPrefix } from "./VideoViewer";
-import Hls, { HlsConfig } from "hls.js";
+import Hls, {
+  Fragment,
+  FragmentLoaderConstructor,
+  HlsConfig,
+  Level,
+  MediaPlaylist,
+  PlaylistLoaderConstructor,
+} from "hls.js";
 import mpegts from "mpegts.js";
 import i18next from "i18next";
 import { useEffect, useRef } from "react";
@@ -27,7 +34,7 @@ const playM3u8 =
     if (Hls.isSupported()) {
       if (art.hls) art.hls.destroy();
       const hls = new Hls({
-        fLoader: class extends Hls.DefaultConfig.loader {
+        fLoader: class extends (Hls.DefaultConfig.loader as FragmentLoaderConstructor) {
           constructor(config: HlsConfig) {
             super(config);
             var load = this.load.bind(this);
@@ -40,7 +47,8 @@ const playM3u8 =
                     loaderResponse.url = url;
                     complete(loaderResponse, stats, successContext, networkDetails);
                   };
-                  load({ ...context, frag: { ...context.frag, relurl: url, _url: url }, url }, config, callbacks);
+                  const frag = { ...context.frag, relurl: url, _url: url } as unknown as Fragment;
+                  load({ ...context, frag, url }, config, callbacks);
                 });
               } else {
                 load(context, config, callbacks);
@@ -48,7 +56,7 @@ const playM3u8 =
             };
           }
         },
-        pLoader: class extends Hls.DefaultConfig.loader {
+        pLoader: class extends (Hls.DefaultConfig.loader as PlaylistLoaderConstructor) {
           constructor(config: HlsConfig) {
             super(config);
             var load = this.load.bind(this);
@@ -149,7 +157,8 @@ export default function Player({
             // Show qualitys in setting
             setting: true,
             // Get the quality name from level
-            getName: (level) => (level.height ? level.height + "P" : i18next.t("application:fileManager.default")),
+            getName: (level) =>
+              (level as Level).height ? (level as Level).height + "P" : i18next.t("application:fileManager.default"),
             // I18n
             title: i18next.t("application:fileManager.quality"),
             auto: i18next.t("application:fileManager.auto"),
@@ -160,7 +169,7 @@ export default function Player({
             // Show audios in setting
             setting: true,
             // Get the audio name from track
-            getName: (track) => track.name,
+            getName: (track) => (track as MediaPlaylist).name,
             // I18n
             title: i18next.t("application:fileManager.audioTrack"),
             auto: i18next.t("application:fileManager.auto"),
