@@ -146,7 +146,7 @@
     "iconifyNamePlaceholder": "Iconify-Icon-Bezeichner, z.B. fluent:home-24-regular",
     "imageUrl": "Bild-URL",
     "iconifyName": "Iconify-Icon-Name",
-    "oidcDes": "OpenID Connect (OIDC) ist ein offenes Authentifizierungsprotokoll für die Identitätsverifikation zwischen verschiedenen Systemen. Nach dem Erstellen einer Anwendung in einer Drittanbieter-Identitätsplattform fügen Sie bitte <0>{{url}}</0> zum Feld \"Redirect URI\" hinzu.",
+    "oidcDes": "OpenID Connect (OIDC) ist ein offenes Authentifizierungsprotokoll für die Identitätsverifikation zwischen verschiedenen Systemen. Nach dem Erstellen einer Anwendung in einer Drittanbieter-Identitätsplattform fügen Sie bitte <0>{{url}}</0> zum Feld \"Redirect URI\" hinzu. Weitere Details finden Sie in der <1>Dokumentation</1>.",
     "clientID": "Client-ID",
     "clientIDDes": "Die Client-ID der in der Drittanbieter-Identitätsplattform erstellten Anwendung.",
     "clientSecret": "Client-Secret",
