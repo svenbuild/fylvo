@@ -1,0 +1,359 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fylvo 1.6: more of the web app's functions (design/android-parity-plan.md). -->
+<resources>
+    <string name="save">Enregistrer</string>
+
+    <!-- Shares -->
+    <string name="share_edit_link">Modifier le lien</string>
+    <string name="share_until">jusqu\'au %1$s</string>
+    <string name="share_pick_date">Date…</string>
+    <string name="share_pick_count">Nombre…</string>
+    <string name="share_expired_choose">Ce lien a expiré. Choisissez une nouvelle échéance pour le réactiver.</string>
+    <string name="share_downloads_choose">Ce lien n\'a plus de téléchargements restants. Choisissez une nouvelle limite.</string>
+    <string name="share_uploads">Envois par les visiteurs</string>
+    <string name="share_uploads_off">Désactivé</string>
+    <string name="share_view_and_upload">Consulter et envoyer</string>
+    <string name="share_upload_only">Envoi uniquement</string>
+    <string name="share_upload_limit">Limite d\'envoi</string>
+    <string name="share_gb">%1$d Go</string>
+    <string name="share_keep_view">Conserver ma vue</string>
+    <string name="share_show_readme">Afficher le README</string>
+    <string name="share_password_rule">Lettres et chiffres uniquement, 32 au maximum</string>
+    <string name="share_password_protected">Protégé par un mot de passe</string>
+    <string name="share_password_kept">Le lien conserve son mot de passe. Pour le changer, supprimez le lien et créez-en un nouveau.</string>
+    <string name="shared_by_me">Partagé par moi</string>
+    <string name="my_shares_hint">Les liens et dossiers que vous partagez</string>
+    <string name="shares_load_failed">Impossible de charger les partages. Vérifiez la connexion.</string>
+    <string name="no_shares">Rien n\'est encore partagé</string>
+    <string name="no_shares_hint">Partagez un fichier ou un dossier par lien, et il apparaît ici.</string>
+    <string name="manage_shares">Gérer les partages</string>
+    <string name="copy_link">Copier le lien</string>
+    <string name="send_link">Envoyer le lien</string>
+    <string name="share_edit_people">Modifier les personnes</string>
+    <string name="share_edit_reactivate">Modifier et réactiver</string>
+    <string name="share_reactivate_from_file">Un lien expiré peut être réactivé depuis le fichier lui-même (Gérer les partages).</string>
+    <string name="delete_share">Supprimer le partage</string>
+    <string name="delete_share_title">Supprimer le partage ?</string>
+    <string name="delete_share_text">Le lien vers « %1$s » cessera de fonctionner. Le fichier lui-même reste.</string>
+    <string name="delete_share_people_text">Ces personnes ne verront plus « %1$s ». Le dossier lui-même reste.</string>
+    <string name="share_deleted">Partage supprimé</string>
+    <string name="share_expired">Expiré</string>
+    <plurals name="share_people">
+        <item quantity="one">Avec %d personne</item>
+        <item quantity="many">Avec %d personnes</item>
+        <item quantity="other">Avec %d personnes</item>
+    </plurals>
+    <plurals name="share_views">
+        <item quantity="one">%d vue</item>
+        <item quantity="many">%d vues</item>
+        <item quantity="other">%d vues</item>
+    </plurals>
+    <plurals name="share_downloads">
+        <item quantity="one">%d téléchargement</item>
+        <item quantity="many">%d téléchargements</item>
+        <item quantity="other">%d téléchargements</item>
+    </plurals>
+    <plurals name="share_downloads_left">
+        <item quantity="one">%d restant</item>
+        <item quantity="many">%d restants</item>
+        <item quantity="other">%d restants</item>
+    </plurals>
+
+    <!-- Errors -->
+    <string name="error_group_not_allowed">Votre compte n\'est pas autorisé à effectuer cette action.</string>
+    <string name="error_share_password">Le mot de passe de ce partage est incorrect ou n\'est plus valable.</string>
+
+    <!-- Opening share links -->
+    <string name="open_share_link">Ouvrir le partage</string>
+    <string name="open_share_link_hint">Le lien appartient à votre serveur</string>
+    <string name="link_not_own_server">Ce lien n\'appartient pas à votre serveur.</string>
+    <string name="link_not_allowed">Votre compte n\'est pas autorisé à ouvrir des partages.</string>
+    <string name="link_password_needed">Ce partage est protégé par un mot de passe.</string>
+    <string name="link_password_wrong">Le mot de passe est incorrect. Réessayez.</string>
+    <string name="link_upload_password">L\'envoi dans un lien protégé par mot de passe n\'est pas possible dans l\'application.</string>
+
+    <!-- Text editor -->
+    <string name="name">Nom</string>
+    <string name="new_text_file">Nouveau fichier texte</string>
+    <string name="new_markdown_note">Nouvelle note Markdown</string>
+    <string name="new_text_name">Nouveau fichier</string>
+    <string name="new_note_name">Note</string>
+    <string name="editor_preview">Aperçu</string>
+    <string name="editor_edit">Modifier</string>
+    <string name="editor_saved">Enregistré</string>
+    <string name="editor_not_text">Ce fichier n\'est pas du texte brut et ne peut pas être modifié ici.</string>
+    <string name="editor_too_large">Ce fichier est trop volumineux pour être modifié sur le téléphone (256 Ko au maximum).</string>
+    <string name="editor_working_copy">Ce fichier est en cours de modification dans une autre application (Modifier). Terminez d\'abord cette modification.</string>
+    <string name="editor_empty_connected">Un stockage connecté n\'accepte pas de fichier vide.</string>
+    <string name="editor_outcome_unknown">On ne sait pas si l\'enregistrement est arrivé dans le stockage. Votre texte reste ici ; rechargez le fichier avant d\'enregistrer à nouveau.</string>
+    <string name="editor_unsaved_title">Enregistrer les modifications ?</string>
+    <string name="editor_unsaved_text">Vos modifications ne sont pas encore enregistrées.</string>
+    <string name="editor_draft_restored">Votre texte non enregistré est de retour.</string>
+    <string name="editor_draft_title">Texte non enregistré</string>
+    <string name="editor_draft_text">« %s » n\'était pas enregistré à la fermeture de l\'application. Continuer la modification ?</string>
+    <string name="editor_discard">Abandonner</string>
+    <string name="editor_keep_editing">Continuer la modification</string>
+    <string name="editor_changed_title">Le fichier a été modifié entre-temps</string>
+    <string name="editor_changed_text">Quelqu\'un a enregistré une version plus récente pendant votre modification. Enregistrez votre texte dans une copie ou remplacez la version plus récente.</string>
+    <string name="editor_save_copy">Enregistrer une copie</string>
+    <string name="editor_overwrite">Remplacer quand même</string>
+    <string name="editor_gone_title">Le fichier n\'existe plus</string>
+    <string name="editor_gone_text">Le fichier a été supprimé ou remplacé entre-temps. Enregistrez votre texte dans une copie.</string>
+    <string name="editor_name_taken">Ce nom est déjà pris. Choisissez-en un autre.</string>
+
+    <!-- Versions, details, history, trash -->
+    <string name="versions">Versions</string>
+    <string name="versions_load_failed">Impossible de charger les versions.</string>
+    <string name="version_current">Actuelle</string>
+    <string name="version_restore">Définir comme actuelle</string>
+    <string name="version_delete">Supprimer la version</string>
+    <string name="version_restore_title">Définir cette version comme actuelle ?</string>
+    <string name="version_restore_text">La version du %1$s devient l\'actuelle. Les autres restent.</string>
+    <string name="version_delete_title">Supprimer cette version ?</string>
+    <string name="version_delete_text">La version du %1$s est supprimée définitivement.</string>
+    <string name="version_restored">La version est à nouveau l\'actuelle</string>
+    <string name="version_deleted">Version supprimée</string>
+    <string name="storage_used_label">Stockage utilisé</string>
+    <plurals name="share_count">
+        <item quantity="one">%d partage</item>
+        <item quantity="many">%d partages</item>
+        <item quantity="other">%d partages</item>
+    </plurals>
+    <string name="history">Historique</string>
+    <string name="exif_title">Appareil photo</string>
+    <string name="exif_camera">Appareil photo</string>
+    <string name="exif_lens">Objectif</string>
+    <string name="exif_aperture">Ouverture</string>
+    <string name="exif_exposure">Exposition</string>
+    <string name="exif_iso">ISO</string>
+    <string name="exif_focal">Distance focale</string>
+    <string name="exif_taken">Prise de vue</string>
+    <string name="exif_place">Lieu</string>
+    <string name="exif_coordinates">Coordonnées</string>
+    <string name="open_in_map_app">Ouvrir dans l\'application de cartes</string>
+    <string name="empty_trash">Vider la corbeille</string>
+    <string name="empty_trash_title">Vider la corbeille ?</string>
+    <string name="empty_trash_text">Tout le contenu de la corbeille est supprimé définitivement et ne peut pas être restauré.</string>
+    <string name="trash_emptied">La corbeille est vide</string>
+
+    <!-- Activity log (as in the web app) -->
+    <string name="activity_system">Système</string>
+    <string name="activity_guest">Un invité via un lien</string>
+    <string name="activity_deleted_account">Un compte supprimé</string>
+    <string name="activity_someone">Quelqu\'un</string>
+    <string name="activity_share_link">lien</string>
+    <string name="activity_share_upload">lien d\'envoi</string>
+    <string name="activity_share_members">personnes</string>
+    <string name="activity_method_password">mot de passe</string>
+    <string name="activity_method_2fa">code à deux facteurs</string>
+    <string name="activity_method_passkey">clé d\'accès</string>
+    <string name="activity_method_app">application</string>
+    <string name="activity_windows_app">Application Windows</string>
+    <string name="activity_android_app">Application Android</string>
+    <string name="activity_on">" sur "</string>
+    <string name="activity_unknown">Entrée inconnue</string>
+    <string name="activity_1">%1$s a créé %2$s.</string>
+    <string name="activity_2">%1$s a envoyé %2$s.</string>
+    <string name="activity_3">%1$s a enregistré une nouvelle version de %2$s.</string>
+    <string name="activity_4">%1$s a renommé %2$s en %3$s.</string>
+    <string name="activity_5">%1$s a déplacé %2$s vers %3$s.</string>
+    <string name="activity_6">%1$s a copié %2$s vers %3$s.</string>
+    <string name="activity_7">%1$s a placé %2$s dans la corbeille.</string>
+    <string name="activity_8">%1$s a restauré %2$s depuis la corbeille.</string>
+    <string name="activity_9">%1$s a supprimé définitivement %2$s.</string>
+    <string name="activity_10">%1$s a restauré une ancienne version de %2$s.</string>
+    <string name="activity_11">%1$s a supprimé une version de %2$s.</string>
+    <string name="activity_12">%1$s a partagé %2$s (%3$s).</string>
+    <string name="activity_13">%1$s a modifié le partage de %2$s (%3$s).</string>
+    <string name="activity_14">%1$s a supprimé le partage de %2$s (%3$s).</string>
+    <string name="activity_15">%1$s a téléchargé %2$s.</string>
+    <string name="activity_30">Connexion (%1$s)</string>
+    <string name="activity_30_app">Connexion avec %1$s</string>
+    <string name="activity_31">Échec de connexion (%1$s)</string>
+    <string name="activity_32">Connexion bloquée après trop de tentatives infructueuses (%1$s)</string>
+    <string name="activity_33">Mot de passe modifié</string>
+    <string name="activity_33_admin">Mot de passe défini par l\'administrateur</string>
+    <string name="activity_33_reset">Mot de passe réinitialisé avec le lien reçu par e-mail</string>
+    <string name="activity_34">Authentification à deux facteurs activée</string>
+    <string name="activity_35">Authentification à deux facteurs désactivée</string>
+    <string name="activity_36">Accès de %1$s retiré</string>
+
+    <!-- Profile and security -->
+    <string name="profile">Profil</string>
+    <string name="profile_name">Nom</string>
+    <string name="profile_picture_change">Changer la photo</string>
+    <string name="profile_picture_hint">Une partie carrée d\'une photo</string>
+    <string name="profile_picture_saved">Photo enregistrée</string>
+    <string name="profile_picture_failed">La photo n\'a pas pu être enregistrée.</string>
+    <string name="security">Sécurité</string>
+    <string name="security_hint">Mot de passe, deux facteurs, applications, connexions</string>
+    <string name="security_load_failed">Impossible de charger les paramètres de sécurité.</string>
+    <string name="password_change">Changer le mot de passe</string>
+    <string name="password_current">Mot de passe actuel</string>
+    <string name="password_new">Nouveau mot de passe</string>
+    <string name="password_repeat">Répéter le nouveau mot de passe</string>
+    <string name="password_rule">Au moins 6 caractères</string>
+    <string name="password_mismatch">Les mots de passe ne correspondent pas</string>
+    <string name="password_current_wrong">Le mot de passe actuel est incorrect.</string>
+    <string name="password_changed">Mot de passe modifié</string>
+    <string name="two_fa">Authentification à deux facteurs</string>
+    <string name="two_fa_on">Activée : un code d\'une application d\'authentification est demandé à la connexion</string>
+    <string name="two_fa_off">Désactivée</string>
+    <string name="two_fa_turn_on">Activer</string>
+    <string name="two_fa_turn_off">Désactiver</string>
+    <string name="two_fa_setup_text">Ajoutez cette clé à une application d\'authentification (par exemple en l\'ouvrant avec le bouton), puis saisissez le code à six chiffres affiché par l\'application.</string>
+    <string name="two_fa_open_app">Ouvrir dans l\'application d\'authentification</string>
+    <string name="two_fa_no_app">Aucune application d\'authentification sur ce téléphone. Saisissez la clé manuellement dans l\'application.</string>
+    <string name="two_fa_enter_code">Code de l\'application</string>
+    <string name="two_fa_code">Code</string>
+    <string name="two_fa_code_wrong">Le code est incorrect. Essayez le code actuel.</string>
+    <string name="two_fa_expired">Cette configuration a pris trop de temps. Recommencez.</string>
+    <string name="two_fa_off_text">Saisissez un code actuel de votre application d\'authentification.</string>
+    <string name="two_fa_enabled">L\'authentification à deux facteurs est activée</string>
+    <string name="two_fa_disabled">L\'authentification à deux facteurs est désactivée</string>
+    <string name="app_access">Accès des applications</string>
+    <string name="last_used">Dernière utilisation : %1$s</string>
+    <string name="never_used">Jamais utilisé</string>
+    <string name="revoke">Révoquer</string>
+    <string name="revoke_title">Révoquer l\'accès de %1$s ?</string>
+    <string name="revoke_text">L\'application ne pourra plus utiliser votre compte tant qu\'elle n\'y sera pas reconnectée.</string>
+    <string name="recent_sign_ins">Connexions récentes</string>
+    <string name="load_more">Charger plus</string>
+
+    <string name="editor_saving_wait">Enregistrement… l\'éditeur se ferme dès que c\'est terminé.</string>
+
+    <!-- Search -->
+    <string name="search_in_contents">Dans le contenu</string>
+    <string name="search_filters">Filtres</string>
+    <string name="search_filters_n">Filtres (%1$d)</string>
+    <string name="search_filters_clear">Réinitialiser</string>
+    <string name="search_filters_apply">Afficher</string>
+    <string name="search_kind_replaces_filters">Une catégorie affiche tous les fichiers de ce genre ; les filtres attendent qu\'elle soit désactivée.</string>
+    <string name="search_filter_type">Type</string>
+    <string name="search_type_all">Tous</string>
+    <string name="search_type_files">Fichiers</string>
+    <string name="search_type_folders">Dossiers</string>
+    <string name="search_filter_modified">Modifié</string>
+    <string name="search_any">Indifférent</string>
+    <string name="search_size_small">Moins de 1 Mo</string>
+    <string name="search_size_medium">1 à 100 Mo</string>
+    <string name="search_size_large">Plus de 100 Mo</string>
+    <string name="search_size_huge">Plus de 1 Go</string>
+    <string name="search_today">Aujourd\'hui</string>
+    <string name="search_7_days">7 derniers jours</string>
+    <string name="search_30_days">30 derniers jours</string>
+    <string name="search_year">12 derniers mois</string>
+
+    <!-- Archives and tasks -->
+    <string name="archive_view">Afficher le contenu</string>
+    <string name="archive_extract">Extraire</string>
+    <string name="archive_extract_to">Extraire vers</string>
+    <string name="archive_extract_here">Extraire vers %s</string>
+    <string name="archive_compress">Compresser en ZIP</string>
+    <string name="archive_compress_go">Compresser</string>
+    <string name="archive_default_name">Archive</string>
+    <string name="archive_empty">Ce dossier de l\'archive est vide</string>
+    <string name="archive_encrypted">Cette archive est chiffrée.</string>
+    <string name="archive_password_wrong">Le mot de passe est incorrect. Réessayez.</string>
+    <string name="tasks">Tâches</string>
+    <string name="tasks_hint">Compression, extraction et autres tâches sur le serveur</string>
+    <string name="tasks_none">Pas encore de tâches</string>
+    <string name="task_started">La tâche s\'exécute sur le serveur</string>
+    <string name="task_create_archive">Compression</string>
+    <string name="task_extract_archive">Extraction</string>
+    <string name="task_relocate">Déplacement du stockage</string>
+    <string name="task_import">Importation</string>
+    <string name="task_remote_download">Téléchargement</string>
+    <string name="task_other">Tâche</string>
+    <string name="task_queued">En attente</string>
+    <string name="task_running">En cours</string>
+    <string name="task_done">Terminé</string>
+    <string name="task_to">vers %1$s</string>
+
+    <string name="task_status_failed">Échec</string>
+    <string name="task_status_canceled">Annulé</string>
+
+    <!-- Share with people -->
+    <string name="share_with_people">Partager avec des personnes</string>
+    <string name="request_files">Demander des fichiers</string>
+    <string name="request_files_hint">Toute personne disposant de ce lien peut envoyer jusqu\'à 20 Go dans ce dossier. Elle ne voit pas ce qu\'il contient.</string>
+    <string name="leave_folder">Quitter le dossier</string>
+    <string name="leave_title">Quitter « %1$s » ?</string>
+    <string name="leave_text">Vous ne verrez plus ce dossier. Le propriétaire peut le partager à nouveau avec vous.</string>
+    <string name="left_folder">Vous avez quitté %1$s</string>
+    <string name="people_add">Ajouter une personne (nom ou e-mail)</string>
+    <string name="people_read">Lecture</string>
+    <string name="people_edit">Modification</string>
+    <string name="people_remove">Retirer</string>
+    <string name="people_unknown">Personne inconnue</string>
+    <string name="people_none">Encore personne. Recherchez une personne ci-dessous.</string>
+    <string name="people_saved">Enregistré</string>
+    <string name="people_end">Arrêter le partage</string>
+    <string name="people_end_title">Arrêter le partage avec ces personnes ?</string>
+    <string name="people_expired">Ce partage est terminé. Choisissez maintenant sa durée.</string>
+
+    <string name="edit_fetching">Récupération du fichier pour modification…</string>
+    <string name="no_app_for_file">Aucune application de ce téléphone n\'ouvre ce type de fichier.</string>
+
+    <!-- Folder upload -->
+    <string name="folder_upload">Envoyer un dossier</string>
+    <string name="folder_upload_title">Envoyer « %1$s » ?</string>
+    <plurals name="folder_upload_text">
+        <item quantity="one">%1$d fichier (%2$s) vers %3$s, avec ses dossiers. Un dossier existant de ce nom est complété ; les fichiers dont le nom est déjà pris reçoivent un nouveau nom.</item>
+        <item quantity="many">%1$d fichiers (%2$s) vers %3$s, avec leurs dossiers. Un dossier existant de ce nom est complété ; les fichiers dont le nom est déjà pris reçoivent un nouveau nom.</item>
+        <item quantity="other">%1$d fichiers (%2$s) vers %3$s, avec leurs dossiers. Un dossier existant de ce nom est complété ; les fichiers dont le nom est déjà pris reçoivent un nouveau nom.</item>
+    </plurals>
+    <string name="folder_upload_many">Cela fait beaucoup de fichiers : l\'envoi peut être long et utilise votre connexion.</string>
+    <string name="folder_upload_reading">Lecture du dossier…</string>
+    <string name="folder_upload_empty">Le dossier est vide.</string>
+    <string name="folder_upload_unreadable">Le dossier n\'a pas pu être lu.</string>
+    <string name="folder_upload_started">Le dossier est en cours d\'envoi</string>
+    <string name="folder_upload_failed">L\'envoi n\'a pas pu démarrer (le dossier de destination a changé ou il n\'y a pas de connexion).</string>
+    <plurals name="folder_upload_partly">
+        <item quantity="one">%1$d dossier sur %2$d est en cours d\'envoi ; les autres n\'ont pas pu démarrer. Un nouvel essai renvoie aussi celui qui a démarré.</item>
+        <item quantity="many">%1$d dossiers sur %2$d sont en cours d\'envoi ; les autres n\'ont pas pu démarrer. Un nouvel essai renvoie aussi ceux qui ont démarré.</item>
+        <item quantity="other">%1$d dossiers sur %2$d sont en cours d\'envoi ; les autres n\'ont pas pu démarrer. Un nouvel essai renvoie aussi ceux qui ont démarré.</item>
+    </plurals>
+
+    <!-- Connected storages from the app -->
+    <string name="connected_manage_hint">Connecter, renommer, déconnecter</string>
+    <string name="connect_provider">Connecter %1$s</string>
+    <string name="connect_in_browser">La connexion s\'ouvre dans le navigateur</string>
+    <string name="connect_again">Reconnecter</string>
+    <string name="disconnect">Déconnecter</string>
+    <string name="disconnect_title">Déconnecter %1$s ?</string>
+    <string name="disconnect_text">Fylvo oublie ce stockage. Ses fichiers restent chez le fournisseur ; les envois en attente vers celui-ci sont annulés.</string>
+    <string name="disconnected">Déconnecté</string>
+    <string name="connect_name_rule">Saisissez un nom de 64 octets au maximum.</string>
+    <string name="connect_waiting">En attente de la connexion</string>
+    <string name="connect_waiting_hint">Terminez-la dans le navigateur, puis touchez-y « Back to Fylvo ».</string>
+    <string name="connect_confirm_title">Connecter %1$s ?</string>
+    <string name="connect_confirm_address">Connecter %1$s de %2$s à votre compte Fylvo %3$s ?</string>
+    <string name="connect_confirm_sign_in">Connecter %1$s, avec l\'identifiant %2$s, à votre compte Fylvo %3$s ?</string>
+    <string name="connect_confirm_name">Connecter %1$s de « %2$s » à votre compte Fylvo %3$s ? Le fournisseur n\'indique qu\'un nom choisi librement.</string>
+    <string name="connect_confirm_none">Connecter %1$s à votre compte Fylvo %2$s ? Le fournisseur n\'indique pas de quel compte il s\'agit.</string>
+    <string name="connect_yes">Connecter</string>
+    <string name="connect_no">Non</string>
+    <string name="connect_saved">Le stockage est connecté</string>
+    <string name="connect_reconnected">Le stockage est reconnecté</string>
+    <string name="connect_failed">Le stockage n\'a pas pu être connecté.</string>
+    <string name="connect_exists">Ce compte est déjà connecté.</string>
+    <string name="connect_other_account">Pour reconnecter, connectez-vous avec le même compte qu\'avant.</string>
+    <string name="connect_too_many">Vous avez connecté autant de stockages que permis.</string>
+    <string name="connect_not_allowed">Votre compte n\'est pas autorisé à connecter des stockages.</string>
+    <string name="connect_not_offered">Ce serveur ne permet pas aux applications de connecter des stockages. Utilisez l\'application Web.</string>
+    <string name="connect_storage_gone">Ce stockage n\'est plus connecté.</string>
+    <string name="connect_https_only">Les stockages ne peuvent être connectés que par une connexion sécurisée (https).</string>
+    <string name="connect_no_answer">Pas de réponse du serveur. Revenez dans l\'application pour réessayer.</string>
+    <string name="connect_link_denied">La connexion a été annulée chez le fournisseur. Vous pouvez recommencer.</string>
+    <string name="connect_link_expired">La connexion a pris trop de temps. Recommencez.</string>
+    <string name="connect_link_failed">La connexion a échoué. Vous pouvez recommencer.</string>
+    <!-- 1.6.1: states of the connected storages page -->
+    <string name="connected_unavailable">Les stockages connectés ne sont pas disponibles sur ce serveur.</string>
+    <string name="connected_not_allowed_with">Votre compte n\'est plus autorisé à utiliser des stockages connectés. Vous pouvez toujours les déconnecter.</string>
+    <string name="connected_no_provider">Aucun fournisseur n\'est encore configuré sur ce serveur. Veuillez vous adresser à l\'administrateur.</string>
+    <string name="connected_empty">Aucun stockage connecté pour l\'instant.</string>
+    <string name="connected_load_failed">Impossible de charger les stockages connectés.</string>
+    <!-- 1.6.2: trademark notice for the provider logos (as in the web app) -->
+    <string name="connected_trademarks">Google Drive est une marque de Google LLC. L\'utilisation de cette marque est soumise aux autorisations de Google. OneDrive est une marque du groupe de sociétés Microsoft.</string>
+</resources>

@@ -10,8 +10,8 @@
     "cancel": "Annuler"
   },
   "uploadImage": {
-    "dialogTitle": "Télécharger une image",
-    "uploadInstructions": "Téléchargez une image depuis votre appareil :",
+    "dialogTitle": "Envoyer une image",
+    "uploadInstructions": "Envoyez une image depuis votre appareil :",
     "addViaUrlInstructions": "Ou ajoutez une image depuis une URL / chemin relatif (relatif au fichier actuel) :",
     "autoCompletePlaceholder": "Sélectionnez ou collez une source d'image",
     "addViaUrlInstructionsNoUpload": "URL de l'image :",
@@ -66,8 +66,8 @@
     "bold": "Gras",
     "removeItalic": "Supprimer l'italique",
     "italic": "Italique",
-    "underline": "Supprimer le souligné",
-    "removeUnderline": "Souligné",
+    "underline": "Souligné",
+    "removeUnderline": "Supprimer le souligné",
     "removeInlineCode": "Supprimer le format de code",
     "inlineCode": "Format de code en ligne",
     "link": "Créer un lien",
