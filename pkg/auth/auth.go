@@ -88,22 +88,14 @@ func CheckRequest(ctx context.Context, instance Auth, r *http.Request) error {
 	return instance.Check(getSignContent(ctx, r), sign[0])
 }
 
-func isUploadDataRequest(r *http.Request) bool {
-	return strings.Contains(r.URL.Path, constants.APIPrefix+"/slave/upload/") && r.Method != http.MethodPut
-
-}
-
-// getSignContent signs the request path, body and headers starting with `X-`. If the request path is the slave upload API,
-// the body is not signed. Returns the string to sign/verify
+// getSignContent signs the request path, body and headers starting with `X-`. Returns the string to sign/verify
 func getSignContent(ctx context.Context, r *http.Request) (rawSignString string) {
 	// read the whole body
 	var body = []byte{}
-	if !isUploadDataRequest(r) {
-		if r.Body != nil {
-			body, _ = io.ReadAll(r.Body)
-			_ = r.Body.Close()
-			r.Body = io.NopCloser(bytes.NewReader(body))
-		}
+	if r.Body != nil {
+		body, _ = io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
 
 	// decide which headers to sign

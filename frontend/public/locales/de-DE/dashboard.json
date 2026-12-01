@@ -7,7 +7,6 @@
     "40041": "{{message}} Benutzer sind noch in dieser Gruppe, bitte löschen oder trennen Sie zuerst diese Benutzer.",
     "40042": "Die Gruppe des System-Benutzers kann nicht geändert werden.",
     "40043": "Diese Aktion kann nicht für den Standard-Benutzer ausgeführt werden.",
-    "40061": "Fylvo-Version stimmt nicht überein. ({{message}})",
     "50008": "Einstellung konnte nicht aktualisiert werden. ({{message}})",
     "50009": "CORS-Richtlinie konnte nicht hinzugefügt werden."
   },

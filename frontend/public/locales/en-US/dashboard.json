@@ -7,7 +7,6 @@
     "40041": "{{message}} users are still in this group, please delete or unlink those users first.",
     "40042": "Cannot change the group of system user group.",
     "40043": "Cannot perform such action on default user.",
-    "40061": "Mismatched Fylvo version. ({{message}})",
     "50008": "Failed to update setting. ({{message}})",
     "50009": "Failed to add CORS policy."
   },
