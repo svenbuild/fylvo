@@ -410,7 +410,6 @@ func (s *BatchFileService) Delete(c *gin.Context) error {
 		return serializer.NewError(serializer.CodeDBError, "Failed to commit transaction", err)
 	}
 
-	touchLocalSearch(0)
 	for _, f := range files {
 		activity.Record(c, adminFileEntry(c, activity.FileDelete, f))
 	}

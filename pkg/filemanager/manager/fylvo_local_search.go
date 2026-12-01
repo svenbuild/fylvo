@@ -34,7 +34,8 @@ import (
 // on where it was. It writes nothing to the database of Fylvo.
 //
 // Uploads, new versions and new names are handled at once. Everything else (copies, deleted files)
-// follows with the next walk, and is not found before: a search asks the database about each hit.
+// follows with the walk of the day: what is gone is not found before, a search asks the database about
+// each hit.
 //
 // Only files on local storage policies are indexed, others would be downloaded for it, and no
 // encrypted ones, whose text would lie in the index in the open.
@@ -47,6 +48,9 @@ const (
 	localSearchSoon       = 15 * time.Minute
 	localSearchMinPause   = 50 * time.Millisecond
 	localSearchBatchPause = 20 * time.Millisecond
+	// A query that takes longer tells that others wait for the database, so the pauses get longer.
+	localSearchSlow         = 50 * time.Millisecond
+	localSearchLongestPause = 5 * time.Second
 	// localSearchTries: a version is left alone after that many failures.
 	localSearchTries    = 3
 	localSearchMaxIDs   = 10000
@@ -71,12 +75,12 @@ type (
 		wake   chan struct{}
 
 		mu sync.Mutex
-		// touched are the files to look at first; changed: others changed, too.
+		// touched are the files to look at first.
 		touched map[int]struct{}
-		changed bool
 
 		// Of the loop only.
 		nextFull, notBefore time.Time
+		pause               time.Duration
 		freeSpace           func(dir string) int64
 		open                func(root, path string) (*os.File, error)
 		// stuck is closed when what apart has left behind ends.
@@ -166,22 +170,18 @@ func (p *localSearch) wakeUp() {
 	}
 }
 
-// TouchLocalSearch has the content of a file looked at soon, with 0 whatever else changed.
+// TouchLocalSearch has the content of a file looked at soon.
 func TouchLocalSearch(fileID int) {
 	p := theLocalSearch.Load()
-	if p == nil || p.index.Load() == nil {
+	if p == nil || p.index.Load() == nil || fileID <= 0 {
 		return
 	}
 	p.mu.Lock()
-	if fileID > 0 && len(p.touched) < localSearchMaxIDs {
+	if len(p.touched) < localSearchMaxIDs {
 		p.touched[fileID] = struct{}{}
-	} else {
-		p.changed = true
 	}
 	p.mu.Unlock()
-	if fileID > 0 {
-		p.wakeUp()
-	}
+	p.wakeUp()
 }
 
 // touchLocalSearchAt is TouchLocalSearch for the file at an address.
@@ -355,13 +355,6 @@ func (p *localSearch) work(ctx context.Context) error {
 		p.index.Store(x)
 	}
 
-	p.mu.Lock()
-	if soon := time.Now().Add(localSearchSoon); p.changed && p.nextFull.After(soon) {
-		p.nextFull = soon
-	}
-	p.changed = false
-	p.mu.Unlock()
-
 	if !time.Now().Before(p.nextFull) {
 		done, err := p.walk(ctx)
 		if err != nil || !done {
@@ -409,7 +402,11 @@ func (p *localSearch) walk(ctx context.Context) (bool, error) {
 				return false, err
 			}
 		}
-		time.Sleep(localSearchBatchPause)
+		select {
+		case <-ctx.Done():
+			return false, nil
+		case <-time.After(p.pause):
+		}
 	}
 }
 
@@ -435,6 +432,14 @@ func (p *localSearch) handleTouched(ctx context.Context) (bool, error) {
 	}
 }
 
+// nextPause returns the pause after a query that took that long.
+func nextPause(pause, took time.Duration) time.Duration {
+	if took <= localSearchSlow {
+		return localSearchBatchPause
+	}
+	return min(max(2*pause, took), localSearchLongestPause)
+}
+
 // rest makes the pause after a piece of work, as long as it took. It returns false when the loop has
 // to end.
 func rest(ctx context.Context, start time.Time) bool {
@@ -453,7 +458,9 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		return 0, false, nil
 	}
 	x := p.index.Load()
+	asked := time.Now()
 	files, last, err := p.dep.FileClient().SearchableFiles(ctx, after, to, localSearchBatch)
+	p.pause = nextPause(p.pause, time.Since(asked))
 	if err != nil {
 		return 0, false, fmt.Errorf("failed to get the files: %v", err) // not taken for damage of the index
 	}

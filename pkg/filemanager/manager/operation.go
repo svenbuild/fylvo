@@ -149,9 +149,6 @@ func (m *manager) Rename(ctx context.Context, path *fs.URI, newName string) (fs.
 
 func (m *manager) MoveOrCopy(ctx context.Context, src []*fs.URI, dst *fs.URI, isCopy bool, opts ...fs.Option) error {
 	indexDiff, err := m.fs.MoveOrCopy(ctx, src, dst, isCopy, opts...)
-	if isCopy {
-		TouchLocalSearch(0)
-	}
 	if err != nil {
 		return err
 	}
@@ -234,8 +231,6 @@ func (m *manager) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option)
 			return fmt.Errorf("failed to queue explicit entity recycle task: %w", err)
 		}
 	}
-
-	TouchLocalSearch(0)
 
 	// Process index diff
 	if indexDiff != nil {

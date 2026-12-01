@@ -295,6 +295,6 @@ The index is in `data/search-index`, apart from the database, and needs about fo
 the text in the files. It holds that text, so protect it like the files. A backup does not need it
 (the one of step 3 leaves it out, and the folder is marked with `CACHEDIR.TAG`): if it is missing or
 broken, Fylvo makes it again, also when it finds the damage later. Indexing stops while less than
-1 GB of disk space is free, and for 15 minutes at a time when a storage does not answer. The text of a
-deleted file leaves the index within about 15 minutes, not while indexing is paused. Switching the
+1 GB of disk space is free, and for 15 minutes at a time when a storage does not answer. Copies come
+in and the text of deleted files leaves the index within a day, not while indexing is paused. Switching the
 search off deletes the index.

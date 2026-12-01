@@ -163,7 +163,8 @@ func TestLocalSearchFollowsTheFiles(t *testing.T) {
 
 	// A copy, a name that makes it no document, and a deleted file.
 	require.NoError(t, m.MoveOrCopy(e.ctx, []*fs.URI{e.uri("cloudreve://my/a.txt")}, e.uri("cloudreve://my/deep"), true))
-	require.True(t, e.p.changed)
+	e.p.step(e.ctx)
+	require.Greater(t, time.Until(e.p.nextFull), 23*time.Hour, "no walk is brought forward")
 	e.walk()
 	require.ElementsMatch(t, []string{"/a.txt", "/deep/a.txt", "/deep/er/b.html"}, e.found("rechnung"))
 	_, err = m.Rename(e.ctx, e.uri("cloudreve://my/deep/a.txt"), "a.dat")
@@ -698,6 +699,14 @@ func TestLocalSearchIsNotHeldUp(t *testing.T) {
 			<-e.p.stuck
 		}
 	}
+}
+
+// Others go first when the database is slow.
+func TestLocalSearchMakesLongerPauses(t *testing.T) {
+	require.Equal(t, localSearchBatchPause, nextPause(time.Second, localSearchSlow))
+	require.Equal(t, 80*time.Millisecond, nextPause(localSearchBatchPause, 80*time.Millisecond))
+	require.Equal(t, 160*time.Millisecond, nextPause(80*time.Millisecond, 60*time.Millisecond))
+	require.Equal(t, localSearchLongestPause, nextPause(localSearchLongestPause, time.Minute))
 }
 
 func TestLocalSearchSurvivesAPanic(t *testing.T) {

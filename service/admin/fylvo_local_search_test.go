@@ -33,9 +33,8 @@ func TestLocalSearchHearsOfTheAdminArea(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []int{file.ID}, touched)
 	require.NoError(t, (&BatchFileService{IDs: []int{file.ID}}).Delete(c))
-	require.Equal(t, []int{file.ID, 0}, touched)
 	require.NoError(t, (&BatchUserService{IDs: []int{owner.ID}}).Delete(c))
-	require.Equal(t, []int{file.ID, 0, 0}, touched)
+	require.Equal(t, []int{file.ID}, touched)
 }
 
 // The other index type and what belongs to it come and go with the choice, without a restart.
