@@ -444,19 +444,6 @@ export function switchSidebarTarget(file?: FileResponse): AppThunk {
   };
 }
 
-// A click opened a folder: the second click of a double click would hit a row of the new listing.
-let folderOpened = false;
-const guardOpening = (e: MouseEvent) => {
-  if (e.type == "click" && e.detail < 2) {
-    folderOpened = false;
-  } else if (folderOpened && (e.target as Element).closest?.("[data-fm-index]")) {
-    e.stopPropagation();
-    e.preventDefault();
-  }
-};
-window.addEventListener("click", guardOpening, true);
-window.addEventListener("dblclick", guardOpening, true);
-
 export function fileClicked(index: number, file: FileResponse, e?: React.MouseEvent<HTMLElement>): AppThunk {
   return async (dispatch, _getState) => {
     const ctrlKeyPressed = e && (e.ctrlKey || e.metaKey || e.shiftKey);
@@ -469,7 +456,6 @@ export function fileClicked(index: number, file: FileResponse, e?: React.MouseEv
       folderClickAction === "open" &&
       folderEnterable(file)
     ) {
-      folderOpened = !!e;
       dispatch(openFile(index, file));
     } else {
       dispatch(selectFile(index, file, e));

@@ -1,3 +1,4 @@
+import dayjs from "dayjs";
 import { getFileInfo, getFileList, getUserCapacity, sendPatchViewSync } from "../../api/api.ts";
 import { ExplorerView, FileResponse, FileType, ListResponse, Metadata } from "../../api/explorer.ts";
 import { ConnectedCode, inConnectedStorage } from "../../api/connected.ts";
@@ -13,7 +14,7 @@ import { uploadPromisePool } from "../../component/Uploader/core/uploader/base.t
 import { defaultPath } from "../../hooks/useNavigation.tsx";
 import { router } from "../../router";
 import SessionManager, { UserSettings } from "../../session";
-import { getFileLinkedUri } from "../../util";
+import { getFileLinkedUri, sleep } from "../../util";
 import CrUri, { Filesystem, SearchParam, UriQuery } from "../../util/uri.ts";
 import {
   appendListResponse,
@@ -178,6 +179,7 @@ export function checkOpenViewerQuery(index: number): AppThunk {
 
 export function navigateReconcile(index: number, opt?: NavigateReconcileOptions): AppThunk<Promise<void>> {
   return async (dispatch, getState) => {
+    const timeNow = dayjs().valueOf();
     const {
       fileManager,
       globalState: { sidebarOpen, imageViewer },
@@ -357,6 +359,15 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
           }
         }
 
+        // Fill in minimum 150ms for transition animation
+        const timeDiff = dayjs().valueOf() - timeNow;
+        if (timeDiff > 0 && timeDiff < 140) {
+          await sleep(140 - timeDiff);
+        }
+        // Fylvo: a newer listing started during the pause.
+        if (currentGeneration !== generations[index]) {
+          return;
+        }
         dispatch(applyListResponse({ index, value: listRes }));
       }
       finish();

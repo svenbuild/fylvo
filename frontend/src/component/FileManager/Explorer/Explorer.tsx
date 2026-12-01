@@ -1,11 +1,13 @@
 import { Box, useMediaQuery, useTheme } from "@mui/material";
 import React, { RefCallback, useCallback, useContext, useEffect, useMemo } from "react";
+import { CSSTransition, SwitchTransition } from "react-transition-group";
 import { AreaLayout, useAreaSelection } from "../../../hooks/areaSelection.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
 import { ConfigLoadState } from "../../../redux/siteConfigSlice.ts";
 import { openEmptyContextMenu } from "../../../redux/thunks/filemanager.ts";
 import { loadSiteConfig } from "../../../redux/thunks/site.ts";
-import CircularProgress, { lateSpinner } from "../../Common/CircularProgress.tsx";
+import CircularProgress from "../../Common/CircularProgress.tsx";
+import "../../Common/FadeTransition.css";
 import { RadiusFrame } from "../../Frame/RadiusFrame.tsx";
 import ExplorerError from "./ExplorerError.tsx";
 import GridView, { FmFile } from "./GridView/GridView.tsx";
@@ -64,26 +66,10 @@ const Explorer = () => {
     dispatch(loadSiteConfig("explorer"));
   }, []);
 
-  // A folder loaded again stays as it is for a moment: on a fast server it is never taken away, and
-  // the place in it is kept.
-  const path = useAppSelector((state) => state.fileManager[fmIndex].path);
-  const shownPath = React.useRef<string | undefined>(undefined);
-  const reloading = loading && shownPath.current === path;
-  const [waited, setWaited] = React.useState(false);
-  useEffect(() => {
-    if (!loading) {
-      shownPath.current = path;
-    }
-    setWaited(false);
-    const timer = reloading ? setTimeout(() => setWaited(true), 150) : undefined;
-    return () => clearTimeout(timer);
-  }, [loading, path]);
-  const showLoading = loading && (!reloading || waited);
-
   const index = useMemo(() => {
     if (showError) {
       return ExplorerPage.Error;
-    } else if (showLoading || explorerConfigLoading == ConfigLoadState.NotLoaded) {
+    } else if (loading || explorerConfigLoading == ConfigLoadState.NotLoaded) {
       return ExplorerPage.Loading;
     } else {
       if (files?.length === 0) {
@@ -105,7 +91,7 @@ const Explorer = () => {
           return ExplorerPage.GridView;
       }
     }
-  }, [showLoading, showError, explorerConfigLoading, singleFileView, fmIndex, files?.length, layout]);
+  }, [loading, showError, explorerConfigLoading, singleFileView, fmIndex, files?.length, layout]);
 
   const enableAreaSelection = index == ExplorerPage.GridView;
 
@@ -136,38 +122,47 @@ const Explorer = () => {
       onMouseUp={isMobile || isTouch ? undefined : handleMouseUp}
       onMouseMove={isMobile || isTouch ? undefined : handleMouseMove}
     >
-      <Box key={index} sx={{ height: "100%" }}>
-        {index == ExplorerPage.Error && <ExplorerError error={error} />}
-        {index == ExplorerPage.Loading && (
-          <Box
-            sx={{
-              height: "100%",
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "center",
-            }}
-          >
-            <CircularProgress sx={lateSpinner} />
+      <SwitchTransition>
+        <CSSTransition
+          timeout={500}
+          addEndListener={(node, done) => node.addEventListener("transitionend", done, false)}
+          classNames="fade"
+          key={index}
+        >
+          <Box sx={{ height: "100%" }}>
+            {index == ExplorerPage.Error && <ExplorerError error={error} />}
+            {index == ExplorerPage.Loading && (
+              <Box
+                sx={{
+                  height: "100%",
+                  display: "flex",
+                  justifyContent: "center",
+                  alignItems: "center",
+                }}
+              >
+                <CircularProgress />
+              </Box>
+            )}
+            {(index == ExplorerPage.GridView ||
+              index == ExplorerPage.ListView ||
+              index == ExplorerPage.GalleryView ||
+              index == ExplorerPage.Empty) && <ConnectedIncomplete sx={{ px: 2, pt: 1 }} />}
+            {index == ExplorerPage.GridView && <GridView layoutRef={gridLayout} />}
+            {index == ExplorerPage.SingleFileView && <SingleFileView />}
+            {index == ExplorerPage.Empty && <EmptyFileList />}
+            {index == ExplorerPage.ListView && <ListView />}
+            {index == ExplorerPage.GalleryView && <GalleryView />}
+            {(index == ExplorerPage.GridView || index == ExplorerPage.GalleryView) && (
+              <ConnectedOmitted sx={{ px: 2, pb: 1 }} />
+            )}
+            {recursion_limit_reached && (index == ExplorerPage.GridView || index == ExplorerPage.GalleryView) && (
+              <Box sx={{ px: 2, pb: 1 }}>
+                <SearchLimitReached />
+              </Box>
+            )}
           </Box>
-        )}
-        {(index == ExplorerPage.GridView ||
-          index == ExplorerPage.ListView ||
-          index == ExplorerPage.GalleryView ||
-          index == ExplorerPage.Empty) && <ConnectedIncomplete sx={{ px: 2, pt: 1 }} />}
-        {index == ExplorerPage.GridView && <GridView layoutRef={gridLayout} />}
-        {index == ExplorerPage.SingleFileView && <SingleFileView />}
-        {index == ExplorerPage.Empty && <EmptyFileList />}
-        {index == ExplorerPage.ListView && <ListView />}
-        {index == ExplorerPage.GalleryView && <GalleryView />}
-        {(index == ExplorerPage.GridView || index == ExplorerPage.GalleryView) && (
-          <ConnectedOmitted sx={{ px: 2, pb: 1 }} />
-        )}
-        {recursion_limit_reached && (index == ExplorerPage.GridView || index == ExplorerPage.GalleryView) && (
-          <Box sx={{ px: 2, pb: 1 }}>
-            <SearchLimitReached />
-          </Box>
-        )}
-      </Box>
+        </CSSTransition>
+      </SwitchTransition>
     </RadiusFrame>
   );
 };
