@@ -120,6 +120,8 @@ type (
 		ThumbGCAfterGen(ctx context.Context) bool
 		// ThumbPregenEnabled returns true if missing thumbnails are made in the background (Fylvo).
 		ThumbPregenEnabled(ctx context.Context) bool
+		// AdminAlertsEnabled returns true if admins are told when the server needs help (Fylvo).
+		AdminAlertsEnabled(ctx context.Context) bool
 		// FFMpegPath returns the path of ffmpeg executable.
 		FFMpegPath(ctx context.Context) string
 		// FFMpegThumbGeneratorEnabled returns true if ffmpeg thumb generator is enabled.
@@ -539,6 +541,10 @@ func (s *settingProvider) ThumbPregenEnabled(ctx context.Context) bool {
 	return s.getBoolean(ctx, "thumb_pregen_enabled", true)
 }
 
+func (s *settingProvider) AdminAlertsEnabled(ctx context.Context) bool {
+	return s.getBoolean(ctx, "admin_alerts_enabled", true)
+}
+
 func (s *settingProvider) TempPath(ctx context.Context) string {
 	return s.getString(ctx, "temp_path", "temp")
 }
@@ -751,6 +757,9 @@ func (s *settingProvider) SiteURL(ctx context.Context) *url.URL {
 			continue
 		}
 		urls = append(urls, parsedURL)
+	}
+	if len(urls) == 0 {
+		urls = append(urls, &url.URL{Scheme: "http", Host: "localhost"})
 	}
 
 	reqInfo := requestinfo.RequestInfoFromContext(ctx)

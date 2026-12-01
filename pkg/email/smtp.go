@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/inventory"
@@ -20,8 +22,12 @@ type SMTPPool struct {
 
 	config *setting.SMTP
 	ch     chan *message
-	chOpen bool
+	chOpen atomic.Bool
 	l      logging.Logger
+
+	// mu guards the end of ch: a send into a closed channel would end the server (Fylvo).
+	mu     sync.RWMutex
+	closed bool
 }
 
 // SMTPConfig is the SMTP sending configuration
@@ -50,10 +56,10 @@ func NewSMTPPool(config setting.Provider, logger logging.Logger) *SMTPPool {
 	client := &SMTPPool{
 		config: config.SMTP(context.Background()),
 		ch:     make(chan *message, 30),
-		chOpen: false,
 		l:      logger,
 	}
 
+	resetStatus()
 	client.Init()
 	return client
 }
@@ -64,7 +70,6 @@ func NewSMTPClient(config SMTPConfig) *SMTPPool {
 	client := &SMTPPool{
 		Config: config,
 		ch:     make(chan *message, 30),
-		chOpen: false,
 	}
 
 	client.Init()
@@ -74,7 +79,7 @@ func NewSMTPClient(config SMTPConfig) *SMTPPool {
 
 // Send sends an email
 func (client *SMTPPool) Send(ctx context.Context, to, title, body string) error {
-	if !client.chOpen {
+	if !client.chOpen.Load() {
 		return fmt.Errorf("SMTP pool is closed")
 	}
 
@@ -92,19 +97,54 @@ func (client *SMTPPool) Send(ctx context.Context, to, title, body string) error 
 	m.Subject(title)
 	m.SetMessageID()
 	m.SetBodyString(mail.TypeTextHTML, body)
-	client.ch <- &message{
+	return client.enqueue(ctx, &message{
 		msg:     m,
 		subject: title,
 		to:      to,
 		cid:     logging.CorrelationID(ctx).String(),
 		userID:  inventory.UserIDFromContext(ctx),
+	})
+}
+
+// enqueue waits while the queue is full, without keeping Close from ending it.
+func (client *SMTPPool) enqueue(ctx context.Context, m *message) error {
+	for {
+		client.mu.RLock()
+		if client.closed {
+			client.mu.RUnlock()
+			return ErrChanNotOpen
+		}
+		select {
+		case client.ch <- m:
+			client.mu.RUnlock()
+			return nil
+		default:
+		}
+		client.mu.RUnlock()
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
-	return nil
+}
+
+// note takes the outcome of a mail, unless the pool was replaced: with other settings it says nothing.
+func (client *SMTPPool) note(err error) {
+	client.mu.RLock()
+	defer client.mu.RUnlock()
+	if !client.closed {
+		noteSent(err)
+	}
 }
 
 // Close closes the send queue
 func (client *SMTPPool) Close() {
-	if client.ch != nil {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.ch != nil && !client.closed {
+		client.closed = true
 		close(client.ch)
 	}
 }
@@ -115,7 +155,7 @@ func (client *SMTPPool) Init() {
 		client.l.Info("Initializing and starting SMTP email pool...")
 		defer func() {
 			if err := recover(); err != nil {
-				client.chOpen = false
+				client.chOpen.Store(false)
 				client.l.Error("Exception while sending email: %s, queue will be reset in 10 seconds.", err)
 				time.Sleep(time.Duration(10) * time.Second)
 				client.Init()
@@ -134,11 +174,12 @@ func (client *SMTPPool) Init() {
 
 		d, diaErr := mail.NewClient(client.config.Host, opts...)
 		if diaErr != nil {
+			client.note(diaErr)
 			client.l.Panic("Failed to create SMTP client: %s", diaErr)
 			return
 		}
 
-		client.chOpen = true
+		client.chOpen.Store(true)
 
 		var err error
 		open := false
@@ -147,12 +188,13 @@ func (client *SMTPPool) Init() {
 			case m, ok := <-client.ch:
 				if !ok {
 					client.l.Info("Email queue closing...")
-					client.chOpen = false
+					client.chOpen.Store(false)
 					return
 				}
 
 				if !open {
 					if err = d.DialWithContext(context.Background()); err != nil {
+						client.note(err)
 						panic(err)
 					}
 					open = true
@@ -165,13 +207,16 @@ func (client *SMTPPool) Init() {
 					var errParsed = errors.As(err, &sendErr)
 					if errParsed && sendErr.Reason == mail.ErrSMTPReset {
 						open = false
+						client.note(nil)
 						l.Debug("SMTP RESET error, closing connection...")
 						// https://github.com/wneessen/go-mail/issues/463
 						continue // Don't treat this as a delivery failure since mail was sent
 					}
 
+					client.note(err)
 					l.Warning("Failed to send email: %s, Cid=%s", err, m.cid)
 				} else {
+					client.note(nil)
 					l.Info("Email sent to %q, title: %q.", m.to, m.subject)
 				}
 			// no new mail for a long time, close the SMTP connection

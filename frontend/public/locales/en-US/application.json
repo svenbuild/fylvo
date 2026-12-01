@@ -156,7 +156,13 @@
     "title": "New for you",
     "share": "{{who}} shared \"{{name}}\" with you",
     "uploadBy": "{{who}} uploaded into \"{{name}}\" (files: {{count}})",
-    "upload": "New through your link in \"{{name}}\" (files: {{count}})"
+    "upload": "New through your link in \"{{name}}\" (files: {{count}})",
+    "alert": {
+      "disk": "The disk with the server's data folder is nearly full",
+      "queue": "Background tasks of the server keep failing",
+      "database": "The server's database reports errors",
+      "mail": "The server cannot send emails"
+    }
   },
   "fileManager": {
     "continueInDesktop": "Authorization successful, please continue in the desktop client.",

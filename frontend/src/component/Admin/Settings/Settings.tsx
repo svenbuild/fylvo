@@ -321,6 +321,7 @@ const Settings = () => {
                     "hash_id_salt",
                     "access_token_ttl",
                     "refresh_token_ttl",
+                    "admin_alerts_enabled",
                   ]}
                 >
                   <ServerSetting />

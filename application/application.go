@@ -15,6 +15,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
+	"github.com/cloudreve/Cloudreve/v4/pkg/alerts"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
@@ -62,6 +63,9 @@ type server struct {
 	// stopThumbPregen ends the background thumbnail maker, which closes thumbPregenDone (Fylvo).
 	stopThumbPregen context.CancelFunc
 	thumbPregenDone <-chan struct{}
+	gate            *gate
+	stopAlerts      context.CancelFunc
+	alertsDone      <-chan struct{}
 }
 
 func (s *server) PrintBanner() {
@@ -77,6 +81,14 @@ func (s *server) Start() error {
 	if !s.config.System().Debug {
 		gin.SetMode(gin.ReleaseMode)
 	}
+
+	// Fylvo: the address is open before the database is migrated, see gate.
+	serve, err := s.listen()
+	if err != nil {
+		return err
+	}
+	served := make(chan error, 1)
+	go func() { served <- serve() }()
 
 	// Fylvo: before the cache, reading its file deletes it. A database that is refused leaves both.
 	s.dbClient = s.dep.DBClient()
@@ -115,6 +127,11 @@ func (s *server) Start() error {
 		s.logger.Warning("Failed to clear the passwords of finished archive tasks: %s", err)
 	}
 
+	// Fylvo: messages to the admins when the server needs help.
+	alertsCtx, stopAlerts := context.WithCancel(context.Background())
+	s.stopAlerts = stopAlerts
+	s.alertsDone = alerts.Start(alertsCtx, s.dep)
+
 	// Start all queues
 	s.dep.MediaMetaQueue(context.Background()).Start()
 	s.dep.EntityRecycleQueue(context.Background()).Start()
@@ -147,7 +164,6 @@ func (s *server) Start() error {
 
 	api := routers.InitRouter(s.dep)
 	api.TrustedPlatform = s.config.System().ProxyHeader
-	s.server = &http.Server{Handler: api}
 
 	// Start pprof server if configured
 	if pprofAddr := s.config.System().Pprof; pprofAddr != "" {
@@ -163,40 +179,63 @@ func (s *server) Start() error {
 		}()
 	}
 
-	// If using SSL
+	// Fylvo: from now on requests are answered by the server itself.
+	s.gate.open(api)
+	s.logger.Info("Server is ready.")
+	return <-served
+}
+
+// listen opens the address of the configuration (Fylvo: before the rest is started, see gate)
+// and returns what serves it.
+func (s *server) listen() (func() error, error) {
+	s.gate = &gate{health: newHealth(s.checkHealth)}
+	s.server = &http.Server{Handler: s.gate}
+	address, scheme := s.config.System().Listen, "http"
+	open := func() (net.Listener, error) { return net.Listen("tcp", address) }
+	serve := s.server.Serve
 	if s.config.SSL().CertPath != "" {
-		s.logger.Info("Listening to %q", s.config.SSL().Listen)
-		s.server.Addr = s.config.SSL().Listen
-		if err := s.server.ListenAndServeTLS(s.config.SSL().CertPath, s.config.SSL().KeyPath); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("failed to listen to %q: %w", s.config.SSL().Listen, err)
+		address, scheme = s.config.SSL().Listen, "https"
+		serve = func(listener net.Listener) error {
+			return s.server.ServeTLS(listener, s.config.SSL().CertPath, s.config.SSL().KeyPath)
 		}
-
-		return nil
-	}
-
-	// If using Unix
-	if s.config.Unix().Listen != "" {
+	} else if s.config.Unix().Listen != "" {
+		address = s.config.Unix().Listen
 		// delete socket file before listening
-		if _, err := os.Stat(s.config.Unix().Listen); err == nil {
-			if err = os.Remove(s.config.Unix().Listen); err != nil {
-				return fmt.Errorf("failed to delete socket file %q: %w", s.config.Unix().Listen, err)
+		if _, err := os.Stat(address); err == nil {
+			if err = os.Remove(address); err != nil {
+				return nil, fmt.Errorf("failed to delete socket file %q: %w", address, err)
 			}
 		}
-
-		s.logger.Info("Listening to %q", s.config.Unix().Listen)
-		if err := s.runUnix(s.server); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("failed to listen to %q: %w", s.config.Unix().Listen, err)
+		open = s.listenUnix
+		serve = func(listener net.Listener) error {
+			defer os.Remove(address)
+			return s.server.Serve(listener)
 		}
+	}
 
+	s.logger.Info("Listening to %q", address)
+	listener, err := open()
+	if err != nil {
+		return nil, fmt.Errorf("failed to listen to %q: %w", address, err)
+	}
+	writeHealthAddress(scheme, listener)
+	return func() error {
+		defer listener.Close()
+		if err := serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("failed to listen to %q: %w", address, err)
+		}
 		return nil
-	}
+	}, nil
+}
 
-	s.logger.Info("Listening to %q", s.config.System().Listen)
-	s.server.Addr = s.config.System().Listen
-	if err := s.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("failed to listen to %q: %w", s.config.System().Listen, err)
+// checkHealth reads from the database and looks whether the data folder can be written (Fylvo).
+func (s *server) checkHealth(ctx context.Context) error {
+	if s.dbClient != nil {
+		if _, err := s.dbClient.Setting.Query().Exist(ctx); err != nil {
+			return err
+		}
 	}
-	return nil
+	return writable(util.DataPath("."))
 }
 
 func (s *server) Close() {
@@ -207,6 +246,15 @@ func (s *server) Close() {
 		defer cancel()
 	}
 
+	if s.stopAlerts != nil {
+		s.stopAlerts()
+		// Not for long: a data folder that does not answer holds up its checks.
+		select {
+		case <-s.alertsDone:
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
 	s.dep.EventHub().Close()
 	if s.stopThumbPregen != nil {
 		s.stopThumbPregen()
@@ -265,14 +313,11 @@ func (s *server) Close() {
 	}
 }
 
-func (s *server) runUnix(server *http.Server) error {
+func (s *server) listenUnix() (net.Listener, error) {
 	listener, err := net.Listen("unix", s.config.Unix().Listen)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	defer listener.Close()
-	defer os.Remove(s.config.Unix().Listen)
 
 	if conf.UnixConfig.Perm > 0 {
 		err = os.Chmod(conf.UnixConfig.Listen, os.FileMode(s.config.Unix().Perm))
@@ -286,5 +331,5 @@ func (s *server) runUnix(server *http.Server) error {
 		}
 	}
 
-	return server.Serve(listener)
+	return listener, nil
 }

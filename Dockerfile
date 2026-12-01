@@ -21,6 +21,7 @@ RUN apk add --no-cache tzdata vips-tools ffmpeg libreoffice aria2 supervisor fon
 
 ENV TZ=UTC \
     CR_ENABLE_ARIA2=1 \
+    FYLVO_HEALTH_FILE=/tmp/fylvo-health \
     CR_SETTING_DEFAULT_thumb_ffmpeg_enabled=1 \
     CR_SETTING_DEFAULT_thumb_vips_enabled=1 \
     CR_SETTING_DEFAULT_thumb_libreoffice_enabled=1 \
@@ -29,7 +30,7 @@ ENV TZ=UTC \
 
 # Set by BuildKit for the platform being built (docker build and docker buildx).
 ARG TARGETARCH
-COPY .build/aria2.supervisor.conf .build/entrypoint.sh ./
+COPY .build/aria2.supervisor.conf .build/entrypoint.sh .build/healthcheck.sh ./
 COPY release/fylvo-linux-${TARGETARCH} ./fylvo
 COPY --from=craft /craft ./craft
 COPY .build/apps ./apps
@@ -42,5 +43,8 @@ RUN chmod +x ./fylvo ./entrypoint.sh \
 EXPOSE 5212 6888 6888/udp
 
 VOLUME ["/fylvo/data"]
+
+# No HEALTHCHECK here: with one, Traefik takes a container that starts or is unhealthy out of its
+# routes and answers 404 in its place, which sync clients take for deleted. docker-compose.yml has it.
 
 ENTRYPOINT ["sh", "./entrypoint.sh"]

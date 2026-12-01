@@ -120,7 +120,7 @@ func sendActivationEmail(ctx context.Context, dep dependency.Dep, newUser *ent.U
 		return serializer.NewError(serializer.CodeFailedSendEmail, "Failed to send activation email", err)
 	}
 
-	if err := dep.EmailClient(ctx).Send(ctx, newUser.Email, title, body); err != nil {
+	if err := dep.EmailClient(ctx).Send(context.WithoutCancel(ctx), newUser.Email, title, body); err != nil {
 		return serializer.NewError(serializer.CodeFailedSendEmail, "Failed to send activation email", err)
 	}
 
