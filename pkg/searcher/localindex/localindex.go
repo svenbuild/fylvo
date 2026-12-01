@@ -69,6 +69,10 @@ func Open(dir string) (*Index, error) {
 	return open(dir)
 }
 
+// FreeSpace returns how many bytes can still be written to the disk of dir. It is nil where that is not
+// known, which is everywhere but on Linux.
+var FreeSpace func(dir string) int64
+
 var errSchema = errors.New("index of another version")
 
 func open(dir string) (*Index, error) {

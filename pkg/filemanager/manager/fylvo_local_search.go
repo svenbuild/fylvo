@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -28,7 +29,7 @@ import (
 )
 
 // Fylvo: the search in the content of files without other services (index type "sqlite", only with
-// SQLite as the database). A single background loop on the master keeps the index (localindex) like
+// SQLite as the database and on Linux, where the limits of memory and disk space hold). A single background loop on the master keeps the index (localindex) like
 // the files: it walks both in the order of the ids and handles the differences only, one file after
 // the other, with a pause after each as long as it took. So it can be stopped at any time and goes
 // on where it was. It writes nothing to the database of Fylvo.
@@ -104,10 +105,12 @@ type (
 
 	// LocalSearchStatus is what the admin area shows.
 	LocalSearchStatus struct {
-		Available bool  `json:"available"`
-		Running   bool  `json:"running"`
-		Files     int   `json:"files"`
-		Size      int64 `json:"size"`
+		Available bool `json:"available"`
+		// Active is the index type in use, empty if there is no search. The environment can decide it, too.
+		Active  string `json:"active"`
+		Running bool   `json:"running"`
+		Files   int    `json:"files"`
+		Size    int64  `json:"size"`
 		// Blocked tells why nothing is indexed for now: space, limit or storage.
 		Blocked string `json:"blocked"`
 	}
@@ -143,10 +146,12 @@ func newLocalSearch(dep dependency.Dep, dir string) *localSearch {
 		lstat: lstatRegular, checking: make(chan struct{}, 1)}
 }
 
-// localSearchAvailable: with another database than SQLite there is no search without other services.
+// localSearchOS is a variable for the tests.
+var localSearchOS = runtime.GOOS
+
 func localSearchAvailable(dep dependency.Dep) bool {
 	t := dep.ConfigProvider().Database().Type
-	return t == conf.SQLiteDB || t == conf.SQLite3DB || t == ""
+	return localSearchOS == "linux" && (t == conf.SQLiteDB || t == conf.SQLite3DB || t == "")
 }
 
 // FullTextSearchUsable tells if users can search in the content of files.
@@ -156,7 +161,7 @@ func FullTextSearchUsable(ctx context.Context, dep dependency.Dep) bool {
 }
 
 // GetLocalSearchStatus returns the status for the admin area, as the loop left it.
-func GetLocalSearchStatus(dep dependency.Dep) *LocalSearchStatus {
+func GetLocalSearchStatus(ctx context.Context, dep dependency.Dep) *LocalSearchStatus {
 	res := LocalSearchStatus{}
 	if p := theLocalSearch.Load(); p != nil {
 		if s := p.status.Load(); s != nil {
@@ -165,6 +170,9 @@ func GetLocalSearchStatus(dep dependency.Dep) *LocalSearchStatus {
 		res.Running = p.running.Load()
 	}
 	res.Available = localSearchAvailable(dep)
+	if FullTextSearchUsable(ctx, dep) {
+		res.Active = string(dep.SettingProvider().FTSIndexType(ctx))
+	}
 	return &res
 }
 

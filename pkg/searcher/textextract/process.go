@@ -20,6 +20,12 @@ const Command = "extract-text"
 
 const exitUnsupported = 3
 
+// Only Linux has limits that hold (process_linux.go). Elsewhere these are nil and nothing is read.
+var (
+	prepareProcess func(*exec.Cmd)
+	limitProcess   func(time.Duration) error
+)
+
 // Limits of the process. Variables for the tests.
 var (
 	timeLimit = time.Minute
@@ -38,6 +44,9 @@ func timeLimitOf(ext string) time.Duration {
 
 // Main is the program of the process. It returns the exit code.
 func Main(ext string, in io.Reader, out io.Writer) int {
+	if limitProcess == nil {
+		return exitUnsupported
+	}
 	if err := limitProcess(timeLimitOf(ext)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -63,20 +72,15 @@ func Main(ext string, in io.Reader, out io.Writer) int {
 }
 
 func extractInProcess(ctx context.Context, ext string, doc io.Reader) (string, error) {
+	if prepareProcess == nil {
+		return "", ErrUnsupported
+	}
 	server := ctx
 	ctx, cancel := context.WithTimeout(ctx, timeLimitOf(ext))
 	defer cancel()
 
-	program, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if runtime.GOOS == "linux" {
-		// Also the right one after an update replaced the file.
-		program = "/proc/self/exe"
-	}
-
-	cmd := exec.CommandContext(ctx, program, Command, ext)
+	// This is the right program also after an update replaced its file.
+	cmd := exec.CommandContext(ctx, "/proc/self/exe", Command, ext)
 	// Nothing of the server's surroundings: they can hold secrets.
 	cmd.Env = []string{"GOMAXPROCS=1", "GOMEMLIMIT=256MiB", "GOTRACEBACK=none"}
 	cmd.Stdin = doc
@@ -86,10 +90,10 @@ func extractInProcess(ctx context.Context, ext string, doc io.Reader) (string, e
 	cmd.WaitDelay = 5 * time.Second
 	prepareProcess(cmd)
 
-	// On Linux the process ends with the thread that started it.
+	// The process ends with the thread that started it.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	err = cmd.Run()
+	err := cmd.Run()
 	var exit *exec.ExitError
 	switch {
 	case ext == "pdf" && ctx.Err() != nil && server.Err() == nil:

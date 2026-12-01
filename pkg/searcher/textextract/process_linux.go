@@ -11,13 +11,17 @@ import (
 
 const lowestPriority = 19
 
-// prepareProcess: the process ends with the server.
-func prepareProcess(cmd *exec.Cmd) {
+func init() {
+	prepareProcess, limitProcess = prepareLinux, limitLinux
+}
+
+// prepareLinux: the process ends with the server.
+func prepareLinux(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
 }
 
-// limitProcess limits the process it is called in, before it looks at a document.
-func limitProcess(timeLimit time.Duration) error {
+// limitLinux limits the process it is called in, before it looks at a document.
+func limitLinux(timeLimit time.Duration) error {
 	// The other programs of the machine go first, also when memory runs out. The group is this
 	// process with all its threads.
 	_ = syscall.Setpriority(syscall.PRIO_PGRP, 0, lowestPriority)
