@@ -36,7 +36,7 @@ import {
   StoragePolicy,
   Viewer,
 } from "../../api/explorer.ts";
-import { AppError, Code, listOutdated, Response } from "../../api/request.ts";
+import { AppError, Code, Response } from "../../api/request.ts";
 import {
   DefaultCloseAction,
   UndoAction,
@@ -104,7 +104,7 @@ import {
   selectPath,
 } from "./dialog.ts";
 import { downloadSingleFile } from "./download.ts";
-import { loadChild, navigateReconcile, navigateToPath, refreshFileList, updateUserCapacity } from "./filemanager.ts";
+import { navigateReconcile, navigateToPath, refreshFileList, updateUserCapacity } from "./filemanager.ts";
 import { queueLoadShareInfo } from "./share.ts";
 import { loadSiteConfig } from "./site.ts";
 import { openViewer, openViewers, openWopiViewer } from "./viewer.ts";
@@ -121,9 +121,11 @@ import {
 import { rowUnsupported } from "../../component/FileManager/Connected/ConnectedMark.tsx";
 import { BusyState, codeOf, ProviderGaveUp, retryBusy } from "../../component/FileManager/Connected/providerRetry.ts";
 import { longRunningTaskWithSnackbar } from "./longTask.ts";
+import { showCurrent } from "./showCurrent.ts";
 import { isMacbook } from "../../util/platform.ts";
 
 export { longRunningTaskWithSnackbar } from "./longTask.ts";
+export { showCurrent } from "./showCurrent.ts";
 export { isMac, isMacbook } from "../../util/platform.ts";
 
 const contextMenuCloseAnimationDelay = 250;
@@ -625,24 +627,6 @@ export function forceUnlockFiles(tokens: string[]): AppThunk<Promise<void>> {
       return !conflict.token || !tokens.includes(conflict.token);
     });
     dispatch(updateLockConflicts(currentConflicts));
-  };
-}
-
-// Fylvo: after the server refused files because something else is at their addresses now, the list
-// and the folder tree show what is there. Own and shared files only.
-export function showCurrent(index: number, files: FileResponse[], refusal: unknown): AppThunk {
-  return async (dispatch, getState) => {
-    if (!listOutdated(refusal) || files.some((f) => inConnectedStorage(f.path))) {
-      return;
-    }
-    const errors = (refusal as AppError).aggregatedError;
-    const refused = files.map((f) => f.path).filter((p) => files.length == 1 || errors?.[p]);
-    const { tree, path } = getState().fileManager[index];
-    const parents = new Set(refused.filter((p) => tree[p]).map((p) => new CrUri(p).parent().toString()));
-    dispatch(removeTreeCache({ index, value: refused }));
-    // This lists the open folder for both.
-    dispatch(refreshFileList(index));
-    parents.forEach((p) => p != path && dispatch(loadChild(index, p, undefined, true)));
   };
 }
 
