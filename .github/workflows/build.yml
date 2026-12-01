@@ -61,6 +61,53 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # The browser tests (frontend/e2e) with the server of the job above. Chrome and Firefox are part of the runner.
+  browser:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: release
+
+      - name: Dependencies
+        run: corepack yarn install --frozen-lockfile --ignore-scripts --network-timeout 1000000
+
+      - name: Browser tests
+        env:
+          E2E_BROWSER: ${{ matrix.browser }}
+        run: |
+          chmod +x ../release/fylvo-linux-amd64
+          corepack yarn test:e2e
+
+      - name: Pictures of the failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-tests-${{ matrix.browser }}
+          path: frontend/e2e-out/
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The Craft editors of the image (Dockerfile stage "craft"): fetched and checked against
   # scripts/craft/craft.lock, so a wrong sum or signature fails here and not at a release.
   craft:
