@@ -121,26 +121,11 @@ import {
 } from "../../api/connected.ts";
 import { rowUnsupported } from "../../component/FileManager/Connected/ConnectedMark.tsx";
 import { BusyState, codeOf, ProviderGaveUp, retryBusy } from "../../component/FileManager/Connected/providerRetry.ts";
+import { isMacbook } from "../../util/platform.ts";
+
+export { isMac, isMacbook } from "../../util/platform.ts";
 
 const contextMenuCloseAnimationDelay = 250;
-
-function get_platform(): string {
-  // 2022 way of detecting. Note : this userAgentData feature is available only in secure contexts (HTTPS)
-  if (typeof navigator.userAgentData !== "undefined" && navigator.userAgentData != null) {
-    return navigator.userAgentData.platform;
-  }
-  // Deprecated but still works for most of the browser
-  if (typeof navigator.platform !== "undefined") {
-    return navigator.platform;
-  }
-  return "unknown";
-}
-
-export const isMac = () => {
-  return get_platform().toUpperCase().indexOf("MAC") >= 0;
-};
-
-export const isMacbook = isMac();
 
 // Fylvo: the server asks the provider for a preview of a connected storage when its image is
 // loaded, only a few at a time (it answers 503 when busy). So the web app loads them itself, two
