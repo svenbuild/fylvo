@@ -71,6 +71,8 @@ impl InventoryDb {
     pub(crate) fn connection(
         &self,
     ) -> Result<PooledConnection<ConnectionManager<SqliteConnection>>> {
+        #[cfg(test)]
+        CONNECTIONS.set(CONNECTIONS.get() + 1);
         self.pool
             .get()
             .context("Failed to get connection from inventory pool")
@@ -96,4 +98,10 @@ fn run_migrations(database_url: &str) -> Result<()> {
     conn.run_pending_migrations(MIGRATIONS)
         .map_err(|err| anyhow!("Failed to run inventory database migrations: {err}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread asked the inventory.
+    pub(crate) static CONNECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

@@ -741,3 +741,24 @@ async fn a_save_does_not_go_over_a_copy_that_took_the_place() {
     assert_eq!(d.server.content("a.txt").as_deref(), Some("as on the server"));
     wait_for("the other file", || d.server.content("b.txt").as_deref() == Some("changed here too")).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ids_of_many_files_are_read_in_portions() {
+    let d = Drive::start().await;
+    let drive = uuid::Uuid::parse_str(&d.mount.id).unwrap();
+    let mut files = std::collections::HashMap::new();
+    for n in 0..1000 {
+        let path = d.path(&format!("{n}.txt"));
+        let mut row = MetadataEntry::new(drive, path.to_str().unwrap(), false).with_etag("v1");
+        row.metadata.insert(FILE_ID_KEY.into(), if n == 0 { String::new() } else { format!("id-{n}") });
+        inventory().upsert(&row).unwrap();
+        files.insert(format!("{ROOT}/{n}.txt"), path);
+    }
+    files.insert(format!("{ROOT}/new.txt"), d.path("new.txt"));
+    let before = crate::inventory::CONNECTIONS.get();
+    let ids = d.mount.ids_of(&files).unwrap();
+    // Once, in portions of 500 (query_by_paths).
+    assert_eq!(crate::inventory::CONNECTIONS.get() - before, 1);
+    assert_eq!(ids.len(), 999);
+    assert_eq!(ids[&format!("{ROOT}/7.txt")], "id-7");
+}

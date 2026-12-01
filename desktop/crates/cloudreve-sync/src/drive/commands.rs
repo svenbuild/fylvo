@@ -594,12 +594,17 @@ impl Mount {
         &self,
         files: impl IntoIterator<Item = (&'a String, &'a PathBuf)>,
     ) -> Option<HashMap<String, String>> {
-        let ids: HashMap<String, String> = files
+        let uris: HashMap<&str, &String> = files.into_iter().filter_map(|(uri, path)| Some((path.to_str()?, uri))).collect();
+        let paths: Vec<&str> = uris.keys().copied().collect();
+        let ids: HashMap<String, String> = self
+            .inventory
+            .query_by_paths(&paths)
+            .ok()?
             .into_iter()
-            .filter_map(|(uri, path)| {
-                let mut row = self.inventory.query_by_path(path.to_str()?).ok()??;
+            .filter_map(|mut row| {
                 let id = row.metadata.remove(crate::drive::case::FILE_ID_KEY)?;
-                (!id.is_empty()).then(|| (uri.clone(), id))
+                let uri = uris.get(row.local_path.as_str())?;
+                (!id.is_empty()).then(|| (uri.to_string(), id))
             })
             .collect();
         (!ids.is_empty()).then_some(ids)
