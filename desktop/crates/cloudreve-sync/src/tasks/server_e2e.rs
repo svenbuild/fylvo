@@ -168,6 +168,7 @@ impl Server {
             last_modified: None,
             overwrite: previous.is_some(),
             content: None,
+            file_id: None,
             previous_version: previous.unwrap_or_default().to_string(),
             task_id: uuid::Uuid::new_v4().to_string(),
             drive_id: uuid::Uuid::nil().to_string(),
@@ -198,6 +199,7 @@ impl Server {
             .rename_file(&RenameFileService {
                 uri: self.uri(relative),
                 new_name: new_name.to_string(),
+                ids: None,
             })
             .await?;
         Ok(())

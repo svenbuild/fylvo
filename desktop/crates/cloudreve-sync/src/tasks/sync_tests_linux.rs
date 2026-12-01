@@ -222,6 +222,7 @@ async fn an_upload_of_this_pc_that_was_never_finished_is_taken_up_again() {
         last_modified: None,
         overwrite: false,
         content: None,
+        file_id: None,
         previous_version: String::new(),
         task_id: "t".into(),
         drive_id: d.mount.id.clone(),
@@ -332,6 +333,7 @@ async fn nothing_is_uploaded_from_a_folder_that_took_the_place_of_the_sync_folde
         last_modified: None,
         overwrite: true,
         content: None,
+        file_id: None,
         previous_version: "v1".into(),
         task_id: "t".into(),
         drive_id: d.mount.id.clone(),
@@ -460,6 +462,7 @@ impl Drive {
             last_modified: None,
             overwrite: false,
             content: LocalStamp::of_path(path).map(|stamp| stamp.encode()),
+            file_id: None,
             previous_version: String::new(),
             task_id: "t".into(),
             drive_id: self.mount.id.clone(),
@@ -636,4 +639,105 @@ async fn a_removal_tries_a_file_that_is_written_all_the_time_once() {
     d.server.lock().written = None;
     assert!(d.mount.finish_uploads().await.unwrap().is_empty());
     assert_eq!(d.server.content("busy.log"), Some(std::fs::read_to_string(&log).unwrap()));
+}
+
+/// `name` is synced as it is on the server.
+fn note_synced(d: &Drive, name: &str, id: &str) -> PathBuf {
+    let path = d.write(name, "as on the server");
+    let drive = uuid::Uuid::parse_str(&d.mount.id).unwrap();
+    let mut row = MetadataEntry::new(drive, path.to_str().unwrap(), false).with_etag("v1");
+    row.updated_at = chrono::DateTime::parse_from_rfc3339("2026-11-19T10:00:00Z").unwrap().timestamp();
+    row.metadata.insert(LOCAL_STATE_KEY.into(), LocalStamp::of_path(&path).unwrap().encode());
+    if !id.is_empty() {
+        row.metadata.insert(FILE_ID_KEY.into(), id.into());
+    }
+    inventory().upsert(&row).unwrap();
+    d.server.put(name, "as on the server", "v1");
+    path
+}
+
+fn known_id(path: &Path) -> Option<String> {
+    let row = inventory().query_by_path(path.to_str().unwrap()).unwrap();
+    row.and_then(|row| row.metadata.get(FILE_ID_KEY).cloned())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deletion_does_not_take_a_file_that_was_replaced_a_moment_ago() {
+    let d = Drive::start().await;
+    let (a, b) = (note_synced(&d, "a.txt", "id-a.txt"), note_synced(&d, "b.txt", "id-b.txt"));
+    std::fs::remove_file(&a).unwrap();
+    std::fs::remove_file(&b).unwrap();
+    // After the check of the app and before the deletion reaches the server.
+    d.server.lock().replaced_after_info = Some("a.txt".into());
+    d.mount.remove_paths(vec![a.clone(), b.clone()]).await;
+    assert_eq!(d.requests("delete"), 2);
+    assert_eq!(d.server.finished(), ["a.txt"], "the other one is gone");
+    d.server.lock().replaced_after_info = None;
+    d.sync().await.unwrap();
+    wait_for("the file of the server", || a.exists()).await;
+    wait_for("its id", || known_id(&a).as_deref() == Some("another")).await;
+    assert!(known_id(&b).is_none());
+    // Now it is the file that is here.
+    std::fs::remove_file(&a).unwrap();
+    d.mount.remove_paths(vec![a]).await;
+    assert!(d.server.finished().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rename_does_not_take_a_file_that_was_replaced_a_moment_ago() {
+    let d = Drive::start().await;
+    let a = note_synced(&d, "a.txt", "id-a.txt");
+    let b = d.path("b.txt");
+    d.server.lock().replaced_after_info = Some("a.txt".into());
+    std::fs::rename(&a, &b).unwrap();
+    d.mount.process_rename_linux(a.clone(), b.clone()).await.unwrap();
+    // The file here is a new one, as when the app itself saw the replacement.
+    wait_for("both", || d.server.finished() == ["a.txt", "b.txt"]).await;
+    assert_eq!(d.server.lock().files["a.txt"].id, "another");
+    assert!(b.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_rename_works_once_the_row_knows_the_other_file() {
+    let d = Drive::start().await;
+    let c = note_synced(&d, "c.txt", "id-c.txt");
+    // The same content under another id: a copy that took the place.
+    d.server.lock().files.get_mut("c.txt").unwrap().id = "another".into();
+    assert!(d.mount.rename(c.clone(), d.path("d.txt")).await.is_err());
+    assert!(d.server.content("c.txt").is_some());
+    wait_for("the id", || known_id(&c).as_deref() == Some("another")).await;
+    d.mount.rename(c, d.path("d.txt")).await.unwrap();
+    assert_eq!(d.server.finished(), ["d.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_servers_and_rows_without_ids_work_as_before() {
+    let d = Drive::start().await;
+    d.server.lock().ignores_ids = true;
+    let a = note_synced(&d, "a.txt", "old");
+    d.mount.rename(a, d.path("b.txt")).await.unwrap();
+    assert_eq!(d.server.finished(), ["b.txt"]);
+
+    d.server.lock().ignores_ids = false;
+    let c = note_synced(&d, "c.txt", "");
+    assert!(d.mount.ids_of([(&format!("{ROOT}/c.txt"), &c)]).is_none());
+    d.mount.rename(c, d.path("d.txt")).await.unwrap();
+    assert_eq!(d.server.finished(), ["b.txt", "d.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_does_not_go_over_a_copy_that_took_the_place() {
+    let d = Drive::start().await;
+    let a = note_synced(&d, "a.txt", "id-a.txt");
+    let b = note_synced(&d, "b.txt", "id-b.txt");
+    // Another file, with the very same version.
+    d.server.lock().files.get_mut("a.txt").unwrap().id = "another".into();
+    std::fs::write(&a, "changed here").unwrap();
+    std::fs::write(&b, "changed here too").unwrap();
+    d.upload(&a).await;
+    d.upload(&b).await;
+    wait_for("the refusal", || d.requests("create") >= 2).await;
+    a_moment().await;
+    assert_eq!(d.server.content("a.txt").as_deref(), Some("as on the server"));
+    wait_for("the other file", || d.server.content("b.txt").as_deref() == Some("changed here too")).await;
 }

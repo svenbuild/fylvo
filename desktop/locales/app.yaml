@@ -503,6 +503,12 @@ renameRefusedTitle:
 renameRefusedMessage:
   en-US: "The server refused the rename or move, so it was undone here. You may not have the rights for this folder."
   de: "Der Server hat das Umbenennen oder Verschieben abgelehnt, deshalb wurde es hier rückgängig gemacht. Vermutlich fehlen Ihnen in diesem Ordner die Rechte."
+otherFileTitle:
+  en-US: "Another file is on the server"
+  de: "Auf dem Server ist eine andere Datei"
+otherFileMessage:
+  en-US: "Files or folders were replaced on the server meanwhile, so they were not changed. They are synced again."
+  de: "Dateien oder Ordner wurden auf dem Server inzwischen ersetzt und deshalb nicht verändert. Sie werden neu abgeglichen."
 heldDeletionBusy:
   en-US: "This deletion is being handled already."
   zh-CN: "此删除正在处理中。"

@@ -236,6 +236,7 @@ async fn the_drive_reads_and_writes_like_a_folder() {
             uris: vec![server.uri("replaced.txt")],
             unlink: None,
             skip_soft_delete: None,
+            ids: None,
         })
         .await
         .unwrap();

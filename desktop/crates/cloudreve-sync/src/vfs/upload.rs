@@ -289,6 +289,7 @@ async fn upload_to(
         last_modified: Some(mtime * 1000),
         overwrite: base.is_some(),
         previous_version: base.map(|b| b.version.clone()).unwrap_or_default(),
+        file_id: base.map(|b| b.id.clone()).filter(|id| !id.is_empty()),
         content: content.map(str::to_string),
         task_id: format!("vfs-{}", uuid::Uuid::new_v4().simple()),
         drive_id: drive.info.id.clone(),
@@ -566,6 +567,20 @@ pub(super) mod tests {
 
     fn chunks(server: &FakeServer) -> usize {
         server.lock().log.iter().filter(|line| line.starts_with("chunk")).count()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_save_does_not_go_over_a_copy_that_took_the_place() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        let dir = tempfile::tempdir().unwrap();
+        let server = FakeServer::start().await;
+        server.put("a.txt", "as it was", "v1");
+        server.lock().files.get_mut("a.txt").unwrap().id = "another".into();
+        let drive = drive(&server.url, dir.path()).await;
+        let ino = changed(&drive, "a.txt", Some("v1"), "mine");
+        upload(&drive, ino).await;
+        assert_eq!(server.content("a.txt").as_deref(), Some("as it was"));
+        assert_eq!(server.finished().len(), 2, "a conflict copy");
     }
 
     #[tokio::test(flavor = "multi_thread")]

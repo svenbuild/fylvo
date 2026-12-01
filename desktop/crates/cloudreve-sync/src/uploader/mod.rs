@@ -70,6 +70,8 @@ pub struct UploadParams {
     pub overwrite: bool,
     /// Previous version ETag (optional)
     pub previous_version: String,
+    /// Fylvo: the id of the file `previous_version` belongs to, where it is known.
+    pub file_id: Option<String>,
     /// Fylvo: what tells the content that is sent from any other content of the file.
     pub content: Option<String>,
     /// Task ID for linking with task queue
@@ -291,6 +293,7 @@ impl Uploader {
             } else {
                 Some(params.previous_version.clone())
             },
+            file_id: params.file_id.clone(),
             entity_type: if params.overwrite {
                 Some("version".to_string())
             } else {

@@ -286,6 +286,10 @@ pub struct DeleteFileService {
     pub unlink: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skip_soft_delete: Option<bool>,
+    /// Fylvo: the ids of the files meant, by address. The server refuses an address where
+    /// another file is now (`ErrorCode::OtherFile`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<HashMap<String, String>>,
 }
 
 /// Unlock file service
@@ -299,6 +303,9 @@ pub struct UnlockFileService {
 pub struct RenameFileService {
     pub uri: String,
     pub new_name: String,
+    /// Fylvo: see `DeleteFileService`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<HashMap<String, String>>,
 }
 
 /// Move file service
@@ -308,6 +315,9 @@ pub struct MoveFileService {
     pub dst: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copy: Option<bool>,
+    /// Fylvo: see `DeleteFileService`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<HashMap<String, String>>,
 }
 
 /// Metadata patch
@@ -417,6 +427,9 @@ pub struct FileUpdateService {
     pub uri: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
+    /// Fylvo: the file to replace; the server refuses (`StaleVersion`) when another one is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
 }
 
 /// Upload credential
@@ -508,6 +521,9 @@ pub struct UploadSessionRequest {
     pub encryption_supported: Option<Vec<EncryptionCipher>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
+    /// Fylvo: the file to replace; the server refuses (`StaleVersion`) when another one is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
 }
 
 /// Metadata key constants

@@ -1625,12 +1625,14 @@ fn plan_entry_with_remote_and_local(
         })
         .unwrap_or(false);
 
-    // Fylvo: a folder row without the server's file ID (see `case.rs`) gets it now.
-    let lacks_file_id =
-        inventory.is_some_and(|entry| !entry.metadata.contains_key(FILE_ID_KEY));
+    // Fylvo: a folder row without the server's file ID (see `case.rs`) gets it now. Any row
+    // gets the ID of an entry that replaced its own on the server and looks the same.
+    let known_id = inventory.and_then(|entry| entry.metadata.get(FILE_ID_KEY));
+    let lacks_file_id = inventory.is_some() && known_id.is_none();
+    let other_file_id = known_id.is_some_and(|id| *id != remote.id);
 
     if remote_is_dir {
-        if !etag_match || !modify_date_match || lacks_file_id {
+        if !etag_match || !modify_date_match || lacks_file_id || other_file_id {
             plan.actions.push(SyncAction::UpdateInventoryFromRemote {
                 path: path.clone(),
                 remote: remote.clone(),
@@ -1641,7 +1643,12 @@ fn plan_entry_with_remote_and_local(
         return;
     }
 
-    if etag_match && !modify_date_match && ONLY_DATE_CHANGED_IS_ROW_UPDATE && local.in_sync() {
+    let only_row_differs = if modify_date_match {
+        other_file_id
+    } else {
+        ONLY_DATE_CHANGED_IS_ROW_UPDATE
+    };
+    if etag_match && only_row_differs && local.in_sync() {
         plan.actions.push(SyncAction::UpdateInventoryFromRemote {
             path: path.clone(),
             remote: remote.clone(),
@@ -2021,6 +2028,29 @@ mod tests {
     fn local_only_new_or_changed_file_is_uploaded_never_deleted() {
         assert_eq!(kinds(&plan_one(None, &normal(false), None, false)), ["upload"]);
         assert_eq!(kinds(&plan_one(None, &modified(), None, false)), ["upload"]);
+    }
+
+    #[test]
+    fn a_row_follows_an_entry_that_took_its_place_and_looks_the_same() {
+        let other = |is_folder| FileResponse { id: "other".into(), ..remote(is_folder, "e1") };
+        let known = |id: Option<&str>| {
+            let mut row = inventory("e1");
+            row.metadata.extend(id.map(|id| (FILE_ID_KEY.to_string(), id.to_string())));
+            row
+        };
+        let plan = |is_folder, id| {
+            kinds(&plan_one(Some(&other(is_folder)), &hydrated_in_sync(is_folder), Some(&known(id)), false))
+        };
+        assert_eq!(plan(false, Some("mine")), ["update"]);
+        assert_eq!(plan(true, Some("mine")), ["update"]);
+        assert!(plan(false, Some("other")).is_empty());
+        assert!(plan(true, Some("other")).is_empty());
+        // A file's row of an old version stays as it is, a folder's gets the ID.
+        assert!(plan(false, None).is_empty());
+        assert_eq!(plan(true, None), ["update"]);
+        // A change made here is not covered up.
+        let changed = plan_one(Some(&other(false)), &modified(), Some(&known(Some("mine"))), false);
+        assert_eq!(kinds(&changed), ["upload"]);
     }
 
     #[test]
