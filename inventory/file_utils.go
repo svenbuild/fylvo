@@ -217,10 +217,6 @@ func (f *fileClient) cursorPagination(ctx context.Context, query *ent.FileQuery,
 		return nil, nil, err
 	}
 
-	nextStartWithFile := false
-	if pageToken != nil && pageToken.StartWithFile {
-		nextStartWithFile = true
-	}
 	if len(files) < pageSize+1 && len(queryPaged) > 1 && !args.MixedType && !args.FolderOnly {
 		queryPaged[1].Limit(pageSize + 1 - len(files))
 		filesContinue, err := queryPaged[1].
@@ -229,7 +225,6 @@ func (f *fileClient) cursorPagination(ctx context.Context, query *ent.FileQuery,
 			return nil, nil, err
 		}
 
-		nextStartWithFile = true
 		files = append(files, filesContinue...)
 	}
 
@@ -237,7 +232,7 @@ func (f *fileClient) cursorPagination(ctx context.Context, query *ent.FileQuery,
 	nextTokenStr := ""
 	if len(files) > pageSize {
 		lastItem := files[len(files)-2]
-		nextToken, err := getFileNextPageToken(f.hasher, lastItem, args, nextStartWithFile)
+		nextToken, err := getFileNextPageToken(f.hasher, lastItem, args)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to generate next page token: %w", err)
 		}
@@ -501,10 +496,11 @@ func getFileCursorQuery(args *ListFileParameters, token *PageToken, query []*ent
 }
 
 // getFileNextPageToken returns the next page token for the given last file.
-func getFileNextPageToken(hasher hashid.Encoder, last *ent.File, args *ListFileParameters, nextStartWithFile bool) (string, error) {
+func getFileNextPageToken(hasher hashid.Encoder, last *ent.File, args *ListFileParameters) (string, error) {
 	token := &PageToken{
-		ID:            last.ID,
-		StartWithFile: nextStartWithFile,
+		ID: last.ID,
+		// After a folder all files are still to come: the position is one among the folders.
+		StartWithFile: !args.MixedType && last.Type == int(types.FileTypeFile),
 	}
 
 	switch args.OrderBy {
