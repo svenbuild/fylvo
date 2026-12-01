@@ -8,6 +8,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/ent/setting"
+	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/stretchr/testify/require"
@@ -58,4 +59,5 @@ func TestNewInstallationDefaults(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "7776000", client.Setting.Query().Where(setting.Name(refreshTTLSetting)).OnlyX(ctx).Value)
 	require.EqualValues(t, 100<<30, client.Group.GetX(ctx, 2).MaxStorage)
+	require.True(t, client.Group.GetX(ctx, 2).Permissions.Enabled(int(types.GroupPermissionArchiveDownload)))
 }
