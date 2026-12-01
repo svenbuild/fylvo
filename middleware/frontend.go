@@ -113,9 +113,17 @@ func FrontendGzipAssets(staticFS static.ServeFileSystem) gin.HandlerFunc {
 			return
 		}
 		h := c.Writer.Header()
-		if util.AcceptsEncoding(util.AcceptEncoding(r), "gzip") && r.Header.Get("Range") == "" {
-			contentType := assetType(path.Ext(name))
-			if contentType == "" {
+		acceptEncoding := util.AcceptEncoding(r)
+		if util.AcceptsEncoding(acceptEncoding, "br") && r.Header.Get("Range") == "" {
+			// Packed by the build next to the file.
+			if packed, modTime, ok := openBrotli(staticFS, name); ok {
+				defer packed.Close()
+				sendPacked(c, "br", modTime, packed)
+				return
+			}
+		}
+		if util.AcceptsEncoding(acceptEncoding, "gzip") && r.Header.Get("Range") == "" {
+			if assetType(path.Ext(name)) == "" {
 				c.Next()
 				return
 			}
@@ -124,14 +132,7 @@ func FrontendGzipAssets(staticFS static.ServeFileSystem) gin.HandlerFunc {
 				c.Next()
 				return
 			}
-			h.Set("Cache-Control", "public, max-age=31536000")
-			h.Set("Content-Type", contentType)
-			h.Set("Content-Encoding", "gzip")
-			util.VaryByEncoding(h)
-			size, _ := packed.Seek(0, io.SeekEnd)
-			_, _ = packed.Seek(0, io.SeekStart)
-			http.ServeContent(&lengthOnSuccess{ResponseWriter: c.Writer, size: size}, r, "", modTime, packed)
-			c.Abort()
+			sendPacked(c, "gzip", modTime, packed)
 			return
 		}
 
@@ -154,6 +155,33 @@ func FrontendGzipAssets(staticFS static.ServeFileSystem) gin.HandlerFunc {
 		http.ServeContent(c.Writer, r, path.Base(name), info.ModTime(), file)
 		c.Abort()
 	}
+}
+
+// openBrotli opens the brotli form of a file, if there is one.
+func openBrotli(staticFS static.ServeFileSystem, name string) (http.File, time.Time, bool) {
+	file, err := staticFS.Open(name + ".br")
+	if err != nil {
+		return nil, time.Time{}, false
+	}
+	info, err := file.Stat()
+	if err != nil || info.IsDir() {
+		_ = file.Close()
+		return nil, time.Time{}, false
+	}
+	return file, info.ModTime(), true
+}
+
+// sendPacked sends an asset in a packed form.
+func sendPacked(c *gin.Context, encoding string, modTime time.Time, packed io.ReadSeeker) {
+	h := c.Writer.Header()
+	h.Set("Cache-Control", "public, max-age=31536000")
+	h.Set("Content-Type", assetType(path.Ext(c.Request.URL.Path)))
+	h.Set("Content-Encoding", encoding)
+	util.VaryByEncoding(h)
+	size, _ := packed.Seek(0, io.SeekEnd)
+	_, _ = packed.Seek(0, io.SeekStart)
+	http.ServeContent(&lengthOnSuccess{ResponseWriter: c.Writer, size: size}, c.Request, "", modTime, packed)
+	c.Abort()
 }
 
 // assetTypes are the types of the web app's files that Go does not know on every system.

@@ -33,9 +33,17 @@ STAGE="$(mktemp -d)"
 mkdir -p "$STAGE/assets"
 cp -r frontend/build "$STAGE/assets/build"
 if command -v zip >/dev/null 2>&1; then
-  (cd "$STAGE" && zip -q -r assets.zip assets)
+  (cd "$STAGE" && zip -q -r -n .br assets.zip assets)
 else
-  (cd "$STAGE" && python -m zipfile -c assets.zip assets)
+  (cd "$STAGE" && python - <<'PY'
+import os, zipfile
+with zipfile.ZipFile("assets.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    for folder, _, files in os.walk("assets"):
+        for name in files:
+            path = os.path.join(folder, name)
+            z.write(path, compress_type=zipfile.ZIP_STORED if name.endswith(".br") else None)
+PY
+  )
 fi
 mv "$STAGE/assets.zip" application/statics/assets.zip
 rm -rf "$STAGE"

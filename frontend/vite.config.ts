@@ -1,6 +1,8 @@
 import react from "@vitejs/plugin-react-swc";
 import { promises as fs } from "fs";
 import { resolve } from "path";
+import { promisify } from "util";
+import { brotliCompress, constants } from "zlib";
 import { defineConfig } from "vite";
 // import mkcert from "vite-plugin-mkcert";
 import { VitePWA } from "vite-plugin-pwa";
@@ -30,9 +32,11 @@ export default defineConfig({
           "**/*mermaid*",
           "**/*excalidraw*",
           "**/*codemirror*",
+          "**/d3-*",
           "**/*.worker-*",
           "**/Editor-*",
           "**/Lightbox-*",
+          "**/heic-to-*",
           "**/Artplayer-*",
           "**/AdminBundle-*",
           "**/ImageEditor-*",
@@ -60,8 +64,9 @@ export default defineConfig({
     viteStaticCopy({
       targets: [
         {
-          src: "node_modules/pdfjs-dist/build/*.mjs",
+          src: "node_modules/pdfjs-dist/build/*.min.mjs",
           dest: "assets/pdfjs",
+          rename: (name) => name.replace(/\.min$/, ".mjs"),
         },
         // Fylvo: see redux/thunks/download.ts
         {
@@ -88,6 +93,27 @@ export default defineConfig({
       },
     },
     {
+      // The code of the file view for the early loading in index.html.
+      name: "frame-chunks",
+      transformIndexHtml: {
+        order: "post",
+        handler(html, { bundle }) {
+          const files = new Set<string>();
+          const add = (fileName: string) => {
+            const chunk = bundle?.[fileName];
+            if (chunk?.type == "chunk" && !chunk.isEntry && !files.has("/" + fileName)) {
+              files.add("/" + fileName);
+              chunk.imports.forEach(add);
+            }
+          };
+          Object.values(bundle ?? {}).forEach((chunk) => {
+            if (chunk.type == "chunk" && chunk.name == "FrameManagerBundle") add(chunk.fileName);
+          });
+          return html.replace("__FRAME_CHUNKS__", [...files].join(" "));
+        },
+      },
+    },
+    {
       name: "generate-version",
       async writeBundle(outputOptions) {
         const version = {
@@ -96,6 +122,24 @@ export default defineConfig({
         };
         const path = resolve(__dirname, outputOptions.dir, "version.json");
         await fs.writeFile(path, JSON.stringify(version));
+      },
+    },
+    {
+      // Brotli next to the code and styles (a quarter smaller than gzip), sent by the server as it
+      // is. Not for the workers and what few people open, it would only make the server bigger.
+      name: "brotli-assets",
+      async writeBundle(outputOptions, bundle) {
+        await Promise.all(
+          Object.values(bundle).map(async (file) => {
+            const content = Buffer.from(file.type == "chunk" ? file.code : file.source);
+            const wanted = /^assets\/.*\.(js|css)$/.test(file.fileName) && !/\.worker-|\/(mapbox|codemirror|AdminBundle|ImageEditor)-/.test(file.fileName);
+            if (wanted && content.length > 1024 && content.length < 1700000) {
+              const params = { [constants.BROTLI_PARAM_SIZE_HINT]: content.length };
+              const packed = await promisify(brotliCompress)(content, { params });
+              await fs.writeFile(resolve(__dirname, outputOptions.dir, file.fileName + ".br"), packed);
+            }
+          }),
+        );
       },
     },
     // mkcert({
@@ -129,6 +173,8 @@ export default defineConfig({
               "node_modules/tslib",
               "node_modules/@babel/runtime",
             ],
+            // Used by the charts of the admin panel and by Mermaid.
+            d3: ["node_modules/d3", "node_modules/internmap", "node_modules/delaunator", "node_modules/robust-predicates"],
             monaco: ["monaco-editor"],
             codemirror: ["@codemirror"],
             excalidraw: [

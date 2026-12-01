@@ -85,6 +85,44 @@
         </svg>
       </div>
     </div>
+    <script>
+      // What the signed-in start page needs is asked for at once instead of one after the other:
+      // its code, its texts and its first answers (taken by src/api/early.ts).
+      (function () {
+        try {
+          const load = (attrs) => document.head.appendChild(Object.assign(document.createElement("link"), attrs));
+          const lng = localStorage.getItem("i18nextLng");
+          [...new Set([lng, "en-US"])].forEach((l) => {
+            if (!lng || localStorage.getItem("i18next_res_" + l + "-application")) return;
+            ["common", "application", "dashboard"].forEach((ns) =>
+              load({ rel: "preload", as: "fetch", crossOrigin: "anonymous", href: "/locales/" + l + "/" + ns + ".json" }),
+            );
+          });
+          const state = JSON.parse(localStorage.getItem("cloudreve_session") || "{}");
+          const session = (state.sessions || {})[state.current];
+          const query = new URLSearchParams(location.search);
+          if (!session || session.signedOut || query.has("user_hint") || location.pathname.startsWith("/session")) return;
+          "__FRAME_CHUNKS__".split(" ").filter(Boolean).forEach((href) => load({ rel: "modulepreload", crossOrigin: "", href }));
+          // As getAccessToken of the session manager: otherwise the app gets a new token first.
+          if (new Date(session.token.access_expires).getTime() < Date.now() + 10 * 60 * 1000) return;
+          const token = "Bearer " + session.token.access_token;
+          const early = (window.fylvoEarly = {});
+          const ask = (url) => {
+            early[url + "[]"] = {
+              token,
+              expires: Date.now() + 30000,
+              answer: fetch("/api/v4" + url, { headers: { Authorization: token } })
+                .then((res) => (res.ok ? res.json() : undefined))
+                .catch(() => undefined),
+            };
+          };
+          ask("/site/config/basic");
+          if (location.pathname == "/home") {
+            ask("/site/config/explorer");
+          }
+        } catch (e) {}
+      })();
+    </script>
     <script async type="module" src="/src/main.tsx"></script>
     <div id="root"></div>
     <script>

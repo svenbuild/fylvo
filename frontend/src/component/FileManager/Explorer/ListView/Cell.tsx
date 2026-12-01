@@ -1,5 +1,5 @@
 import { Box, Fade, Grow, InputBase, Tooltip, Typography, useMediaQuery, useTheme } from "@mui/material";
-import React, { memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { sizeToString } from "../../../../util";
 import CrUri, { SearchParam } from "../../../../util/uri.ts";
 import FileSmallIcon from "../FileSmallIcon.tsx";
@@ -198,6 +198,9 @@ const FileNameCell = memo((props: CellProps) => {
   });
 
   const hoverState = bindDelayedHover(popupState, 800);
+  // The preview is not made for rows nobody points at; once used it stays, so it can fade out.
+  const previewUsed = useRef(false);
+  previewUsed.current ||= popupState.isOpen;
 
   const nameNode = isEditing ? (
     <InputBase
@@ -245,46 +248,49 @@ const FileNameCell = memo((props: CellProps) => {
     const showModified = nameMeta?.modified && timeKnown(file.updated_at);
     return (
       <>
-        <Box
+        <div
           onClick={isEditing ? stopPropagation : undefined}
           onDoubleClick={isEditing ? stopPropagation : undefined}
           onMouseDown={isEditing ? stopPropagation : undefined}
           onMouseMove={isEditing ? stopPropagation : undefined}
           onDragStart={isEditing ? stopPropagation : undefined}
-          sx={{
+          style={{
             display: "flex",
             alignItems: "center",
-            gap: 1,
-            py: "1px",
+            gap: theme.spacing(1),
+            padding: "1px 0",
             width: "100%",
             minWidth: 0,
           }}
         >
-          <Box {...(noThumb || isMobile || isTouch ? {} : hoverState)} sx={{ display: "flex", alignItems: "center" }}>
+          <div
+            {...(noThumb || isMobile || isTouch ? {} : hoverState)}
+            style={{ display: "flex", alignItems: "center" }}
+          >
             {noThumb ? (
               <FileSmallIcon variant="list" selected={!!isSelected} file={file} />
             ) : (
               <ListThumbnail file={file} isSelected={isSelected} noThumb={noThumb} />
             )}
-          </Box>
-          <Box
-            sx={{
+          </div>
+          <div
+            style={{
               display: "flex",
               flexDirection: "column",
               flex: 1,
               minWidth: 0,
-              gap: 0.25,
+              gap: theme.spacing(0.25),
             }}
           >
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
-              <Box sx={{ minWidth: 0, overflow: "hidden" }}>{nameNode}</Box>
+            <div style={{ display: "flex", alignItems: "center", gap: theme.spacing(1), minWidth: 0 }}>
+              <div style={{ minWidth: 0, overflow: "hidden" }}>{nameNode}</div>
               {!isEditing && <FavoriteMark file={file} />}
               {!isEditing && <ConnectedMark file={file} />}
               {!isEditing && !uploading && fileTag && fileTag.length > 0 && (
                 <FileTagSummary sx={{ maxWidth: "50%" }} tags={fileTag} />
               )}
               {!isEditing && uploading && <UploadingTag sx={{ maxWidth: "50%" }} />}
-            </Box>
+            </div>
             {(showSize || showModified) && (
               <Box
                 sx={{ display: "flex", alignItems: "center", gap: 1, color: "text.secondary", typography: "caption" }}
@@ -294,9 +300,9 @@ const FileNameCell = memo((props: CellProps) => {
                 {showModified && <TimeBadge variant="inherit" datetime={file.updated_at} />}
               </Box>
             )}
-          </Box>
-        </Box>
-        {!noThumb && (
+          </div>
+        </div>
+        {!noThumb && previewUsed.current && (
           <ThumbPopover
             thumbWidth={thumbWidth}
             thumbHeight={thumbHeight}
@@ -310,22 +316,22 @@ const FileNameCell = memo((props: CellProps) => {
 
   return (
     <>
-      <Box
+      <div
         onClick={isEditing ? stopPropagation : undefined}
         onDoubleClick={isEditing ? stopPropagation : undefined}
         onMouseDown={isEditing ? stopPropagation : undefined}
         onMouseMove={isEditing ? stopPropagation : undefined}
         onDragStart={isEditing ? stopPropagation : undefined}
-        sx={{
+        style={{
           display: "flex",
           alignItems: "center",
-          gap: 1,
+          gap: theme.spacing(1),
           minWidth: 0,
         }}
       >
-        <Box {...(noThumb || isMobile || isTouch ? {} : hoverState)}>
+        <div {...(noThumb || isMobile || isTouch ? {} : hoverState)}>
           <FileSmallIcon variant={"list"} selected={!!isSelected} file={file} />
-        </Box>
+        </div>
 
         {nameNode}
         {!isEditing && <FavoriteMark file={file} />}
@@ -334,8 +340,8 @@ const FileNameCell = memo((props: CellProps) => {
           <FileTagSummary sx={{ maxWidth: "50%" }} tags={fileTag} />
         )}
         {!isEditing && uploading && <UploadingTag sx={{ maxWidth: "50%" }} />}
-      </Box>
-      {!noThumb && (
+      </div>
+      {!noThumb && previewUsed.current && (
         <ThumbPopover
           thumbWidth={thumbWidth}
           thumbHeight={thumbHeight}

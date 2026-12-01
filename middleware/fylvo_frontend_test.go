@@ -46,7 +46,7 @@ func TestFrontendGzipAssets(t *testing.T) {
 		return w
 	}
 
-	w := do(http.MethodGet, "gzip, br")
+	w := do(http.MethodGet, "gzip, deflate")
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
 	require.Equal(t, "Accept-Encoding", w.Header().Get("Vary"))
@@ -93,12 +93,30 @@ func TestFrontendGzipAssets(t *testing.T) {
 	cors := gin.New()
 	cors.Use(func(c *gin.Context) { c.Header("Vary", "Origin") }, FrontendGzipAssets(staticFS))
 	req := httptest.NewRequest(http.MethodGet, target, nil)
-	req.Header.Add("Accept-Encoding", "br")
+	req.Header.Add("Accept-Encoding", "deflate")
 	req.Header.Add("Accept-Encoding", "gzip")
 	w = httptest.NewRecorder()
 	cors.ServeHTTP(w, req)
 	require.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
 	require.Equal(t, []string{"Origin", "Accept-Encoding"}, w.Header().Values("Vary"))
+
+	// The brotli form of the build, for clients that take it.
+	brotli, err := fs.Glob(embedded, "assets/build/assets/*.js.br")
+	require.NoError(t, err)
+	require.NotEmpty(t, brotli)
+	packed, err := fs.ReadFile(embedded, brotli[0])
+	require.NoError(t, err)
+	target = strings.TrimSuffix(strings.TrimPrefix(brotli[0], "assets/build"), ".br")
+	w = do(http.MethodGet, "gzip, br")
+	require.Equal(t, "br", w.Header().Get("Content-Encoding"))
+	require.Equal(t, "Accept-Encoding", w.Header().Get("Vary"))
+	require.Equal(t, "text/javascript; charset=utf-8", w.Header().Get("Content-Type"))
+	require.Equal(t, strconv.Itoa(len(packed)), w.Header().Get("Content-Length"))
+	require.Equal(t, packed, w.Body.Bytes())
+	require.Equal(t, "gzip", do(http.MethodGet, "gzip, br;q=0").Header().Get("Content-Encoding"))
+	w = do(http.MethodGet, "br", "Range", "bytes=0-10")
+	require.Equal(t, http.StatusPartialContent, w.Code)
+	require.Empty(t, w.Header().Get("Content-Encoding"))
 
 	// A path with dots and a file that is not there go on.
 	target = "/assets/../index.html"

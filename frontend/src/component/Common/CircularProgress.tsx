@@ -1,10 +1,15 @@
-import { Box, CircularProgress, circularProgressClasses, CircularProgressProps } from "@mui/material";
+import { Box, CircularProgress, circularProgressClasses, CircularProgressProps, keyframes } from "@mui/material";
 import { forwardRef } from "react";
 
 export interface FacebookCircularProgressProps extends CircularProgressProps {
   bgColor?: string;
   fgColor?: string;
 }
+
+// Not shown for what loads in a moment.
+export const lateSpinner = {
+  animation: `${keyframes({ from: { opacity: 0 }, to: { opacity: 1 } })} 150ms 200ms backwards`,
+};
 
 const FacebookCircularProgress = forwardRef(({ sx, bgColor, fgColor, ...rest }: FacebookCircularProgressProps, ref) => {
   return (

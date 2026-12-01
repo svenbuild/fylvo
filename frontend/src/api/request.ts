@@ -9,6 +9,7 @@ import SessionManager from "../session";
 import { ErrNames } from "../session/errors.ts";
 import { loadAnew } from "../session/reload.ts";
 import { sendRefreshToken } from "./api.ts";
+import { dropEarly, takeEarly } from "./early.ts";
 
 export interface requestOpts {
   errorSnackbarMsg: (e: Error) => string;
@@ -204,12 +205,19 @@ function getAccessToken(): AppThunk<Promise<string | undefined>> {
   };
 }
 
+// Requests that start together share one refresh.
+const refreshing: { [refreshToken: string]: Promise<string> | undefined } = {};
+
 function refreshToken(): AppThunk<Promise<string>> {
-  return async (dispatch, _getState) => {
+  return (dispatch, _getState) => {
     const user = SessionManager.currentLogin();
-    const token = await dispatch(sendRefreshToken({ refresh_token: user.token.refresh_token }));
-    SessionManager.refreshToken(user.user.id, token);
-    return token.access_token;
+    const key = user.token.refresh_token;
+    return (refreshing[key] ??= dispatch(sendRefreshToken({ refresh_token: key }))
+      .then((token) => {
+        SessionManager.refreshToken(user.user.id, token);
+        return token.access_token;
+      })
+      .finally(() => delete refreshing[key]));
   };
 }
 
@@ -258,7 +266,31 @@ export function send<T = any>(
         }
       }
 
-      const resp = await instance.request<Response<T>>(axiosConf);
+      const isRead = !config?.method || config.method == "GET";
+      // Asking for download addresses changes nothing either.
+      const changes = !isRead && url != "/file/url";
+      const early = isRead
+        ? await takeEarly(url, axiosConf.params, axiosConf.headers?.["Authorization"] as string | undefined)
+        : undefined;
+      if (SessionManager.ended) {
+        return dropped;
+      }
+      if (changes) {
+        dropEarly();
+      }
+      let resp: { data: Response<T> };
+      if (early?.code !== undefined) {
+        resp = { data: early };
+      } else {
+        try {
+          resp = await instance.request<Response<T>>(axiosConf);
+        } finally {
+          if (changes) {
+            dropEarly();
+          }
+        }
+      }
+
       if (SessionManager.ended) {
         return dropped;
       }

@@ -7,6 +7,16 @@
   }
 }
 
+// The box is moved to the middle of the screen while its image loads.
+.PhotoView__Preview {
+  position: absolute;
+  height: 100vh;
+  transform: translate(-50%, -50%);
+  object-fit: contain;
+  max-width: initial;
+  pointer-events: none;
+}
+
 .PhotoView__icon {
   position: absolute;
   top: 0;

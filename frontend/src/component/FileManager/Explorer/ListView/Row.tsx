@@ -1,4 +1,4 @@
-import { Box, Skeleton, styled } from "@mui/material";
+import { Box, Skeleton, styled, useTheme } from "@mui/material";
 import { memo, useCallback, useEffect } from "react";
 import { hoverSurface, selectedSurface } from "../../../../fylvoTheme.ts";
 import { useAppDispatch } from "../../../../redux/hooks.ts";
@@ -8,7 +8,7 @@ import useActionDisplayOpt from "../../ContextMenu/useActionDisplayOpt.ts";
 import { FileBlockProps } from "../Explorer.tsx";
 import { useFileBlockState } from "../GridView/GridFile.tsx";
 import Cell from "./Cell.tsx";
-import { ColumType, listColumnStyle } from "./Column.tsx";
+import { ColumType, listColumnFlex } from "./Column.tsx";
 
 const RowContainer = styled(Box, {
   shouldForwardProp: (prop) => !["selected", "transparent", "isDropOver", "disabled"].includes(String(prop)),
@@ -36,9 +36,18 @@ const RowContainer = styled(Box, {
   };
 });
 
+const RowCell = styled("div")(({ theme }) => ({
+  minWidth: 0,
+  display: "flex",
+  alignItems: "center",
+  padding: theme.spacing(0, 1),
+  [theme.breakpoints.up("sm")]: { padding: theme.spacing(0, 1.5) },
+}));
+
 const Row = memo((props: FileBlockProps) => {
   const { file, columns, search, isDragging, isDropOver, showThumb } = props;
   const dispatch = useAppDispatch();
+  const theme = useTheme();
 
   const {
     fmIndex,
@@ -100,11 +109,11 @@ const Row = memo((props: FileBlockProps) => {
       disabled={disabled}
     >
       {columns?.map((column, index) => (
-        <Box key={index} sx={{ ...listColumnStyle(column), display: "flex", alignItems: "center" }}>
+        <RowCell key={index} style={{ flex: listColumnFlex(column) }}>
           <NoWrapTypography
-            sx={{
+            style={{
               width: "100%",
-              color: column.type === ColumType.name ? "text.primary" : "text.secondary",
+              color: column.type === ColumType.name ? theme.palette.text.primary : theme.palette.text.secondary,
             }}
             variant={"body2"}
           >
@@ -127,7 +136,7 @@ const Row = memo((props: FileBlockProps) => {
 
             {file.placeholder && <Skeleton variant={"text"} width={0.5 * (column.width ?? column.defaults.width)} />}
           </NoWrapTypography>
-        </Box>
+        </RowCell>
       ))}
     </RowContainer>
   );
