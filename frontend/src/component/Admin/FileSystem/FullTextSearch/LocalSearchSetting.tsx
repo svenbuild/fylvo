@@ -12,6 +12,23 @@ import { SettingContext } from "../../Settings/SettingWrapper.tsx";
 
 export const LocalSearchIndexType = "sqlite";
 
+const engineName = (type: string) => {
+  switch (type) {
+    case LocalSearchIndexType:
+      return "settings.ftsEngineBuiltIn";
+    case "":
+      return "settings.ftsEngineNone";
+    default:
+      return "settings.ftsEngineMeilisearch";
+  }
+};
+
+const blockedText: Record<string, string> = {
+  space: "settings.ftsBlockedSpace",
+  limit: "settings.ftsBlockedLimit",
+  storage: "settings.ftsBlockedStorage",
+};
+
 // Fylvo: the choice of the search engine and the switches of the one without other services.
 const LocalSearchSetting = ({ status }: { status: LocalSearchStatus }) => {
   const { t } = useTranslation("dashboard");
@@ -31,14 +48,15 @@ const LocalSearchSetting = ({ status }: { status: LocalSearchStatus }) => {
               inputProps={{ "aria-label": t("settings.ftsEngine") }}
             >
               {[LocalSearchIndexType, "meilisearch"].map((type) => (
-                <SquareMenuItem value={type} key={type}>
-                  <ListItemText slotProps={{ primary: { variant: "body2" } }}>
-                    {t(type == LocalSearchIndexType ? "settings.ftsEngineBuiltIn" : "settings.ftsEngineMeilisearch")}
-                  </ListItemText>
+                <SquareMenuItem value={type} key={type} disabled={type == LocalSearchIndexType && !status.available}>
+                  <ListItemText slotProps={{ primary: { variant: "body2" } }}>{t(engineName(type))}</ListItemText>
                 </SquareMenuItem>
               ))}
             </DenseSelect>
-            <NoMarginHelperText>{t("settings.ftsEngineDes")}</NoMarginHelperText>
+            <NoMarginHelperText>
+              {t(status.available ? "settings.ftsEngineDes" : "settings.ftsEngineUnavailable")}
+            </NoMarginHelperText>
+            <NoMarginHelperText>{t("settings.ftsActive", { engine: t(engineName(status.active)) })}</NoMarginHelperText>
           </FormControl>
         </SettingForm>
         <Collapse in={values.fts_index_type == LocalSearchIndexType} unmountOnExit>
@@ -62,6 +80,11 @@ const LocalSearchSetting = ({ status }: { status: LocalSearchStatus }) => {
                   size: sizeToString(status.size),
                 })}
               </Typography>
+              {blockedText[status.blocked] && (
+                <Typography variant="body2" color="error">
+                  {t(blockedText[status.blocked])}
+                </Typography>
+              )}
             </Stack>
           </SettingForm>
         </Collapse>

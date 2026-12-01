@@ -28,11 +28,10 @@ const FullTextSearchSetting = () => {
   const theme = useTheme();
   const [rebuildLoading, setRebuildLoading] = useState(false);
 
-  // Fylvo: the search without other services, not available with every database. Chosen and not
-  // available means that there is no search.
+  // Fylvo: the search without other services, not available everywhere.
   const [localSearch, setLocalSearch] = useState<LocalSearchStatus>();
   const builtIn = values.fts_index_type == LocalSearchIndexType;
-  const ftsEnabled = isTrueVal(values.fts_enabled) && !(builtIn && localSearch?.available === false);
+  const ftsEnabled = isTrueVal(values.fts_enabled);
   useEffect(() => {
     const load = () => {
       dispatch(getLocalSearchStatus())
@@ -40,20 +39,9 @@ const FullTextSearchSetting = () => {
         .catch(() => {});
     };
     load();
-    if (ftsEnabled && builtIn) {
-      const timer = setInterval(() => document.hidden || load(), StatusInterval);
-      return () => clearInterval(timer);
-    }
-  }, [dispatch, ftsEnabled, builtIn]);
-
-  const switchOn = (): { [key: string]: string } => {
-    if (localSearch?.available && !values.fts_meilisearch_endpoint) {
-      return { fts_enabled: "1", fts_index_type: LocalSearchIndexType };
-    }
-    return localSearch?.available === false
-      ? { fts_enabled: "1", fts_index_type: "meilisearch" }
-      : { fts_enabled: "1" };
-  };
+    const timer = setInterval(() => document.hidden || load(), StatusInterval);
+    return () => clearInterval(timer);
+  }, [dispatch]);
 
   return (
     <Box component={"form"} ref={formRef} onSubmit={(e) => e.preventDefault()}>
@@ -70,22 +58,19 @@ const FullTextSearchSetting = () => {
                   control={
                     <Switch
                       checked={ftsEnabled}
-                      onChange={(e) => setSettings(e.target.checked ? switchOn() : { fts_enabled: "0" })}
+                      disabled={!ftsEnabled && builtIn && !localSearch?.available}
+                      onChange={(e) => setSettings({ fts_enabled: e.target.checked ? "1" : "0" })}
                     />
                   }
                   label={t("settings.ftsEnable")}
                 />
-                <NoMarginHelperText>{t(localSearch?.available ? "settings.ftsEnableLocalDes" : "settings.ftsEnableDes")}</NoMarginHelperText>
+                <NoMarginHelperText>{t(builtIn ? "settings.ftsEnableLocalDes" : "settings.ftsEnableDes")}</NoMarginHelperText>
               </FormControl>
             </SettingForm>
           </SettingSectionContent>
         </SettingSection>
 
-        {localSearch?.available && (
-          <Collapse in={ftsEnabled} unmountOnExit>
-            <LocalSearchSetting status={localSearch} />
-          </Collapse>
-        )}
+        {localSearch && <LocalSearchSetting status={localSearch} />}
 
         <Collapse in={ftsEnabled && !builtIn} unmountOnExit>
           <Stack spacing={5}>
