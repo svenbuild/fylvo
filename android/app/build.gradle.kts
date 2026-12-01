@@ -19,7 +19,7 @@ android {
 
     // Fylvo ships English and German only; keep libraries from adding other languages.
     androidResources {
-        localeFilters += listOf("en", "de")
+        localeFilters += listOf("en", "de", "fr", "es", "pt-rBR", "it", "pl")
     }
     // The language can be switched in the app, so an app bundle must keep all languages in the base APK.
     bundle {
