@@ -82,8 +82,9 @@ pub(crate) struct Node {
     pub generation: u64,
     pub writers: u32,
     pub uploading: bool,
-    /// When an upload of it ended: a listing asked for before says nothing about this file.
-    pub settled: Option<Instant>,
+    /// When an upload of it ended, and what the server had before: a listing asked for before
+    /// that may show either.
+    pub settled: Option<(Instant, Option<Remote>)>,
     /// A rename or deletion of this node (or a folder above it) runs: no upload starts.
     pub busy: u32,
     /// The content key of the last open (the kernel may keep its page cache if unchanged).
@@ -112,7 +113,26 @@ impl Node {
 
     /// Changed here, or was when a listing was asked for: the listing does not touch it.
     fn is_ours(&self, asked: Option<Instant>) -> bool {
-        self.change.is_some() || self.uploading || (asked.is_some() && self.settled >= asked)
+        match &self.settled {
+            _ if self.change.is_some() => true,
+            None => self.uploading,
+            Some((at, _)) => asked.map_or(self.uploading, |asked| *at >= asked),
+        }
+    }
+
+    /// Whether a listing asked for before an upload of it ended shows what came after that
+    /// (`row`: what it has at this name).
+    fn is_outdated<'a>(&self, asked: Option<Instant>, row: impl FnOnce() -> Option<&'a Listed>) -> bool {
+        let Some((_, before)) = self.settled.as_ref().filter(|_| self.change.is_none() && self.is_ours(asked)) else {
+            return false;
+        };
+        match row() {
+            Some(row) => {
+                let shown = Some(Remote { id: row.id.clone(), version: row.version.clone() });
+                !row.unfinished && shown != self.remote && shown != *before
+            }
+            None => before.is_some(),
+        }
     }
 }
 
@@ -656,7 +676,7 @@ impl Drive {
             return Ok(false);
         }
         // What was uploaded since it was asked for is stored as the tree has it.
-        for node in self.tree().nodes.values().filter(|n| n.parent == ino && n.settled >= Some(sent) && n.change.is_none()) {
+        for node in self.tree().nodes.values().filter(|n| n.parent == ino && n.change.is_none() && n.settled.is_some() && n.is_ours(Some(sent))) {
             rows.retain(|row| row.name != node.name);
             rows.extend(Listed::from_node(node).map(|file| file.to_row()));
         }
@@ -731,9 +751,16 @@ impl Drive {
         let mut fresh_at = asked;
         let mut changed_versions = Vec::new();
         let mut tree = self.tree();
+        // Newer than an upload that ended meanwhile: which one counts shows the next listing.
+        let newer = tree.nodes.get(&ino).and_then(|n| n.listing.as_ref()).is_some_and(|listing| {
+            listing.children.iter().any(|(name, child)| {
+                let row = || files.iter().find(|file| file.name == *name);
+                tree.nodes.get(child).is_some_and(|node| node.is_outdated(asked, row))
+            })
+        });
         let old = match tree.nodes.get_mut(&ino) {
             Some(node) => {
-                if generation != Some(node.generation) {
+                if newer || generation != Some(node.generation) {
                     fresh_at = None;
                     if let Some(listing) = node.listing.as_mut() {
                         listing.fresh_at = None;
@@ -941,7 +968,7 @@ impl Drive {
 
     /// The content of a file for reading or writing: its local change, or the cached copy of
     /// its server version. Counted as open.
-    fn cell_for(&self, ino: u64) -> Result<(Arc<Cell>, String), Errno> {
+    pub(crate) fn cell_for(&self, ino: u64) -> Result<(Arc<Cell>, String), Errno> {
         let tree = self.tree();
         let node = tree.nodes.get(&ino).ok_or(Errno::ENOENT)?;
         if node.is_dir {
@@ -2101,6 +2128,8 @@ pub(crate) struct Listed {
     pub mtime: SystemTime,
     pub id: String,
     pub version: String,
+    /// An upload of it was begun and nothing more.
+    unfinished: bool,
 }
 
 impl Listed {
@@ -2113,6 +2142,7 @@ impl Listed {
             mtime: parse_time(&file.updated_at),
             id: file.id.clone(),
             version: file.primary_entity.clone().unwrap_or_default(),
+            unfinished: crate::tasks::upload::upload_unfinished(file),
         }
     }
 
@@ -2125,6 +2155,7 @@ impl Listed {
             mtime: node.mtime,
             id: remote.id,
             version: remote.version,
+            unfinished: false,
         })
     }
 
@@ -2136,6 +2167,7 @@ impl Listed {
             mtime: from_unix(row.mtime),
             id: row.file_id,
             version: row.version,
+            unfinished: false,
         }
     }
 

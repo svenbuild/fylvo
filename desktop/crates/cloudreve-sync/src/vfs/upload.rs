@@ -51,7 +51,7 @@ pub(crate) async fn run(drive: Arc<Drive>) {
                         continue;
                     }
                     match tree.nodes.get_mut(&ino) {
-                        Some(node) if !node.uploading && node.writers == 0 => node.uploading = true,
+                        Some(node) if !node.uploading && node.writers == 0 => (node.uploading, node.settled) = (true, None),
                         _ => continue,
                     }
                 }
@@ -453,9 +453,8 @@ fn commit(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: Option<u64>
         match cleaned {
             Ok(Some(old_key)) => {
                 node.change = None;
-                node.remote = Some(remote);
+                node.settled = Some((Instant::now(), node.remote.replace(remote)));
                 node.last_key = None;
-                node.settled = Some(Instant::now());
                 (path, old_key, cell)
             }
             Ok(None) => {
@@ -516,13 +515,13 @@ fn reverted(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: u64) -> b
             return false;
         }
         node.change = None;
-        node.remote = Some(Remote {
+        let before = node.remote.replace(Remote {
             id: info.id.clone(),
             version: info.primary_entity.clone().unwrap_or_default(),
         });
+        node.settled = Some((Instant::now(), before));
         node.size = info.size.max(0) as u64;
         node.last_key = None;
-        node.settled = Some(Instant::now());
         // A folder took the file's place on the server: the next listing shows it.
         if info.file_type == file_type::FOLDER {
             tree.detach(ino);

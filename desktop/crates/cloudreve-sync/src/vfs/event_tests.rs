@@ -133,6 +133,89 @@ async fn a_listing_asked_for_before_an_upload_ended_does_not_undo_it() {
     assert_eq!(shown(&drive, "b.txt"), None);
 }
 
+/// A listing that was asked for before an upload ended, but shows what another device did after
+/// it: that is not hidden by the upload, and the next listing decides.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_another_device_did_after_an_upload_is_not_lost() {
+    let _working = crate::activity::WORKING_TESTS.read().await;
+    for conflict in [false, true] {
+        for deleted in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let server = FakeServer::start().await;
+            server.put("a.txt", "as it was", "v1");
+            let drive = drive(&server.url, dir.path()).await;
+            drive.refresh_now(ROOT).await.unwrap();
+            let ino = changed(&drive, "a.txt", Some(if conflict { "v0" } else { "v1" }), "mine");
+            // What the server has at the end, made into a listing before the upload begins.
+            match deleted {
+                true => _ = server.lock().files.remove("a.txt"),
+                false => server.put("a.txt", "theirs", "v3"),
+            }
+            let before = server.count("list");
+            during_a_listing(&server, &drive, async {
+                server.put("a.txt", "as it was", "v1");
+                upload(&drive, ino).await;
+                assert!(drive.tree().nodes[&ino].change.is_none());
+                match deleted {
+                    true => _ = server.lock().files.remove("a.txt"),
+                    false => server.put("a.txt", "theirs", "v3"),
+                }
+            })
+            .await;
+            assert_eq!(server.count("list"), before + 2);
+            let version = shown(&drive, "a.txt").and_then(|ino| drive.tree().nodes[&ino].remote.clone()).map(|r| r.version);
+            assert_eq!(version.as_deref(), (!deleted).then_some("v3"), "{conflict} {deleted}");
+            let stored = drive.store.load_listing("").unwrap().unwrap();
+            let stored = stored.iter().find(|row| row.name == "a.txt").map(|row| row.version.as_str());
+            assert_eq!(stored, (!deleted).then_some("v3"), "{conflict} {deleted}");
+        }
+    }
+}
+
+/// Two uploads during one listing: it may show the version before the first.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_uploads_during_a_listing_are_not_undone() {
+    let _working = crate::activity::WORKING_TESTS.read().await;
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    server.put("a.txt", "as it was", "v1");
+    let drive = drive(&server.url, dir.path()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    let ino = changed(&drive, "a.txt", Some("v1"), "one");
+    let start = server.count("list");
+    during_a_listing(&server, &drive, async {
+        upload(&drive, ino).await;
+        let cell = drive.cell_for(ino).unwrap().0;
+        drive.truncate(ino, &cell, 2).unwrap();
+        upload(&drive, ino).await;
+    })
+    .await;
+    assert_eq!(server.content("a.txt").as_deref(), Some("on"));
+    let version = server.lock().files["a.txt"].version.clone();
+    assert_eq!(drive.tree().nodes[&ino].remote.as_ref().unwrap().version, version);
+    assert!(server.count("list") <= start + 2);
+    assert_eq!(server.finished(), ["a.txt"]);
+}
+
+/// The upload counts as running a moment longer than its change: what a listing asked for after
+/// the change ended shows, counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_asked_for_after_an_upload_ended_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    server.put("a.txt", "as it was", "v2");
+    let drive = drive(&server.url, dir.path()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    let ino = shown(&drive, "a.txt").unwrap();
+    if let Some(node) = drive.tree().nodes.get_mut(&ino) {
+        node.uploading = true;
+        node.settled = Some((Instant::now(), None));
+    }
+    server.put("a.txt", "theirs", "v3");
+    drive.refresh_now(ROOT).await.unwrap();
+    assert_eq!(drive.tree().nodes[&ino].remote.as_ref().unwrap().version, "v3");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_of_this_pc_asks_for_no_listing_and_wakes_no_pins() {
     let _working = crate::activity::WORKING_TESTS.read().await;
