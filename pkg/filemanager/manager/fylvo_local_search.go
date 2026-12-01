@@ -215,7 +215,7 @@ func (m *manager) searchLocal(ctx context.Context, query string, offset int) (*F
 	err := x.Search(ctx, m.user.ID, query, localSearchHits, func(hits []localindex.Hit) (bool, error) {
 		files, err := m.dep.FileClient().SearchableFilesByID(ctx, m.user.ID, lo.Map(hits, func(h localindex.Hit, _ int) int { return h.ID }))
 		if err != nil {
-			return false, fmt.Errorf("failed to get the files found: %w", err)
+			return false, fmt.Errorf("failed to get the files found: %v", err) // not taken for damage of the index
 		}
 		versions := lo.SliceToMap(files, func(f inventory.SearchableFile) (int, string) { return f.ID, f.Version })
 		for _, hit := range hits {
@@ -455,7 +455,7 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 	x := p.index.Load()
 	files, last, err := p.dep.FileClient().SearchableFiles(ctx, after, to, localSearchBatch)
 	if err != nil {
-		return 0, false, err
+		return 0, false, fmt.Errorf("failed to get the files: %v", err) // not taken for damage of the index
 	}
 	if last > 0 {
 		to = last

@@ -297,6 +297,53 @@ func TestLocalSearchMakesADamagedIndexAgain(t *testing.T) {
 	}
 }
 
+// Damage of the database of Fylvo is none of the index.
+func TestLocalSearchKeepsTheIndexIfTheDatabaseIsDamaged(t *testing.T) {
+	e := newSearchEnv(t)
+	e.put("a.txt", "erster", nil)
+	e.walk()
+	path := filepath.Join(t.TempDir(), "damaged.db")
+	require.NoError(t, os.WriteFile(path, bytes.Repeat([]byte("no database "), 1000), 0600))
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	defer db.Close()
+	damage := db.QueryRow("SELECT count(*) FROM sqlite_schema").Scan(new(int))
+	require.True(t, localindex.IsBroken(damage), damage)
+
+	dep := &damagedDep{Dep: e.dep, err: damage}
+	_, err = NewFileManager(dep, e.reload(e.owner)).SearchFullText(e.ctx, "erster", 0)
+	require.Error(t, err)
+	e.p.dep = dep
+	e.walk()
+	e.p.step(e.ctx)
+	e.p.dep = e.dep
+	require.True(t, e.p.notBefore.After(time.Now()))
+	e.p.notBefore = time.Time{}
+	require.Len(t, e.found("erster"), 1)
+}
+
+type damagedDep struct {
+	dependency.Dep
+	err error
+}
+
+func (d *damagedDep) FileClient() inventory.FileClient {
+	return &damagedFiles{d.Dep.FileClient(), d.err}
+}
+
+type damagedFiles struct {
+	inventory.FileClient
+	err error
+}
+
+func (f *damagedFiles) SearchableFiles(context.Context, int, int, int) ([]inventory.SearchableFile, int, error) {
+	return nil, 0, f.err
+}
+
+func (f *damagedFiles) SearchableFilesByID(context.Context, int, []int) ([]inventory.SearchableFile, error) {
+	return nil, f.err
+}
+
 func TestLocalSearchFollowsNoLinkInThePath(t *testing.T) {
 	// The folder of the storage itself is behind a link.
 	dir, err := filepath.EvalSymlinks(t.TempDir())
