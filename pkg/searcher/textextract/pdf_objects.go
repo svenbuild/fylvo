@@ -133,16 +133,17 @@ func (l *pdfLexer) next(depth int) (any, bool) {
 	return pdfWord(word), true
 }
 
-// value is next, with a reference to an object as one value.
+// value is next, with a reference to an object as one value. It looks ahead at words only: what is
+// in a list would be read twice in each level of it.
 func (l *pdfLexer) value(depth int) (any, bool) {
 	v, ok := l.next(depth)
 	if n, isNumber := v.(float64); ok && isNumber && n >= 0 && n == float64(int(n)) {
 		back := l.pos
-		if gen, ok := l.next(depth); ok {
-			if _, isNumber := gen.(float64); isNumber {
-				if r, ok := l.next(depth); ok && r == pdfWord("R") {
-					return pdfRef(n), true
-				}
+		l.skipSpace()
+		if _, err := strconv.Atoi(l.regular()); err == nil {
+			l.skipSpace()
+			if l.regular() == "R" {
+				return pdfRef(n), true
 			}
 		}
 		l.pos = back
@@ -258,7 +259,8 @@ func openPDF(doc []byte) (*pdfFile, error) {
 		v, _ := l.value(0)
 		if d, isDict := v.(pdfDict); isDict {
 			back := l.pos
-			if word, _ := l.next(0); word == pdfWord("stream") {
+			l.skipSpace()
+			if l.regular() == "stream" {
 				v = pdfStream{d, f.streamBytes(l, d)}
 			} else {
 				l.pos = back

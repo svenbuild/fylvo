@@ -61,7 +61,12 @@ func Extract(ctx context.Context, ext string, doc io.Reader) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return decodePlain(raw)
+		res, err := decodePlain(raw)
+		// Other encodings need fewer bytes for the same text.
+		if len(res) > MaxText {
+			res = strings.ToValidUTF8(res[:MaxText], "")
+		}
+		return res, err
 	}
 	if parsers[ext] == nil {
 		return "", ErrUnsupported

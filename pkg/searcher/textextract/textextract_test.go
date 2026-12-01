@@ -101,6 +101,10 @@ func TestPlain(t *testing.T) {
 	// Too long: the beginning counts, also if the limit cuts a character.
 	res := extract(t, "log", []byte("x"+strings.Repeat("ü", MaxText)))
 	require.Equal(t, "x"+strings.Repeat("ü", (MaxText-1)/2), res)
+	res = extract(t, "log", bytes.Repeat([]byte{0x80}, MaxText))
+	require.Equal(t, strings.Repeat("€", MaxText/3), res)
+	res = extract(t, "log", []byte("\xff\xfe"+strings.Repeat("\xac\x20", MaxText)))
+	require.Equal(t, strings.Repeat("€", MaxText/3), res)
 }
 
 func TestMarkup(t *testing.T) {
@@ -183,6 +187,11 @@ func TestPDF(t *testing.T) {
 	require.Equal(t, "äfi\xc3\x9f €1Z", extract(t, "pdf", pdfOf("BT /F1 10 Tf (\x01\x02\x03\x04\x05\x06A) Tj ET", named, "")))
 
 	// A font with two bytes per character and a table of what they mean, in an object stream; a form.
+	// A reference is two numbers and a word, all other numbers are none.
+	f, err := openPDF([]byte("%PDF-1.4 1 0 obj[1 2 3 0 R 4 5 6 0 R]endobj 2 0 obj 7 endobj 3 0 obj<</A 1 0 R/B 8/C 9 0 Rx>>endobj"))
+	require.NoError(t, err)
+	require.Equal(t, map[int]any{1: []any{1., 2., pdfRef(3), 4., 5., pdfRef(6)}, 2: 7., 3: pdfDict{"A": pdfRef(1), "B": 8., "C": 9.}}, f.objects)
+
 	wide := "<</Type/Font/Subtype/Type0/Encoding/Identity-H/DescendantFonts[9 0 R]/ToUnicode 7 0 R>>"
 	cmap := deflate("1 beginbfchar <0001> <00480061> endbfchar 2 beginbfrange <0002> <0003> <0061> <0010> <0011> [<00FC> <D83DDE00>] endbfrange")
 	first := "9 0 "
@@ -251,6 +260,15 @@ func TestHugeDocuments(t *testing.T) {
 	extract(t, "pdf", pdfOf(strings.Repeat("[", 1<<20), font, ""))
 	extract(t, "pdf", pdfOf(strings.Repeat("<<", 1<<20), font, ""))
 	extract(t, "pdf", pdfOf(strings.Repeat("q ", 1<<20), font, ""))
+	// Small ones that must not take long.
+	old := timeLimit
+	timeLimit = 10 * time.Second
+	defer func() { timeLimit = old }()
+	for _, small := range []string{"[1 ", "[1 0 ", "<</A 1 ", "1 0 obj[1 0 "} {
+		extract(t, "pdf", []byte("%PDF-1.4 1 0 obj "+strings.Repeat(small, 60)))
+		extract(t, "pdf", pdfOf(strings.Repeat(small, 60), font, ""))
+	}
+	extract(t, "pdf", []byte("%PDF-1.4 "+strings.Repeat("1 0 obj<<>>(", 100000)))
 	extract(t, "pdf", pdfOf("/X Do /X Do", font, "8 0 obj<</Subtype/Form>>stream\n/X Do /X Do\nendstream endobj\n"))
 	extract(t, "pdf", []byte("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Kids[2 0 R 3 0 R]>>endobj 3 0 obj 3 0 R endobj"))
 }
