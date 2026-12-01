@@ -1,5 +1,5 @@
 import axios, { AxiosRequestConfig } from "axios";
-import { Response } from "../types";
+import type { Response } from "../../../../api/request.ts";
 import { HTTPError, isUnreachable, TransformResponseError } from "../errors";
 
 export const { CancelToken } = axios;
@@ -14,7 +14,7 @@ const baseConfig = {
         if (isUnreachable(status)) {
           return response;
         }
-        throw new TransformResponseError(response, e);
+        throw new TransformResponseError(response, e as Error);
       }
     },
   ],

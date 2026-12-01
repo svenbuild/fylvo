@@ -79,7 +79,7 @@ const stepOptions: {
       },
     ],
   ],
-  [TaskType.relocate]: [
+  [(TaskType as Record<string, string>).relocate]: [
     // Master
     [
       queueingStep,

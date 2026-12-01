@@ -1,6 +1,6 @@
 import { Box, Divider, PopoverProps, Stack, styled, Typography } from "@mui/material";
 import HoverPopover from "material-ui-popup-state/HoverPopover";
-import { useCallback } from "react";
+import { ComponentProps, useCallback } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Share } from "../../../api/explorer.ts";
 import TimeBadge from "../../Common/TimeBadge.tsx";
@@ -70,7 +70,7 @@ const ShareInfoPopover = ({ displayName, shareInfo, ...rest }: ShareInfoPopoverP
       onMouseDown={stopPropagation}
       onMouseUp={stopPropagation}
       onClick={stopPropagation}
-      {...rest}
+      {...(rest as ComponentProps<typeof HoverPopover>)}
       anchorOrigin={{
         vertical: "bottom",
         horizontal: "center",

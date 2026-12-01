@@ -326,7 +326,7 @@ export const globalStateSlice = createSlice({
       state.oauthApp = undefined;
       state.oauthAppLoading = undefined;
     },
-    setShareReadmeDetect: (state, action: PayloadAction<boolean>) => {
+    setShareReadmeDetect: (state, action: PayloadAction<boolean | undefined>) => {
       state.shareReadmeDetect = action.payload ? (state.shareReadmeDetect ?? 0) + 1 : 0;
     },
     setShareReadmeOpen: (state, action: PayloadAction<{ open: boolean; target?: FileResponse }>) => {

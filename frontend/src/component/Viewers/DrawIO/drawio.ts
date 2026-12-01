@@ -1,4 +1,5 @@
 import { FileResponse } from "../../../api/explorer.ts";
+import { User } from "../../../api/user.ts";
 import { fileExtension } from "../../../util";
 import i18next from "i18next";
 import SessionManager from "../../../session";
@@ -60,7 +61,8 @@ export const handleRemoteInvoke = async (
 ) => {
   switch (msg.funtionName) {
     case "getCurrentUser":
-      const currentUser = SessionManager.currentUser();
+      // Fylvo: the user has no "user", so for a signed-in user this throws and draw.io gets no name and no ID.
+      const currentUser = SessionManager.currentUser() as unknown as { user: User } | undefined;
       sendResponse(w, msg, [
         currentUser
           ? {

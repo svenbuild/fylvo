@@ -37,13 +37,9 @@ const UserPopover = ({ open, onClose, ...rest }: PopoverProps) => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
 
-  if (!user) {
-    return null;
-  }
-
   const isAdmin = useMemo(() => {
     return GroupBS(user).enabled(GroupPermission.is_admin);
-  }, [user.group?.permission]);
+  }, [user?.group?.permission]);
 
   const signWithHint = (email: string) => {
     navigate("/session?phase=email&email=" + encodeURIComponent(email));
@@ -68,6 +64,11 @@ const UserPopover = ({ open, onClose, ...rest }: PopoverProps) => {
     navigate(`/admin/home`);
     onClose && onClose({}, "backdropClick");
   }, [user?.id]);
+
+  // Fylvo: after the hooks, because who a visitor is comes after the first drawing.
+  if (!user) {
+    return null;
+  }
 
   return (
     <Popover

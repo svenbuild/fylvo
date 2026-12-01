@@ -40,6 +40,43 @@ FYLVO_ARCH="amd64 arm64" scripts/build.sh
 docker buildx build --platform linux/amd64,linux/arm64 -t <registry>/fylvo:dev --push .
 ```
 
+## Browser tests
+
+They click through the web app of a built server (`scripts/build.sh` first). Each run starts it on an
+empty data folder of its own; nothing else is touched. `puppeteer-core` uses the browser that is
+installed. A failed test leaves a picture in `frontend/e2e-out`.
+
+```bash
+cd frontend
+yarn test:e2e                                # Chrome or Chromium
+E2E_BROWSER=firefox yarn test:e2e
+```
+
+The settings are at the top of `frontend/e2e/app.test.mjs`.
+
+## Speed
+
+`frontend/scripts/compare.mjs` measures two server programs against each other in the browser: start
+of the server, first load, reload, folder, back, photos, upload. It waits for what a person really
+sees, and takes the old and the new one in turn, so both have the same conditions. Run it on an idle
+computer before a change that could make something slower; a difference only counts if nearly all
+rounds agree.
+
+```bash
+git worktree add ../fylvo-old main && (cd ../fylvo-old && scripts/build.sh)
+scripts/build.sh
+cd frontend && node scripts/compare.mjs ../../fylvo-old/release/fylvo-linux-amd64 ../release/fylvo-linux-amd64
+```
+
+`frontend/scripts/perf.mjs` measures one server: sizes of the first load, scrolling and memory with
+thousands of files.
+
+## Security scan
+
+Once a week the CI looks for known security problems in the dependencies. The result is in the
+summary of the run. `scripts/security/scan.mjs` does the same here; `scripts/security/ignore.txt`
+lists what does not concern Fylvo, each with a reason and a last day.
+
 ## Connected storages without an account at a provider
 
 To work on connected storages (Google Drive, OneDrive) in the web app or a phone app, the
@@ -78,5 +115,8 @@ its own, before an ordinary build runs on the same data.
 ## Pull requests
 
 - One change per pull request, with a short description of what and why.
+- Larger changes are split into small pull requests that each build and pass the tests. The guide
+  value is 400 changed lines without generated files, tests and texts; the CI only warns above it
+  (`scripts/pr-size.sh origin/main` tells the number).
 - Tests for new logic; `go test` and `npx tsc --noEmit` in `frontend/` pass.
 - Code and comments in English, simple and short.

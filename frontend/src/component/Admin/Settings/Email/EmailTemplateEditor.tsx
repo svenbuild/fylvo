@@ -20,7 +20,7 @@ import Add from "../../../Icons/Add";
 import DraggableDialog from "../../../Dialogs/DraggableDialog.tsx";
 import { SquareMenuItem } from "../../../FileManager/ContextMenu/ContextMenu.tsx";
 import SettingForm from "../../../Pages/Setting/SettingForm.tsx";
-import MagicVarDialog from "../../Common/MagicVarDialog.tsx";
+import MagicVarDialog, { MagicVar } from "../../Common/MagicVarDialog.tsx";
 import { NoMarginHelperText } from "../Settings.tsx";
 
 const MonacoEditor = lazy(() => import("../../../Viewers/CodeViewer/MonacoEditor.tsx"));
@@ -32,13 +32,18 @@ interface TemplateItem {
 }
 
 interface EmailTemplateEditorProps {
+  templateType: string;
   value: string;
   onChange: (value: string) => void;
-  templateType: string;
   magicVars: MagicVar[];
 }
 
-const EmailTemplateEditor: React.FC<EmailTemplateEditorProps> = ({ value, onChange, templateType, magicVars }) => {
+const EmailTemplateEditor: React.FC<EmailTemplateEditorProps> = ({
+  value,
+  onChange,
+  templateType: _templateType,
+  magicVars,
+}) => {
   const theme = useTheme();
   const { t } = useTranslation("dashboard");
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
@@ -79,7 +84,7 @@ const EmailTemplateEditor: React.FC<EmailTemplateEditorProps> = ({ value, onChan
     }
   }, [templates, onChange]);
 
-  const handleTabChange = (event: React.SyntheticEvent, newValue: number) => {
+  const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
     setCurrentTab(newValue);
   };
 

@@ -2093,7 +2093,7 @@ export function getOauthAppRegistration(app_id: string): ThunkResponse<AppRegist
 export function sendConsentOauthApp(args: GrantService): ThunkResponse<GrantResponse> {
   return async (dispatch, _getState) => {
     return await dispatch(
-      send(`/session/oauth/consent`, { method: "POST", data: args }, { bypassSnackbar: (e) => true, ...defaultOpts }),
+      send(`/session/oauth/consent`, { method: "POST", data: args }, { bypassSnackbar: (_e) => true, ...defaultOpts }),
     );
   };
 }

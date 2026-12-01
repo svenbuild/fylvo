@@ -23,7 +23,8 @@ export interface Task {
   policy: StoragePolicy;
   dst: string;
   file: File;
-  blob: Blob;
+  // Set when the upload starts.
+  blob?: Blob;
   child?: Task[];
   session?: UploadCredential;
   chunkProgress: ChunkProgress[];

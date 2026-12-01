@@ -16,7 +16,14 @@ interface DirectLinkItemProps {
 }
 
 const DirectLinkItem = memo(
-  ({ target, index, displayLink, displayName, showDisplayName, relativePathPlaceholder }: DirectLinkItemProps) => {
+  ({
+    target: _target,
+    index: _index,
+    displayLink,
+    displayName,
+    showDisplayName,
+    relativePathPlaceholder: _relativePathPlaceholder,
+  }: DirectLinkItemProps) => {
     const { t } = useTranslation();
     const handleCopy = useCallback(() => {
       copyToClipboard(displayLink);

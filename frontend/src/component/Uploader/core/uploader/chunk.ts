@@ -267,7 +267,7 @@ export default abstract class Chunk extends Base {
   }
 
   private initBeforeUploadChunks() {
-    this.chunks = utils.getChunks(this.task.blob, this.task.session?.chunk_size);
+    this.chunks = utils.getChunks(this.task.blob!, this.task.session?.chunk_size);
     const cachedInfo = utils.getResumeCtx(this.task, this.logger);
     if (cachedInfo == null) {
       this.task.chunkProgress = this.chunks.map(
