@@ -282,11 +282,19 @@ addresses.
 An admin switches it on under File system, Full-text search. Fylvo then reads text files, web
 pages, PDFs and documents of Office and LibreOffice on local storage in the background, one after
 the other, and everybody finds their own files by what is in them. Encrypted files and scanned
-pictures are left out, and of a long document the first 512 KB of text count. It needs SQLite as
-the database, which is the default; with another one, Meilisearch and Tika can be set up instead.
+pictures are left out, so are PDFs, web pages and office documents above 32 MB. Of a long text the
+first 512 KB count. It needs SQLite as the database, which is the default; with another one,
+Meilisearch and Tika can be set up instead.
+
+Symbolic links are not followed: the folder of the storage (the part of its naming rule before the
+first variable) may be one, the folders in it may not. Of files that were imported from elsewhere no
+folder in the path may be one. Other files are stored and found by name as before. Fylvo needs the
+right to list each of these folders.
 
 The index is in `data/search-index`, apart from the database, and needs about four times as much space as
 the text in the files. It holds that text, so protect it like the files. A backup does not need it
 (the one of step 3 leaves it out, and the folder is marked with `CACHEDIR.TAG`): if it is missing or
-broken, Fylvo makes it again. Indexing stops while less than 1 GB of disk space is free. Switching
-the search off deletes the index.
+broken, Fylvo makes it again, also when it finds the damage later. Indexing stops while less than
+1 GB of disk space is free, and for 15 minutes at a time when a storage does not answer. The text of a
+deleted file leaves the index within about 15 minutes, not while indexing is paused. Switching the
+search off deletes the index.
