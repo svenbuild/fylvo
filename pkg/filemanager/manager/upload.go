@@ -112,8 +112,16 @@ func (m *manager) CreateUploadSession(ctx context.Context, req *fs.UploadRequest
 
 	if uploadSession == nil {
 		// If upload session not specified, invoke DBFS to create one
-		sessionID := uuid.Must(uuid.NewV4()).String()
-		req.Props.UploadSessionID = sessionID
+		// Fylvo: under the id the client chose, if it is one.
+		if id, ok := parseUploadID(req.Props.UploadSessionID); ok {
+			release, err := m.reserveUploadID(id)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { release(uploadSession != nil) }()
+		} else {
+			req.Props.UploadSessionID = uuid.Must(uuid.NewV4()).String()
+		}
 		ttl := m.settings.UploadSessionTTL(ctx)
 		req.Props.ExpireAt = time.Now().Add(ttl)
 
@@ -315,6 +323,13 @@ func (m *manager) MarkChunkUploaded(ctx context.Context, session *fs.UploadSessi
 }
 
 func (m *manager) CancelUploadSession(ctx context.Context, path *fs.URI, sessionID string) error {
+	// Fylvo: from here on no upload can start under this id.
+	if !m.stateless {
+		if err := retireUploadID(ctx, sessionID); err != nil {
+			return err
+		}
+	}
+
 	// Get upload session
 	var session *fs.UploadSession
 	sessionRaw, ok := m.kv.Get(UploadSessionCachePrefix + sessionID)
