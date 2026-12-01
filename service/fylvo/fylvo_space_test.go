@@ -3,10 +3,12 @@ package fylvo
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
+	"github.com/cloudreve/Cloudreve/v4/ent/file"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
@@ -53,6 +55,19 @@ func (e *spaceEnv) file(parent *ent.File, name string, sizes ...int64) *ent.File
 		f = f.Update().SetPrimaryEntity(e.entity(f, size, types.EntityTypeVersion).ID).SetSize(size).SaveX(e.ctx)
 	}
 	return f
+}
+
+// onFiles calls fn after each query for files, with what it found.
+func (e *spaceEnv) onFiles(fn func([]*ent.File)) {
+	e.client.File.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			v, err := next.Query(ctx, q)
+			if files, ok := v.([]*ent.File); ok {
+				fn(files)
+			}
+			return v, err
+		})
+	}))
 }
 
 func (e *spaceEnv) id(f *ent.File) string {
@@ -222,26 +237,86 @@ func TestSpaceEndsWhenNobodyAsks(t *testing.T) {
 		return spaceSlots[e.owner.ID]
 	}
 	var slot *spaceSlot
+	var queries atomic.Int32
+	e.onFiles(func([]*ent.File) { queries.Add(1) })
 	func() {
 		spaceTurn.Lock()
 		defer spaceTurn.Unlock()
-		spaceBusy = spaceWork // the next step pauses, and looks whether somebody asks
 		slot = ask()
 		require.Same(t, slot, ask())
 		time.Sleep(2 * spaceLeft)
+		queries.Store(0)
 	}()
 	<-slot.done
 	require.ErrorIs(t, slot.err, context.Canceled)
+	require.Zero(t, queries.Load(), "after it waited for another count")
+
+	// Also when the server stops.
+	server, stop := spaceServer, stopSpace
+	defer func() { spaceServer, stopSpace = server, stop }()
+	spaceServer, stopSpace = context.WithCancel(e.ctx)
+	spaceWait, spaceLeft = wait, left
+	StopSpace()
+	_, err := (&SpaceService{}).Get(e.as(e.owner))
+	require.Error(t, err)
+	require.Zero(t, queries.Load())
+	spaceServer, stopSpace = server, stop
 
 	// The next one starts anew.
 	spaceWait, spaceLeft = wait, left
 	require.Len(t, e.get().Files, 3*inventory.SpaceStep)
 }
 
+// A file that is moved while it counts counts once.
+func TestSpaceMovedMeanwhile(t *testing.T) {
+	e := newSpaceEnv(t)
+	later := e.folder(e.root, "a")
+	f := e.file(e.folder(e.root, "b"), "a.txt", 5)
+	moves := 0
+	e.onFiles(func(files []*ent.File) {
+		if moves == 0 && lo.ContainsBy(files, func(found *ent.File) bool { return found.ID == f.ID && found.Name != "" }) {
+			moves++
+			f.Update().SetParent(later).ExecX(e.ctx)
+		}
+	})
+	e.client.User.UpdateOneID(e.owner.ID).SetStorage(5).ExecX(e.ctx)
+	res, err := (&SpaceService{}).Get(e.as(e.owner))
+	require.NoError(t, err)
+	require.Equal(t, 1, moves)
+	e.requireParts(res, map[string]SpacePart{"document": {Size: 5, Files: 2}})
+}
+
+// What others have in the trash is read up to a limit; own entries do not count for it.
+func TestSpaceTrashLimit(t *testing.T) {
+	e := newSpaceEnv(t)
+	limit := spaceForeign
+	t.Cleanup(func() { spaceForeign = limit })
+	spaceForeign = 3 * inventory.SpaceStep
+	trash := func(u *ent.User, n int) {
+		for range n {
+			e.client.File.Create().SetName(uuid.Must(uuid.NewV4()).String()).SetType(int(types.FileTypeFile)).
+				SetOwnerID(u.ID).SaveX(e.ctx)
+		}
+	}
+	trash(e.owner, 10*inventory.SpaceStep)
+	res := e.get()
+	require.False(t, res.TrashPartial)
+	require.Equal(t, 10*inventory.SpaceStep, res.Parts[len(spaceParts)-1].Files)
+
+	queries := 0
+	e.onFiles(func([]*ent.File) { queries++ })
+	e.client.File.Delete().Where(file.FileChildrenIsNil(), file.NameNEQ("")).ExecX(e.ctx)
+	trash(e.outsider, 30*inventory.SpaceStep)
+	res, err := (&SpaceService{Refresh: true}).Get(e.as(e.owner))
+	require.NoError(t, err)
+	require.True(t, res.TrashPartial)
+	require.Less(t, queries, 15, "however much others have there")
+}
+
 func TestSpaceShowsADifference(t *testing.T) {
 	e := newSpaceEnv(t)
 	e.file(e.root, "a.txt", 5)
-	for counter, part := range map[int64]*SpacePart{5: nil, 12: {Kind: "uncounted", Size: 7}, 2: {Kind: "uncounted", Size: -3}} {
+	for counter, part := range map[int64]*SpacePart{5: nil, 12: {Kind: "uncounted", Size: 7}, 2: nil} {
 		e.client.User.UpdateOneID(e.owner.ID).SetStorage(counter).ExecX(e.ctx)
 		res, err := (&SpaceService{Refresh: true}).Get(e.as(e.owner))
 		require.NoError(t, err)
@@ -251,5 +326,9 @@ func TestSpaceShowsADifference(t *testing.T) {
 		} else {
 			require.Equal(t, *part, last)
 		}
+		// More than is used was counted while something changed: not kept.
+		spaceMu.Lock()
+		require.Equal(t, counter >= 5, spaceSlots[e.owner.ID] != nil)
+		spaceMu.Unlock()
 	}
 }

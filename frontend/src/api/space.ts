@@ -18,6 +18,8 @@ export interface SpaceItem extends Pick<FileResponse, "id" | "name" | "path" | "
 export interface SpaceResponse extends Record<SpaceList, SpaceItem[]> {
   // Not there yet, to be asked again.
   counting?: boolean;
+  // Not all of the trash was read.
+  trash_partial?: boolean;
   calculated_at: string;
   used: number;
   // They add up to what is used.

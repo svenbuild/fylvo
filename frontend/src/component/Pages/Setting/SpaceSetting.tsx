@@ -53,9 +53,6 @@ const labels: Record<string, string> = {
 
 const categories = ["image", "video", "audio", "document"];
 
-// Also what is less than nothing: the difference to the used capacity can be.
-const signedSize = (size: number) => (size < 0 ? "-" : "") + sizeToString(Math.abs(size));
-
 // Where the folder of the entry is, for people.
 const folderOf = (item: SpaceItem) => new CrUri(item.path).parent();
 
@@ -101,8 +98,9 @@ const SpaceSetting = () => {
 
   const open = (path: string) => dispatch(navigateToPath(FileManagerIndex.main, path));
 
-  const parts = data?.parts.filter((p) => p.size != 0 || p.files > 0) ?? [];
-  const sum = parts.reduce((total, p) => total + Math.max(p.size, 0), 0);
+  const parts =
+    data?.parts.filter((p) => p.size != 0 || p.files > 0 || (p.kind == "trash" && data.trash_partial)) ?? [];
+  const sum = parts.reduce((total, p) => total + p.size, 0);
   const label = (kind: string) => t(labels[kind] ?? `space.${kind}`);
 
   return (
@@ -154,6 +152,11 @@ const SpaceSetting = () => {
                 ) : (
                   label(p.kind)
                 )}
+                {p.kind == "trash" && data?.trash_partial && (
+                  <Typography component="span" variant="caption" color="text.secondary">
+                    {" · " + t("space.trashPartial")}
+                  </Typography>
+                )}
                 {p.files > 0 && (
                   <Typography component="span" variant="caption" color="text.secondary">
                     {" · " + t("space.files", { count: p.files })}
@@ -161,7 +164,7 @@ const SpaceSetting = () => {
                 )}
               </Typography>
               <Typography variant="body2" sx={{ fontVariantNumeric: "tabular-nums", minWidth: 76, textAlign: "right" }}>
-                {signedSize(p.size)}
+                {sizeToString(p.size)}
               </Typography>
             </Box>
           ))}

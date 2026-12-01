@@ -1139,6 +1139,7 @@
     "versions": "Ältere Versionen",
     "previews": "Vorschaubilder",
     "uploads": "Unfertige Uploads",
+    "trashPartial": "nicht vollständig gezählt",
     "uncounted": "Unterschied zum belegten Speicherplatz",
     "files_one": "{{count}} Datei",
     "files_other": "{{count}} Dateien",

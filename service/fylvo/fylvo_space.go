@@ -50,6 +50,8 @@ var (
 	spaceWait = 5 * time.Second
 	// spaceLeft is how long after the last request a count goes on.
 	spaceLeft = 15 * time.Second
+	// spaceForeign is how many entries of others one count reads in the trash, which has all accounts.
+	spaceForeign = 20000
 
 	spaceCategories = []setting.SearchCategory{setting.CategoryImage, setting.CategoryVideo, setting.CategoryAudio,
 		setting.CategoryDocument}
@@ -82,7 +84,9 @@ type (
 
 	SpaceResponse struct {
 		// Counting tells to ask again; the rest is not there yet.
-		Counting     bool        `json:"counting,omitempty"`
+		Counting bool `json:"counting,omitempty"`
+		// TrashPartial tells that not all of the trash was read.
+		TrashPartial bool        `json:"trash_partial,omitempty"`
 		CalculatedAt time.Time   `json:"calculated_at"`
 		Used         int64       `json:"used"`
 		Parts        []SpacePart `json:"parts"`
@@ -136,7 +140,14 @@ var (
 	spaceTurn sync.Mutex
 	// spaceBusy is the work since the last pause, guarded by spaceTurn.
 	spaceBusy time.Duration
+
+	spaceServer, stopSpace = context.WithCancel(context.Background())
 )
+
+// StopSpace ends all counts, as the server stops.
+func StopSpace() {
+	stopSpace()
+}
 
 // Get returns the kept result, or counts.
 func (s *SpaceService) Get(c *gin.Context) (*SpaceResponse, error) {
@@ -183,6 +194,7 @@ func (s *spaceSlot) drop(owner int) {
 }
 
 func (s *spaceSlot) run(dep dependency.Dep, u *ent.User, kinds map[string]string) {
+	over := false // more than used: what moved or went meanwhile
 	defer func() {
 		if r := recover(); r != nil {
 			s.err = fmt.Errorf("panic: %v", r)
@@ -192,7 +204,7 @@ func (s *spaceSlot) run(dep dependency.Dep, u *ent.User, kinds map[string]string
 			defer spaceMu.Unlock()
 			s.drop(u.ID)
 		}
-		if s.err != nil {
+		if s.err != nil || over {
 			forget()
 		} else {
 			time.AfterFunc(spaceKeep, forget)
@@ -208,16 +220,24 @@ func (s *spaceSlot) run(dep dependency.Dep, u *ent.User, kinds map[string]string
 	count.goOn = func() error {
 		spaceMu.Lock()
 		defer spaceMu.Unlock()
+		if err := spaceServer.Err(); err != nil {
+			return err
+		}
 		if time.Now().After(s.wanted) {
 			s.drop(u.ID)
 			return context.Canceled
 		}
 		return nil
 	}
-	s.res, s.err = count.run(context.Background(), dep)
+	s.res, over, s.err = count.run(spaceServer, dep)
 }
 
-func (c *spaceCount) run(ctx context.Context, dep dependency.Dep) (*SpaceResponse, error) {
+// run returns the result, and whether it adds up to more than is used.
+func (c *spaceCount) run(ctx context.Context, dep dependency.Dep) (*SpaceResponse, bool, error) {
+	if err := c.goOn(); err != nil {
+		return nil, false, err
+	}
+	foreign, partial := 0, false
 	// Folders are read one after the other; those found wait in the stack.
 	stack := []*spaceFolder{{trashed: true}}
 	known := map[int]bool{}
@@ -226,7 +246,7 @@ func (c *spaceCount) run(ctx context.Context, dep dependency.Dep) (*SpaceRespons
 		stack = append(stack, &spaceFolder{id: root.ID})
 		known[root.ID] = true
 	} else if !ent.IsNotFound(err) { // an account that never had files
-		return nil, err
+		return nil, false, err
 	}
 	for len(stack) > 0 {
 		folder := stack[len(stack)-1]
@@ -234,16 +254,20 @@ func (c *spaceCount) run(ctx context.Context, dep dependency.Dep) (*SpaceRespons
 		for after := ""; ; {
 			entries, stored, err := c.step(ctx, folder.id, after)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			for _, f := range entries {
 				if f.OwnerID != c.owner.ID {
+					foreign++
 					continue
 				}
+				if known[f.ID] { // it was moved meanwhile
+					continue
+				}
+				known[f.ID] = true
 				if f.Type != int(types.FileTypeFolder) {
 					c.addFile(f, folder, stored[f.ID])
-				} else if !known[f.ID] { // it could have been moved meanwhile
-					known[f.ID] = true
+				} else {
 					child := &spaceFolder{id: f.ID, name: f.Name, parent: folder, trashed: folder.trashed}
 					stack = append(stack, child)
 					if !child.trashed {
@@ -254,21 +278,28 @@ func (c *spaceCount) run(ctx context.Context, dep dependency.Dep) (*SpaceRespons
 			if len(entries) < inventory.SpaceStep {
 				break
 			}
+			if folder.id == 0 && foreign >= spaceForeign {
+				partial = true
+				break
+			}
 			after = entries[len(entries)-1].Name
 		}
 	}
 
+	if err := c.goOn(); err != nil {
+		return nil, false, err
+	}
 	u, err := dep.UserClient().GetByID(ctx, c.owner.ID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	res := &SpaceResponse{CalculatedAt: time.Now(), Used: u.Storage}
+	res := &SpaceResponse{TrashPartial: partial, CalculatedAt: time.Now(), Used: u.Storage}
 	uncounted := u.Storage
 	for _, kind := range spaceParts {
 		uncounted -= c.parts[kind].Size
 		res.Parts = append(res.Parts, *c.parts[kind])
 	}
-	if uncounted != 0 {
+	if uncounted > 0 {
 		res.Parts = append(res.Parts, SpacePart{Kind: spaceUncounted, Size: uncounted})
 	}
 	var folders []spaceEntry
@@ -281,13 +312,16 @@ func (c *spaceCount) run(ctx context.Context, dep dependency.Dep) (*SpaceRespons
 	res.Folders = spaceItems(hasher, folders)
 	res.Files = spaceItems(hasher, c.files)
 	res.Versions = spaceItems(hasher, c.versions)
-	return res, nil
+	return res, uncounted < 0, nil
 }
 
 // step reads some entries of a folder and then, now and then, leaves the database alone.
 func (c *spaceCount) step(ctx context.Context, folder int, after string) ([]*ent.File, map[int][]*ent.Entity, error) {
 	spaceTurn.Lock()
 	defer spaceTurn.Unlock()
+	if err := c.goOn(); err != nil {
+		return nil, nil, err
+	}
 	start := time.Now()
 	entries, err := inventory.SpaceChildren(ctx, c.client, folder, after)
 	if err != nil {
@@ -298,17 +332,26 @@ func (c *spaceCount) step(ctx context.Context, folder int, after string) ([]*ent
 	})
 	var stored map[int][]*ent.Entity
 	if len(files) > 0 {
+		if err := c.goOn(); err != nil {
+			return nil, nil, err
+		}
 		if stored, err = inventory.SpaceEntities(ctx, c.client, files); err != nil {
 			return nil, nil, err
 		}
 	}
 	spaceBusy += time.Since(start)
 	if spaceBusy >= spaceWork {
-		time.Sleep(spacePause * spaceBusy)
+		if err := c.goOn(); err != nil {
+			return nil, nil, err
+		}
+		select {
+		case <-time.After(spacePause * spaceBusy):
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
 		spaceBusy = 0
-		err = c.goOn()
 	}
-	return entries, stored, err
+	return entries, stored, nil
 }
 
 // spaceKinds returns the kind of each file extension: the categories of the sidebar, so that both
