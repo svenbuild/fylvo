@@ -34,6 +34,12 @@ type (
 		Previous            string            `json:"previous" form:"previous"`
 		// Fylvo: fail with 40904 instead of creating the file when there is none to replace.
 		PreviousRequired bool `json:"previous_required" form:"previous_required"`
+		// Fylvo: the id the session gets, chosen by the client: a new random v4 UUID (lower case, with
+		// dashes) for every request, so that the client can cancel the upload (DELETE /file/upload) even
+		// if the answer gets lost. Refused with 409 if the id is in use or was used, whoever by. Anything
+		// else than such a UUID is ignored and the server makes the id, as without this field. Older
+		// servers and connected storages always do, so the id in the answer is the one to go on with.
+		SessionID string `json:"session_id"`
 	}
 )
 
@@ -77,6 +83,7 @@ func (service *CreateUploadSessionService) Create(c context.Context) (*UploadSes
 			Uri:  uri,
 			Size: service.Size,
 
+			UploadSessionID:        service.SessionID,
 			PreviousVersion:        service.Previous,
 			PreviousRequired:       service.PreviousRequired,
 			MimeType:               service.MimeType,
