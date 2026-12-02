@@ -983,7 +983,8 @@ mod tests {
         let secs = |path| automatic_retry_after(path).as_secs_f64().ceil() as u64;
         let offline = || anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::TimedOut));
         // Paths of this system: on Windows the folder test compares with its own separator.
-        let root = std::env::temp_dir();
+        // (temp_dir() ends in a separator on Windows, a sync folder never does.)
+        let root = std::env::temp_dir().join("fylvo-test");
         let path = &root.join("fylvo-test-backoff");
         for wait in [60, 120, 300, 600, 1800, 1800] {
             note_failure(path, &offline(), false);
