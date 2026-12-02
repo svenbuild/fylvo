@@ -23,6 +23,7 @@ import (
 
 const (
 	ogStatusInvalidLink = "Invalid Link"
+	ogStatusPassword    = "Password required"
 )
 
 type ogData struct {
@@ -160,6 +161,12 @@ func renderShareOGPage(c *gin.Context, dep dependency.Dep, id, password string) 
 		} else {
 			data.Description = ogStatusInvalidLink
 		}
+		return renderOGHTML(data)
+	}
+
+	// Fylvo: a link with a password tells nothing of its content before the password is given.
+	if !shareInfo.Unlocked {
+		data.Description = ogStatusPassword
 		return renderOGHTML(data)
 	}
 
