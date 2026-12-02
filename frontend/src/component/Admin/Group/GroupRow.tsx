@@ -172,7 +172,12 @@ const GroupRow = ({ group, loading, onDelete }: GroupRowProps) => {
             shows no tip, hence the span). */}
         <Tooltip title={(group?.id ?? 0) <= 3 ? t("group.sysGroupNoDelete") : ""}>
           <span>
-            <IconButton size="small" onClick={onDeleteClick} disabled={deleteLoading || (group?.id ?? 0) <= 3}>
+            <IconButton
+              size="small"
+              onClick={onDeleteClick}
+              disabled={deleteLoading || (group?.id ?? 0) <= 3}
+              aria-label={t("application:fileManager.delete")}
+            >
               <Delete fontSize="small" />
             </IconButton>
           </span>
