@@ -124,7 +124,8 @@ export class Account {
 
 // Where a visible text is: in the file view (not in the side bar), or in the given elements. "free": nothing covers it.
 const findText = (text, scope) => {
-  for (const root of scope ? document.querySelectorAll(scope) : [document.body]) {
+  // While a new page loads there is no body yet.
+  for (const root of scope ? document.querySelectorAll(scope) : [document.body].filter(Boolean)) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let t; (t = walker.nextNode()); ) {
       const parent = t.parentElement;
