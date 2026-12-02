@@ -130,7 +130,7 @@ const DraggableDialog = (props: DraggableDialogProps) => {
         <Box>
           <StyledDialogTitle sx={{ px: "16px", py: "10px" }} moveable id="draggable-dialog-title">
             <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>{props.title}</Box>
-            <IconButton disabled={props.loading} onClick={onClose}>
+            <IconButton disabled={props.loading} onClick={onClose} aria-label={t("common:close")}>
               <Dismiss fontSize={"small"} />
             </IconButton>
           </StyledDialogTitle>
