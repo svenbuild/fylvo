@@ -37,6 +37,8 @@ pub(crate) struct Inner {
     /// The answer to a client that listens for events.
     pub resumed: bool,
     pub streams: Vec<UnboundedSender<Event>>,
+    /// No keep-alive goes out: a dead line.
+    pub silent: bool,
     /// By name.
     pub files: BTreeMap<String, FakeFile>,
     /// Deleted files, by name.
@@ -229,6 +231,16 @@ async fn events(State(server): Shared) -> Response {
     let (stream, received) = tokio::sync::mpsc::unbounded_channel();
     let answer = Event::default().event(if inner.resumed { "resumed" } else { "subscribed" }).data("x");
     let _ = stream.send(answer);
+    let (keep_alive, shared) = (stream.downgrade(), server.clone());
+    tokio::spawn(async move {
+        while let Some(stream) = keep_alive.upgrade() {
+            if !shared.lock().silent {
+                let _ = stream.send(Event::default().event("keep-alive").data("x"));
+            }
+            drop(stream);
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    });
     inner.streams.push(stream);
     Sse::new(futures::stream::unfold(received, |mut received| async move {
         received.recv().await.map(|event| (Ok::<_, std::convert::Infallible>(event), received))

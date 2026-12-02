@@ -870,3 +870,19 @@ async fn only_the_start_compares_everything() {
         assert_eq!(d.requests("list"), lists, "{resumed}");
     }
 }
+
+/// Fylvo: what the server sent into a stream that went silent can be lost, and the server cannot
+/// know it: the line was quiet, so nothing failed there.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_silent_stream_everything_is_compared() {
+    let d = Drive::start().await;
+    d.listen(true).await;
+    wait_for("the comparison", || d.requests("list") > 0).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let events = d.requests("events");
+    d.server.lock().silent = true;
+    d.server.put("meanwhile.txt", "sent into the silent stream", "v1");
+    wait_for("the next stream", || d.requests("events") > events).await;
+    d.server.lock().silent = false;
+    wait_for("the file", || std::fs::read(d.path("meanwhile.txt")).is_ok_and(|t| t == b"sent into the silent stream")).await;
+}
