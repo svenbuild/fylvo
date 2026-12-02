@@ -982,7 +982,9 @@ mod tests {
     fn failed_uploads_wait_as_their_failure_asks_for() {
         let secs = |path| automatic_retry_after(path).as_secs_f64().ceil() as u64;
         let offline = || anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::TimedOut));
-        let path = Path::new("/tmp/fylvo-test-backoff");
+        // Paths of this system: on Windows the folder test compares with its own separator.
+        let root = std::env::temp_dir();
+        let path = &root.join("fylvo-test-backoff");
         for wait in [60, 120, 300, 600, 1800, 1800] {
             note_failure(path, &offline(), false);
             assert_eq!(secs(path), wait);
@@ -1000,7 +1002,7 @@ mod tests {
         // A sync by hand does not forget that both sides changed.
         reset_upload_failures(path, true);
         assert!(failed_recently(path), "refused, whether connected or not");
-        reset_upload_failures(Path::new("/tmp"), false);
+        reset_upload_failures(&root, false);
         assert!(refused_as_conflict(path) && !failed_recently(path));
         // Never at once in a loop.
         assert_eq!(secs(path), 60);
@@ -1008,7 +1010,7 @@ mod tests {
         assert!(!refused_as_conflict(path));
         // The connection is back: the next pass takes it, and if it is not, waits go on growing.
         note_failure(path, &offline(), false);
-        reset_upload_failures(Path::new("/tmp"), true);
+        reset_upload_failures(&root, true);
         assert!(!failed_recently(path));
         note_failure(path, &offline(), false);
         assert_eq!(secs(path), 120);
