@@ -1,4 +1,4 @@
-import { Button } from "@mui/material";
+import { Button, IconButton, Tooltip, useMediaQuery } from "@mui/material";
 import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getFileList } from "../../../api/api.ts";
@@ -20,12 +20,20 @@ const ShareDownloadAll = () => {
   const list = useAppSelector((state) => state.fileManager[fmIndex].list);
   // While another folder loads, list is still the one before.
   const listLoading = useAppSelector((state) => state.fileManager[fmIndex].loading);
+  // After a folder failed to open, list is still the one before.
+  const listError = useAppSelector((state) => state.fileManager[fmIndex].error);
+  const path = useAppSelector((state) => state.fileManager[fmIndex].path);
+  // Room for the label besides the folder name.
+  const narrow = useMediaQuery("(max-width: 359.95px)");
   const [loading, setLoading] = useState(false);
   const folder = list?.parent;
   if (
     fmIndex != FileManagerIndex.main ||
     fs != Filesystem.share ||
     !folder ||
+    listError ||
+    // A search shows some of the folder, the button would download all of it.
+    (path && new CrUri(path).is_search()) ||
     list.single_file_view ||
     !new Boolset(list.props.capability).enabled(NavigatorCapability.download_file) ||
     (!list.files.length && !list.pagination.next_token)
@@ -63,6 +71,24 @@ const ShareDownloadAll = () => {
       setLoading(false);
     }
   };
+  const label = t("application:share.downloadAll");
+  if (narrow) {
+    return (
+      <Tooltip title={label}>
+        <span>
+          <IconButton
+            aria-label={label}
+            color="primary"
+            size="small"
+            disabled={loading || listLoading}
+            onClick={download}
+          >
+            <Download fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+    );
+  }
   return (
     <Button
       variant="contained"
@@ -73,7 +99,7 @@ const ShareDownloadAll = () => {
       onClick={download}
       sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
     >
-      {t("application:share.downloadAll")}
+      {label}
     </Button>
   );
 };
