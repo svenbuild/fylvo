@@ -3,15 +3,59 @@ package inventory
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/entity"
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
 )
 
-// SpaceStep is how many entries one statement reads for "What needs space?". Small: with SQLite all
-// requests share one connection, and each statement holds up everybody.
-const SpaceStep = 10
+// SpaceStep is how many entries one statement reads for "What needs space?". With SQLite it reads
+// through a connection of its own (SpaceReader), and else the connections are many.
+const SpaceStep = 100
+
+// SpaceReader opens a read-only connection of its own to the SQLite file of client, so that a count
+// does not hold up the requests, which all share the one connection of client. With the write-ahead
+// log it reads beside them. Nil, without an error, when client is no SQLite file.
+func SpaceReader(ctx context.Context, client *ent.Client) (*ent.Client, error) {
+	rows, err := client.QueryContext(ctx, "PRAGMA database_list")
+	if err != nil {
+		return nil, nil // not SQLite
+	}
+	defer rows.Close()
+	file := ""
+	for rows.Next() {
+		var seq int
+		var name, path string
+		if err := rows.Scan(&seq, &name, &path); err != nil {
+			return nil, err
+		}
+		if name == "main" {
+			file = path
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if file == "" { // in memory
+		return nil, nil
+	}
+	escape := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
+	driver, err := sql.Open("sqlite3", "file:"+escape.Replace(file)+"?mode=ro")
+	if err != nil {
+		return nil, err
+	}
+	db := driver.DB()
+	db.SetMaxOpenConns(1)
+	db.SetConnMaxLifetime(time.Hour)
+	if err := db.PingContext(ctx); err != nil {
+		_ = driver.Close()
+		return nil, err
+	}
+	return ent.NewClient(ent.Driver(driver)), nil
+}
 
 // SpaceChildren returns the first entries of a folder with a name above after, with all that counts
 // towards the capacity. Folder 0 is the trash of all accounts.
