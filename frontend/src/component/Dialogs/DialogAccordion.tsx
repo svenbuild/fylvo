@@ -54,7 +54,14 @@ const DialogAccordion = (props: DialogAccordionProps) => {
     <Box>
       <Accordion expanded={expanded} onChange={handleChange}>
         <AccordionSummary aria-controls="panel1d-content" id="panel1d-header">
-          <SummaryButton fullWidth startIcon={<CaretDownIcon expanded={expanded} />}>
+          {/* Not a second button inside the summary, which is the button already. */}
+          <SummaryButton
+            component="span"
+            role="none"
+            tabIndex={-1}
+            fullWidth
+            startIcon={<CaretDownIcon expanded={expanded} />}
+          >
             {props.title}
           </SummaryButton>
         </AccordionSummary>
