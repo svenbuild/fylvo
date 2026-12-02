@@ -812,6 +812,7 @@
     "cannotUploadHere": "No se puede subir nada a esta carpeta."
   },
   "share": {
+    "downloadAll": "Descargar todo",
     "uploadBadge": "Subida",
     "dropBoxTitle": "Suelta archivos aquí",
     "dropBoxDes": "El contenido de esta carpeta no es visible para los visitantes. Los archivos subidos llegan al propietario.",

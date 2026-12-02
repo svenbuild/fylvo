@@ -815,6 +815,7 @@
     "cannotUploadHere": "Non è possibile caricare nulla in questa cartella."
   },
   "share": {
+    "downloadAll": "Scarica tutto",
     "uploadBadge": "Caricamento",
     "dropBoxTitle": "Trascina qui i file",
     "dropBoxDes": "Il contenuto di questa cartella non è visibile ai visitatori. I file caricati arrivano al proprietario.",

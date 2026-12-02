@@ -4,6 +4,7 @@ import TopActions from "./TopActions.tsx";
 import { RadiusFrame } from "../../Frame/RadiusFrame.tsx";
 import TopActionsSecondary from "./TopActionsSecondary.tsx";
 import { SearchIndicator } from "../Search/SearchIndicator.tsx";
+import ShareDownloadAll from "./ShareDownloadAll.tsx";
 
 const NavHeader = () => {
   const theme = useTheme();
@@ -35,6 +36,7 @@ const NavHeader = () => {
         <Breadcrumb />
         <SearchIndicator />
       </RadiusFrame>
+      <ShareDownloadAll />
       {!isMobile && (
         <TopActionsSecondary />
       )}
