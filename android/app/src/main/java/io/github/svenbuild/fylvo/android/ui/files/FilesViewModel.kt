@@ -214,7 +214,7 @@ class FilesViewModel(
                 ) {
                     val page = list(uri, res.pagination.nextToken, MAX_PAGE_SIZE)
                     page.files.mapTo(ids) { it.id }
-                    res = res.copy(files = res.files + page.files, pagination = page.pagination)
+                    res = res.copy(files = (res.files + page.files).distinctBy(::fileKey), pagination = page.pagination)
                 }
                 // The user may have moved on while this was in flight, or a newer refresh started.
                 if (_state.value.currentUri != uri || generation != refreshGeneration) return@launch
@@ -308,7 +308,8 @@ class FilesViewModel(
                     refresh()
                     return@launch
                 }
-                val files = sortFiles(_state.value.files + res.files, shownView)
+                // Fylvo: a row that moved over a page border during paging comes twice; the list needs each once.
+                val files = sortFiles((_state.value.files + res.files).distinctBy(::fileKey), shownView)
                 listingCache[uri] = Listing(files, res.pagination.nextToken, _state.value.view.sort, shownView, _state.value.parent, _state.value.connected)
                 listedRows[uri] = files.size
                 _state.value = _state.value.copy(
