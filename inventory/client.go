@@ -107,6 +107,8 @@ func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client,
 
 		switch confDBType {
 		case conf.SQLiteDB:
+			// Fylvo: the database is opened before anything else made the data folder (as 1.2.0 did).
+			util.DataPath("")
 			dbFile := util.RelativePath(dbConfig.DBFile)
 			l.Info("Connect to SQLite database %q.", dbFile)
 			client, err = sql.Open("sqlite3", util.RelativePath(dbConfig.DBFile))

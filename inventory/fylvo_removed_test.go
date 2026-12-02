@@ -143,3 +143,11 @@ func TestOtherNodesAreRefused(t *testing.T) {
 	require.ErrorContains(t, open(t, slave(false), ""), "my node")
 	require.NoError(t, open(t, slave(true), ""))
 }
+
+// With -w in an empty folder the data folder is made, as before.
+func TestTheDataFolderIsMadeFirst(t *testing.T) {
+	t.Chdir(t.TempDir())
+	util.UseWorkingDir = true
+	t.Cleanup(func() { util.UseWorkingDir = false })
+	require.NoError(t, open(t, "data/fylvo.db", ""))
+}
