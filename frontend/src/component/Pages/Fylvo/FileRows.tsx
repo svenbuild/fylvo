@@ -81,37 +81,44 @@ const FileRows = ({ files, onUnstar }: FileRowsProps) => {
             "&:hover": { backgroundColor: (theme) => hoverSurface(theme) },
           }}
         >
-          <ButtonBase
-            component="div"
-            onClick={() => dispatch(openListedFile(file))}
-            sx={{
-              flexGrow: 1,
-              minWidth: 0,
-              justifyContent: "flex-start",
-              gap: 1,
-              px: 1.5,
-              py: 0.75,
-              textAlign: "left",
-              "@media (pointer: coarse)": { py: 1.25 },
-            }}
-          >
-            <FileIcon variant="small" file={file} sx={{ p: 0, display: "flex" }} iconProps={{ fontSize: "small" }} />
-            <Box sx={{ minWidth: 0, flexGrow: 1 }}>
-              <Typography variant="body2" noWrap>
-                {file.name}
-              </Typography>
-              <Typography variant="caption" color="text.secondary" noWrap component="div">
-                <FolderLink file={file} />
-                {file.type == FileType.file && sizeToString(file.size)}
-                {file.type == FileType.file && (
-                  <>
-                    {" · "}
-                    <TimeBadge variant="inherit" datetime={file.updated_at} />
-                  </>
-                )}
-              </Typography>
+          {/* The row button lies under the content, so the folder link is not a button inside a button. */}
+          <Box sx={{ position: "relative", flexGrow: 1, minWidth: 0 }}>
+            <ButtonBase
+              aria-label={file.name}
+              onClick={() => dispatch(openListedFile(file))}
+              sx={{ position: "absolute", inset: 0 }}
+            />
+            <Box
+              sx={{
+                position: "relative",
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                px: 1.5,
+                py: 0.75,
+                pointerEvents: "none",
+                "& button": { pointerEvents: "auto" },
+                "@media (pointer: coarse)": { py: 1.25 },
+              }}
+            >
+              <FileIcon variant="small" file={file} sx={{ p: 0, display: "flex" }} iconProps={{ fontSize: "small" }} />
+              <Box sx={{ minWidth: 0, flexGrow: 1 }}>
+                <Typography variant="body2" noWrap>
+                  {file.name}
+                </Typography>
+                <Typography variant="caption" color="text.secondary" noWrap component="div">
+                  <FolderLink file={file} />
+                  {file.type == FileType.file && sizeToString(file.size)}
+                  {file.type == FileType.file && (
+                    <>
+                      {" · "}
+                      <TimeBadge variant="inherit" datetime={file.updated_at} />
+                    </>
+                  )}
+                </Typography>
+              </Box>
             </Box>
-          </ButtonBase>
+          </Box>
           {onUnstar && (
             <Tooltip title={t("customize.unstar")}>
               <IconButton size="small" sx={{ mr: 1 }} onClick={() => onUnstar(file)}>
