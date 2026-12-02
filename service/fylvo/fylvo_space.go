@@ -164,20 +164,33 @@ func spaceClient(ctx context.Context, dep dependency.Dep) (*ent.Client, bool) {
 	}
 	spaceReaderMu.Lock()
 	defer spaceReaderMu.Unlock()
+	if ctx.Err() != nil { // the server stops
+		return db, true
+	}
 	reader, ok := spaceReaders[db]
 	if !ok {
 		var err error
 		if reader, err = inventory.SpaceReader(ctx, db); err != nil {
+			// Tried again by the next count.
 			dep.Logger().Warning("What needs space is counted through the connection of all requests: %s", err)
+			return db, true
 		}
 		spaceReaders[db] = reader
 	}
 	return cmp.Or(reader, db), reader == nil
 }
 
-// StopSpace ends all counts, as the server stops.
+// StopSpace ends all counts, as the server stops, and closes their connections before the database.
 func StopSpace() {
 	stopSpace()
+	spaceReaderMu.Lock()
+	defer spaceReaderMu.Unlock()
+	for db, reader := range spaceReaders {
+		if reader != nil {
+			_ = reader.Close()
+		}
+		delete(spaceReaders, db)
+	}
 }
 
 // Get returns the kept result, or counts.
@@ -309,7 +322,7 @@ func (c *spaceCount) run(ctx context.Context, dep dependency.Dep) (*SpaceRespons
 					}
 				}
 			}
-			if len(entries) < inventory.SpaceStep {
+			if len(entries) < c.limit() {
 				break
 			}
 			if folder.id == 0 && foreign >= spaceForeign {
@@ -357,7 +370,7 @@ func (c *spaceCount) step(ctx context.Context, folder int, after string) ([]*ent
 		return nil, nil, err
 	}
 	start := time.Now()
-	entries, err := inventory.SpaceChildren(ctx, c.client, folder, after)
+	entries, err := inventory.SpaceChildren(ctx, c.client, folder, after, c.limit())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -373,8 +386,11 @@ func (c *spaceCount) step(ctx context.Context, folder int, after string) ([]*ent
 			return nil, nil, err
 		}
 	}
+	if !c.shared {
+		return entries, stored, nil
+	}
 	spaceBusy += time.Since(start)
-	if c.shared && spaceBusy >= spaceWork {
+	if spaceBusy >= spaceWork {
 		if err := c.goOn(); err != nil {
 			return nil, nil, err
 		}
@@ -386,6 +402,14 @@ func (c *spaceCount) step(ctx context.Context, folder int, after string) ([]*ent
 		spaceBusy = 0
 	}
 	return entries, stored, nil
+}
+
+// limit is how many entries one statement reads.
+func (c *spaceCount) limit() int {
+	if c.shared {
+		return inventory.SpaceStep
+	}
+	return inventory.SpaceReaderStep
 }
 
 // spaceKinds returns the kind of each file extension: the categories of the sidebar, so that both

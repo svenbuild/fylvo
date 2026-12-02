@@ -275,7 +275,7 @@ func TestSpaceEndsWhenNobodyAsks(t *testing.T) {
 
 	// The next one starts anew.
 	spaceWait, spaceLeft = wait, left
-	require.Len(t, e.get().Files, min(3*inventory.SpaceStep, spaceTop))
+	require.Len(t, e.get().Files, 3*inventory.SpaceStep)
 }
 
 // With SQLite a count reads through a read-only connection of its own, and finds the same.
@@ -291,8 +291,19 @@ func TestSpaceOwnReader(t *testing.T) {
 	require.NotSame(t, e.client, reader)
 	again, _ := spaceClient(e.ctx, e.dep)
 	require.Same(t, reader, again, "one for each database")
-	require.Error(t, reader.File.Create().SetName("x").SetType(int(types.FileTypeFile)).SetOwnerID(e.owner.ID).Exec(e.ctx),
-		"it only reads")
+	require.ErrorContains(t, reader.File.Create().SetName("x").SetType(int(types.FileTypeFile)).SetOwnerID(e.owner.ID).
+		Exec(e.ctx), "readonly", "it only reads")
+
+	// Closed before the database as the server stops, and none opened after it.
+	server, stop := spaceServer, stopSpace
+	defer func() { spaceServer, stopSpace = server, stop }()
+	spaceServer, stopSpace = context.WithCancel(e.ctx)
+	StopSpace()
+	_, err := reader.File.Query().Count(e.ctx)
+	require.Error(t, err, "closed")
+	after, shared := spaceClient(spaceServer, e.dep)
+	require.True(t, shared)
+	require.Same(t, e.client, after)
 }
 
 // A file that is moved while it counts counts once.

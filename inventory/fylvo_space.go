@@ -12,9 +12,12 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
 )
 
-// SpaceStep is how many entries one statement reads for "What needs space?". With SQLite it reads
-// through a connection of its own (SpaceReader), and else the connections are many.
-const SpaceStep = 100
+// SpaceStep is how many entries one statement reads for "What needs space?". Small: with SQLite all
+// requests share one connection, and each statement holds up everybody.
+const SpaceStep = 10
+
+// SpaceReaderStep is the same through a connection of its own (SpaceReader), which holds up nobody.
+const SpaceReaderStep = 100
 
 // SpaceReader opens a read-only connection of its own to the SQLite file of client, so that a count
 // does not hold up the requests, which all share the one connection of client. With the write-ahead
@@ -49,7 +52,9 @@ func SpaceReader(ctx context.Context, client *ent.Client) (*ent.Client, error) {
 	}
 	db := driver.DB()
 	db.SetMaxOpenConns(1)
-	db.SetConnMaxLifetime(time.Hour)
+	// Closed when idle, so that it rarely is open when the server stops: the last connection to
+	// close writes the log back into the database file, and a read-only one cannot.
+	db.SetConnMaxIdleTime(time.Minute)
 	if err := db.PingContext(ctx); err != nil {
 		_ = driver.Close()
 		return nil, err
@@ -59,13 +64,13 @@ func SpaceReader(ctx context.Context, client *ent.Client) (*ent.Client, error) {
 
 // SpaceChildren returns the first entries of a folder with a name above after, with all that counts
 // towards the capacity. Folder 0 is the trash of all accounts.
-func SpaceChildren(ctx context.Context, client *ent.Client, folder int, after string) ([]*ent.File, error) {
+func SpaceChildren(ctx context.Context, client *ent.Client, folder int, after string, limit int) ([]*ent.File, error) {
 	parent := file.FileChildren(folder)
 	if folder == 0 {
 		parent = file.FileChildrenIsNil()
 	}
 	// Read by the unique index on folder and name, so also the order costs nothing.
-	entries, err := client.File.Query().Where(parent, file.NameGT(after)).Order(ent.Asc(file.FieldName)).Limit(SpaceStep).
+	entries, err := client.File.Query().Where(parent, file.NameGT(after)).Order(ent.Asc(file.FieldName)).Limit(limit).
 		Select(file.FieldName, file.FieldType, file.FieldOwnerID, file.FieldFileChildren, file.FieldPrimaryEntity).
 		All(ctx)
 	if err != nil {
