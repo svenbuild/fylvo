@@ -106,7 +106,9 @@ const ResponsiveTabs = <T,>({ tabs, value, onChange }: ResponsiveTabsProps<T>) =
           ))}
         {(isMobile || hideTabs) && tabs.length > 1 && (
           <>
+            {/* Inside a fragment the tab does not get the color of the tabs; the same grey as the others. */}
             <StyledTab
+              sx={{ color: "text.secondary", opacity: 1 }}
               label={
                 <Typography
                   sx={{
