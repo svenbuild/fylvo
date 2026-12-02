@@ -3,7 +3,9 @@ package fylvo
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
 	"slices"
@@ -183,14 +185,30 @@ func spaceClient(ctx context.Context, dep dependency.Dep) (*ent.Client, bool) {
 // StopSpace ends all counts, as the server stops, and closes their connections before the database.
 func StopSpace() {
 	stopSpace()
+	spaceMu.Lock()
+	running := lo.Values(spaceSlots)
+	spaceMu.Unlock()
+	// A cancelled count ends within a statement; its connection is closed only after it.
+	timeout := time.After(5 * time.Second)
+	for _, slot := range running {
+		select {
+		case <-slot.done:
+		case <-timeout:
+		}
+	}
 	spaceReaderMu.Lock()
 	defer spaceReaderMu.Unlock()
-	for db, reader := range spaceReaders {
-		if reader != nil {
-			_ = reader.Close()
-		}
-		delete(spaceReaders, db)
+	for db := range spaceReaders {
+		dropReader(db)
 	}
+}
+
+// dropReader closes the connection of the counts of db. The caller holds spaceReaderMu.
+func dropReader(db *ent.Client) {
+	if reader := spaceReaders[db]; reader != nil {
+		_ = reader.Close()
+	}
+	delete(spaceReaders, db)
 }
 
 // Get returns the kept result, or counts.
@@ -259,6 +277,14 @@ func (s *spaceSlot) run(dep dependency.Dep, u *ent.User, kinds map[string]string
 	}()
 
 	client, shared := spaceClient(spaceServer, dep)
+	defer func() {
+		// It is opened anew by the next count, or that one counts through the shared connection.
+		if s.err != nil && !shared && !errors.Is(s.err, context.Canceled) {
+			spaceReaderMu.Lock()
+			defer spaceReaderMu.Unlock()
+			dropReader(dep.DBClient())
+		}
+	}()
 	count := &spaceCount{client: client, shared: shared, owner: u, kinds: kinds, parts: map[string]*SpacePart{}}
 	for _, kind := range spaceParts {
 		count.parts[kind] = &SpacePart{Kind: kind}
@@ -377,14 +403,17 @@ func (c *spaceCount) step(ctx context.Context, folder int, after string) ([]*ent
 	files := lo.FilterMap(entries, func(f *ent.File, _ int) (int, bool) {
 		return f.ID, f.OwnerID == c.owner.ID && f.Type == int(types.FileTypeFile)
 	})
-	var stored map[int][]*ent.Entity
-	if len(files) > 0 {
+	stored := map[int][]*ent.Entity{}
+	// What is stored of 10 files at a time: a file can have many versions.
+	for _, some := range lo.Chunk(files, inventory.SpaceStep) {
 		if err := c.goOn(); err != nil {
 			return nil, nil, err
 		}
-		if stored, err = inventory.SpaceEntities(ctx, c.client, files); err != nil {
+		found, err := inventory.SpaceEntities(ctx, c.client, some)
+		if err != nil {
 			return nil, nil, err
 		}
+		maps.Copy(stored, found)
 	}
 	if !c.shared {
 		return entries, stored, nil

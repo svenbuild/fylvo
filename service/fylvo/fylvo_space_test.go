@@ -285,6 +285,12 @@ func TestSpaceOwnReader(t *testing.T) {
 	res := e.get()
 	e.requireParts(res, map[string]SpacePart{"document": {Size: 5, Files: 2}}) // with the empty Shared/doc.txt
 	require.Equal(t, []string{"cloudreve://my/b/a.txt 5"}, e.names(res.Files))
+	many := e.folder(e.root, "many")
+	for i := range 2*inventory.SpaceReaderStep + 1 {
+		e.file(many, fmt.Sprint(i, ".bin"), 1)
+	}
+	e.requireParts(e.get(), map[string]SpacePart{"document": {Size: 5, Files: 2},
+		"other": {Size: 2*inventory.SpaceReaderStep + 1, Files: 2*inventory.SpaceReaderStep + 1}})
 
 	reader, shared := spaceClient(e.ctx, e.dep)
 	require.False(t, shared)
