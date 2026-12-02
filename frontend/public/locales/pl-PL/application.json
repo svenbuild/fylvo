@@ -765,6 +765,7 @@
     "cannotUploadHere": "Do tego folderu nie można nic przesłać."
   },
   "share": {
+    "downloadAll": "Pobierz wszystko",
     "uploadBadge": "Przesyłanie",
     "dropBoxTitle": "Upuść pliki tutaj",
     "dropBoxDes": "Zawartość tego folderu nie jest widoczna dla gości. Przesłane pliki trafiają do właściciela.",

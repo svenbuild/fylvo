@@ -747,6 +747,7 @@
     "cannotUploadHere": "Nothing can be uploaded into this folder."
   },
   "share": {
+    "downloadAll": "Download all",
     "uploadBadge": "Upload",
     "dropBoxTitle": "Drop files here",
     "dropBoxDes": "The content of this folder is not visible to visitors. Uploaded files go to the owner.",

@@ -800,6 +800,7 @@
     "cannotUploadHere": "In diesen Ordner lässt sich nichts hochladen."
   },
   "share": {
+    "downloadAll": "Alles herunterladen",
     "uploadBadge": "Upload",
     "dropBoxTitle": "Dateien hier ablegen",
     "dropBoxDes": "Der Inhalt dieses Ordners ist für Besucher nicht sichtbar. Hochgeladene Dateien kommen beim Besitzer an.",

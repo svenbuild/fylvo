@@ -815,6 +815,7 @@
     "cannotUploadHere": "Não é possível enviar nada para esta pasta."
   },
   "share": {
+    "downloadAll": "Baixar tudo",
     "uploadBadge": "Envio",
     "dropBoxTitle": "Solte os arquivos aqui",
     "dropBoxDes": "O conteúdo desta pasta não é visível para visitantes. Os arquivos enviados vão para o proprietário.",

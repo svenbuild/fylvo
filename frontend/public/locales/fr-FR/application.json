@@ -815,6 +815,7 @@
     "cannotUploadHere": "Impossible d'envoyer quoi que ce soit dans ce dossier."
   },
   "share": {
+    "downloadAll": "Tout télécharger",
     "uploadBadge": "Envoi",
     "dropBoxTitle": "Déposez les fichiers ici",
     "dropBoxDes": "Le contenu de ce dossier n'est pas visible pour les visiteurs. Les fichiers envoyés sont remis au propriétaire.",
