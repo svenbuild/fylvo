@@ -5,10 +5,16 @@ import { RadiusFrame } from "../../Frame/RadiusFrame.tsx";
 import TopActionsSecondary from "./TopActionsSecondary.tsx";
 import { SearchIndicator } from "../Search/SearchIndicator.tsx";
 import ShareDownloadAll from "./ShareDownloadAll.tsx";
+import { useContext } from "react";
+import { useAppSelector } from "../../../redux/hooks.ts";
+import { Filesystem } from "../../../util/uri.ts";
+import { FmIndexContext } from "../FmIndexContext.tsx";
 
 const NavHeader = () => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
+  const fmIndex = useContext(FmIndexContext);
+  const shared = useAppSelector((state) => state.fileManager[fmIndex].current_fs == Filesystem.share);
   return (
     <Stack
       direction={"row"}
@@ -36,7 +42,7 @@ const NavHeader = () => {
         <Breadcrumb />
         <SearchIndicator />
       </RadiusFrame>
-      <ShareDownloadAll />
+      {shared && <ShareDownloadAll />}
       {!isMobile && (
         <TopActionsSecondary />
       )}

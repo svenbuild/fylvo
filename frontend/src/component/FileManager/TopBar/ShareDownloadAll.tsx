@@ -20,8 +20,8 @@ const ShareDownloadAll = () => {
   const list = useAppSelector((state) => state.fileManager[fmIndex].list);
   // While another folder loads, list is still the one before.
   const listLoading = useAppSelector((state) => state.fileManager[fmIndex].loading);
-  // After a folder failed to open, list is still the one before.
-  const listError = useAppSelector((state) => state.fileManager[fmIndex].error);
+  // After a folder failed to open, list is still the one before (as long as the error shows).
+  const listError = useAppSelector((state) => state.fileManager[fmIndex].showError);
   const path = useAppSelector((state) => state.fileManager[fmIndex].path);
   // Room for the label besides the folder name.
   const narrow = useMediaQuery("(max-width: 359.95px)");
