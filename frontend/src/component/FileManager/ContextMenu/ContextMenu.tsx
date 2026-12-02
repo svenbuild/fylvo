@@ -55,7 +55,6 @@ import ShareOutlined from "../../Icons/ShareOutlined.tsx";
 import SignOut from "../../Icons/SignOut.tsx";
 import Tag from "../../Icons/Tag.tsx";
 import Upload from "../../Icons/Upload.tsx";
-import WrenchSettings from "../../Icons/WrenchSettings.tsx";
 import { SelectType } from "../../Uploader/core";
 import { CascadingSubmenu } from "./CascadingMenu.tsx";
 import MoreMenuItems from "./MoreMenuItems.tsx";
@@ -396,15 +395,7 @@ const ContextMenu = ({ fmIndex = 0 }: ContextMenuProps) => {
           <OrganizeMenuItems displayOpt={displayOpt} targets={targets} />
         </CascadingSubmenu>
       )}
-      {displayOpt.showMore && (
-        <CascadingSubmenu
-          popupId={"more"}
-          title={t("application:fileManager.moreActions")}
-          icon={<WrenchSettings fontSize="small" />}
-        >
-          <MoreMenuItems displayOpt={displayOpt} targets={targets} />
-        </CascadingSubmenu>
-      )}
+      {displayOpt.showMore && <MoreMenuItems displayOpt={displayOpt} targets={targets} />}
       {displayOpt.showNewFileFromTemplate && <NewFileTemplateMenuItems displayOpt={displayOpt} targets={targets} />}
     </>
   ) : undefined;

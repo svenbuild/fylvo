@@ -1,5 +1,5 @@
 import { ListItemIcon, ListItemText } from "@mui/material";
-import { useCallback, useContext } from "react";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { closeContextMenu } from "../../../redux/fileManagerSlice.ts";
 import {
@@ -15,19 +15,16 @@ import BranchForkLink from "../../Icons/BranchForkLink.tsx";
 import HistoryOutlined from "../../Icons/HistoryOutlined.tsx";
 import ImageArrowCounterclockwise from "../../Icons/ImageAarowCounterclockwise.tsx";
 import LinkSetting from "../../Icons/LinkSetting.tsx";
-import { CascadingContext, CascadingMenuItem } from "./CascadingMenu.tsx";
+import { SquareMenuItem } from "./ContextMenu.tsx";
 import { SubMenuItemsProps } from "./OrganizeMenuItems.tsx";
 
+// Fylvo: shown directly in the context menu, not behind a "More actions" submenu.
 const MoreMenuItems = ({ displayOpt, targets }: SubMenuItemsProps) => {
-  const { rootPopupState } = useContext(CascadingContext);
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const onClick = useCallback(
     (f: () => any) => () => {
       f();
-      if (rootPopupState) {
-        rootPopupState.close();
-      }
       dispatch(
         closeContextMenu({
           index: 0,
@@ -40,7 +37,7 @@ const MoreMenuItems = ({ displayOpt, targets }: SubMenuItemsProps) => {
   return (
     <>
       {displayOpt.showVersionControl && (
-        <CascadingMenuItem
+        <SquareMenuItem
           onClick={onClick(() =>
             dispatch(
               setVersionControlDialog({
@@ -54,10 +51,10 @@ const MoreMenuItems = ({ displayOpt, targets }: SubMenuItemsProps) => {
             <HistoryOutlined fontSize="small" />
           </ListItemIcon>
           <ListItemText>{t("application:fileManager.manageVersions")}</ListItemText>
-        </CascadingMenuItem>
+        </SquareMenuItem>
       )}
       {displayOpt.showManageShares && (
-        <CascadingMenuItem
+        <SquareMenuItem
           onClick={onClick(() =>
             dispatch(
               setManageShareDialog({
@@ -71,10 +68,10 @@ const MoreMenuItems = ({ displayOpt, targets }: SubMenuItemsProps) => {
             <BranchForkLink fontSize="small" />
           </ListItemIcon>
           <ListItemText>{t("application:fileManager.manageShares")}</ListItemText>
-        </CascadingMenuItem>
+        </SquareMenuItem>
       )}
       {displayOpt.showDirectLinkManagement && (
-        <CascadingMenuItem
+        <SquareMenuItem
           onClick={onClick(() =>
             dispatch(
               setDirectLinkManagementDialog({
@@ -88,10 +85,10 @@ const MoreMenuItems = ({ displayOpt, targets }: SubMenuItemsProps) => {
             <LinkSetting fontSize="small" />
           </ListItemIcon>
           <ListItemText>{t("application:fileManager.manageDirectLinks")}</ListItemText>
-        </CascadingMenuItem>
+        </SquareMenuItem>
       )}
       {displayOpt.showCreateArchive && (
-        <CascadingMenuItem
+        <SquareMenuItem
           onClick={onClick(() =>
             dispatch(
               setCreateArchiveDialog({
@@ -105,15 +102,15 @@ const MoreMenuItems = ({ displayOpt, targets }: SubMenuItemsProps) => {
             <Archive fontSize="small" />
           </ListItemIcon>
           <ListItemText>{t("application:fileManager.createArchive")}</ListItemText>
-        </CascadingMenuItem>
+        </SquareMenuItem>
       )}
       {displayOpt.showResetThumb && (
-        <CascadingMenuItem onClick={onClick(() => dispatch(resetThumbnails(targets)))}>
+        <SquareMenuItem onClick={onClick(() => dispatch(resetThumbnails(targets)))}>
           <ListItemIcon>
             <ImageArrowCounterclockwise fontSize="small" />
           </ListItemIcon>
           <ListItemText>{t("application:fileManager.resetThumbnail")}</ListItemText>
-        </CascadingMenuItem>
+        </SquareMenuItem>
       )}
     </>
   );
