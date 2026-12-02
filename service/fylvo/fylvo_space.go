@@ -153,6 +153,8 @@ var (
 	// spaceReaders are the connections the counts read through, for each database (a test has many).
 	spaceReaders  = map[*ent.Client]*ent.Client{}
 	spaceReaderMu sync.Mutex
+	// spaceDropped are readers that failed, kept to be closed when the server stops.
+	spaceDropped []*ent.Client
 	// spaceOwnReader is false in tests that watch the queries of the database.
 	spaceOwnReader = true
 )
@@ -190,25 +192,23 @@ func StopSpace() {
 	spaceMu.Unlock()
 	// A cancelled count ends within a statement; its connection is closed only after it.
 	timeout := time.After(5 * time.Second)
+wait:
 	for _, slot := range running {
 		select {
 		case <-slot.done:
 		case <-timeout:
+			break wait
 		}
 	}
 	spaceReaderMu.Lock()
 	defer spaceReaderMu.Unlock()
-	for db := range spaceReaders {
-		dropReader(db)
+	for _, reader := range append(lo.Values(spaceReaders), spaceDropped...) {
+		if reader != nil {
+			_ = reader.Close()
+		}
 	}
-}
-
-// dropReader closes the connection of the counts of db. The caller holds spaceReaderMu.
-func dropReader(db *ent.Client) {
-	if reader := spaceReaders[db]; reader != nil {
-		_ = reader.Close()
-	}
-	delete(spaceReaders, db)
+	clear(spaceReaders)
+	spaceDropped = nil
 }
 
 // Get returns the kept result, or counts.
@@ -279,10 +279,15 @@ func (s *spaceSlot) run(dep dependency.Dep, u *ent.User, kinds map[string]string
 	client, shared := spaceClient(spaceServer, dep)
 	defer func() {
 		// It is opened anew by the next count, or that one counts through the shared connection.
+		// Another count may still read through it: it is closed when the server stops, and its
+		// connection before, when idle.
 		if s.err != nil && !shared && !errors.Is(s.err, context.Canceled) {
 			spaceReaderMu.Lock()
 			defer spaceReaderMu.Unlock()
-			dropReader(dep.DBClient())
+			if db := dep.DBClient(); spaceReaders[db] == client {
+				delete(spaceReaders, db)
+				spaceDropped = append(spaceDropped, client)
+			}
 		}
 	}()
 	count := &spaceCount{client: client, shared: shared, owner: u, kinds: kinds, parts: map[string]*SpacePart{}}
