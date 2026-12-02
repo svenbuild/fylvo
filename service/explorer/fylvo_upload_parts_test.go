@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -81,7 +82,12 @@ func (e *partsEnv) start(encrypted bool, entityType string) {
 	if encrypted {
 		service.EncryptionSupported = []types.Cipher{types.CipherAES256CTR}
 	}
+	// The lock of the completion before is let go a moment after its answer (as in 1.2.0).
 	created, err := service.Create(e.as(e.alex))
+	for try := 0; err != nil && strings.Contains(err.Error(), "Lock conflict") && try < 100; try++ {
+		time.Sleep(10 * time.Millisecond)
+		created, err = service.Create(e.as(e.alex))
+	}
 	require.NoError(e.t, err)
 	require.Equal(e.t, encrypted, created.EncryptMetadata != nil)
 	e.id, e.encrypted = created.SessionID, encrypted
