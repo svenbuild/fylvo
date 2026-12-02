@@ -3,7 +3,9 @@ package fylvo
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
 	"slices"
@@ -30,7 +32,8 @@ const (
 	// spaceKeep is how long a result is used again.
 	spaceKeep = 10 * time.Minute
 	spaceTop  = 100
-	// spaceWork is the work between two pauses, each spacePause times as long as the work before.
+	// spaceWork is the work between two pauses, each spacePause times as long as the work before. Only
+	// when a count reads through the connection all requests share (spaceClient).
 	spaceWork  = 200 * time.Microsecond
 	spacePause = 19
 
@@ -116,7 +119,9 @@ type (
 	}
 
 	spaceCount struct {
-		client   *ent.Client
+		client *ent.Client
+		// shared tells that client is the connection of all requests: then the count pauses.
+		shared   bool
 		owner    *ent.User
 		kinds    map[string]string
 		goOn     func() error
@@ -144,11 +149,66 @@ var (
 	spaceBusy time.Duration
 
 	spaceServer, stopSpace = context.WithCancel(context.Background())
+
+	// spaceReaders are the connections the counts read through, for each database (a test has many).
+	spaceReaders  = map[*ent.Client]*ent.Client{}
+	spaceReaderMu sync.Mutex
+	// spaceDropped are readers that failed, kept to be closed when the server stops.
+	spaceDropped []*ent.Client
+	// spaceOwnReader is false in tests that watch the queries of the database.
+	spaceOwnReader = true
 )
 
-// StopSpace ends all counts, as the server stops.
+// spaceClient returns what a count reads through: with SQLite a read-only connection of its own,
+// else (or when it cannot be opened) the database of the server, and whether that is shared.
+func spaceClient(ctx context.Context, dep dependency.Dep) (*ent.Client, bool) {
+	db := dep.DBClient()
+	if !spaceOwnReader {
+		return db, true
+	}
+	spaceReaderMu.Lock()
+	defer spaceReaderMu.Unlock()
+	if ctx.Err() != nil { // the server stops
+		return db, true
+	}
+	reader, ok := spaceReaders[db]
+	if !ok {
+		var err error
+		if reader, err = inventory.SpaceReader(ctx, db); err != nil {
+			// Tried again by the next count.
+			dep.Logger().Warning("What needs space is counted through the connection of all requests: %s", err)
+			return db, true
+		}
+		spaceReaders[db] = reader
+	}
+	return cmp.Or(reader, db), reader == nil
+}
+
+// StopSpace ends all counts, as the server stops, and closes their connections before the database.
 func StopSpace() {
 	stopSpace()
+	spaceMu.Lock()
+	running := lo.Values(spaceSlots)
+	spaceMu.Unlock()
+	// A cancelled count ends within a statement; its connection is closed only after it.
+	timeout := time.After(5 * time.Second)
+wait:
+	for _, slot := range running {
+		select {
+		case <-slot.done:
+		case <-timeout:
+			break wait
+		}
+	}
+	spaceReaderMu.Lock()
+	defer spaceReaderMu.Unlock()
+	for _, reader := range append(lo.Values(spaceReaders), spaceDropped...) {
+		if reader != nil {
+			_ = reader.Close()
+		}
+	}
+	clear(spaceReaders)
+	spaceDropped = nil
 }
 
 // Get returns the kept result, or counts.
@@ -216,7 +276,21 @@ func (s *spaceSlot) run(dep dependency.Dep, u *ent.User, kinds map[string]string
 		close(s.done)
 	}()
 
-	count := &spaceCount{client: dep.DBClient(), owner: u, kinds: kinds, parts: map[string]*SpacePart{}}
+	client, shared := spaceClient(spaceServer, dep)
+	defer func() {
+		// It is opened anew by the next count, or that one counts through the shared connection.
+		// Another count may still read through it: it is closed when the server stops, and its
+		// connection before, when idle.
+		if s.err != nil && !shared && !errors.Is(s.err, context.Canceled) {
+			spaceReaderMu.Lock()
+			defer spaceReaderMu.Unlock()
+			if db := dep.DBClient(); spaceReaders[db] == client {
+				delete(spaceReaders, db)
+				spaceDropped = append(spaceDropped, client)
+			}
+		}
+	}()
+	count := &spaceCount{client: client, shared: shared, owner: u, kinds: kinds, parts: map[string]*SpacePart{}}
 	for _, kind := range spaceParts {
 		count.parts[kind] = &SpacePart{Kind: kind}
 	}
@@ -279,7 +353,7 @@ func (c *spaceCount) run(ctx context.Context, dep dependency.Dep) (*SpaceRespons
 					}
 				}
 			}
-			if len(entries) < inventory.SpaceStep {
+			if len(entries) < c.limit() {
 				break
 			}
 			if folder.id == 0 && foreign >= spaceForeign {
@@ -327,21 +401,27 @@ func (c *spaceCount) step(ctx context.Context, folder int, after string) ([]*ent
 		return nil, nil, err
 	}
 	start := time.Now()
-	entries, err := inventory.SpaceChildren(ctx, c.client, folder, after)
+	entries, err := inventory.SpaceChildren(ctx, c.client, folder, after, c.limit())
 	if err != nil {
 		return nil, nil, err
 	}
 	files := lo.FilterMap(entries, func(f *ent.File, _ int) (int, bool) {
 		return f.ID, f.OwnerID == c.owner.ID && f.Type == int(types.FileTypeFile)
 	})
-	var stored map[int][]*ent.Entity
-	if len(files) > 0 {
+	stored := map[int][]*ent.Entity{}
+	// What is stored of 10 files at a time: a file can have many versions.
+	for _, some := range lo.Chunk(files, inventory.SpaceStep) {
 		if err := c.goOn(); err != nil {
 			return nil, nil, err
 		}
-		if stored, err = inventory.SpaceEntities(ctx, c.client, files); err != nil {
+		found, err := inventory.SpaceEntities(ctx, c.client, some)
+		if err != nil {
 			return nil, nil, err
 		}
+		maps.Copy(stored, found)
+	}
+	if !c.shared {
+		return entries, stored, nil
 	}
 	spaceBusy += time.Since(start)
 	if spaceBusy >= spaceWork {
@@ -356,6 +436,14 @@ func (c *spaceCount) step(ctx context.Context, folder int, after string) ([]*ent
 		spaceBusy = 0
 	}
 	return entries, stored, nil
+}
+
+// limit is how many entries one statement reads.
+func (c *spaceCount) limit() int {
+	if c.shared {
+		return inventory.SpaceStep
+	}
+	return inventory.SpaceReaderStep
 }
 
 // spaceKinds returns the kind of each file extension: the categories of the sidebar, so that both

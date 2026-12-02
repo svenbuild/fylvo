@@ -46,13 +46,13 @@ func TestSpaceRows(t *testing.T) {
 		client.File.Create().SetName(fmt.Sprintf("%03d", i)).SetOwnerID(user.ID).SetParent(root).SetType(int(types.FileTypeFile)).SaveX(ctx)
 	}
 
-	page, err := SpaceChildren(ctx, client, root.ID, "")
+	page, err := SpaceChildren(ctx, client, root.ID, "", SpaceStep)
 	require.NoError(t, err)
 	require.Len(t, page, SpaceStep)
-	page, err = SpaceChildren(ctx, client, root.ID, page[SpaceStep-1].Name)
+	page, err = SpaceChildren(ctx, client, root.ID, page[SpaceStep-1].Name, SpaceStep)
 	require.NoError(t, err)
 	require.Len(t, page, 1)
-	trash, err := SpaceChildren(ctx, client, 0, "")
+	trash, err := SpaceChildren(ctx, client, 0, "", SpaceStep)
 	require.NoError(t, err)
 	require.Len(t, trash, 1, "without the root folders")
 	require.Equal(t, trashed.ID, trash[0].ID)

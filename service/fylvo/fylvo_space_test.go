@@ -34,6 +34,14 @@ func newSpaceEnv(t *testing.T) *spaceEnv {
 	spaceMu.Lock()
 	defer spaceMu.Unlock()
 	clear(spaceSlots)
+	t.Cleanup(func() {
+		spaceReaderMu.Lock()
+		defer spaceReaderMu.Unlock()
+		if reader := spaceReaders[e.client]; reader != nil {
+			require.NoError(t, reader.Close())
+		}
+		delete(spaceReaders, e.client)
+	})
 	return &spaceEnv{e, root}
 }
 
@@ -59,6 +67,9 @@ func (e *spaceEnv) file(parent *ent.File, name string, sizes ...int64) *ent.File
 
 // onFiles calls fn after each query for files, with what it found.
 func (e *spaceEnv) onFiles(fn func([]*ent.File)) {
+	// The queries of the own connection of a count are not seen here.
+	spaceOwnReader = false
+	e.t.Cleanup(func() { spaceOwnReader = true })
 	e.client.File.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
 		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
 			v, err := next.Query(ctx, q)
@@ -265,6 +276,40 @@ func TestSpaceEndsWhenNobodyAsks(t *testing.T) {
 	// The next one starts anew.
 	spaceWait, spaceLeft = wait, left
 	require.Len(t, e.get().Files, 3*inventory.SpaceStep)
+}
+
+// With SQLite a count reads through a read-only connection of its own, and finds the same.
+func TestSpaceOwnReader(t *testing.T) {
+	e := newSpaceEnv(t)
+	e.file(e.folder(e.root, "b"), "a.txt", 5)
+	res := e.get()
+	e.requireParts(res, map[string]SpacePart{"document": {Size: 5, Files: 2}}) // with the empty Shared/doc.txt
+	require.Equal(t, []string{"cloudreve://my/b/a.txt 5"}, e.names(res.Files))
+	many := e.folder(e.root, "many")
+	for i := range 2*inventory.SpaceReaderStep + 1 {
+		e.file(many, fmt.Sprint(i, ".bin"), 1)
+	}
+	e.requireParts(e.get(), map[string]SpacePart{"document": {Size: 5, Files: 2},
+		"other": {Size: 2*inventory.SpaceReaderStep + 1, Files: 2*inventory.SpaceReaderStep + 1}})
+
+	reader, shared := spaceClient(e.ctx, e.dep)
+	require.False(t, shared)
+	require.NotSame(t, e.client, reader)
+	again, _ := spaceClient(e.ctx, e.dep)
+	require.Same(t, reader, again, "one for each database")
+	require.ErrorContains(t, reader.File.Create().SetName("x").SetType(int(types.FileTypeFile)).SetOwnerID(e.owner.ID).
+		Exec(e.ctx), "readonly", "it only reads")
+
+	// Closed before the database as the server stops, and none opened after it.
+	server, stop := spaceServer, stopSpace
+	defer func() { spaceServer, stopSpace = server, stop }()
+	spaceServer, stopSpace = context.WithCancel(e.ctx)
+	StopSpace()
+	_, err := reader.File.Query().Count(e.ctx)
+	require.Error(t, err, "closed")
+	after, shared := spaceClient(spaceServer, e.dep)
+	require.True(t, shared)
+	require.Same(t, e.client, after)
 }
 
 // A file that is moved while it counts counts once.
