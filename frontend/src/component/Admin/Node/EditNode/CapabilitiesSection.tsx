@@ -427,7 +427,11 @@ const CapabilitiesSection = () => {
                 </SettingForm>
                 <SettingForm title={t("node.rpcToken")} lgWidth={5}>
                   <FormControl fullWidth>
-                    <DenseFilledTextField value={values.settings?.aria2?.token || ""} onChange={onAria2TokenChange} />
+                    <DenseFilledTextField
+                      value={values.settings?.aria2?.token || ""}
+                      onChange={onAria2TokenChange}
+                      slotProps={{ htmlInput: { "aria-label": t("node.rpcToken") } }}
+                    />
                     <NoMarginHelperText>
                       <Trans i18nKey="node.rpcTokenDes" ns="dashboard" components={[<Code />]} />
                     </NoMarginHelperText>
@@ -467,6 +471,7 @@ const CapabilitiesSection = () => {
                     <DenseFilledTextField
                       value={values.settings?.aria2?.temp_path || ""}
                       onChange={onAria2TempPathChange}
+                      slotProps={{ htmlInput: { "aria-label": t("node.tempPath") } }}
                     />
                     <NoMarginHelperText>{t("node.tempPathDes")}</NoMarginHelperText>
                   </FormControl>
@@ -555,7 +560,7 @@ const CapabilitiesSection = () => {
               <FormControl fullWidth>
                 <DenseFilledTextField
                   type="number"
-                  slotProps={{ htmlInput: { min: 1 } }}
+                  slotProps={{ htmlInput: { min: 1, "aria-label": t("node.refreshInterval") } }}
                   required
                   value={values.settings?.interval || ""}
                   onChange={onIntervalChange}
