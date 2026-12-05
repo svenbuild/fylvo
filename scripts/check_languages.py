@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every language must have every text of English, with the same placeholders, tags and the plural forms of the language."""
+"""German must have every text of English, with the same placeholders, tags and plural forms."""
 import json
 import os
 import re
@@ -7,10 +7,8 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-PLURALS = {lang: ["one", "other"] for lang in ("en", "de")}
-PLURALS.update({lang: ["one", "many", "other"] for lang in ("fr", "es", "it", "pt-BR")})
-PLURALS["pl"] = ["one", "few", "many", "other"]
-WEB = {"de": "de-DE", "fr": "fr-FR", "es": "es-ES", "it": "it-IT", "pt-BR": "pt-BR", "pl": "pl-PL"}
+# The plural forms of English and German.
+PLURALS = ["one", "other"]
 NAMESPACES = ["common", "application", "dashboard", "image_editor", "markdown_editor"]
 PLACEHOLDER = re.compile(r"\{\{.*?\}\}|%\{\w+\}|%%|%(?:\d+\$)?[sd]|</?[a-zA-Z0-9]+[^<>]*>")
 FORMS = ["zero", "one", "two", "few", "many", "other"]
@@ -82,7 +80,7 @@ def placeholders(text):
     return sorted(PLACEHOLDER.findall(str(text)))
 
 
-def compare(where, lang, english, texts, mark="_"):
+def compare(where, english, texts, mark="_"):
     form_end = re.compile(f"{mark}({'|'.join(FORMS)})$")
 
     def same(key, source):
@@ -110,34 +108,32 @@ def compare(where, lang, english, texts, mark="_"):
         if plural or forms:
             for form in forms:
                 same(base + mark + form, other if plural else base)
-                if form not in PLURALS[lang]:
+                if form not in PLURALS:
                     fail(where, base, "has the plural form", form)
-            for form in PLURALS[lang]:
+            for form in PLURALS:
                 if form not in forms and not (form == "one" and base in texts):
                     fail(where, base, "lacks the plural form", form)
 
 
 folders = [
-    ("frontend/public/locales", {"en-US", *WEB.values()}),
-    ("desktop/ui/public/locales", {"en-US", *WEB}),
+    ("frontend/public/locales", {"en-US", "de-DE"}),
+    ("desktop/ui/public/locales", {"en-US", "de"}),
 ]
 for folder, wanted in folders:
     if set(os.listdir(os.path.join(ROOT, folder))) != wanted:
         fail(folder, "must have the languages", str(sorted(wanted)))
 
+for name in NAMESPACES:
+    path = f"frontend/public/locales/de-DE/{name}.json"
+    compare(path, read(path.replace("de-DE", "en-US"), parse_json), read(path, parse_json))
+path = "desktop/ui/public/locales/de/common.json"
+compare(path, read("desktop/ui/public/locales/en-US/common.json", parse_json), read(path, parse_json))
 tray = read("desktop/locales/app.yaml", parse_yaml)
+compare("app.yaml de", *({k: v[code] for k, v in tray.items() if code in v} for code in ("en-US", "de")))
 resources = "android/app/src/main/res"
-android = sorted(f for f in os.listdir(os.path.join(ROOT, resources, "values")) if f.startswith("strings"))
-for lang, code in WEB.items():
-    for name in NAMESPACES:
-        path = f"frontend/public/locales/{code}/{name}.json"
-        compare(path, lang, read(path.replace(code, "en-US"), parse_json), read(path, parse_json))
-    path = f"desktop/ui/public/locales/{lang}/common.json"
-    compare(path, lang, read("desktop/ui/public/locales/en-US/common.json", parse_json), read(path, parse_json))
-    compare(f"app.yaml {lang}", lang, *({k: v[code] for k, v in tray.items() if code in v} for code in ("en-US", lang)))
-    for name in android:
-        path = f"{resources}/values-{lang.replace('-', '-r')}/{name}"
-        compare(path, lang, read(f"{resources}/values/{name}", parse_xml), read(path, parse_xml), "#")
+for name in sorted(f for f in os.listdir(os.path.join(ROOT, resources, "values")) if f.startswith("strings")):
+    path = f"{resources}/values-de/{name}"
+    compare(path, read(f"{resources}/values/{name}", parse_xml), read(path, parse_xml), "#")
 for line in errors:
     print(line)
 print(f"Languages: {len(errors)} problems")
