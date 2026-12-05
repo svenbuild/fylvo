@@ -473,16 +473,6 @@ func (handler *Driver) CancelToken(ctx context.Context, uploadSession *fs.Upload
 	return err
 }
 
-func (handler *Driver) cancelUpload(key, id *string) {
-	if _, err := handler.svc.AbortMultipartUpload(&s3.AbortMultipartUploadInput{
-		Bucket:   &handler.policy.BucketName,
-		UploadId: id,
-		Key:      key,
-	}); err != nil {
-		handler.l.Warning("failed to abort multipart upload: %s", err)
-	}
-}
-
 func (handler *Driver) Capabilities() *driver.Capabilities {
 	return &driver.Capabilities{
 		StaticFeatures:  features,
@@ -519,12 +509,4 @@ func (handler *Driver) CompleteUpload(ctx context.Context, session *fs.UploadSes
 		)
 	}
 	return nil
-}
-
-type Reader struct {
-	r io.Reader
-}
-
-func (r Reader) Read(p []byte) (int, error) {
-	return r.r.Read(p)
 }

@@ -16,21 +16,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// WopiWriteAccess validates if write access is obtained.
-func WopiWriteAccess() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		session := c.MustGet(wopi.WopiSessionCtx).(*wopi.SessionCache)
-		if session.Action != wopi.ActionEdit {
-			c.Status(http.StatusNotFound)
-			c.Header(wopi.ServerErrorHeader, "read-only access")
-			c.Abort()
-			return
-		}
-
-		c.Next()
-	}
-}
-
 func ViewerSessionValidation() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		dep := dependency.FromContext(c)

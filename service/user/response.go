@@ -2,7 +2,6 @@ package user
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
@@ -13,7 +12,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/go-webauthn/webauthn/protocol"
-	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/samber/lo"
 	"github.com/ua-parser/uap-go/uaparser"
 )
@@ -100,12 +98,6 @@ type Group struct {
 	TrashRetention      int                 `json:"trash_retention,omitempty"`
 }
 
-type storage struct {
-	Used  uint64 `json:"used"`
-	Free  uint64 `json:"free"`
-	Total uint64 `json:"total"`
-}
-
 // WebAuthnCredentials external authenticator credentials
 type WebAuthnCredentials struct {
 	ID          []byte `json:"id"`
@@ -115,20 +107,6 @@ type WebAuthnCredentials struct {
 type PrepareLoginResponse struct {
 	WebAuthnEnabled bool `json:"webauthn_enabled"`
 	PasswordEnabled bool `json:"password_enabled"`
-}
-
-// BuildWebAuthnList builds the credential list for the settings page
-func BuildWebAuthnList(credentials []webauthn.Credential) []WebAuthnCredentials {
-	res := make([]WebAuthnCredentials, 0, len(credentials))
-	for _, v := range credentials {
-		credential := WebAuthnCredentials{
-			ID:          v.ID,
-			FingerPrint: fmt.Sprintf("% X", v.Authenticator.AAGUID),
-		}
-		res = append(res, credential)
-	}
-
-	return res
 }
 
 // BuildUser serializes a user
@@ -187,8 +165,6 @@ func BuildGroup(group *ent.Group, idEncoder hashid.Encoder) *Group {
 		TrashRetention:      group.Settings.TrashRetention,
 	}
 }
-
-const sensitiveTag = "redacted"
 
 const (
 	RedactLevelAnonymous = iota

@@ -69,15 +69,6 @@ func Sandbox() gin.HandlerFunc {
 	}
 }
 
-// StaticResourceCache uses the static resource cache policy
-func StaticResourceCache(dep dependency.Dep) gin.HandlerFunc {
-	settings := dep.SettingProvider()
-	return func(c *gin.Context) {
-		c.Header("Cache-Control", fmt.Sprintf("public, max-age=%d", settings.PublicResourceMaxAge(c)))
-
-	}
-}
-
 // InitializeHandling is added at the beginning of handler chain, it did following setups:
 // 1. Inject dependency manager into request context
 // 2. Generate and inject correlation ID for diagnostic.

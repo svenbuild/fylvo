@@ -423,13 +423,6 @@ func (f OptionFunc) Apply(o any) {
 
 // ==================== FS Options ====================
 
-// WithUploadSession sets upload session for manager.
-func WithUploadSession(s *UploadSession) Option {
-	return OptionFunc(func(o *FsOption) {
-		o.UploadSession = s
-	})
-}
-
 // WithPageSize limit items in a page for listing files.
 func WithPageSize(s int) Option {
 	return OptionFunc(func(o *FsOption) {

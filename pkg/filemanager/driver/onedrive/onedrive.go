@@ -41,10 +41,6 @@ var (
 	features = &boolset.BooleanSet{}
 )
 
-const (
-	streamSaverParam = "stream_saver"
-)
-
 func init() {
 	boolset.Sets(map[driver.HandlerCapability]bool{
 		driver.HandlerCapabilityUploadSentinelRequired: true,

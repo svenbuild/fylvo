@@ -1,9 +1,5 @@
 package rpc
 
-import (
-	"log"
-)
-
 type Event struct {
 	Gid string `json:"gid"` // GID of the download
 }
@@ -35,10 +31,3 @@ type Notifier interface {
 }
 
 type DummyNotifier struct{}
-
-func (DummyNotifier) OnDownloadStart(events []Event)      { log.Printf("%s started.", events) }
-func (DummyNotifier) OnDownloadPause(events []Event)      { log.Printf("%s paused.", events) }
-func (DummyNotifier) OnDownloadStop(events []Event)       { log.Printf("%s stopped.", events) }
-func (DummyNotifier) OnDownloadComplete(events []Event)   { log.Printf("%s completed.", events) }
-func (DummyNotifier) OnDownloadError(events []Event)      { log.Printf("%s error.", events) }
-func (DummyNotifier) OnBtDownloadComplete(events []Event) { log.Printf("bt %s completed.", events) }

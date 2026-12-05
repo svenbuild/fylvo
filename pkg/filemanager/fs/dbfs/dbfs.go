@@ -842,22 +842,6 @@ func CanMoveOrCopyTo(src, dst *fs.URI, isCopy bool) bool {
 	return false
 }
 
-func allAncestors(targets []*File) []*ent.File {
-	return lo.Map(
-		lo.UniqBy(
-			lo.FlatMap(targets, func(value *File, index int) []*File {
-				return value.Ancestors()
-			}),
-			func(item *File) int {
-				return item.ID()
-			},
-		),
-		func(item *File, index int) *ent.File {
-			return item.Model
-		},
-	)
-}
-
 // canWrite reports whether the current user may change target: as its owner, as a member
 // with edit right on the shared folder target was reached through, or in a system call
 // that bypasses the owner check.

@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"strconv"
@@ -9,7 +8,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
-	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	request2 "github.com/cloudreve/Cloudreve/v4/pkg/request"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
@@ -28,25 +26,6 @@ type (
 	HashIDParamCtx struct{}
 )
 
-func (service *HashIDService) Encode(c *gin.Context) (string, error) {
-	dep := dependency.FromContext(c)
-	res, err := dep.HashIDEncoder().Encode([]int{service.ID, service.Type})
-	if err != nil {
-		return "", err
-	}
-	return res, nil
-}
-
-func (service *HashIDService) Decode(c *gin.Context) (int, error) {
-	dep := dependency.FromContext(c)
-	res, err := dep.HashIDEncoder().Decode(service.HashID, service.Type)
-	if err != nil {
-		return 0, err
-	}
-
-	return res, nil
-}
-
 type (
 	BsEncodeService struct {
 		Bool []int `json:"bool"`
@@ -58,23 +37,6 @@ type (
 	}
 )
 
-func (service *BsEncodeService) Encode(c *gin.Context) (*BsEncodeRes, error) {
-	bs := &boolset.BooleanSet{}
-	for _, v := range service.Bool {
-		boolset.Set(v, true, bs)
-	}
-
-	res, err := bs.MarshalBinary()
-	if err != nil {
-		return nil, err
-	}
-
-	return &BsEncodeRes{
-		Hex: hex.EncodeToString(res),
-		B64: res,
-	}, nil
-}
-
 type (
 	BsDecodeService struct {
 		Code string `json:"code"`
@@ -84,24 +46,6 @@ type (
 		Bool []int `json:"bool"`
 	}
 )
-
-func (service *BsDecodeService) Decode(c *gin.Context) (*BsDecodeRes, error) {
-	bs, err := boolset.FromString(service.Code)
-	if err != nil {
-		return nil, err
-	}
-
-	res := []int{}
-	for i := 0; i < len(*bs)*8; i++ {
-		if bs.Enabled(i) {
-			res = append(res, i)
-		}
-	}
-
-	return &BsDecodeRes{
-		Bool: res,
-	}, nil
-}
 
 type (
 	FetchWOPIDiscoveryService struct {

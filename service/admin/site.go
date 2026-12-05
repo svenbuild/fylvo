@@ -43,31 +43,6 @@ type SettingChangeService struct {
 	Value string `json:"value"`
 }
 
-// Change changes site settings in batch
-func (service *BatchSettingChangeService) Change() serializer.Response {
-	//cacheClean := make([]string, 0, len(service.Options))
-	//tx := model.DB.Begin()
-	//
-	//for _, setting := range service.Options {
-	//
-	//	if err := tx.Model(&model.Setting{}).Where("name = ?", setting.Key).Update("value", setting.Value).Error; err != nil {
-	//		cache.Deletes(cacheClean, "setting_")
-	//		tx.Rollback()
-	//		return serializer.ErrDeprecated(serializer.CodeUpdateSetting, "Setting "+setting.Key+" failed to update", err)
-	//	}
-	//
-	//	cacheClean = append(cacheClean, setting.Key)
-	//}
-	//
-	//if err := tx.Commit().Error; err != nil {
-	//	return serializer.DBErrDeprecated("Failed to update setting", err)
-	//}
-	//
-	//cache.Deletes(cacheClean, "setting_")
-
-	return serializer.Response{}
-}
-
 const (
 	SummaryRangeDays = 12
 	MetricCacheKey   = "admin_summary"

@@ -77,22 +77,6 @@ func (service *SingleStoragePolicyService) Delete(c *gin.Context) error {
 	return nil
 }
 
-// Test tests the local path
-func (service *PathTestService) Test() serializer.Response {
-	//policy := model.Policy{DirNameRule: service.Path}
-	//path := policy.GeneratePath(1, "/My File")
-	//path = filepath.Join(path, "test.txt")
-	//file, err := util.CreatNestedFile(util.RelativePath(path))
-	//if err != nil {
-	//	return serializer.ParamErrDeprecated(fmt.Sprintf("Failed to create \"%s\": %s", path, err.Error()), nil)
-	//}
-	//
-	//file.Close()
-	//os.Remove(path)
-
-	return serializer.Response{}
-}
-
 const (
 	policyTypeCondition = "policy_type"
 )

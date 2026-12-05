@@ -41,23 +41,6 @@ type (
 	}
 )
 
-// SignRequest signs complex HTTP requests such as PUT\POST, only the URI part,
-// the request body and headers starting with `X-Cr-` are signed
-func SignRequest(ctx context.Context, instance Auth, r *http.Request, expires *time.Time) *http.Request {
-	// handle expiry
-	expireTime := int64(0)
-	if expires != nil {
-		expireTime = expires.Unix()
-	}
-
-	// generate signature
-	sign := instance.Sign(getSignContent(ctx, r), expireTime)
-
-	// add the signature to the request header
-	r.Header["Authorization"] = []string{TokenHeaderPrefixCr + sign}
-	return r
-}
-
 // SignRequestDeprecated signs complex HTTP requests such as PUT\POST, only the URI part,
 // the request body and headers starting with `X-Cr-` are signed
 func SignRequestDeprecated(instance Auth, r *http.Request, expires int64) *http.Request {
@@ -128,30 +111,6 @@ func SignURI(ctx context.Context, instance Auth, uri string, expires *time.Time)
 
 	// generate signature
 	sign := instance.Sign(getUrlSignContent(ctx, base), expireTime)
-
-	// add the signature to the URI
-	queries := base.Query()
-	queries.Set("sign", sign)
-	base.RawQuery = queries.Encode()
-
-	return base, nil
-}
-
-// SignURIDeprecated signs the URI, only the path is signed, the query is not verified
-// Deprecated
-func SignURIDeprecated(instance Auth, uri string, expires int64) (*url.URL, error) {
-	// handle expiry
-	if expires != 0 {
-		expires += time.Now().Unix()
-	}
-
-	base, err := url.Parse(uri)
-	if err != nil {
-		return nil, err
-	}
-
-	// generate signature
-	sign := instance.Sign(base.Path, expires)
 
 	// add the signature to the URI
 	queries := base.Query()

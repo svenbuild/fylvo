@@ -27,8 +27,6 @@ const (
 	folderType   = googleType + "folder"
 	shortcutType = googleType + "shortcut"
 
-	// pageSize is the largest page Drive hands out of a listing.
-	pageSize = 1000
 	// maxNamedPages bounds the pages Named reads. A name filter that needs more than
 	// this many pages means Drive is not filtering, and the answer would not be complete.
 	maxNamedPages = 10

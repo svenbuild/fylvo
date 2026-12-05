@@ -16,10 +16,6 @@ import (
 	"github.com/samber/lo"
 )
 
-const (
-	metadataExactMatchPrefix = "!exact:"
-)
-
 func (f *fileClient) searchQuery(q *ent.FileQuery, args *SearchFileParameters, parents []*ent.File, ownerId int) *ent.FileQuery {
 	if len(parents) == 1 && parents[0] == nil {
 		q = q.Where(file.OwnerID(ownerId))

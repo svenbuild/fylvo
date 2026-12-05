@@ -82,7 +82,6 @@ type memLS struct {
 	mu      sync.Mutex
 	byName  map[string]map[string]*memLSNode
 	byToken map[string]*memLSNode
-	gen     uint64
 	// byExpiry only contains those nodes whose LockDetails have a finite
 	// Duration and are yet to expire.
 	byExpiry byExpiry

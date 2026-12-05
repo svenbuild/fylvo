@@ -17,7 +17,6 @@ const (
 var (
 	masterUserActivate *url.URL
 	masterUserReset    *url.URL
-	masterHome         *url.URL
 )
 
 func init() {

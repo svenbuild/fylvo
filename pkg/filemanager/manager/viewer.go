@@ -98,7 +98,3 @@ func (m *manager) CreateViewerSession(ctx context.Context, uri *fs.URI, version 
 func ViewerSessionFromContext(ctx context.Context) *ViewerSessionCache {
 	return ctx.Value(ViewerSessionCacheCtx{}).(*ViewerSessionCache)
 }
-
-func ViewerFromContext(ctx context.Context) *types.Viewer {
-	return ctx.Value(ViewerCtx{}).(*types.Viewer)
-}

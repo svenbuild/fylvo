@@ -272,14 +272,6 @@ func DBErr(c context.Context, msg string, err error) Response {
 	return ErrWithDetails(c, CodeDBError, msg, err)
 }
 
-// DBErrDeprecated database operation failed
-func DBErrDeprecated(msg string, err error) Response {
-	if msg == "" {
-		msg = "Database operation failed."
-	}
-	return ErrDeprecated(CodeDBError, msg, err)
-}
-
 // ParamErr various parameter errors
 func ParamErr(c context.Context, msg string, err error) Response {
 	if msg == "" {

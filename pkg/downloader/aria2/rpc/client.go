@@ -25,8 +25,6 @@ type client struct {
 
 var (
 	errInvalidParameter = errors.New("invalid parameter")
-	errNotImplemented   = errors.New("not implemented")
-	errConnTimeout      = errors.New("connect to aria2 daemon timeout")
 )
 
 // New returns an instance of Client

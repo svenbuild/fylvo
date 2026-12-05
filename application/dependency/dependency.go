@@ -34,7 +34,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-contrib/static"
 	"github.com/go-webauthn/webauthn/webauthn"
-	"github.com/robfig/cron/v3"
 	"github.com/samber/lo"
 	"github.com/ua-parser/uap-go/uaparser"
 )
@@ -179,7 +178,6 @@ type dependency struct {
 	mediaMetaQueue        queue.Queue
 	entityRecycleQueue    queue.Queue
 	remoteDownloadQueue   queue.Queue
-	ioIntenseQueueTask    queue.Task
 	mediaMeta             mediameta.Extractor
 	thumbPipeline         thumb.Generator
 	mimeDetector          mime.MimeDetector
@@ -189,7 +187,6 @@ type dependency struct {
 	webauthn              *webauthn.WebAuthn
 	parser                *uaparser.Parser
 	parserOnce            sync.Once
-	cron                  *cron.Cron
 	masterEncryptKeyVault encrypt.MasterEncryptKeyVault
 	eventHub              eventhub.EventHub
 	searchIndexer         searcher.SearchIndexer

@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/base64"
 	"errors"
+
 	"golang.org/x/exp/constraints"
 )
 
@@ -12,17 +13,6 @@ var (
 )
 
 type BooleanSet []byte
-
-// FromString convert from base64 encoded boolset.
-func FromString(data string) (*BooleanSet, error) {
-	raw, err := base64.StdEncoding.DecodeString(data)
-	if err != nil {
-		return nil, err
-	}
-
-	b := BooleanSet(raw)
-	return &b, nil
-}
 
 func (b *BooleanSet) UnmarshalBinary(data []byte) error {
 	*b = make(BooleanSet, len(data))
