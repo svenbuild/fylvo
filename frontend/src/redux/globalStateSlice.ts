@@ -1,13 +1,5 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
-import {
-  ConflictDetail,
-  DirectLink,
-  FileResponse,
-  Share,
-  StoragePolicy,
-  Viewer,
-  ViewerSession,
-} from "../api/explorer.ts";
+import { ConflictDetail, FileResponse, Share, StoragePolicy, Viewer, ViewerSession } from "../api/explorer.ts";
 import { Response } from "../api/request.ts";
 import { AppRegistration, User } from "../api/user.ts";
 import { SelectType, UploadTarget } from "../component/Uploader/core";
@@ -190,15 +182,6 @@ export interface GlobalStateSlice {
   // List view column settings dialog
   listViewColumnSettingDialogOpen?: boolean;
 
-  // Direct Link result dialog
-  directLinkDialogOpen?: boolean;
-  directLinkRes?: DirectLink[];
-
-  // Direct Link management dialog
-  directLinkManagementDialogOpen?: boolean;
-  directLinkManagementDialogFile?: FileResponse;
-  directLinkHighlight?: string;
-
   // Desktop mount setup dialog
   desktopMountSetupDialogOpen?: boolean;
   desktopMountSetupState?: DesktopCallbackState;
@@ -336,28 +319,8 @@ export const globalStateSlice = createSlice({
     closeShareReadme: (state) => {
       state.shareReadmeOpen = false;
     },
-    setDirectLinkManagementDialog: (
-      state,
-      action: PayloadAction<{ open: boolean; file?: FileResponse; highlight?: string }>,
-    ) => {
-      state.directLinkManagementDialogOpen = action.payload.open;
-      state.directLinkManagementDialogFile = action.payload.file;
-      state.directLinkHighlight = action.payload.highlight;
-    },
-    closeDirectLinkManagementDialog: (state) => {
-      state.directLinkManagementDialogOpen = false;
-      state.directLinkManagementDialogFile = undefined;
-      state.directLinkHighlight = undefined;
-    },
     setMobileDrawerOpen: (state, action: PayloadAction<boolean>) => {
       state.mobileDrawerOpen = action.payload;
-    },
-    setDirectLinkDialog: (state, action: PayloadAction<{ open: boolean; res?: DirectLink[] }>) => {
-      state.directLinkDialogOpen = action.payload.open;
-      state.directLinkRes = action.payload.res;
-    },
-    closeDirectLinkDialog: (state) => {
-      state.directLinkDialogOpen = false;
     },
     setListViewColumnSettingDialog: (state, action: PayloadAction<boolean>) => {
       state.listViewColumnSettingDialogOpen = action.payload;
@@ -794,8 +757,6 @@ export const {
   closeArchiveViewer,
   setUploadRawFiles,
   setMobileDrawerOpen,
-  setDirectLinkDialog,
-  closeDirectLinkDialog,
   setListViewColumnSettingDialog,
   closeAdvanceSearch,
   setAdvanceSearch,
@@ -883,8 +844,6 @@ export const {
   setShortcutsDialog,
   setExcalidrawViewer,
   closeExcalidrawViewer,
-  setDirectLinkManagementDialog,
-  closeDirectLinkManagementDialog,
   setShareReadmeDetect,
   closeShareReadme,
   setShareReadmeOpen,

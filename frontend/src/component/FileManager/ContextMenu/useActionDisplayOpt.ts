@@ -78,7 +78,6 @@ export interface DisplayOption {
   // Fylvo: a link for uploads into this folder.
   showRequestFiles?: boolean;
   showInfo?: boolean;
-  showDirectLink?: boolean;
 
   showMove?: boolean;
   showTags?: boolean;
@@ -89,7 +88,6 @@ export interface DisplayOption {
 
   showMore?: boolean;
   showVersionControl?: boolean;
-  showDirectLinkManagement?: boolean;
   showManageShares?: boolean;
   showCreateArchive?: boolean;
   showResetThumb?: boolean;
@@ -116,7 +114,6 @@ export const getActionOpt = (
   fmIndex: number = 0,
 ): DisplayOption => {
   const currentUser = SessionManager.currentLoginOrNull();
-  const currentUserAnonymous = SessionManager.currentUser();
   const groupBs = SessionManager.currentUserGroupPermission();
   const display: DisplayOption = {
     allReadable: true,
@@ -256,12 +253,6 @@ export const getActionOpt = (
   display.showCustomProps = display.showChangeIcon;
   display.showDownload =
     display.hasReadable && display.orCapability && display.orCapability.enabled(NavigatorCapability.download_file);
-  display.showDirectLink =
-    (display.hasOwned || groupBs.enabled(GroupPermission.is_admin)) &&
-    display.orCapability &&
-    (currentUserAnonymous?.group?.direct_link_batch_size ?? 0) >= targets.length &&
-    display.orCapability.enabled(NavigatorCapability.download_file);
-  display.showDirectLinkManagement = display.showDirectLink && targets.length == 1 && display.hasFile;
   display.showOpen =
     targets.length == 1 &&
     display.hasFile &&
@@ -329,13 +320,11 @@ export const getActionOpt = (
     display.orCapability.enabled(NavigatorCapability.update_metadata);
 
   // Fylvo: a connected storage has no files of this server, so nothing that needs one: no
-  // archives, direct links, remote downloads or thumbnails to reset. Everything else follows
+  // archives, remote downloads or thumbnails to reset. Everything else follows
   // the capability bits of its rows.
   if (targets.some((f) => inConnectedStorage(f.path))) {
     display.showExtractArchive = false;
     display.showTorrentRemoteDownload = false;
-    display.showDirectLink = false;
-    display.showDirectLinkManagement = false;
     display.showCreateArchive = false;
     display.showResetThumb = false;
     // Moves stay inside the storage. A copy goes anywhere, as a task on the server; a name
@@ -368,11 +357,7 @@ export const getActionOpt = (
   }
 
   display.showMore =
-    display.showVersionControl ||
-    display.showManageShares ||
-    display.showCreateArchive ||
-    display.showDirectLinkManagement ||
-    display.showResetThumb;
+    display.showVersionControl || display.showManageShares || display.showCreateArchive || display.showResetThumb;
   return display;
 };
 

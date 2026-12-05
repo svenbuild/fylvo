@@ -32,13 +32,6 @@ type (
 		FileID   int     `json:"file_id"`
 		OwnerID  int     `json:"owner_id"`
 	}
-
-	ftsFileInfo struct {
-		FileID   int
-		OwnerID  int
-		EntityID int
-		FileName string
-	}
 )
 
 func (m *manager) SearchFullText(ctx context.Context, query string, offset int) (*FullTextSearchResults, error) {

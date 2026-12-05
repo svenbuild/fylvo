@@ -451,10 +451,6 @@ func (m *RemoteDownloadTask) masterTransfer(ctx context.Context, dep dependency.
 	return task.StatusSuspending, nil
 }
 
-func (m *RemoteDownloadTask) awaitSeeding(ctx context.Context, dep dependency.Dep) (task.Status, error) {
-	return task.StatusSuspending, nil
-}
-
 func (m *RemoteDownloadTask) validateFiles(ctx context.Context, dep dependency.Dep, status *downloader.TaskStatus) error {
 	// Validate files
 	user := inventory.UserFromContext(ctx)

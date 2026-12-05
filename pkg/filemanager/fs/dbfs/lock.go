@@ -346,11 +346,6 @@ func (l *LockSession) LastToken() string {
 	return l.Tokens[l.TokenStack[stackIndex][len(l.TokenStack[stackIndex])-1]]
 }
 
-// WithAlwaysIncludeToken returns a new context with a flag to always include token in conflic response.
-func WithAlwaysIncludeToken(ctx context.Context) context.Context {
-	return context.WithValue(ctx, AlwaysIncludeTokenCtx{}, true)
-}
-
 func lockTupleFromUri(uri *fs.URI, u *ent.User, hasher hashid.Encoder) (string, string, string) {
 	id := uri.ID(hashid.EncodeUserID(hasher, u.ID))
 	if id == "" {

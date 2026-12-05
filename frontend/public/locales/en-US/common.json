@@ -53,7 +53,6 @@
     "40011": "Upload session not exist or expired.",
     "40012": "Invalid chunk index. ({{message}})",
     "40013": "Invalid content length. ({{message}})",
-    "40014": "Exceed batch size limit of getting source link.",
     "40015": "Exceed aria2 batch size limit.",
     "40016": "Path not found.",
     "40017": "This account has been blocked.",

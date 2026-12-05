@@ -10,6 +10,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
+	fylvosetting "github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/cloudreve/Cloudreve/v4/pkg/webdav"
 	"github.com/cloudreve/Cloudreve/v4/routers/controllers"
@@ -18,7 +19,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/service/explorer"
 	fylvosvc "github.com/cloudreve/Cloudreve/v4/service/fylvo"
 	"github.com/cloudreve/Cloudreve/v4/service/oauth"
-	fylvosetting "github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/service/setting"
 	sharesvc "github.com/cloudreve/Cloudreve/v4/service/share"
 	usersvc "github.com/cloudreve/Cloudreve/v4/service/user"
@@ -131,19 +131,6 @@ func InitRouter(dep dependency.Dep) *gin.Engine {
 		routes
 	*/
 	{
-		// Redirect file source link
-		source := r.Group("f")
-		source.Use(middleware.ContentCORS())
-		{
-			source.OPTIONS("*option", middleware.ContentCORS())
-			source.GET(":id/:name",
-				middleware.HashID(hashid.SourceLinkID),
-				controllers.AnonymousPermLink(false))
-			source.GET("d/:id/:name",
-				middleware.HashID(hashid.SourceLinkID),
-				controllers.AnonymousPermLink(true))
-		}
-
 		shareShort := r.Group("s")
 		{
 			shareShort.GET(":id",
@@ -631,19 +618,6 @@ func InitRouter(dep dependency.Dep) *gin.Engine {
 				controllers.RebuildFTSIndex,
 			)
 
-			// get file external link
-			source := file.Group("source")
-			{
-				source.PUT("",
-					controllers.FromJSON[explorer.GetDirectLinkService](explorer.GetDirectLinkParamCtx{}),
-					middleware.ValidateBatchFileCount(dep, explorer.GetDirectLinkParamCtx{}),
-					controllers.GetSource,
-				)
-				source.DELETE(":id",
-					middleware.HashID(hashid.SourceLinkID),
-					controllers.DeleteDirectLink,
-				)
-			}
 			// Patch view
 			file.PATCH("view",
 				middleware.RequiredScopes(types.ScopeFilesWrite),

@@ -8,15 +8,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster/routes"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager/entitysource"
-	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/gofrs/uuid"
 )
@@ -25,10 +22,6 @@ type (
 	EntityManagement interface {
 		// GetEntityUrls gets download urls of given entities, return URLs and the earliest expiry time
 		GetEntityUrls(ctx context.Context, args []GetEntityUrlArgs, opts ...fs.Option) ([]EntityUrl, *time.Time, error)
-		// GetUrlForRedirectedDirectLink gets redirected direct download link of given direct link
-		GetUrlForRedirectedDirectLink(ctx context.Context, dl *ent.DirectLink, opts ...fs.Option) (string, *time.Time, error)
-		// GetDirectLink gets permanent direct download link of given files
-		GetDirectLink(ctx context.Context, urls ...*fs.URI) ([]DirectLink, error)
 		// GetEntitySource gets source of given entity
 		GetEntitySource(ctx context.Context, entityID int, opts ...fs.Option) (entitysource.EntitySource, error)
 		// Thumbnail gets thumbnail entity of given file
@@ -48,161 +41,11 @@ type (
 		// ImportPhysical imports a physical file to a Cloudreve file
 		ImportPhysical(ctx context.Context, dst *fs.URI, policyId int, src fs.PhysicalObject, completeHook bool) error
 	}
-	DirectLink struct {
-		File fs.File
-		Url  string
-	}
-
 	EntityUrl struct {
 		Url                        string `json:"url"`
 		BrowserDownloadDisplayName string `json:"stream_saver_display_name,omitempty"`
 	}
 )
-
-func (m *manager) GetDirectLink(ctx context.Context, urls ...*fs.URI) ([]DirectLink, error) {
-	ae := serializer.NewAggregateError()
-	res := make([]DirectLink, 0, len(urls))
-	useRedirect := m.user.Edges.Group.Settings.RedirectedSource
-	fileClient := m.dep.FileClient()
-	siteUrl := m.settings.SiteURL(ctx)
-
-	for _, url := range urls {
-		file, err := m.fs.Get(
-			ctx, url,
-			dbfs.WithFileEntities(),
-			dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityDownloadFile),
-		)
-		if err != nil {
-			ae.Add(url.String(), err)
-			continue
-		}
-
-		if file.OwnerID() != m.user.ID && !m.user.Edges.Group.Permissions.Enabled(int(types.GroupPermissionIsAdmin)) {
-			ae.Add(url.String(), fs.ErrOwnerOnly)
-			continue
-		}
-
-		if file.Type() != types.FileTypeFile {
-			ae.Add(url.String(), fs.ErrEntityNotExist)
-			continue
-		}
-
-		target := file.PrimaryEntity()
-		if target == nil {
-			ae.Add(url.String(), fs.ErrEntityNotExist)
-			continue
-		}
-
-		// Hooks for entity download
-		if err := m.fs.ExecuteNavigatorHooks(ctx, fs.HookTypeBeforeDownload, file); err != nil {
-			m.l.Warning("Failed to execute navigator hooks: %s", err)
-		}
-
-		if useRedirect {
-			reuseExisting := !m.user.Edges.Group.Permissions.Enabled(int(types.GroupPermissionUniqueRedirectDirectLink))
-			// Use redirect source
-			link, err := fileClient.CreateDirectLink(ctx, file.ID(), file.Name(), m.user.Edges.Group.SpeedLimit, reuseExisting)
-			if err != nil {
-				ae.Add(url.String(), err)
-				continue
-			}
-
-			linkHashID := hashid.EncodeSourceLinkID(m.hasher, link.ID)
-			res = append(res, DirectLink{
-				File: file,
-				Url:  routes.MasterDirectLink(siteUrl, linkHashID, link.Name).String(),
-			})
-		} else {
-			// Use direct source
-			policy, d, err := m.getEntityPolicyDriver(ctx, target, nil)
-			if err != nil {
-				ae.Add(url.String(), err)
-				continue
-			}
-
-			source := entitysource.NewEntitySource(target, d, policy, m.auth, m.settings, m.hasher, m.dep.RequestClient(),
-				m.l, m.config, m.dep.MimeDetector(ctx), m.dep.EncryptorFactory(ctx))
-			sourceUrl, err := source.Url(ctx,
-				entitysource.WithSpeedLimit(int64(m.user.Edges.Group.SpeedLimit)),
-				entitysource.WithDisplayName(file.Name()),
-			)
-			if err != nil {
-				ae.Add(url.String(), err)
-				continue
-			}
-
-			res = append(res, DirectLink{
-				File: file,
-				Url:  sourceUrl.Url,
-			})
-		}
-
-	}
-
-	return res, ae.Aggregate()
-}
-
-func (m *manager) GetUrlForRedirectedDirectLink(ctx context.Context, dl *ent.DirectLink, opts ...fs.Option) (string, *time.Time, error) {
-	o := newOption()
-	for _, opt := range opts {
-		opt.Apply(o)
-	}
-
-	file, err := m.fs.GetFileFromDirectLink(ctx, dl)
-	if err != nil {
-		return "", nil, err
-	}
-
-	// Find primary entity
-	primaryEntity := file.PrimaryEntity()
-
-	// Generate url
-	var (
-		res    string
-		expire *time.Time
-	)
-
-	// Try to read from cache.
-	cacheKey := entityUrlCacheKey(primaryEntity.ID(), int64(dl.Speed), dl.Name, o.IsDownload,
-		m.settings.SiteURL(ctx).String())
-	if cached, ok := m.kv.Get(cacheKey); ok {
-		cachedItem := cached.(EntityUrlCache)
-		res = cachedItem.Url
-		expire = cachedItem.ExpireAt
-	} else {
-		// Cache miss, Generate new url
-		policy, d, err := m.getEntityPolicyDriver(ctx, primaryEntity, nil)
-		if err != nil {
-			return "", nil, err
-		}
-
-		source := entitysource.NewEntitySource(primaryEntity, d, policy, m.auth, m.settings, m.hasher, m.dep.RequestClient(),
-			m.l, m.config, m.dep.MimeDetector(ctx), m.dep.EncryptorFactory(ctx))
-		downloadUrl, err := source.Url(ctx,
-			entitysource.WithExpire(o.Expire),
-			entitysource.WithDownload(o.IsDownload),
-			entitysource.WithSpeedLimit(int64(dl.Speed)),
-			entitysource.WithDisplayName(dl.Name),
-		)
-		if err != nil {
-			return "", nil, err
-		}
-
-		// Save into kv
-		cacheValidDuration := expireTimeToTTL(o.Expire) - m.settings.EntityUrlCacheMargin(ctx)
-		if cacheValidDuration > 0 {
-			m.kv.Set(cacheKey, EntityUrlCache{
-				Url:      downloadUrl.Url,
-				ExpireAt: downloadUrl.ExpireAt,
-			}, cacheValidDuration)
-		}
-
-		res = downloadUrl.Url
-		expire = downloadUrl.ExpireAt
-	}
-
-	return res, expire, nil
-}
 
 func (m *manager) GetEntityUrls(ctx context.Context, args []GetEntityUrlArgs, opts ...fs.Option) ([]EntityUrl, *time.Time, error) {
 	o := newOption()

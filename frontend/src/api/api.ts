@@ -49,7 +49,6 @@ import {
   CreateViewerSessionService,
   DeleteFileService,
   DeleteUploadSessionService,
-  DirectLink,
   FileResponse,
   FileThumbResponse,
   FileUpdateService,
@@ -233,22 +232,6 @@ export function sendPasswordChange(req: PasswordChangeRequest): ThunkResponse<Lo
         {
           ...defaultOpts,
           noCredential: true,
-        },
-      ),
-    );
-  };
-}
-
-export function getUserMe(): ThunkResponse<User> {
-  return async (dispatch, _getState) => {
-    return await dispatch(
-      send(
-        "/user/me",
-        {
-          method: "GET",
-        },
-        {
-          ...defaultOpts,
         },
       ),
     );
@@ -1098,31 +1081,6 @@ export function sendDeleteDavAccount(id: string): ThunkResponse {
         },
       ),
     );
-  };
-}
-
-export function getFileDirectLinks(req: MultipleUriService): ThunkResponse<DirectLink[]> {
-  return async (dispatch, _getState) => {
-    return await dispatch(
-      send(
-        "/file/source",
-        {
-          data: req,
-          method: "PUT",
-        },
-        {
-          ...defaultOpts,
-          skipBatchError: req.uris.length == 1,
-          acceptBatchPartialSuccess: true,
-        },
-      ),
-    );
-  };
-}
-
-export function sendDeleteDirectLink(id: string): ThunkResponse {
-  return async (dispatch, _getState) => {
-    return await dispatch(send(`/file/source/${id}`, { method: "DELETE" }, { ...defaultOpts }));
   };
 }
 
@@ -2155,20 +2113,6 @@ export function deleteOAuthClient(id: number): ThunkResponse<void> {
       send(
         `/admin/oauthClient/${id}`,
         { method: "DELETE" },
-        {
-          ...defaultOpts,
-        },
-      ),
-    );
-  };
-}
-
-export function batchDeleteOAuthClients(args: BatchIDService): ThunkResponse<void> {
-  return async (dispatch, _getState) => {
-    return await dispatch(
-      send(
-        `/admin/oauthClient/batch/delete`,
-        { method: "POST", data: args },
         {
           ...defaultOpts,
         },

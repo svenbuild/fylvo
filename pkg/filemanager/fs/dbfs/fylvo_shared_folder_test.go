@@ -143,7 +143,7 @@ func (e *sharedFolderEnv) reload(u *ent.User) *ent.User {
 // as returns a fresh file system for the user, as every request gets one.
 func (e *sharedFolderEnv) as(u *ent.User) fs.FileSystem {
 	return NewDatabaseFS(e.reload(u), e.fileClient, e.shareClient, e.logger, e.locks, e.settings, e.policies,
-		e.hasher, e.userClient, e.kv, e.kv, inventory.NewDirectLinkClient(e.client, conf.SQLiteDB, e.hasher), nil, e.events)
+		e.hasher, e.userClient, e.kv, e.kv, nil, e.events)
 }
 
 func (e *sharedFolderEnv) uri(raw string) *fs.URI {

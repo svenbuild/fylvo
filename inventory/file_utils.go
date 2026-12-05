@@ -16,10 +16,6 @@ import (
 	"github.com/samber/lo"
 )
 
-const (
-	metadataExactMatchPrefix = "!exact:"
-)
-
 func (f *fileClient) searchQuery(q *ent.FileQuery, args *SearchFileParameters, parents []*ent.File, ownerId int) *ent.FileQuery {
 	if len(parents) == 1 && parents[0] == nil {
 		q = q.Where(file.OwnerID(ownerId))
@@ -345,9 +341,6 @@ func withFileEagerLoading(ctx context.Context, q *ent.FileQuery) *ent.FileQuery 
 		q.WithOwner(func(query *ent.UserQuery) {
 			withUserEagerLoading(ctx, query)
 		})
-	}
-	if v, ok := ctx.Value(LoadFileDirectLink{}).(bool); ok && v {
-		q.WithDirectLinks()
 	}
 
 	return q

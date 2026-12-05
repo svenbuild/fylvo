@@ -49,7 +49,7 @@ func FrontendFileHandler(dep dependency.Dep) gin.HandlerFunc {
 		// Skipping routers handled by backend
 		if strings.HasPrefix(path, "/api") ||
 			strings.HasPrefix(path, "/dav") ||
-			strings.HasPrefix(path, "/f/") ||
+			strings.HasPrefix(path, "/f/") || // Fylvo: direct links of older versions, answered with 404
 			strings.HasPrefix(path, "/s/") ||
 			path == "/manifest.json" {
 			c.Next()

@@ -54,7 +54,6 @@
     "40011": "Upload-Sitzung existiert nicht oder ist abgelaufen.",
     "40012": "Ungültiger Chunk-Index. ({{message}})",
     "40013": "Ungültige Inhaltslänge. ({{message}})",
-    "40014": "Batch-Grössenlimit für das Abrufen von Quelllinks überschritten.",
     "40015": "Aria2-Batch-Grössenlimit überschritten.",
     "40016": "Pfad nicht gefunden.",
     "40017": "Dieses Konto wurde gesperrt.",

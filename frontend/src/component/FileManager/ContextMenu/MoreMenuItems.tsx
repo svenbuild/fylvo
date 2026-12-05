@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { closeContextMenu } from "../../../redux/fileManagerSlice.ts";
 import {
   setCreateArchiveDialog,
-  setDirectLinkManagementDialog,
   setManageShareDialog,
   setVersionControlDialog,
 } from "../../../redux/globalStateSlice.ts";
@@ -68,23 +67,6 @@ const MoreMenuItems = ({ displayOpt, targets }: SubMenuItemsProps) => {
             <BranchForkLink fontSize="small" />
           </ListItemIcon>
           <ListItemText>{t("application:fileManager.manageShares")}</ListItemText>
-        </SquareMenuItem>
-      )}
-      {displayOpt.showDirectLinkManagement && (
-        <SquareMenuItem
-          onClick={onClick(() =>
-            dispatch(
-              setDirectLinkManagementDialog({
-                open: true,
-                file: targets[0],
-              }),
-            ),
-          )}
-        >
-          <ListItemIcon>
-            <LinkSetting fontSize="small" />
-          </ListItemIcon>
-          <ListItemText>{t("application:fileManager.manageDirectLinks")}</ListItemText>
         </SquareMenuItem>
       )}
       {displayOpt.showCreateArchive && (

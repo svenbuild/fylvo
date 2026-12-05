@@ -29,7 +29,6 @@ export interface Group {
   id: string;
   name: string;
   permission?: string;
-  direct_link_batch_size?: number;
   trash_retention?: number;
 }
 
@@ -104,9 +103,7 @@ export const GroupPermission = {
   webdav_proxy: 6,
   share_download: 7,
   remote_download: 9,
-  redirected_source: 11,
   advance_delete: 12,
-  unique_direct_link: 17,
   // Fylvo: may connect storages at other providers
   connected_storage: 40,
 };

@@ -26,7 +26,7 @@ object ErrorText {
     private val LOCKED = setOf(CODE_LOCK_CONFLICT, CODE_CONFLICT_UPLOAD_ONGOING)
     private val NOT_FOUND = setOf(404, 40016, 40044, 40077, 40078)
     private val PERMISSION = setOf(403, 40053, 40082, 40088, 40089)
-    private val TOO_MANY_ITEMS = setOf(40014, 40074)
+    private val TOO_MANY_ITEMS = setOf(40074)
     private val TOO_MANY_ATTEMPTS = setOf(429, 40900)
 
     /**

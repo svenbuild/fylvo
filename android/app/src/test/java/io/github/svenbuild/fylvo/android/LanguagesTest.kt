@@ -18,11 +18,28 @@ class LanguagesTest {
     @Test fun theChosenLanguageIsFoundAgain() {
         try {
             AppLanguage.entries.forEach {
-                AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(it.tag))
+                choose(it.tag)
+                assertEquals(it, AppLanguage.current())
+                AppLanguage.replaceRemoved()
                 assertEquals(it, AppLanguage.current())
             }
         } finally {
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList())
+            choose("")
         }
     }
+
+    @Config(sdk = [28])
+    @Test fun aRemovedLanguageBecomesEnglish() {
+        try {
+            listOf("fr", "es", "pt-BR", "it", "pl").forEach {
+                choose(it)
+                AppLanguage.replaceRemoved()
+                assertEquals(AppLanguage.ENGLISH, AppLanguage.current())
+            }
+        } finally {
+            choose("")
+        }
+    }
+
+    private fun choose(tag: String) = AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
 }

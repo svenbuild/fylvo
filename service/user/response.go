@@ -2,7 +2,6 @@ package user
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
@@ -13,7 +12,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/go-webauthn/webauthn/protocol"
-	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/samber/lo"
 	"github.com/ua-parser/uap-go/uaparser"
 )
@@ -93,17 +91,10 @@ type User struct {
 }
 
 type Group struct {
-	ID                  string              `json:"id"`
-	Name                string              `json:"name"`
-	Permission          *boolset.BooleanSet `json:"permission,omitempty"`
-	DirectLinkBatchSize int                 `json:"direct_link_batch_size,omitempty"`
-	TrashRetention      int                 `json:"trash_retention,omitempty"`
-}
-
-type storage struct {
-	Used  uint64 `json:"used"`
-	Free  uint64 `json:"free"`
-	Total uint64 `json:"total"`
+	ID             string              `json:"id"`
+	Name           string              `json:"name"`
+	Permission     *boolset.BooleanSet `json:"permission,omitempty"`
+	TrashRetention int                 `json:"trash_retention,omitempty"`
 }
 
 // WebAuthnCredentials external authenticator credentials
@@ -115,20 +106,6 @@ type WebAuthnCredentials struct {
 type PrepareLoginResponse struct {
 	WebAuthnEnabled bool `json:"webauthn_enabled"`
 	PasswordEnabled bool `json:"password_enabled"`
-}
-
-// BuildWebAuthnList builds the credential list for the settings page
-func BuildWebAuthnList(credentials []webauthn.Credential) []WebAuthnCredentials {
-	res := make([]WebAuthnCredentials, 0, len(credentials))
-	for _, v := range credentials {
-		credential := WebAuthnCredentials{
-			ID:          v.ID,
-			FingerPrint: fmt.Sprintf("% X", v.Authenticator.AAGUID),
-		}
-		res = append(res, credential)
-	}
-
-	return res
 }
 
 // BuildUser serializes a user
@@ -180,15 +157,12 @@ func BuildGroup(group *ent.Group, idEncoder hashid.Encoder) *Group {
 		return nil
 	}
 	return &Group{
-		ID:                  hashid.EncodeGroupID(idEncoder, group.ID),
-		Name:                group.Name,
-		Permission:          group.Permissions,
-		DirectLinkBatchSize: group.Settings.SourceBatchSize,
-		TrashRetention:      group.Settings.TrashRetention,
+		ID:             hashid.EncodeGroupID(idEncoder, group.ID),
+		Name:           group.Name,
+		Permission:     group.Permissions,
+		TrashRetention: group.Settings.TrashRetention,
 	}
 }
-
-const sensitiveTag = "redacted"
 
 const (
 	RedactLevelAnonymous = iota

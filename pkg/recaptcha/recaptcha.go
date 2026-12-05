@@ -101,18 +101,6 @@ type VerifyOption struct {
 	RemoteIP       string
 }
 
-// VerifyWithOptions returns `nil` if no error and the client solved the challenge correctly and all options are natching
-// `Threshold` and `Action` are ignored when using V2 version
-func (r *ReCAPTCHA) VerifyWithOptions(challengeResponse string, options VerifyOption) error {
-	var body reCHAPTCHARequest
-	if options.RemoteIP == "" {
-		body = reCHAPTCHARequest{Secret: r.Secret, Response: challengeResponse}
-	} else {
-		body = reCHAPTCHARequest{Secret: r.Secret, Response: challengeResponse, RemoteIP: options.RemoteIP}
-	}
-	return r.confirm(body, options)
-}
-
 func (r *ReCAPTCHA) confirm(recaptcha reCHAPTCHARequest, options VerifyOption) (Err error) {
 	Err = nil
 	var formValues url.Values

@@ -11,7 +11,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster/routes"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
@@ -42,123 +41,12 @@ type ListFolderService struct {
 	Type string `uri:"type" binding:"eq=policy|eq=user"`
 }
 
-// List lists directories under the given path
-func (service *ListFolderService) List(c *gin.Context) serializer.Response {
-	//if service.Type == "policy" {
-	//	// list directories in the storage policy
-	//	policy, err := model.GetPolicyByID(service.ID)
-	//	if err != nil {
-	//		return serializer.ErrDeprecated(serializer.CodePolicyNotExist, "", err)
-	//	}
-	//
-	//	// create the file system
-	//	fs, err := filesystem.NewAnonymousFileSystem()
-	//	if err != nil {
-	//		return serializer.ErrDeprecated(serializer.CodeCreateFSError, "", err)
-	//	}
-	//	defer fs.Recycle()
-	//
-	//	// list files in the storage policy
-	//	fs.Policy = &policy
-	//	res, err := fs.ListPhysical(c.Request.Context(), service.Path)
-	//	if err != nil {
-	//		return serializer.ErrDeprecated(serializer.CodeListFilesError, "", err)
-	//	}
-	//
-	//	return serializer.Response{
-	//		Data: serializer.BuildObjectList(0, res, nil),
-	//	}
-	//
-	//}
-	//
-	//// list directories in the user space
-	//// find the user
-	//user, err := model.GetUserByID(service.ID)
-	//if err != nil {
-	//	return serializer.ErrDeprecated(serializer.CodeUserNotFound, "", err)
-	//}
-	//
-	//// create the file system
-	//fs, err := filesystem.NewFileSystem(&user)
-	//if err != nil {
-	//	return serializer.ErrDeprecated(serializer.CodeCreateFSError, "", err)
-	//}
-	//defer fs.Recycle()
-	//
-	//// list directories
-	//res, err := fs.List(c.Request.Context(), service.Path, nil)
-	//if err != nil {
-	//	return serializer.ErrDeprecated(serializer.CodeListFilesError, "", err)
-	//}
-
-	//return serializer.Response{
-	//	Data: serializer.BuildObjectList(0, res, nil),
-	//}
-
-	return serializer.Response{}
-}
-
-// Delete deletes files
-func (service *FileBatchService) Delete(c *gin.Context) serializer.Response {
-	//files, err := model.GetFilesByIDs(service.ID, 0)
-	//if err != nil {
-	//	return serializer.DBErrDeprecated("Failed to list files for deleting", err)
-	//}
-	//
-	//// group by user
-	//userFile := make(map[uint][]model.File)
-	//for i := 0; i < len(files); i++ {
-	//	if _, ok := userFile[files[i].UserID]; !ok {
-	//		userFile[files[i].UserID] = []model.File{}
-	//	}
-	//	userFile[files[i].UserID] = append(userFile[files[i].UserID], files[i])
-	//}
-	//
-	//// run the deletion asynchronously
-	//go func(files map[uint][]model.File) {
-	//	for uid, file := range files {
-	//		var (
-	//			fs  *filesystem.FileSystem
-	//			err error
-	//		)
-	//		user, err := model.GetUserByID(uid)
-	//		if err != nil {
-	//			fs, err = filesystem.NewAnonymousFileSystem()
-	//			if err != nil {
-	//				continue
-	//			}
-	//		} else {
-	//			fs, err = filesystem.NewFileSystem(&user)
-	//			if err != nil {
-	//				fs.Recycle()
-	//				continue
-	//			}
-	//		}
-	//
-	//		// collect file IDs
-	//		ids := make([]uint, 0, len(file))
-	//		for i := 0; i < len(file); i++ {
-	//			ids = append(ids, file[i].ID)
-	//		}
-	//
-	//		// run the deletion
-	//		fs.Delete(context.Background(), []uint{}, ids, service.Force, service.UnlinkOnly)
-	//		fs.Recycle()
-	//	}
-	//}(userFile)
-
-	// run the deletion per group
-	return serializer.Response{}
-
-}
-
 const (
-	fileNameCondition       = "file_name"
-	fileUserCondition       = "file_user"
-	filePolicyCondition     = "file_policy"
-	fileMetadataCondition   = "file_metadata"
-	fileSharedCondition     = "file_shared"
-	fileDirectLinkCondition = "file_direct_link"
+	fileNameCondition     = "file_name"
+	fileUserCondition     = "file_user"
+	filePolicyCondition   = "file_policy"
+	fileMetadataCondition = "file_metadata"
+	fileSharedCondition   = "file_shared"
 )
 
 func (service *AdminListService) Files(c *gin.Context) (*ListFileResponse, error) {
@@ -170,15 +58,13 @@ func (service *AdminListService) Files(c *gin.Context) (*ListFileResponse, error
 	ctx = context.WithValue(ctx, inventory.LoadFileMetadata{}, true)
 	ctx = context.WithValue(ctx, inventory.LoadFileShare{}, true)
 	ctx = context.WithValue(ctx, inventory.LoadFileUser{}, true)
-	ctx = context.WithValue(ctx, inventory.LoadFileDirectLink{}, true)
 
 	var (
-		err        error
-		userID     int
-		policyID   int
-		metadata   string
-		shared     bool
-		directLink bool
+		err      error
+		userID   int
+		policyID int
+		metadata string
+		shared   bool
 	)
 
 	if service.Conditions[fileUserCondition] != "" {
@@ -203,10 +89,6 @@ func (service *AdminListService) Files(c *gin.Context) (*ListFileResponse, error
 		shared = true
 	}
 
-	if service.Conditions[fileDirectLinkCondition] != "" && setting.IsTrueValue(service.Conditions[fileDirectLinkCondition]) {
-		directLink = true
-	}
-
 	res, err := fileClient.FlattenListFiles(ctx, &inventory.FlattenListFileParameters{
 		PaginationArgs: &inventory.PaginationArgs{
 			Page:     service.Page - 1,
@@ -219,7 +101,6 @@ func (service *AdminListService) Files(c *gin.Context) (*ListFileResponse, error
 		Name:            service.Conditions[fileNameCondition],
 		HasMetadata:     metadata,
 		Shared:          shared,
-		HasDirectLink:   directLink,
 	})
 
 	if err != nil {
@@ -256,7 +137,6 @@ func (service *SingleFileService) Get(c *gin.Context) (*GetFileResponse, error) 
 	ctx = context.WithValue(ctx, inventory.LoadFileUser{}, true)
 	ctx = context.WithValue(ctx, inventory.LoadEntityUser{}, true)
 	ctx = context.WithValue(ctx, inventory.LoadEntityStoragePolicy{}, true)
-	ctx = context.WithValue(ctx, inventory.LoadFileDirectLink{}, true)
 
 	file, err := fileClient.GetByID(ctx, service.ID)
 	if err != nil {
@@ -267,17 +147,10 @@ func (service *SingleFileService) Get(c *gin.Context) (*GetFileResponse, error) 
 		return nil, serializer.NewError(serializer.CodeDBError, "Failed to get file", err)
 	}
 
-	directLinkMap := make(map[int]string)
-	siteURL := dep.SettingProvider().SiteURL(c)
-	for _, directLink := range file.Edges.DirectLinks {
-		directLinkMap[directLink.ID] = routes.MasterDirectLink(siteURL, hashid.EncodeSourceLinkID(hasher, directLink.ID), directLink.Name).String()
-	}
-
 	return &GetFileResponse{
-		File:          file,
-		UserHashID:    hashid.EncodeUserID(hasher, file.OwnerID),
-		FileHashID:    hashid.EncodeFileID(hasher, file.ID),
-		DirectLinkMap: directLinkMap,
+		File:       file,
+		UserHashID: hashid.EncodeUserID(hasher, file.OwnerID),
+		FileHashID: hashid.EncodeFileID(hasher, file.ID),
 	}, nil
 }
 

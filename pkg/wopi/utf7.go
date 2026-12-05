@@ -345,14 +345,6 @@ func (e utf7Encoder) Transform(dst, src []byte, atEOF bool) (nDst, nSrc int, err
 	return
 }
 
-// UTF7Encode converts a string from UTF-8 encoding to modified UTF-7. This
-// encoding is used by the Mailbox International Naming Convention (RFC 3501
-// section 5.1.3). Invalid UTF-8 byte sequences are replaced by the Unicode
-// replacement code point (U+FFFD).
-func UTF7Encode(s string) string {
-	return string(UTF7EncodeBytes([]byte(s)))
-}
-
 const (
 	setD = iota
 	setO
@@ -388,17 +380,6 @@ func canSelf(c byte) bool {
 		return false
 	}
 	return true
-}
-
-// UTF7EncodeBytes converts a byte slice from UTF-8 encoding to modified UTF-7.
-func UTF7EncodeBytes(s []byte) []byte {
-	input := bytes.NewReader(s)
-	reader := transform.NewReader(input, UTF7.NewEncoder())
-	output, err := ioutil.ReadAll(reader)
-	if err != nil {
-		return nil
-	}
-	return output
 }
 
 // utf7enc converts string s from UTF-8 to UTF-16-BE, encodes the result as

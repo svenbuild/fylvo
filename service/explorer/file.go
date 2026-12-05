@@ -112,67 +112,6 @@ func (service *ArchiveService) DownloadArchived(c *gin.Context) error {
 }
 
 type (
-	GetDirectLinkParamCtx struct{}
-	GetDirectLinkService  struct {
-		Uris []string `json:"uris" binding:"required,min=1"`
-	}
-)
-
-func (s *GetDirectLinkService) GetUris() []string {
-	return s.Uris
-}
-
-// Sources gets direct links for multiple objects
-func (s *GetDirectLinkService) Get(c *gin.Context) ([]DirectLinkResponse, error) {
-	dep := dependency.FromContext(c)
-	u := inventory.UserFromContext(c)
-
-	if u.Edges.Group.Settings.SourceBatchSize == 0 {
-		return nil, serializer.NewError(serializer.CodeGroupNotAllowed, "", nil)
-	}
-
-	if len(s.Uris) > u.Edges.Group.Settings.SourceBatchSize {
-		return nil, serializer.NewError(serializer.CodeBatchSourceSize, "", nil)
-	}
-
-	m := manager.NewFileManager(dep, u)
-	defer m.Recycle()
-
-	uris, err := fs.NewUriFromStrings(s.Uris...)
-	if err != nil {
-		return nil, serializer.NewError(serializer.CodeParamErr, "unknown uri", err)
-	}
-
-	res, err := m.GetDirectLink(c, uris...)
-	return BuildDirectLinkResponse(res), err
-}
-
-func DeleteDirectLink(c *gin.Context) error {
-	dep := dependency.FromContext(c)
-	user := inventory.UserFromContext(c)
-	m := manager.NewFileManager(dep, user)
-	defer m.Recycle()
-
-	linkId := hashid.FromContext(c)
-	linkClient := dep.DirectLinkClient()
-	ctx := context.WithValue(c, inventory.LoadDirectLinkFile{}, true)
-	link, err := linkClient.GetByID(ctx, linkId)
-	if err != nil || link.Edges.File == nil {
-		return serializer.NewError(serializer.CodeNotFound, "Direct link not found", err)
-	}
-
-	if link.Edges.File.OwnerID != user.ID {
-		return serializer.NewError(serializer.CodeNotFound, "Direct link not found", err)
-	}
-
-	if err := linkClient.Delete(c, link.ID); err != nil {
-		return serializer.NewError(serializer.CodeDBError, "Failed to delete direct link", err)
-	}
-
-	return nil
-}
-
-type (
 	// ListFileParameterCtx define key fore ListFileService
 	ListFileParameterCtx struct{}
 
@@ -830,38 +769,6 @@ func (s *GetFileInfoService) Get(c *gin.Context) (*FileResponse, error) {
 	}
 
 	return BuildFileResponse(c, user, file, dep.HashIDEncoder(), nil), nil
-}
-
-func RedirectDirectLink(c *gin.Context, name string, download bool) error {
-	dep := dependency.FromContext(c)
-	settings := dep.SettingProvider()
-
-	sourceLinkID := hashid.FromContext(c)
-	ctx := context.WithValue(c, inventory.LoadDirectLinkFile{}, true)
-	ctx = context.WithValue(ctx, inventory.LoadFileEntity{}, true)
-	ctx = context.WithValue(ctx, inventory.LoadFileUser{}, true)
-	ctx = context.WithValue(ctx, inventory.LoadUserGroup{}, true)
-	dl, err := dep.DirectLinkClient().GetByNameID(ctx, sourceLinkID, name)
-	if err != nil {
-		return serializer.NewError(serializer.CodeNotFound, "direct link not found", err)
-	}
-
-	m := manager.NewFileManager(dep, dl.Edges.File.Edges.Owner)
-	defer m.Recycle()
-
-	// Request entity URL
-	expire := time.Now().Add(settings.EntityUrlValidDuration(c))
-	res, earliestExpire, err := m.GetUrlForRedirectedDirectLink(c, dl,
-		fs.WithUrlExpire(&expire),
-		fs.WithIsDownload(download),
-	)
-	if err != nil {
-		return err
-	}
-
-	c.Redirect(http.StatusFound, res)
-	c.Header("Cache-Control", fmt.Sprintf("public, max-age=%d", int(earliestExpire.Sub(time.Now()).Seconds())))
-	return nil
 }
 
 type (

@@ -2,10 +2,11 @@ package queue
 
 import (
 	"errors"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 )
 
 var (
@@ -31,9 +32,7 @@ type (
 		taskQueue taskHeap
 		capacity  int
 		count     int
-		exit      chan struct{}
 		logger    logging.Logger
-		stopOnce  sync.Once
 		stopFlag  int32
 	}
 	taskHeap []Task

@@ -186,19 +186,6 @@ export function getFileInput(id: number, isFolder: boolean): HTMLInputElement {
   return input;
 }
 
-export function pathJoin(parts: string[], sep = "/"): string {
-  parts = parts.map((part, index) => {
-    if (index) {
-      part = part.replace(new RegExp("^" + sep), "");
-    }
-    if (index !== parts.length - 1) {
-      part = part.replace(new RegExp(sep + "$"), "");
-    }
-    return part;
-  });
-  return parts.join(sep);
-}
-
 function basename(path: string): string {
   const pathList = path.split("/");
   pathList.pop();

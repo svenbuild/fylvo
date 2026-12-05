@@ -65,26 +65,6 @@ type PutRelativeResponse struct {
 	Url  string `json:"Url"`
 }
 
-type DirectLinkResponse struct {
-	Link    string `json:"link"`
-	FileUrl string `json:"file_url"`
-}
-
-func BuildDirectLinkResponse(links []manager.DirectLink) []DirectLinkResponse {
-	if len(links) == 0 {
-		return nil
-	}
-
-	var res []DirectLinkResponse
-	for _, link := range links {
-		res = append(res, DirectLinkResponse{
-			Link:    link.Url,
-			FileUrl: link.File.Uri(false).String(),
-		})
-	}
-	return res
-}
-
 const PathMyRedacted = "redacted"
 
 type TaskResponse struct {
@@ -274,14 +254,6 @@ type ExtendedInfo struct {
 	Shares        []Share             `json:"shares,omitempty"`
 	Entities      []Entity            `json:"entities,omitempty"`
 	View          *types.ExplorerView `json:"view,omitempty"`
-	DirectLinks   []DirectLink        `json:"direct_links,omitempty"`
-}
-
-type DirectLink struct {
-	ID         string    `json:"id"`
-	URL        string    `json:"url"`
-	Downloaded int       `json:"downloaded"`
-	CreatedAt  time.Time `json:"created_at"`
 }
 
 type StoragePolicy struct {
@@ -468,9 +440,6 @@ func BuildExtendedInfo(ctx context.Context, u *ent.User, f fs.File, hasher hashi
 		Entities: lo.Map(f.Entities(), func(e fs.Entity, index int) Entity {
 			return BuildEntity(ctx, extendedInfo, e, hasher)
 		}),
-		DirectLinks: lo.Map(extendedInfo.DirectLinks, func(d *ent.DirectLink, index int) DirectLink {
-			return BuildDirectLink(d, hasher, base)
-		}),
 	}
 
 	if u.ID == f.OwnerID() {
@@ -482,15 +451,6 @@ func BuildExtendedInfo(ctx context.Context, u *ent.User, f fs.File, hasher hashi
 	}
 
 	return ext
-}
-
-func BuildDirectLink(d *ent.DirectLink, hasher hashid.Encoder, base *url.URL) DirectLink {
-	return DirectLink{
-		ID:         hashid.EncodeSourceLinkID(hasher, d.ID),
-		URL:        routes.MasterDirectLink(base, hashid.EncodeSourceLinkID(hasher, d.ID), d.Name).String(),
-		Downloaded: d.Downloads,
-		CreatedAt:  d.CreatedAt,
-	}
 }
 
 func BuildEntity(ctx context.Context, extendedInfo *fs.FileExtendedInfo, e fs.Entity, hasher hashid.Encoder) Entity {

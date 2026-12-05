@@ -34,7 +34,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-contrib/static"
 	"github.com/go-webauthn/webauthn/webauthn"
-	"github.com/robfig/cron/v3"
 	"github.com/samber/lo"
 	"github.com/ua-parser/uap-go/uaparser"
 )
@@ -88,8 +87,6 @@ type Dep interface {
 	NodeClient() inventory.NodeClient
 	// DavAccountClient Creates a new inventory.DavAccountClient instance for access DB dav account store.
 	DavAccountClient() inventory.DavAccountClient
-	// DirectLinkClient Creates a new inventory.DirectLinkClient instance for access DB direct link store.
-	DirectLinkClient() inventory.DirectLinkClient
 	// OAuthClientClient Creates a new inventory.OAuthClientClient instance for access DB OAuth client store.
 	OAuthClientClient() inventory.OAuthClientClient
 	// HashIDEncoder Get a singleton hashid.Encoder instance for encoding/decoding hashids.
@@ -165,7 +162,6 @@ type dependency struct {
 	taskClient            inventory.TaskClient
 	nodeClient            inventory.NodeClient
 	davAccountClient      inventory.DavAccountClient
-	directLinkClient      inventory.DirectLinkClient
 	fsEventClient         inventory.FsEventClient
 	oAuthClient           inventory.OAuthClientClient
 	emailClient           email.Driver
@@ -179,7 +175,6 @@ type dependency struct {
 	mediaMetaQueue        queue.Queue
 	entityRecycleQueue    queue.Queue
 	remoteDownloadQueue   queue.Queue
-	ioIntenseQueueTask    queue.Task
 	mediaMeta             mediameta.Extractor
 	thumbPipeline         thumb.Generator
 	mimeDetector          mime.MimeDetector
@@ -189,14 +184,12 @@ type dependency struct {
 	webauthn              *webauthn.WebAuthn
 	parser                *uaparser.Parser
 	parserOnce            sync.Once
-	cron                  *cron.Cron
 	masterEncryptKeyVault encrypt.MasterEncryptKeyVault
 	eventHub              eventhub.EventHub
 	searchIndexer         searcher.SearchIndexer
 	textExtractor         searcher.TextExtractor
 
 	configPath        string
-	isPro             bool
 	requiredDbVersion string
 
 	// Protects inner deps that can be reloaded at runtime.
@@ -314,7 +307,7 @@ func (d *dependency) ServerStaticFS() static.ServeFileSystem {
 		return d.serverStaticFS
 	}
 
-	sfs, err := statics.NewServerStaticFS(d.Logger(), d.Statics(), d.isPro)
+	sfs, err := statics.NewServerStaticFS(d.Logger(), d.Statics())
 	if err != nil {
 		d.panicError(err)
 	}
@@ -337,12 +330,7 @@ func (d *dependency) DBClient() *ent.Client {
 		d.rawEntClient = client
 	}
 
-	proSuffix := ""
-	if d.isPro {
-		proSuffix = "-pro"
-	}
-
-	client, err := inventory.InitializeDBClient(d.Logger(), d.rawEntClient, d.KV(), d.requiredDbVersion+proSuffix)
+	client, err := inventory.InitializeDBClient(d.Logger(), d.rawEntClient, d.KV(), d.requiredDbVersion)
 	if err != nil {
 		d.panicError(err)
 	}
@@ -763,14 +751,6 @@ func (d *dependency) DavAccountClient() inventory.DavAccountClient {
 	}
 
 	return inventory.NewDavAccountClient(d.DBClient(), d.ConfigProvider().Database().Type, d.HashIDEncoder())
-}
-
-func (d *dependency) DirectLinkClient() inventory.DirectLinkClient {
-	if d.directLinkClient != nil {
-		return d.directLinkClient
-	}
-
-	return inventory.NewDirectLinkClient(d.DBClient(), d.ConfigProvider().Database().Type, d.HashIDEncoder())
 }
 
 func (d *dependency) HashIDEncoder() hashid.Encoder {

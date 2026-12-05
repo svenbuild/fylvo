@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const removed = ["ar-AR", "ja-JP", "ko-KR", "ko", "zh-CN", "zh-TW", "ru-RU"];
+const removed = ["es-ES", "fr-FR", "it-IT", "pl-PL", "pt-BR", "fr", "zh-CN", "ru-RU"];
 const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const early = index
   .split("<script>")
@@ -55,3 +55,9 @@ test("a removed language becomes English", () => {
   }
 });
 
+test("German stays German, also of another country", () => {
+  for (const language of ["de-DE", "de", "de-CH"]) {
+    assert.equal(detected(language), "de-DE");
+    assert.deepEqual(preloaded(language), ["de-DE", "en-US"]);
+  }
+});

@@ -8,8 +8,8 @@ import LanguageDetector from "i18next-browser-languagedetector";
 import ChainedBackend from "i18next-chained-backend";
 import LocalStorageBackend from "i18next-localstorage-backend";
 
-// Fylvo: English for the languages the web app no longer has, also if they were chosen earlier.
-export const knownLanguage = (lng: string): string => (/^(ar|ja|ko|ru|zh)\b/i.test(lng) ? "en-US" : lng);
+// Fylvo: German and English only. Everything else, also a language chosen earlier, becomes English.
+export const knownLanguage = (lng: string): string => (/^de\b/i.test(lng) ? "de-DE" : "en-US");
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-ignore
 // @ts-ignore
@@ -53,26 +53,6 @@ export const languages = [
   {
     code: "de-DE",
     displayName: "Deutsch",
-  },
-  {
-    code: "fr-FR",
-    displayName: "Français",
-  },
-  {
-    code: "es-ES",
-    displayName: "Español",
-  },
-  {
-    code: "pt-BR",
-    displayName: "Português",
-  },
-  {
-    code: "it-IT",
-    displayName: "Italiano",
-  },
-  {
-    code: "pl-PL",
-    displayName: "Polski",
   },
 ];
 

@@ -111,6 +111,10 @@ func (m *manager) ExtractAndSaveMediaMeta(ctx context.Context, uri *fs.URI, enti
 	if file.Owner().Settings != nil {
 		language = file.Owner().Settings.Language
 	}
+	// Fylvo: place names in English for a removed language.
+	if types.RemovedLanguage(language) {
+		language = "en"
+	}
 
 	var (
 		metas []driver.MediaMeta

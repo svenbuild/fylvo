@@ -26,7 +26,6 @@ const (
 )
 
 var (
-	ErrDirectLinkInvalid    = serializer.NewError(serializer.CodeNotFound, "Direct link invalid", nil)
 	ErrUnknownPolicyType    = serializer.NewError(serializer.CodeInternalSetting, "Unknown policy type", nil)
 	ErrPathNotExist         = serializer.NewError(serializer.CodeParentNotExist, "Path not exist", nil)
 	ErrFileDeleted          = serializer.NewError(serializer.CodeFileDeleted, "File deleted", nil)
@@ -95,8 +94,6 @@ type (
 		//  - `delete` is false: set version as current version;
 		//  - `delete` is true: delete version.
 		VersionControl(ctx context.Context, path *URI, versionId int, delete bool) (*IndexDiff, error)
-		// GetFileFromDirectLink gets a file from a direct link.
-		GetFileFromDirectLink(ctx context.Context, dl *ent.DirectLink) (File, error)
 		// TraverseFile traverses a file to its root file, return the file with linked root.
 		TraverseFile(ctx context.Context, fileID int) (File, error)
 		// PatchProps patches the props of a file.
@@ -188,7 +185,6 @@ type (
 		Shares                []*ent.Share
 		EntityStoragePolicies map[int]*ent.StoragePolicy
 		View                  *types.ExplorerView
-		DirectLinks           []*ent.DirectLink
 	}
 
 	FolderSummary struct {
@@ -422,13 +418,6 @@ func (f OptionFunc) Apply(o any) {
 }
 
 // ==================== FS Options ====================
-
-// WithUploadSession sets upload session for manager.
-func WithUploadSession(s *UploadSession) Option {
-	return OptionFunc(func(o *FsOption) {
-		o.UploadSession = s
-	})
-}
 
 // WithPageSize limit items in a page for listing files.
 func WithPageSize(s int) Option {

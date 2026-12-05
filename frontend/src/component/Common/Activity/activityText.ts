@@ -3,18 +3,6 @@ import { ActivityEntry, ActivityType } from "../../../api/activity.ts";
 
 // Fylvo: turns activity log entries into sentences. Texts are in application.json under "activity".
 
-const accountTypes = new Set<number>([
-  ActivityType.login,
-  ActivityType.login_failed,
-  ActivityType.login_locked,
-  ActivityType.password_change,
-  ActivityType.two_fa_enable,
-  ActivityType.two_fa_disable,
-  ActivityType.app_revoked,
-]);
-
-export const isAccountActivity = (entry: ActivityEntry) => accountTypes.has(entry.type);
-
 export const isFailedSignIn = (entry: ActivityEntry) =>
   entry.type === ActivityType.login_failed || entry.type === ActivityType.login_locked;
 
@@ -57,7 +45,7 @@ export const activityText = (t: TFunction, entry: ActivityEntry) => {
     to: folderName(t, c.to_folder),
     kind: c.target ? t(`activity.share_${c.target}`, { ns: "application", defaultValue: c.target }) : "",
     method: c.method ? t(`activity.method_${c.method}`, { ns: "application", defaultValue: c.method }) : "",
-    target: appTarget(entry) ? t(c.target ?? "", { defaultValue: c.target }) : (c.target ?? ""),
+    target: appTarget(entry) ? t(c.target ?? "", { defaultValue: c.target }) : c.target ?? "",
     defaultValue: t("activity.unknown", { ns: "application" }),
   });
 };

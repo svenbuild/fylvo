@@ -26,7 +26,6 @@ import CreateNew from "./CreateNew.tsx";
 import { useAppSelector } from "../../../redux/hooks.ts";
 import { Theme, useMediaQuery } from "@mui/material";
 import React, { Component, lazy, ReactNode, Suspense } from "react";
-import DirectLinks from "./DirectLinks/DirectLinks.tsx";
 
 // Fylvo: dialogs that only open on demand load their code then, not with the file manager.
 const CreateArchive = lazy(() => import("./CreateArchive.tsx"));
@@ -35,7 +34,6 @@ const CreateRemoteDownload = lazy(() => import("./CreateRemoteDownload.tsx"));
 const AdvanceSearch = lazy(() => import("../Search/AdvanceSearch/AdvanceSearch.tsx"));
 const ColumnSetting = lazy(() => import("../Explorer/ListView/ColumnSetting.tsx"));
 const ExcalidrawViewer = lazy(() => import("../../Viewers/Excalidraw/ExcalidrawViewer.tsx"));
-const DirectLinksControl = lazy(() => import("./DirectLinksControl.tsx"));
 const ArchivePreview = lazy(() => import("../../Viewers/ArchivePreview/ArchivePreview.tsx"));
 const SidebarDialog = lazy(() => import("../Sidebar/SidebarDialog.tsx"));
 const DesktopMountSetup = lazy(() => import("./DesktopMountSetup.tsx"));
@@ -63,9 +61,7 @@ const Dialogs = () => {
   const showRemoteDownload = useAppSelector((state) => state.globalState.remoteDownloadDialogOpen);
   const showAdvancedSearch = useAppSelector((state) => state.globalState.advanceSearchOpen);
   const showListViewColumnSetting = useAppSelector((state) => state.globalState.listViewColumnSettingDialogOpen);
-  const directLink = useAppSelector((state) => state.globalState.directLinkDialogOpen);
   const excalidrawViewer = useAppSelector((state) => state.globalState.excalidrawViewer);
-  const directLinkManagement = useAppSelector((state) => state.globalState.directLinkManagementDialogOpen);
   const archivePreview = useAppSelector((state) => state.globalState.archiveViewer);
   const desktopMountSetup = useAppSelector((state) => state.globalState.desktopMountSetupDialogOpen);
 
@@ -129,15 +125,9 @@ const Dialogs = () => {
           <ColumnSetting />
         </LazyDialog>
       )}
-      {directLink != undefined && <DirectLinks />}
       {excalidrawViewer != undefined && (
         <LazyDialog>
           <ExcalidrawViewer />
-        </LazyDialog>
-      )}
-      {directLinkManagement != undefined && (
-        <LazyDialog>
-          <DirectLinksControl />
         </LazyDialog>
       )}
       {archivePreview != undefined && (

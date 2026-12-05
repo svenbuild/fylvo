@@ -7,6 +7,8 @@ import (
 )
 
 // DirectLink holds the schema definition for the DirectLink entity.
+// Fylvo: direct links are removed. The table stays so that databases of older versions
+// keep working: rows still point at their file and are deleted together with it.
 type DirectLink struct {
 	ent.Schema
 }

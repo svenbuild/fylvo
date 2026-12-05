@@ -4,10 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager/entitysource"
-	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
-	"github.com/cloudreve/Cloudreve/v4/pkg/util"
-	"github.com/gofrs/uuid"
 	"image"
 	"image/color"
 	"image/gif"
@@ -15,6 +11,12 @@ import (
 	"image/png"
 	"io"
 	"path/filepath"
+
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager/entitysource"
+	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
+	"github.com/cloudreve/Cloudreve/v4/pkg/util"
+	"github.com/gofrs/uuid"
+
 	//"github.com/nfnt/resize"
 	"golang.org/x/image/draw"
 )
@@ -107,12 +109,6 @@ func NewThumbFromFile(file io.Reader, ext string) (*Thumb, error) {
 func (image *Thumb) GetThumb(width, height uint) {
 	//image.src = resize.Thumbnail(width, height, image.src, resize.Lanczos3)
 	image.src = Thumbnail(width, height, image.src)
-}
-
-// GetSize gets the image size
-func (image *Thumb) GetSize() (int, int) {
-	b := image.src.Bounds()
-	return b.Max.X, b.Max.Y
 }
 
 // Save saves the image to the given path

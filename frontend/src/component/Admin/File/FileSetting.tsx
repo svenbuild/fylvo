@@ -43,7 +43,6 @@ import { ImportFileDialog } from "./ImportFileDialog";
 export const StoragePolicyQuery = "storage_policy";
 export const OwnerQuery = "owner";
 export const NameQuery = "name";
-export const HasDirectLinkQuery = "has_direct_link";
 export const SharedQuery = "shared";
 export const UploadingQuery = "uploading";
 
@@ -65,7 +64,6 @@ const FileSetting = () => {
   const [storagePolicy, setStoragePolicy] = useQueryState(StoragePolicyQuery, { defaultValue: "" });
   const [owner, setOwner] = useQueryState(OwnerQuery, { defaultValue: "" });
   const [name, setName] = useQueryState(NameQuery, { defaultValue: "" });
-  const [hasDirectLink, setHasDirectLink] = useQueryState(HasDirectLinkQuery, { defaultValue: "" });
   const [shared, setShared] = useQueryState(SharedQuery, { defaultValue: "" });
   const [uploading, setUploading] = useQueryState(UploadingQuery, { defaultValue: "" });
   const [count, setCount] = useState(0);
@@ -90,14 +88,13 @@ const FileSetting = () => {
     setStoragePolicy("");
     setOwner("");
     setName("");
-    setHasDirectLink("");
     setShared("");
     setUploading("");
-  }, [setStoragePolicy, setOwner, setName, setHasDirectLink, setShared, setUploading]);
+  }, [setStoragePolicy, setOwner, setName, setShared, setUploading]);
 
   useEffect(() => {
     fetchFiles();
-  }, [page, pageSize, orderBy, orderDirection, storagePolicy, owner, name, hasDirectLink, shared, uploading]);
+  }, [page, pageSize, orderBy, orderDirection, storagePolicy, owner, name, shared, uploading]);
 
   const fetchFiles = () => {
     setLoading(true);
@@ -112,7 +109,6 @@ const FileSetting = () => {
           file_policy: storagePolicy,
           file_user: owner,
           file_name: name,
-          file_direct_link: hasDirectLink === "true" ? "true" : "",
           file_shared: shared === "true" ? "true" : "",
           file_metadata: uploading === "true" ? Metadata.upload_session_id : "",
         },
@@ -183,8 +179,8 @@ const FileSetting = () => {
   };
 
   const hasActiveFilters = useMemo(() => {
-    return !!(storagePolicy || owner || name || hasDirectLink || shared || uploading);
-  }, [storagePolicy, owner, name, hasDirectLink, shared, uploading]);
+    return !!(storagePolicy || owner || name || shared || uploading);
+  }, [storagePolicy, owner, name, shared, uploading]);
 
   const handleFileDialogOpen = (id: number) => {
     setFileDialogID(id);
@@ -233,8 +229,6 @@ const FileSetting = () => {
             name={name}
             setName={setName}
             clearFilters={clearFilters}
-            hasDirectLink={hasDirectLink === "true"}
-            setHasDirectLink={(value: boolean) => setHasDirectLink(value ? "true" : "")}
             hasShareLink={shared === "true"}
             setHasShareLink={(value: boolean) => setShared(value ? "true" : "")}
             isUploading={uploading === "true"}

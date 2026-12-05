@@ -17,7 +17,6 @@ const (
 var (
 	masterUserActivate *url.URL
 	masterUserReset    *url.URL
-	masterHome         *url.URL
 )
 
 func init() {
@@ -62,12 +61,6 @@ func MasterShareUrl(base *url.URL, id, password string) *url.URL {
 	if password != "" {
 		p += ("/" + password)
 	}
-	route, _ := url.Parse(p)
-	return base.ResolveReference(route)
-}
-
-func MasterDirectLink(base *url.URL, id, name string) *url.URL {
-	p := path.Join("/f", id, url.PathEscape(name))
 	route, _ := url.Parse(p)
 	return base.ResolveReference(route)
 }

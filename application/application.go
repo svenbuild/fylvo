@@ -21,7 +21,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
 	"github.com/cloudreve/Cloudreve/v4/pkg/crontab"
-	"github.com/cloudreve/Cloudreve/v4/pkg/email"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/driver/onedrive"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/workflows"
@@ -58,7 +57,6 @@ type server struct {
 	server      *http.Server
 	pprofServer *http.Server
 	kv          cache.Driver
-	mailQueue   email.Driver
 	// Fylvo: kept to stop them in order at shutdown.
 	cron     *cron.Cron
 	activity *activity.Recorder

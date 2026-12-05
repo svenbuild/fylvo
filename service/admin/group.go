@@ -22,45 +22,6 @@ type GroupService struct {
 	ID uint `uri:"id" json:"id" binding:"required"`
 }
 
-// Get gets the group details
-func (service *GroupService) Get() serializer.Response {
-	//group, err := model.GetGroupByID(service.ID)
-	//if err != nil {
-	//	return serializer.ErrDeprecated(serializer.CodeGroupNotFound, "", err)
-	//}
-	//
-	//return serializer.Response{Data: group}
-
-	return serializer.Response{}
-}
-
-// Delete deletes a group
-func (service *GroupService) Delete() serializer.Response {
-	//// find the group
-	//group, err := model.GetGroupByID(service.ID)
-	//if err != nil {
-	//	return serializer.ErrDeprecated(serializer.CodeGroupNotFound, "", err)
-	//}
-	//
-	//// check whether it is a system group
-	//if group.ID <= 3 {
-	//	return serializer.ErrDeprecated(serializer.CodeInvalidActionOnSystemGroup, "", err)
-	//}
-	//
-	//// check whether any user uses it
-	//total := 0
-	//row := model.DB.Model(&model.User{}).Where("group_id = ?", service.ID).
-	//	Select("count(id)").Row()
-	//row.Scan(&total)
-	//if total > 0 {
-	//	return serializer.ErrDeprecated(serializer.CodeGroupUsedByUser, strconv.Itoa(total), nil)
-	//}
-	//
-	//model.DB.Delete(&group)
-
-	return serializer.Response{}
-}
-
 func (service *SingleGroupService) Delete(c *gin.Context) error {
 	if service.ID <= 3 {
 		return serializer.NewError(serializer.CodeInvalidActionOnSystemGroup, "", nil)

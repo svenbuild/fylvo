@@ -1,19 +1,14 @@
 package dependency
 
 import (
-	"io/fs"
-
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
-	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/email"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
-	"github.com/cloudreve/Cloudreve/v4/pkg/searcher"
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
-	"github.com/gin-contrib/static"
 )
 
 // Option extra options for sending requests
@@ -41,41 +36,6 @@ func WithLogger(l logging.Logger) Option {
 	})
 }
 
-// WithConfigProvider Set the default config provider.
-func WithConfigProvider(c conf.ConfigProvider) Option {
-	return optionFunc(func(o *dependency) {
-		o.configProvider = c
-	})
-}
-
-// WithStatics Set the default statics FS.
-func WithStatics(c fs.FS) Option {
-	return optionFunc(func(o *dependency) {
-		o.statics = c
-	})
-}
-
-// WithServerStaticFS Set the default statics FS for server.
-func WithServerStaticFS(c static.ServeFileSystem) Option {
-	return optionFunc(func(o *dependency) {
-		o.serverStaticFS = c
-	})
-}
-
-// WithProFlag Set if current instance is a pro version.
-func WithProFlag(c bool) Option {
-	return optionFunc(func(o *dependency) {
-		o.isPro = c
-	})
-}
-
-// WithRawEntClient Set the default raw ent client.
-func WithRawEntClient(c *ent.Client) Option {
-	return optionFunc(func(o *dependency) {
-		o.rawEntClient = c
-	})
-}
-
 // WithDbClient Set the default ent client.
 func WithDbClient(c *ent.Client) Option {
 	return optionFunc(func(o *dependency) {
@@ -94,13 +54,6 @@ func WithRequiredDbVersion(c string) Option {
 func WithKV(c cache.Driver) Option {
 	return optionFunc(func(o *dependency) {
 		o.kv = c
-	})
-}
-
-// WithSettingClient Set the default setting client
-func WithSettingClient(s inventory.SettingClient) Option {
-	return optionFunc(func(o *dependency) {
-		o.settingClient = s
 	})
 }
 
@@ -146,30 +99,9 @@ func WithTokenAuth(s auth.TokenAuth) Option {
 	})
 }
 
-// WithFileClient Set the default file client
-func WithFileClient(s inventory.FileClient) Option {
-	return optionFunc(func(o *dependency) {
-		o.fileClient = s
-	})
-}
-
 // WithShareClient Set the default share client
 func WithShareClient(s inventory.ShareClient) Option {
 	return optionFunc(func(o *dependency) {
 		o.shareClient = s
-	})
-}
-
-// WithSearchIndexer Set the default search indexer
-func WithSearchIndexer(s searcher.SearchIndexer) Option {
-	return optionFunc(func(o *dependency) {
-		o.searchIndexer = s
-	})
-}
-
-// WithTextExtractor Set the default text extractor
-func WithTextExtractor(s searcher.TextExtractor) Option {
-	return optionFunc(func(o *dependency) {
-		o.textExtractor = s
 	})
 }
