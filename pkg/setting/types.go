@@ -26,7 +26,6 @@ type CaptchaType string
 const (
 	CaptchaNormal    = CaptchaType("normal")
 	CaptchaReCaptcha = CaptchaType("recaptcha")
-	CaptchaTcaptcha  = CaptchaType("tcaptcha")
 	CaptchaTurnstile = CaptchaType("turnstile")
 	CaptchaCap       = CaptchaType("cap")
 )

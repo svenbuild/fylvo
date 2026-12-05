@@ -4,8 +4,6 @@ import { User } from "./user.ts";
 export enum CaptchaType {
   NORMAL = "normal",
   RECAPTCHA = "recaptcha",
-  // Deprecated
-  TCAPTCHA = "tcaptcha",
   TURNSTILE = "turnstile",
   CAP = "cap",
 }
