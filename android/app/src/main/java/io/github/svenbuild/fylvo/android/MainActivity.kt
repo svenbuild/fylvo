@@ -41,6 +41,7 @@ import io.github.svenbuild.fylvo.android.ui.files.FilesViewModel
 import io.github.svenbuild.fylvo.android.ui.login.LoginScreen
 import io.github.svenbuild.fylvo.android.ui.login.LoginViewModel
 import io.github.svenbuild.fylvo.android.ui.theme.FylvoTheme
+import io.github.svenbuild.fylvo.android.util.AppLanguage
 import io.github.svenbuild.fylvo.android.util.CrUri
 import io.github.svenbuild.fylvo.android.work.InboxWorker
 import io.github.svenbuild.fylvo.android.work.UploadWorker
@@ -60,6 +61,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Only here the stored choice is known (before Android 13 it needs an activity).
+        AppLanguage.replaceRemoved()
         // The activity is recreated on a language change, so the labels follow it.
         CrUri.useLabelsFrom(this)
         enableEdgeToEdge()
