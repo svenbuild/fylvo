@@ -349,4 +349,13 @@
     <string name="connected_load_failed">Die verbundenen Speicher konnten nicht geladen werden.</string>
     <!-- 1.6.2: Markenhinweis für die Logos der Anbieter (wie in der Web-App) -->
     <string name="connected_trademarks">Google Drive ist eine Marke von Google LLC. Die Verwendung dieser Marke unterliegt den Google Permissions. OneDrive ist eine Marke der Microsoft-Unternehmensgruppe.</string>
+    <!-- Move everything of a connected storage to Fylvo, and its report -->
+    <string name="move_in">Alles nach Fylvo holen</string>
+    <string name="move_in_text">Alles aus %1$s wird in den Ordner %1$s in deinen Dateien kopiert. Bei %2$s wird nichts geändert oder gelöscht. Später noch einmal gestartet, kopiert es nur, was neu ist.</string>
+    <string name="move_in_start">Starten</string>
+    <string name="move_in_started">Das Kopieren läuft auf dem Server. Konto › Aufgaben zeigt, wie weit es ist.</string>
+    <string name="move_in_done">Alles ist jetzt in Fylvo. Wenn du den Speicher nicht mehr brauchst, kannst du ihn trennen.</string>
+    <string name="move_in_disconnect">Speicher trennen</string>
+    <string name="task_connected_copy">Kopieren</string>
+    <string name="copy_counts">%1$d kopiert, %2$d übersprungen, %3$d fehlgeschlagen</string>
 </resources>

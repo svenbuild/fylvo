@@ -218,7 +218,16 @@ func (c *client) Root(ctx context.Context) (string, error) {
 }
 
 func (c *client) Children(ctx context.Context, folderID, page string) (*provider.Page, error) {
-	list, err := c.list(c.keyed(ctx, folderID), parentQuery(folderID), page)
+	return c.page(c.keyed(ctx, folderID), parentQuery(folderID), page)
+}
+
+// Shared lists what is shared with the account ("Shared with me" at Google).
+func (c *client) Shared(ctx context.Context, page string) (*provider.Page, error) {
+	return c.page(ctx, "sharedWithMe = true and trashed = false", page)
+}
+
+func (c *client) page(ctx context.Context, q, page string) (*provider.Page, error) {
+	list, err := c.list(ctx, q, page)
 	if err != nil {
 		return nil, err
 	}

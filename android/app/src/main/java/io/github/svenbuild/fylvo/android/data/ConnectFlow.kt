@@ -167,4 +167,7 @@ class ConnectRepository(private val api: ApiClient, private val session: Session
     suspend fun rename(id: String, name: String) = api.service().connectRename(id, io.github.svenbuild.fylvo.android.api.ConnectRenameRequest(name), session.sessionTag()).unwrapEmpty()
 
     suspend fun disconnect(id: String) = api.service().connectDelete(id, session.sessionTag()).unwrapEmpty()
+
+    /** Starts "Move everything to Fylvo" for the storage [id]; the copy runs on the server. */
+    suspend fun moveIn(id: String) = api.service().moveInStorage(io.github.svenbuild.fylvo.android.api.MoveInRequest(id), session.sessionTag()).unwrap()
 }

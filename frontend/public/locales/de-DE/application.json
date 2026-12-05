@@ -362,6 +362,7 @@
     "activity": "Aktivität",
     "goToSharedLink": "Zu Freigabe-Link gehen",
     "saveShortcut": "Freigabe als Verknüpfung speichern",
+    "connectedMoveIn": "Alles nach Fylvo holen",
     "customizeIcon": "Symbol anpassen",
     "tags": "Tags",
     "apply": "Anwenden",
@@ -906,6 +907,9 @@
     "connectedCopyEndedFull": "Das Kopieren hat aufgehört, weil am Ziel kein Platz mehr ist.",
     "connectedCopyEndedStopped": "Das Kopieren wurde vor dem Ende gestoppt, oder der verbundene Speicher wurde getrennt. Für den Rest einfach nochmals starten: Was schon da ist, wird übersprungen.",
     "connectedCopyMore": "… und {{num}} weitere.",
+    "connectedMoveInConfirm": "Alles aus \"{{name}}\" wird in den Ordner \"{{name}}\" in Ihren Dateien kopiert. Bei {{provider}} wird nichts geändert oder gelöscht. Später noch einmal gestartet, kopiert es nur, was neu ist.",
+    "connectedMoveInDone": "Alles ist jetzt in Fylvo. Wenn Sie den Speicher nicht mehr brauchen, können Sie ihn trennen.",
+    "connectedMoveInDisconnect": "Speicher trennen",
     "connectedCopyReason": {
       "same": "Gleicher Name und gleiche Grösse schon vorhanden, nicht kopiert",
       "link": "Verknüpfung, nicht verfolgt",
@@ -916,7 +920,7 @@
       "too_large": "Zu gross für das Ziel",
       "no_name": "Kein freier Name am Ziel",
       "failed": "Fehlgeschlagen",
-      "not_reached": "Nicht alles darunter wurde kopiert (Grenze von 20’000 Einträgen, oder ein Ordner war nicht ganz lesbar)",
+      "not_reached": "Nicht alles darunter wurde kopiert (ein Ordner war nicht ganz lesbar)",
       "stopped": "Gestoppt"
     },
     "notifyStoragePolicyChange": "Benachrichtigen, wenn ich in Verzeichnisse mit unterschiedlichen Speicherrichtlinien wechsle",

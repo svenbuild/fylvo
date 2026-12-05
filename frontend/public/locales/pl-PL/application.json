@@ -328,6 +328,7 @@
     "activity": "Aktywność",
     "goToSharedLink": "Przejdź do udostępnionego linku",
     "saveShortcut": "Zapisz link udostępniania jako skrót",
+    "connectedMoveIn": "Move everything to Fylvo",
     "customizeIcon": "Dostosuj ikonę",
     "tags": "Tagi",
     "apply": "Zastosuj",
@@ -880,6 +881,9 @@
     "connectedCopyEndedFull": "Kopiowanie zakończyło się, ponieważ w miejscu docelowym zabrakło miejsca.",
     "connectedCopyEndedStopped": "Kopiowanie zostało zatrzymane przed końcem lub odłączono podłączoną chmurę. Uruchom je ponownie, aby skopiować resztę: to, co już tam jest, zostanie pominięte.",
     "connectedCopyMore": "… i jeszcze {{num}}.",
+    "connectedMoveInConfirm": "Everything in \"{{name}}\" is copied into the folder \"{{name}}\" in your files. Nothing at {{provider}} is changed or deleted. Started again later, it copies only what is new.",
+    "connectedMoveInDone": "Everything is in Fylvo now. If you no longer need the storage, you can disconnect it.",
+    "connectedMoveInDisconnect": "Disconnect storage",
     "connectedCopyReason": {
       "same": "Plik o tej samej nazwie i rozmiarze już tam jest, nie skopiowano",
       "link": "Skrót, pominięto",
@@ -890,7 +894,7 @@
       "too_large": "Za duży dla miejsca docelowego",
       "no_name": "Brak wolnej nazwy w miejscu docelowym",
       "failed": "Niepowodzenie",
-      "not_reached": "Skopiowano tylko część zawartości (limit 20 000 elementów lub nie udało się odczytać folderu w całości)",
+      "not_reached": "Skopiowano tylko część zawartości (nie udało się odczytać folderu w całości)",
       "stopped": "Zatrzymano"
     },
     "treeView": "Widok drzewa",

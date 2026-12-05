@@ -32,28 +32,34 @@ import (
 )
 
 // Fylvo: "Copy to" between Fylvo and connected storages, in every direction (Fylvo to a
-// connected storage, back, and between connected storages). It only copies: nothing at the
+// connected storage, back, and between connected storages), and "Move everything to
+// Fylvo": a whole connected storage into a folder of the account's own files, with what
+// others shared with the account in a folder inside it. It only copies: nothing at the
 // source is changed, nothing at the target is replaced.
 //
-// The task reads its sources first, at most copyMaxEntries entries, then copies one file
-// after the other. A name that is taken at the target is "already there" when it is a file
-// of the same size whose checksum (where both sides tell one) does not say otherwise, and
-// that this run did not write itself; else the copy gets "name (2)". So a task that was
-// stopped can simply run again: what it copied before is found and passed over. That is
-// what happens when the queue resumes it after the server ended.
+// A copy has no bound of entries. The task goes through its sources folder by folder, in
+// a fixed order (in each folder its files, then its folders, by name), and holds no more
+// than the folders on its way down. It runs in stages: after ConnectedCopyStageFiles files
+// or copyStageTime it gives its worker back and is queued again, with the place it reached
+// in its state. A task the server ended goes on from there too. Before its first stage it
+// counts what there is, numbers only, for its progress and the room at the target.
+//
+// A name that is taken at the target is "already there" when it is a file of the same size
+// whose checksum (where both sides tell one) does not say otherwise, and that this run did
+// not write itself; else the copy gets "name (2)". So a copy that runs again passes over
+// what it copied before.
 
 const (
-	// copyMaxEntries is the most entries (files and folders) one task copies.
-	copyMaxEntries = 20000
 	// copyMaxNumbers is how many numbered names are tried for a copy whose name is taken.
 	copyMaxNumbers = 100
 	// copyMaxNotes is how many entries the report names; the rest are counted.
 	copyMaxNotes = 100
 	// copyMaxExport is the most an exported document may have.
 	copyMaxExport = 100 << 20
-	// copyWalkTime is how long the reading of a folder of a connected storage with
-	// everything below it may take.
-	copyWalkTime = 30 * time.Minute
+	// copyListTime is how long the reading of one folder may take.
+	copyListTime = 5 * time.Minute
+	// copyStageTime is how long one stage copies before the task gives its worker back.
+	copyStageTime = 5 * time.Minute
 	// copyWaitForSlot is how long a task waits before it tries again for a place.
 	copyWaitForSlot = 30 * time.Second
 
@@ -74,16 +80,20 @@ const (
 	CopyNoteTooLarge   = "too_large"   // larger than the target takes
 	CopyNoteNoName     = "no_name"     // no free name at the target
 	CopyNoteFailed     = "failed"      // anything else
-	CopyNoteNotReached = "not_reached" // the bound of entries was reached, or a folder could not be read whole
+	CopyNoteNotReached = "not_reached" // a folder could not be read whole
 	CopyNoteStopped    = "stopped"     // the task was stopped (cancelled, connection ended)
 )
 
-// ConnectedCopyMaxEntries is the most entries one task copies (a variable for tests).
-var ConnectedCopyMaxEntries = copyMaxEntries
+// ConnectedCopyStageFiles is how many files one stage copies at most (a variable for tests).
+var ConnectedCopyStageFiles = 2000
 
 // copySlots is how many copy tasks run at once on the server. A task that finds none
 // free does not hold a worker of the queue: it is suspended and tries again later.
 var copySlots = make(chan struct{}, 2)
+
+// wholeCopies are the storages a "move everything" runs for right now. A second one for
+// the same storage waits for the first, and then finds what it copied.
+var wholeCopies sync.Map
 
 type (
 	ConnectedCopyTask struct {
@@ -102,6 +112,12 @@ type (
 	ConnectedCopyState struct {
 		Uris []string `json:"uris"`
 		Dst  string   `json:"dst"`
+		// Storage is set for "move everything to Fylvo": that storage is copied whole
+		// into the folder Name of Dst, what is shared with the account into the folder
+		// Shared inside it.
+		Storage string `json:"storage,omitempty"`
+		Name    string `json:"name,omitempty"`
+		Shared  string `json:"shared,omitempty"`
 		// Copied, Skipped and Failed count files; Folders the folders made or found at
 		// the target.
 		Copied  int `json:"copied"`
@@ -114,6 +130,26 @@ type (
 		NotesLeft int        `json:"notes_left,omitempty"`
 		// Stopped tells why the task ended before its end: CopyNoteStopped, CopyNoteFull.
 		Stopped string `json:"stopped,omitempty"`
+
+		// Counted tells that the sources were counted: Files and Bytes there are, Done
+		// and DoneBytes of them are done.
+		Counted   bool  `json:"counted,omitempty"`
+		Files     int64 `json:"files,omitempty"`
+		Bytes     int64 `json:"bytes,omitempty"`
+		Done      int64 `json:"done,omitempty"`
+		DoneBytes int64 `json:"done_bytes,omitempty"`
+		// Where the next stage goes on: At are the folders the copy is in, from the
+		// sources down, After the key of the last entry done in the deepest of them (or
+		// among the sources), Written the names the copy wrote there.
+		At      []CopyStep `json:"at,omitempty"`
+		After   string     `json:"after,omitempty"`
+		Written []string   `json:"written,omitempty"`
+	}
+
+	// CopyStep is a folder the copy is in: its key at the source, its path at the target.
+	CopyStep struct {
+		Key    string `json:"key"`
+		Target string `json:"target"`
 	}
 
 	CopyNote struct {
@@ -129,7 +165,20 @@ func init() {
 // NewConnectedCopyTask makes a task that copies the entries at uris into the folder dst.
 // The caller has checked the addresses.
 func NewConnectedCopyTask(ctx context.Context, uris []string, dst string) (queue.Task, error) {
-	state, err := json.Marshal(&ConnectedCopyState{Uris: uris, Dst: dst})
+	return newCopyTask(ctx, &ConnectedCopyState{Uris: uris, Dst: dst})
+}
+
+// NewConnectedMoveInTask makes a task that copies the whole connected storage into the
+// folder name of the account's own files (made, or taken when it is there), and what is
+// shared with the account into the folder shared inside it. The caller has checked that
+// the storage is the account's.
+func NewConnectedMoveInTask(ctx context.Context, storage, name, shared string) (queue.Task, error) {
+	return newCopyTask(ctx, &ConnectedCopyState{Uris: []string{connected.RootURI(storage)}, Dst: "cloudreve://my",
+		Storage: storage, Name: name, Shared: shared})
+}
+
+func newCopyTask(ctx context.Context, state *ConnectedCopyState) (queue.Task, error) {
+	saved, err := json.Marshal(state)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +186,7 @@ func NewConnectedCopyTask(ctx context.Context, uris []string, dst string) (queue
 		Task: &ent.Task{
 			Type:          queue.ConnectedCopyTaskType,
 			CorrelationID: logging.CorrelationID(ctx),
-			PrivateState:  string(state),
+			PrivateState:  string(saved),
 			PublicState:   &types.TaskPublicState{},
 		},
 		DirectOwner: inventory.UserFromContext(ctx),
@@ -178,7 +227,7 @@ func (m *ConnectedCopyTask) note(path, reason string) {
 	}
 }
 
-// count changes the counts of the report.
+// count changes the counts of the report, or the place of the copy.
 func (m *ConnectedCopyTask) count(change func(s *ConnectedCopyState)) {
 	m.Lock()
 	defer m.Unlock()
@@ -192,13 +241,13 @@ func (m *ConnectedCopyTask) Do(ctx context.Context) (task.Status, error) {
 	if err := json.Unmarshal([]byte(m.State()), state); err != nil {
 		return task.StatusError, fmt.Errorf("failed to unmarshal state: %w", err)
 	}
-	// A run again (resumed) starts its report anew: what it copied before is found at
-	// the target and reported as there already.
+	// The report of the stages before goes on.
+	state.Stopped = ""
 	m.Lock()
-	m.state = &ConnectedCopyState{Uris: state.Uris, Dst: state.Dst}
+	m.state = state
 	m.progress = queue.Progresses{
-		ProgressTypeCopyCount: &queue.Progress{},
-		ProgressTypeCopySize:  &queue.Progress{},
+		ProgressTypeCopyCount: &queue.Progress{Total: state.Files, Current: state.Done},
+		ProgressTypeCopySize:  &queue.Progress{Total: state.Bytes, Current: state.DoneBytes},
 	}
 	m.Unlock()
 
@@ -215,12 +264,25 @@ func (m *ConnectedCopyTask) Do(ctx context.Context) (task.Status, error) {
 
 	status, err := m.run(ctx, dep)
 	m.Lock()
+	count, size := m.progress[ProgressTypeCopyCount], m.progress[ProgressTypeCopySize]
+	m.state.Files, m.state.Done = atomic.LoadInt64(&count.Total), atomic.LoadInt64(&count.Current)
+	m.state.Bytes, m.state.DoneBytes = atomic.LoadInt64(&size.Total), atomic.LoadInt64(&size.Current)
 	if saved, merr := json.Marshal(m.state); merr == nil {
 		m.Task.PrivateState = string(saved)
 	}
 	m.Unlock()
 	return status, err
 }
+
+var errCopyStage = errors.New("the stage is over")
+
+// copyEnd ends the walk of a copy with the task's end.
+type copyEnd struct {
+	status task.Status
+	err    error
+}
+
+func (e *copyEnd) Error() string { return fmt.Sprintf("the copy ends: %v", e.err) }
 
 func (m *ConnectedCopyTask) run(ctx context.Context, dep dependency.Dep) (task.Status, error) {
 	if ctx.Err() != nil {
@@ -233,6 +295,13 @@ func (m *ConnectedCopyTask) run(ctx context.Context, dep dependency.Dep) (task.S
 		// No place free: the worker is given back, and the task tries again later.
 		m.ResumeAfter(copyWaitForSlot)
 		return task.StatusSuspending, nil
+	}
+	if m.state.Storage != "" {
+		if _, busy := wholeCopies.LoadOrStore(m.state.Storage, true); busy {
+			m.ResumeAfter(copyWaitForSlot)
+			return task.StatusSuspending, nil
+		}
+		defer wholeCopies.Delete(m.state.Storage)
 	}
 
 	// The account as it is now: it may have lost the right since the task was made.
@@ -250,7 +319,7 @@ func (m *ConnectedCopyTask) run(ctx context.Context, dep dependency.Dep) (task.S
 	fm := manager.NewFileManager(dep, user)
 	defer fm.Recycle()
 	sides := &copySides{fm: fm, cm: connected.For(dep), user: user, conns: map[string]*copyConn{},
-		sourceFolders: map[string]map[string]bool{}, onEnd: m.connectionEnded}
+		sourceFolders: map[string]map[string]bool{}, onEnd: m.connectionEnded, shared: m.state.Shared}
 	defer sides.close()
 
 	dst, err := sides.target(ctx, m.state.Dst)
@@ -270,144 +339,55 @@ func (m *ConnectedCopyTask) run(ctx context.Context, dep dependency.Dep) (task.S
 		}
 	}
 
-	// What to copy, at most copyMaxEntries entries.
-	var items []*copyItem
-	for _, raw := range m.state.Uris {
+	sources, err := m.sources(ctx, sides)
+	if err != nil {
 		if ctx.Err() != nil {
 			return m.ended(ctx)
 		}
-		found, err := sides.list(ctx, raw, ConnectedCopyMaxEntries-len(items), m.note)
-		if err != nil {
-			if ctx.Err() != nil {
-				return m.ended(ctx)
-			}
-			m.note(raw, copyReason(err))
-			continue
-		}
-		items = append(items, found...)
+		return task.StatusError, fmt.Errorf("the storage cannot be used: %w (%w)", err, queue.CriticalErr)
 	}
-	files := 0
-	var total int64
-	for _, it := range items {
-		if !it.dir && it.skip == "" {
-			files++
-			total += max(it.size, 0)
-		}
-	}
-	m.Lock()
-	m.progress[ProgressTypeCopyCount].Total = int64(files)
-	m.progress[ProgressTypeCopySize].Total = total
-	m.Unlock()
-
-	// The room the account has left in Fylvo, before anything is written. Sources whose
-	// name is free at the target are new there and count whole; the others may be a
-	// run again of this copy, and their files are found as there already, or not.
-	if room, ok := dst.room(ctx); ok {
-		// Every file whose place at the target is free, or taken by something else,
-		// needs its room. (A folder that gets a number moves its files to free places.)
-		var needed int64
-		for _, it := range items {
-			if it.dir || it.skip != "" || it.size <= 0 {
-				continue
-			}
-			there, err := dst.look(ctx, it.parent, it.name)
-			if err != nil || there == nil || there.dir || there.size != it.size {
-				needed += it.size
-			}
-		}
-		if needed > room {
-			m.count(func(s *ConnectedCopyState) { s.Stopped = CopyNoteFull })
-			m.note(m.state.Dst, CopyNoteFull)
-			return task.StatusError, fmt.Errorf("not enough room at the target (%w)", queue.CriticalErr)
+	if !m.state.Counted {
+		if err := m.measure(ctx, sides, dst, sources); err != nil {
+			return m.walkEnded(ctx, err)
 		}
 	}
 
-	// The folders of the sources at the target, by their path below the sources.
-	folders := map[string]string{"": ""}
-	// written are the names this run wrote, per folder of the target: a file there of
-	// the same name was not there before, so it is never "already there".
-	written := map[string]bool{}
-	for _, it := range items {
-		if ctx.Err() != nil {
-			return m.ended(ctx)
-		}
-		parent, ok := folders[it.parent]
-		if !ok {
-			// Its folder could not be made at the target.
-			if !it.dir {
-				m.count(func(s *ConnectedCopyState) { s.Failed++ })
-			}
-			m.note(it.show, CopyNoteFailed)
-			continue
-		}
-		if it.skip != "" {
-			if !it.dir {
-				m.count(func(s *ConnectedCopyState) { s.Skipped++ })
-			}
-			m.note(it.show, it.skip)
-			continue
-		}
-		if it.dir {
-			made, err := dst.folder(ctx, parent, it.name)
-			if err != nil {
-				if ctx.Err() != nil {
-					return m.ended(ctx)
-				}
-				m.l.Warning("Connected copy: the folder %s could not be made: %s", it.show, err)
-				m.note(it.show, copyReason(err))
-				if copyReason(err) == CopyNoteFull {
-					m.count(func(s *ConnectedCopyState) { s.Stopped = CopyNoteFull })
-					return task.StatusError, fmt.Errorf("the target is full (%w)", queue.CriticalErr)
-				}
-				continue
-			}
-			folders[it.rel] = made
-			m.count(func(s *ConnectedCopyState) { s.Folders++ })
-			continue
-		}
-		reason, err := m.copyFile(ctx, sides, dst, parent, it, written)
-		count := m.progress[ProgressTypeCopyCount]
-		atomic.AddInt64(&count.Current, 1)
-		if it.conn != nil && it.conn.ctx.Err() != nil {
-			// The connection ended: the task ends, even if the watch has not stopped it yet.
-			sides.onEnd()
-		}
-		switch {
-		case ctx.Err() != nil:
-			return m.ended(ctx)
-		case err != nil:
-			m.count(func(s *ConnectedCopyState) { s.Failed++ })
-			why := copyReason(err)
-			if why == CopyNoteStopped {
-				// Cancelled while the task goes on: a read that stood still for too long.
-				why = CopyNoteFailed
-			}
-			m.note(it.show, why)
-			m.l.Warning("Connected copy: %s could not be copied: %s", it.show, err)
-			if copyReason(err) == CopyNoteFull {
-				// No room for anything more.
-				m.count(func(s *ConnectedCopyState) { s.Stopped = CopyNoteFull })
-				return task.StatusError, fmt.Errorf("the target is full (%w)", queue.CriticalErr)
-			}
-		case reason == CopyNoteNoName:
-			m.count(func(s *ConnectedCopyState) { s.Failed++ })
-			m.note(it.show, reason)
-		case reason != "":
-			m.count(func(s *ConnectedCopyState) { s.Skipped++ })
-			m.note(it.show, reason)
-		default:
-			m.count(func(s *ConnectedCopyState) { s.Copied++ })
-		}
+	w := &copyWalk{m: m, sides: sides, dst: dst, resume: m.state.At, after: m.state.After, resuming: true,
+		written: map[string]bool{}, stageEnd: time.Now().Add(copyStageTime)}
+	for _, key := range m.state.Written {
+		w.written[key] = true
 	}
-	if ctx.Err() != nil {
+	err = w.level(ctx, sources, "", 0)
+	m.count(func(s *ConnectedCopyState) {
+		s.Written = s.Written[:0]
+		for key := range w.written {
+			s.Written = append(s.Written, key)
+		}
+	})
+	return m.walkEnded(ctx, err)
+}
+
+// walkEnded answers for a walk that returned err.
+func (m *ConnectedCopyTask) walkEnded(ctx context.Context, err error) (task.Status, error) {
+	var end *copyEnd
+	switch {
+	case errors.As(err, &end):
+		return end.status, end.err
+	case ctx.Err() != nil:
 		return m.ended(ctx)
+	case errors.Is(err, errCopyStage):
+		// The next stage goes on where this one ended.
+		m.ResumeAfter(0)
+		return task.StatusSuspending, nil
+	case err != nil:
+		return task.StatusError, err
 	}
 	return task.StatusCompleted, nil
 }
 
 // ended answers for a task that was stopped: by its stop button, because a connection
 // it uses ended, or because the server ends. In the last case it is resumed when the
-// server runs again (and passes over what is copied).
+// server runs again, where it was.
 func (m *ConnectedCopyTask) ended(ctx context.Context) (task.Status, error) {
 	m.stopMu.Lock()
 	halted, connEnded := m.halted, m.connEnded
@@ -422,6 +402,239 @@ func (m *ConnectedCopyTask) ended(ctx context.Context) (task.Status, error) {
 	}
 	m.ResumeAfter(0)
 	return task.StatusSuspending, nil
+}
+
+// measure counts the files of the sources and their size, for the progress, and checks
+// that they fit into the room the target has left.
+func (m *ConnectedCopyTask) measure(ctx context.Context, sides *copySides, dst copyTarget, sources []*copyItem) error {
+	files, size, err := sides.measure(ctx, sources, "", nil)
+	if err != nil {
+		return err
+	}
+	if room, ok := dst.room(ctx); ok && size > room {
+		// Not all of it may be new there: a copy that runs again finds its files. Only
+		// those whose place at the target is free, or taken by something else, need room.
+		_, needed, err := sides.measure(ctx, sources, "", dst)
+		if err != nil {
+			return err
+		}
+		if needed > room {
+			m.count(func(s *ConnectedCopyState) { s.Stopped = CopyNoteFull })
+			m.note(m.state.Dst, CopyNoteFull)
+			return &copyEnd{task.StatusError, fmt.Errorf("not enough room at the target (%w)", queue.CriticalErr)}
+		}
+	}
+	m.Lock()
+	m.progress[ProgressTypeCopyCount].Total = files
+	m.progress[ProgressTypeCopySize].Total = size
+	m.state.Counted = true
+	m.Unlock()
+	return nil
+}
+
+// measure counts the files below items and their size. With dst, only files whose place
+// at the target (at rel, a path below it) is free or taken by something else count.
+func (s *copySides) measure(ctx context.Context, items []*copyItem, rel string, dst copyTarget) (files, size int64, err error) {
+	for _, it := range items {
+		if ctx.Err() != nil {
+			return 0, 0, ctx.Err()
+		}
+		switch {
+		case it.skip != "":
+		case it.dir:
+			// What cannot be read is reported by the copy itself.
+			children, err := s.children(ctx, it, func(string, string) {})
+			if err != nil && ctx.Err() != nil {
+				return 0, 0, ctx.Err()
+			}
+			f, n, err := s.measure(ctx, children, joinRel(rel, it.name), dst)
+			if err != nil {
+				return 0, 0, err
+			}
+			files, size = files+f, size+n
+		default:
+			if dst != nil && it.size > 0 {
+				there, err := dst.look(ctx, rel, it.name)
+				if err == nil && there != nil && !there.dir && there.size == it.size {
+					continue
+				}
+			}
+			files, size = files+1, size+max(it.size, 0)
+		}
+	}
+	return files, size, nil
+}
+
+// copyWalk is one stage of a copy: it goes through the sources in their order, from where
+// the stage before ended.
+type copyWalk struct {
+	m     *ConnectedCopyTask
+	sides *copySides
+	dst   copyTarget
+	// resume and after are where the stage before ended (see ConnectedCopyState); resuming
+	// while the walk has not passed that place.
+	resume   []CopyStep
+	after    string
+	resuming bool
+	// written are the names this copy wrote in the folder it copies files into: a file
+	// there of the same name was not there before, so it is never "already there".
+	written  map[string]bool
+	files    int
+	stageEnd time.Time
+}
+
+// level copies items, the entries of one folder (or the sources) at the depth, into the
+// folder parent of the target.
+func (w *copyWalk) level(ctx context.Context, items []*copyItem, parent string, depth int) error {
+	for i, it := range items {
+		if w.resuming {
+			var step *CopyStep
+			if depth < len(w.resume) {
+				step = &w.resume[depth]
+			}
+			switch {
+			case step != nil && it.key < step.Key, step == nil && it.key <= w.after:
+				// Done in a stage before.
+				continue
+			case step != nil && it.key == step.Key && it.dir && it.skip == "":
+				// The folder the stage before ended in: it is at the target already.
+				children, _ := w.sides.children(ctx, it, func(string, string) {})
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if err := w.into(ctx, it, step.Target, depth, children, true); err != nil {
+					return err
+				}
+				items[i] = nil
+				continue
+			}
+			// Past that place, or what it was in is gone.
+			w.resuming = false
+			if step != nil {
+				// Everything before that folder is done.
+				w.m.count(func(s *ConnectedCopyState) { s.At, s.After = s.At[:depth], step.Key })
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if w.files >= ConnectedCopyStageFiles || w.files > 0 && time.Now().After(w.stageEnd) {
+			return errCopyStage
+		}
+		if err := w.entry(ctx, it, parent, depth); err != nil {
+			return err
+		}
+		items[i] = nil
+	}
+	return nil
+}
+
+// done notes that the entry at the depth is done.
+func (w *copyWalk) done(it *copyItem, depth int) {
+	w.m.count(func(s *ConnectedCopyState) {
+		s.At = s.At[:depth]
+		s.After = it.key
+	})
+}
+
+// into copies children, the entries of the folder it, into its folder target.
+func (w *copyWalk) into(ctx context.Context, it *copyItem, target string, depth int, children []*copyItem, resumed bool) error {
+	w.m.count(func(s *ConnectedCopyState) {
+		s.At = append(s.At[:depth], CopyStep{Key: it.key, Target: target})
+		if !resumed {
+			s.After = ""
+		}
+	})
+	if !resumed {
+		w.written = map[string]bool{}
+	}
+	if err := w.level(ctx, children, target, depth+1); err != nil {
+		return err
+	}
+	// Its files are done: the names written there are no longer needed.
+	w.written = map[string]bool{}
+	w.done(it, depth)
+	return nil
+}
+
+// entry copies one entry into the folder parent of the target.
+func (w *copyWalk) entry(ctx context.Context, it *copyItem, parent string, depth int) error {
+	m := w.m
+	if it.skip != "" {
+		if !it.dir {
+			m.count(func(s *ConnectedCopyState) { s.Skipped++ })
+		}
+		m.note(it.show, it.skip)
+		w.done(it, depth)
+		return nil
+	}
+	if it.dir {
+		children, listErr := w.sides.children(ctx, it, m.note)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if it.shared && listErr == nil && len(children) == 0 {
+			// Nothing is shared with the account: no folder for it.
+			w.done(it, depth)
+			return nil
+		}
+		made, err := w.dst.folder(ctx, parent, it.name)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			m.l.Warning("Connected copy: the folder %s could not be made: %s", it.show, err)
+			m.note(it.show, copyReason(err))
+			if copyReason(err) == CopyNoteFull {
+				m.count(func(s *ConnectedCopyState) { s.Stopped = CopyNoteFull })
+				return &copyEnd{task.StatusError, fmt.Errorf("the target is full (%w)", queue.CriticalErr)}
+			}
+			w.done(it, depth)
+			return nil
+		}
+		m.count(func(s *ConnectedCopyState) { s.Folders++ })
+		if listErr != nil {
+			m.note(it.show, CopyNoteNotReached)
+		}
+		return w.into(ctx, it, made, depth, children, false)
+	}
+
+	w.files++
+	reason, err := m.copyFile(ctx, w.sides, w.dst, parent, it, w.written)
+	if it.conn != nil && it.conn.ctx.Err() != nil {
+		// The connection ended: the task ends, even if the watch has not stopped it yet.
+		w.sides.onEnd()
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	atomic.AddInt64(&m.progress[ProgressTypeCopyCount].Current, 1)
+	switch {
+	case err != nil:
+		m.count(func(s *ConnectedCopyState) { s.Failed++ })
+		why := copyReason(err)
+		if why == CopyNoteStopped {
+			// Cancelled while the task goes on: a read that stood still for too long.
+			why = CopyNoteFailed
+		}
+		m.note(it.show, why)
+		m.l.Warning("Connected copy: %s could not be copied: %s", it.show, err)
+		if copyReason(err) == CopyNoteFull {
+			// No room for anything more.
+			m.count(func(s *ConnectedCopyState) { s.Stopped = CopyNoteFull })
+			return &copyEnd{task.StatusError, fmt.Errorf("the target is full (%w)", queue.CriticalErr)}
+		}
+	case reason == CopyNoteNoName:
+		m.count(func(s *ConnectedCopyState) { s.Failed++ })
+		m.note(it.show, reason)
+	case reason != "":
+		m.count(func(s *ConnectedCopyState) { s.Skipped++ })
+		m.note(it.show, reason)
+	default:
+		m.count(func(s *ConnectedCopyState) { s.Copied++ })
+	}
+	w.done(it, depth)
+	return nil
 }
 
 // copyFile copies one file into the folder parent of the target. It answers a reason
@@ -547,11 +760,17 @@ func (m *ConnectedCopyTask) Summarize(hasher hashid.Encoder) *queue.Summary {
 		}
 		m.state = state
 	}
+	dst := m.state.Dst
+	if uri, err := fs.NewUriFromString(dst); err == nil && m.state.Storage != "" {
+		dst = uri.Join(connected.CopyName(m.state.Name)).String()
+	}
 	return &queue.Summary{
 		Props: map[string]any{
 			SummaryKeySrcMultiple: append([]string(nil), m.state.Uris...),
-			SummaryKeyDst:         m.state.Dst,
+			SummaryKeyDst:         dst,
 			SummaryKeyConnectedCopy: map[string]any{
+				// The storage that is moved in whole, which the report offers to disconnect.
+				"storage":    m.state.Storage,
 				"copied":     m.state.Copied,
 				"skipped":    m.state.Skipped,
 				"failed":     m.state.Failed,
@@ -581,12 +800,12 @@ func (c *countingReader) Read(p []byte) (int, error) {
 
 type (
 	copyItem struct {
-		// rel is the path below the sources ("Docs/letter.txt"), parent that of its
-		// folder ("" for a source itself), name its name at the target, show the address
+		// key orders the entries of a folder for the walk: its files, then its folders,
+		// by their names at the source. name is its name at the target, show the address
 		// it has at the source, for the report.
-		rel, parent, name, show string
-		dir                     bool
-		size                    int64
+		key, name, show string
+		dir             bool
+		size            int64
 		// sum is the checksum the source told when it was listed, "" if none.
 		sum copySum
 		// skip is set for an entry that is reported and not copied.
@@ -596,6 +815,9 @@ type (
 		conn   *copyConn
 		row    *connected.Row
 		export string
+		// whole marks the root of a storage that is moved in whole, shared the folder of
+		// what is shared with its account.
+		whole, shared bool
 	}
 
 	copySum struct{ kind, value string }
@@ -616,8 +838,25 @@ type (
 		sourceFolders map[string]map[string]bool
 		// onEnd is called when a connection the task uses ends.
 		onEnd func()
+		// shared is the name of the folder for what is shared with the account, when a
+		// storage is moved in whole.
+		shared string
 	}
 )
+
+// keyed sets the key of an entry whose name at the source is name.
+func (it *copyItem) keyed(name string) *copyItem {
+	if it.dir {
+		it.key = "1" + name
+	} else {
+		it.key = "0" + name
+	}
+	return it
+}
+
+func sortItems(items []*copyItem) {
+	sort.Slice(items, func(i, j int) bool { return items[i].key < items[j].key })
+}
 
 // conn admits the task to a connection, once for its whole run. A connection that ends
 // ends the task.
@@ -681,84 +920,61 @@ func joinRel(parent, name string) string {
 	return parent + "/" + name
 }
 
-func splitRel(rel string) (parent, name string) {
-	if i := strings.LastIndex(rel, "/"); i >= 0 {
-		return rel[:i], rel[i+1:]
+// sources are what the task copies, in the order of the walk. A source that cannot be
+// read is an entry that is reported. Only a storage that is moved in whole and cannot be
+// used is an error.
+func (m *ConnectedCopyTask) sources(ctx context.Context, sides *copySides) ([]*copyItem, error) {
+	if m.state.Storage != "" {
+		cc, err := sides.conn(ctx, m.state.Storage)
+		if err != nil {
+			return nil, err
+		}
+		root, err := sides.cm.Tree().ResolveNow(cc.ctx, cc.c, "")
+		if err != nil {
+			return nil, err
+		}
+		it := &copyItem{name: connected.CopyName(m.state.Name), show: connected.RootURI(m.state.Storage), dir: true,
+			conn: cc, row: root, whole: true}
+		return []*copyItem{it.keyed("")}, nil
 	}
-	return "", rel
+	var items []*copyItem
+	for i, raw := range m.state.Uris {
+		it, err := sides.source(ctx, raw)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			it = &copyItem{show: raw, dir: true, skip: copyReason(err)}
+		}
+		// In the order they were chosen, files first.
+		items = append(items, it.keyed(fmt.Sprintf("%06d", i)))
+	}
+	sortItems(items)
+	return items, nil
 }
 
-// list reads one source with everything below it, at most limit entries. Entries it
-// cannot reach are noted.
-func (s *copySides) list(ctx context.Context, raw string, limit int, note func(string, string)) ([]*copyItem, error) {
-	if limit <= 0 {
-		note(raw, CopyNoteNotReached)
-		return nil, nil
-	}
+// source is one address the task copies, with everything below it.
+func (s *copySides) source(ctx context.Context, raw string) (*copyItem, error) {
 	id, path, isConnected, err := connectedAddress(raw)
 	if err != nil {
 		return nil, err
 	}
-	if isConnected {
-		return s.listConnected(ctx, raw, id, path, limit, note)
-	}
-	return s.listFylvo(ctx, raw, limit, note)
-}
-
-func (s *copySides) listFylvo(ctx context.Context, raw string, limit int, note func(string, string)) ([]*copyItem, error) {
-	uri, err := fs.NewUriFromString(raw)
-	if err != nil {
-		return nil, err
-	}
-	root, err := s.fm.Get(ctx, uri, dbfs.WithFileEntities(), dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityDownloadFile))
-	if err != nil {
-		return nil, err
-	}
-	depth := len(root.Uri(false).Elements())
-	if depth == 0 {
-		// The root of a file system: no source of a copy.
-		return nil, fs.ErrPathNotExist
-	}
-	rootName := connected.CopyName(root.DisplayName())
-	if root.Type() != types.FileTypeFolder {
-		return []*copyItem{{rel: rootName, name: rootName, show: raw, size: root.Size(), fylvo: root}}, nil
-	}
-	var items []*copyItem
-	seen := 0
-	errFull := errors.New("full")
-	err = s.fm.Walk(ctx, root.Uri(false), 1<<30, func(f fs.File, level int) error {
-		if seen++; seen > limit {
-			return errFull
-		}
-		if f.IsSymbolic() {
-			note(f.Uri(false).String(), CopyNoteLink)
-			return nil
-		}
-		parts := append([]string(nil), f.Uri(false).Elements()[depth-1:]...)
-		for i := range parts {
-			parts[i] = connected.CopyName(parts[i])
-		}
-		rel := strings.Join(parts, "/")
-		parent, name := splitRel(rel)
-		items = append(items, &copyItem{rel: rel, parent: parent, name: name, show: f.Uri(false).String(),
-			dir: f.Type() == types.FileTypeFolder, size: f.Size(), fylvo: f})
-		return nil
-	}, dbfs.WithFileEntities(), dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityDownloadFile))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if !errors.Is(err, errFull) && len(items) == 0 {
+	if !isConnected {
+		uri, err := fs.NewUriFromString(raw)
+		if err != nil {
 			return nil, err
 		}
-		// The bound of this task, or of the walk of the account's group: what was
-		// listed is copied, the rest is reported as not reached.
-		note(raw, CopyNoteNotReached)
+		f, err := s.fm.Get(ctx, uri, dbfs.WithFileEntities(), dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityDownloadFile))
+		if err != nil {
+			return nil, err
+		}
+		if len(f.Uri(false).Elements()) == 0 {
+			// The root of a file system: no source of a copy.
+			return nil, fs.ErrPathNotExist
+		}
+		return &copyItem{name: connected.CopyName(f.DisplayName()), show: raw, dir: f.Type() == types.FileTypeFolder,
+			size: f.Size(), fylvo: f}, nil
 	}
-	return items, nil
-}
-
-func (s *copySides) listConnected(ctx context.Context, raw, id, path string, limit int, note func(string, string)) ([]*copyItem, error) {
 	cc, err := s.conn(ctx, id)
 	if err != nil {
 		return nil, err
@@ -773,63 +989,103 @@ func (s *copySides) listConnected(ctx context.Context, raw, id, path string, lim
 	}
 	if row.ViaLink || row.Link != nil {
 		// A shortcut, or something reached through one.
-		note(raw, CopyNoteLink)
-		return nil, nil
+		return &copyItem{show: raw, dir: true, skip: CopyNoteLink}, nil
 	}
-	rootName := connected.CopyName(row.Name)
-	item := func(r *connected.Row, rel string) *copyItem {
-		parent, name := splitRel(rel)
-		it := &copyItem{rel: rel, parent: parent, name: name, show: connectedShow(id, r.Path),
-			dir: r.IsDir, size: r.Size, sum: copySum{kind: cc.c.Provider, value: r.Hash}, conn: cc, row: r}
-		switch {
-		case r.Unsupported != "":
-			it.skip = CopyNoteDuplicate
-		case r.Link != nil:
-			it.skip = CopyNoteLink
-		case r.Native != "":
-			formats := connected.ExportFormats[r.Native]
-			if len(formats) == 0 {
-				it.skip = CopyNoteNoExport
-			} else {
-				it.export = formats[0]
-				it.name = connected.CopyName(connected.ExportName(r.Name, r.Native, it.export))
-				it.rel = joinRel(parent, it.name)
-				it.size, it.sum = -1, copySum{}
+	it := connectedItem(cc, row)
+	it.show = raw
+	if it.dir {
+		s.markSource(cc.c.ID, row.ContentID())
+	}
+	return it, nil
+}
+
+// children lists the entries of the folder it, in the order of the walk. What cannot be
+// read whole is noted; err tells that nothing could be read.
+func (s *copySides) children(ctx context.Context, it *copyItem, note func(string, string)) ([]*copyItem, error) {
+	var items []*copyItem
+	if it.fylvo != nil {
+		ctx, cancel := context.WithTimeout(ctx, copyListTime)
+		defer cancel()
+		err := s.fm.Walk(ctx, it.fylvo.Uri(false), 1, func(f fs.File, level int) error {
+			if level == 0 {
+				return nil
 			}
-		case r.IsDir:
-			s.markSource(cc.c.ID, r.ContentID())
+			child := &copyItem{name: connected.CopyName(f.DisplayName()), show: f.Uri(false).String(),
+				dir: f.Type() == types.FileTypeFolder, size: f.Size(), fylvo: f}
+			if f.IsSymbolic() {
+				child.skip = CopyNoteLink
+			}
+			items = append(items, child.keyed(f.DisplayName()))
+			return nil
+		}, dbfs.WithFileEntities(), dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityDownloadFile))
+		if err != nil {
+			if len(items) == 0 {
+				return nil, err
+			}
+			// The bound of a walk of the account's group: the rest is not reached.
+			note(it.show, CopyNoteNotReached)
 		}
-		return it
+		sortItems(items)
+		return items, nil
 	}
-	if !row.IsDir {
-		row.Path = path
-		return []*copyItem{item(row, rootName)}, nil
+
+	cc := it.conn
+	ctx, cancel := context.WithTimeout(cc.ctx, copyListTime)
+	defer cancel()
+	var (
+		rows    []*connected.Row
+		omitted int
+		err     error
+	)
+	if it.shared {
+		rows, omitted, err = s.cm.Tree().Shared(ctx, cc.c)
+		for _, r := range rows {
+			// For the report: shown inside the folder they are copied into.
+			r.Path = joinRel(it.row.Path, r.Path)
+		}
+	} else {
+		rows, omitted, err = s.cm.Tree().Children(ctx, cc.c, it.row)
 	}
-	s.markSource(cc.c.ID, row.ContentID())
-	page, err := s.cm.Tree().WalkWithin(cc.ctx, cc.c, path, connected.Scan{}, connected.Order{By: "name"}, limit+1, copyWalkTime)
 	if err != nil {
 		return nil, err
 	}
-	items := []*copyItem{{rel: rootName, name: rootName, show: raw, dir: true, conn: cc, row: row}}
-	rows := page.Rows
-	// Folders before what is in them: a row's folder is always shorter in path.
-	depth := func(r *connected.Row) int { return strings.Count(r.Path, "/") }
-	sort.SliceStable(rows, func(i, j int) bool { return depth(rows[i]) < depth(rows[j]) })
-	for _, r := range rows {
-		if len(items) >= limit {
-			break
-		}
-		sub := strings.TrimPrefix(strings.TrimPrefix(r.Path, path), "/")
-		parts := strings.Split(sub, "/")
-		for i := range parts {
-			parts[i] = connected.CopyName(parts[i])
-		}
-		items = append(items, item(r, rootName+"/"+strings.Join(parts, "/")))
+	if omitted > 0 {
+		note(it.show, CopyNoteNotReached)
 	}
-	if len(rows)+1 > limit || page.Missed {
-		note(raw, CopyNoteNotReached)
+	for _, r := range rows {
+		items = append(items, connectedItem(cc, r))
+	}
+	sortItems(items)
+	if it.whole && cc.c.Shares() {
+		// What is shared with the account, after everything of its own.
+		name := connected.CopyName(s.shared)
+		shared := &copyItem{key: "2", name: name, show: connectedShow(cc.c.ID, name), dir: true,
+			conn: cc, row: &connected.Row{Path: name}, shared: true}
+		items = append(items, shared)
 	}
 	return items, nil
+}
+
+// connectedItem is an entry of a connected storage, as it is copied.
+func connectedItem(cc *copyConn, r *connected.Row) *copyItem {
+	it := &copyItem{name: connected.CopyName(r.Name), show: connectedShow(cc.c.ID, r.Path), dir: r.IsDir, size: r.Size,
+		sum: copySum{kind: cc.c.Provider, value: r.Hash}, conn: cc, row: r}
+	switch {
+	case r.Unsupported != "":
+		it.skip = CopyNoteDuplicate
+	case r.Link != nil:
+		it.skip = CopyNoteLink
+	case r.Native != "":
+		formats := connected.ExportFormats[r.Native]
+		if len(formats) == 0 {
+			it.skip = CopyNoteNoExport
+		} else {
+			it.export = formats[0]
+			it.name = connected.CopyName(connected.ExportName(r.Name, r.Native, it.export))
+			it.size, it.sum = -1, copySum{}
+		}
+	}
+	return it.keyed(r.Name)
 }
 
 func connectedShow(id, path string) string {

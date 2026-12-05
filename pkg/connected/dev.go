@@ -353,5 +353,9 @@ func devSampleData(s *drivetest.Server) {
 	s.AddShortcut("", "Shortcut to Read me", readme)
 	// A shortcut to a document: it opens in the Office server for reading only.
 	s.AddShortcut("", "Shortcut to Letter.docx", letter)
+	// What another account shared: listed under "Shared with me" only.
+	team := s.AddFolder(drivetest.Elsewhere, "Team project")
+	s.AddFile(team, "Schedule.txt", []byte("Monday: start.\n"))
+	s.Share(team)
 	s.SetQuota(6*1024*1024*1024, 15*1024*1024*1024)
 }

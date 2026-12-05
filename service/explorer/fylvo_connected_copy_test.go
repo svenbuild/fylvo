@@ -3,6 +3,7 @@ package explorer
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent/task"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
+	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/drive/drivetest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/workflows"
@@ -112,17 +114,32 @@ func (e *connectedEnv) driveTree(path string) map[string]string {
 // runCopy runs a copy as the task would, and returns its end and its report.
 func (e *connectedEnv) runCopy(u *ent.User, src []string, dst string, before func(*workflows.ConnectedCopyTask)) (task.Status, *workflows.ConnectedCopyState) {
 	e.t.Helper()
-	ctx := e.as(u)
-	q, err := workflows.NewConnectedCopyTask(ctx, src, dst)
+	q, err := workflows.NewConnectedCopyTask(e.as(u), src, dst)
 	require.NoError(e.t, err)
+	status, state, _ := e.runTask(u, q, before)
+	return status, state
+}
+
+// runTask runs a copy stage after stage, each one as a task made anew from what the stage
+// before saved, as after a restart of the server. It returns the end, the report and the
+// number of stages.
+func (e *connectedEnv) runTask(u *ent.User, q queue.Task, before func(*workflows.ConnectedCopyTask)) (task.Status, *workflows.ConnectedCopyState, int) {
+	e.t.Helper()
+	ctx := e.as(u)
 	copyTask := q.(*workflows.ConnectedCopyTask)
 	if before != nil {
 		before(copyTask)
 	}
 	status, _ := copyTask.Do(ctx)
+	stages := 1
+	for ; status == task.StatusSuspending; stages++ {
+		require.Less(e.t, stages, 1000)
+		copyTask = workflows.NewConnectedCopyTaskFromModel(copyTask.Model()).(*workflows.ConnectedCopyTask)
+		status, _ = copyTask.Do(ctx)
+	}
 	state := &workflows.ConnectedCopyState{}
 	require.NoError(e.t, json.Unmarshal([]byte(copyTask.Model().PrivateState), state))
-	return status, state
+	return status, state, stages
 }
 
 func notes(state *workflows.ConnectedCopyState) []string {
@@ -273,15 +290,6 @@ func TestConnectedCopyStops(t *testing.T) {
 	require.Equal(t, 1, state.Failed, "it ends at the first file")
 	e.sim.SetFull(false)
 	require.Equal(t, map[string]string{"Docs/": ""}, e.driveTree(""))
-
-	// The bound of entries: what is beyond it is reported as not reached.
-	limit := workflows.ConnectedCopyMaxEntries
-	workflows.ConnectedCopyMaxEntries = 2
-	defer func() { workflows.ConnectedCopyMaxEntries = limit }()
-	status, state = e.runCopy(e.alex, []string{"cloudreve://my/Docs"}, e.root, nil)
-	require.Equal(t, task.StatusCompleted, status)
-	require.Equal(t, 1, state.Copied)
-	require.Equal(t, 1, countReason(state, workflows.CopyNoteNotReached))
 }
 
 // What is checked before a task is made.
@@ -326,8 +334,12 @@ func TestConnectedCopyChecks(t *testing.T) {
 	// Into a connected storage while changes are switched off.
 	t.Setenv(connected.EnvWrite, "")
 	require.Equal(t, serializer.CodeConnectedUnsupported, connectedCode(create(e.alex, []string{"cloudreve://my/mine.txt"}, e.root)))
+	// Somebody else's storage, or one that is not there, is not moved in.
+	_, err := (&ConnectedMoveInService{Storage: e.id}).CreateConnectedMoveIn(e.as(e.sam))
+	require.Error(t, err)
+	_, err = (&ConnectedMoveInService{Storage: "nothing"}).CreateConnectedMoveIn(e.as(e.alex))
+	require.Error(t, err)
 	require.Equal(t, before, tasks(), "no task was made")
-	_ = queue.ConnectedCopyTaskType
 }
 
 // A folder copied into the folder it is in: the copy is a folder of its own, and nothing
@@ -394,4 +406,106 @@ func TestConnectedCopyResumes(t *testing.T) {
 	status, state := e.runCopy(e.alex, []string{"cloudreve://my/a.txt"}, e.root, nil)
 	require.Equal(t, task.StatusCompleted, status)
 	require.Equal(t, 1, state.Copied)
+}
+
+// A copy of any size runs in stages, each one going on where the one before ended, also
+// in a task made anew from what was saved. Nothing is copied or counted twice.
+func TestConnectedCopyStages(t *testing.T) {
+	e := newConnectedEnv(t)
+	stage := workflows.ConnectedCopyStageFiles
+	workflows.ConnectedCopyStageFiles = 2
+	defer func() { workflows.ConnectedCopyStageFiles = stage }()
+	docs := e.sim.AddFolder("", "Docs")
+	want := map[string]string{"Docs/": ""}
+	for i := 0; i < 5; i++ {
+		e.sim.AddFile(docs, fmt.Sprintf("f%d.txt", i), []byte(fmt.Sprint("top ", i)))
+		want[fmt.Sprintf("Docs/f%d.txt", i)] = fmt.Sprint("top ", i)
+	}
+	deep := e.sim.AddFolder(e.sim.AddFolder(docs, "A"), "B")
+	want["Docs/A/"], want["Docs/A/B/"] = "", ""
+	for i := 0; i < 3; i++ {
+		e.sim.AddFile(deep, fmt.Sprintf("d%d.txt", i), []byte(fmt.Sprint("deep ", i)))
+		want[fmt.Sprintf("Docs/A/B/d%d.txt", i)] = fmt.Sprint("deep ", i)
+	}
+	e.sim.AddFolder(docs, "Z empty")
+	want["Docs/Z empty/"] = ""
+	// Two names that become one at the target, in two stages: each keeps its own copy.
+	e.sim.AddFile(docs, "x:y.txt", []byte("one"))
+	e.sim.AddFile(docs, "x_y.txt", []byte("two"))
+	e.fylvoMkdir(e.alex, "In")
+
+	q, err := workflows.NewConnectedCopyTask(e.as(e.alex), []string{e.root + "/Docs"}, "cloudreve://my/In")
+	require.NoError(t, err)
+	status, state, stages := e.runTask(e.alex, q, nil)
+	require.Equal(t, task.StatusCompleted, status)
+	require.Equal(t, 6, stages, "10 files, 2 in each stage, and a last one for the empty folder")
+	require.Equal(t, 10, state.Copied, "%+v", state.Notes)
+	require.Zero(t, state.Skipped+state.Failed)
+	require.Equal(t, 4, state.Folders)
+	require.EqualValues(t, 10, state.Files)
+	require.EqualValues(t, 10, state.Done)
+	require.Equal(t, state.Bytes, state.DoneBytes)
+	tree := e.fylvoTree(e.alex, "In")
+	require.ElementsMatch(t, []string{"one", "two"}, []string{tree["Docs/x_y.txt"], tree["Docs/x_y (2).txt"]})
+	delete(tree, "Docs/x_y.txt")
+	delete(tree, "Docs/x_y (2).txt")
+	require.Equal(t, want, tree)
+
+	// The other way, out of Fylvo, also in stages.
+	status, state = e.runCopy(e.alex, []string{"cloudreve://my/In/Docs"}, e.root+"/Docs/A", nil)
+	require.Equal(t, task.StatusCompleted, status)
+	require.Equal(t, 10, state.Copied, "%+v", state.Notes)
+	require.Equal(t, "deep 2", e.driveTree("Docs/A")["Docs/A/B/d2.txt"])
+}
+
+// "Move everything to Fylvo": the whole storage, and what is shared with the account,
+// into a folder named after the storage. A run again copies only what is new.
+func TestConnectedMoveIn(t *testing.T) {
+	e := newConnectedEnv(t)
+	stage := workflows.ConnectedCopyStageFiles
+	workflows.ConnectedCopyStageFiles = 3
+	defer func() { workflows.ConnectedCopyStageFiles = stage }()
+	docs := e.sim.AddFolder("", "Docs")
+	e.sim.AddFile(docs, "a.txt", []byte("aaa"))
+	e.sim.AddNative(docs, "Budget", "gsheet")
+	e.sim.AddFile(e.sim.AddFolder(docs, "Work"), "deep.txt", []byte("deep"))
+	e.sim.AddFile("", "loose.txt", []byte("loose"))
+	team := e.sim.AddFolder(drivetest.Elsewhere, "Team")
+	e.sim.AddFile(team, "plan.txt", []byte("plan"))
+	e.sim.Share(team)
+	e.sim.Share(e.sim.AddFile(drivetest.Elsewhere, "photo.jpg", []byte("photo")))
+	e.sim.AddFile(drivetest.Elsewhere, "private.txt", []byte("not shared"))
+
+	move := func() (task.Status, *workflows.ConnectedCopyState) {
+		q, err := workflows.NewConnectedMoveInTask(e.as(e.alex), e.id, "Google Drive", sharedWithMeName(e.alex))
+		require.NoError(t, err)
+		status, state, _ := e.runTask(e.alex, q, nil)
+		return status, state
+	}
+	status, state := move()
+	require.Equal(t, task.StatusCompleted, status)
+	require.Equal(t, 6, state.Copied, "%+v", state.Notes)
+	require.Empty(t, state.Notes)
+	tree := e.fylvoTree(e.alex, "Google Drive")
+	require.Equal(t, "aaa", tree["Docs/a.txt"])
+	require.Equal(t, "deep", tree["Docs/Work/deep.txt"])
+	require.Contains(t, tree, "Docs/Budget.xlsx")
+	require.Equal(t, "loose", tree["loose.txt"])
+	require.Equal(t, "plan", tree["Shared with me/Team/plan.txt"])
+	require.Equal(t, "photo", tree["Shared with me/photo.jpg"])
+	require.Len(t, tree, 10)
+
+	// Again, with one file more: only that one is copied, into the same folder.
+	e.sim.AddFile(docs, "new.txt", []byte("new"))
+	e.m.Tree().Forget(e.id)
+	status, state = move()
+	require.Equal(t, task.StatusCompleted, status)
+	require.Equal(t, 1, state.Copied)
+	require.Equal(t, 6, state.Skipped)
+	require.Equal(t, "new", e.fylvoTree(e.alex, "Google Drive")["Docs/new.txt"])
+	require.Len(t, e.fylvoTree(e.alex, ""), 12, "no second folder for the storage")
+
+	// The folder of what is shared is named in the account's language.
+	e.alex.Settings.Language = "de-DE"
+	require.Equal(t, "Mit mir geteilt", sharedWithMeName(e.alex))
 }

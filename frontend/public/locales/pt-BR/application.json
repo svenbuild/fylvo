@@ -365,6 +365,7 @@
     "activity": "Atividade",
     "goToSharedLink": "Ir para link compartilhado",
     "saveShortcut": "Salvar link como atalho",
+    "connectedMoveIn": "Move everything to Fylvo",
     "customizeIcon": "Personalizar ícone",
     "tags": "Tags",
     "apply": "Aplicar",
@@ -926,6 +927,9 @@
     "connectedCopyEndedFull": "A cópia terminou porque não há mais espaço no destino.",
     "connectedCopyEndedStopped": "A cópia foi interrompida antes do fim, ou o armazenamento conectado foi desconectado. Inicie-a novamente para copiar o restante: o que já está lá é ignorado.",
     "connectedCopyMore": "… e mais {{num}}.",
+    "connectedMoveInConfirm": "Everything in \"{{name}}\" is copied into the folder \"{{name}}\" in your files. Nothing at {{provider}} is changed or deleted. Started again later, it copies only what is new.",
+    "connectedMoveInDone": "Everything is in Fylvo now. If you no longer need the storage, you can disconnect it.",
+    "connectedMoveInDisconnect": "Disconnect storage",
     "connectedCopyReason": {
       "same": "Já existe com o mesmo nome e o mesmo tamanho, não copiado",
       "link": "Atalho, não seguido",
@@ -936,7 +940,7 @@
       "too_large": "Grande demais para o destino",
       "no_name": "Nenhum nome livre no destino",
       "failed": "Falhou",
-      "not_reached": "Nem tudo abaixo foi copiado (limite de 20.000 itens, ou uma pasta não pôde ser lida por completo)",
+      "not_reached": "Nem tudo abaixo foi copiado (uma pasta não pôde ser lida por completo)",
       "stopped": "Interrompido"
     },
     "notifyStoragePolicyChange": "Notificar-me sobre mudança de política de armazenamento",

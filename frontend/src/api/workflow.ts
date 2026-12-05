@@ -56,6 +56,8 @@ export interface ConnectedCopyReport {
   notes?: { path: string; reason: string }[];
   notes_left?: number;
   stopped?: string;
+  // The storage that was moved in whole ("Move everything to Fylvo"), "" for other copies.
+  storage?: string;
 }
 
 export interface ConnectedCopyService {

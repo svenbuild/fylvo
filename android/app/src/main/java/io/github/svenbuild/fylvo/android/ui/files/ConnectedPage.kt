@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AddLink
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -71,6 +72,7 @@ fun ConnectedPage(
     var target by remember { mutableStateOf<ConnectedStorage?>(null) }
     var renaming by remember { mutableStateOf<ConnectedStorage?>(null) }
     var removing by remember { mutableStateOf<ConnectedStorage?>(null) }
+    var movingIn by remember { mutableStateOf<ConnectedStorage?>(null) }
     LaunchedEffect(Unit) { viewModel.connected.load() }
     val overview = state.overview
 
@@ -165,6 +167,8 @@ fun ConnectedPage(
                 stringResource(R.string.connect_again),
                 { target = null; connect(s.provider, s.id) },
             )
+            // Rarely needed: only here.
+            if (s.ok && canUse) SheetAction(Icons.Outlined.CloudDownload, stringResource(R.string.move_in), { target = null; movingIn = s })
             SheetAction(Icons.Outlined.LinkOff, stringResource(R.string.disconnect), { target = null; removing = s }, tint = MaterialTheme.colorScheme.error)
             Spacer(Modifier.height(24.dp))
         }
@@ -194,6 +198,26 @@ fun ConnectedPage(
         )
     }
 
+    movingIn?.let { s ->
+        val name = s.name.ifEmpty { CrUri.rootLabel(s.uri) }
+        AlertDialog(
+            onDismissRequest = { movingIn = null },
+            title = { Text(stringResource(R.string.move_in)) },
+            text = { Text(stringResource(R.string.move_in_text, name, if (s.provider == "onedrive") "Microsoft" else "Google")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    movingIn = null
+                    scope.launch {
+                        runCatching { app.connectRepo.moveIn(s.id) }
+                            .onSuccess { onMessage(context.getString(R.string.move_in_started)) }
+                            .onFailure { onMessage(userError(it).resolve(context)) }
+                    }
+                }) { Text(stringResource(R.string.move_in_start)) }
+            },
+            dismissButton = { TextButton(onClick = { movingIn = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
     removing?.let { s ->
         AlertDialog(
             onDismissRequest = { removing = null },
@@ -203,15 +227,7 @@ fun ConnectedPage(
                 TextButton(onClick = {
                     removing = null
                     scope.launch {
-                        // Off the main thread, and finished also when the page is left meanwhile.
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                            runCatching {
-                                app.connectRepo.disconnect(s.id)
-                                // Its previews leave the cache, and uploads waiting for it go too (each on its own).
-                                io.github.svenbuild.fylvo.android.data.ConnectedThumbs.forget(context.applicationContext, io.github.svenbuild.fylvo.android.util.Connected.storageId(s.uri) ?: s.id)
-                                runCatching { io.github.svenbuild.fylvo.android.work.UploadWorker.cancelForRoot(context.applicationContext, CrUri.root(s.uri)) }
-                            }
-                        }
+                        disconnectStorage(context, s)
                             .onSuccess { onMessage(context.getString(R.string.disconnected)); viewModel.connected.reload() }
                             .onFailure { onMessage(userError(it).resolve(context)) }
                     }
@@ -268,3 +284,17 @@ fun ConnectConfirmDialog(preview: ConnectPreview, myName: String, onAnswer: (Boo
         dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text(stringResource(R.string.connect_no)) } },
     )
 }
+
+/**
+ * Disconnects [s]: its previews leave the cache, and uploads waiting for it go too (each on its own).
+ * Off the main thread, and finished also when the page is left meanwhile.
+ */
+internal suspend fun disconnectStorage(context: android.content.Context, s: ConnectedStorage): Result<Unit> =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+        runCatching {
+            (context.applicationContext as FylvoApp).connectRepo.disconnect(s.id)
+            io.github.svenbuild.fylvo.android.data.ConnectedThumbs.forget(context.applicationContext, io.github.svenbuild.fylvo.android.util.Connected.storageId(s.uri) ?: s.id)
+            runCatching { io.github.svenbuild.fylvo.android.work.UploadWorker.cancelForRoot(context.applicationContext, CrUri.root(s.uri)) }
+            Unit
+        }
+    }

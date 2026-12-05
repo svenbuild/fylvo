@@ -56,7 +56,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import io.github.svenbuild.fylvo.android.api.ConnectedStorage
+import io.github.svenbuild.fylvo.android.data.OverviewResult
 
 /**
  * Fylvo 1.6: the contents of a zip or 7z archive, browsed like a folder (design/android-parity-plan.md,
@@ -181,6 +184,13 @@ fun TasksPage(onBack: () -> Unit, bottomBar: @Composable () -> Unit, onOpenFolde
     var next by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Fylvo: the connected storages, for the offer to disconnect one that was moved in whole.
+    var storages by remember { mutableStateOf<List<ConnectedStorage>>(emptyList()) }
+    var removing by remember { mutableStateOf<ConnectedStorage?>(null) }
+    val reloadStorages: suspend () -> Unit = {
+        (app.fileRepository.connected.overview() as? OverviewResult.Found)?.let { storages = it.overview.storages }
+    }
+    LaunchedEffect(Unit) { reloadStorages() }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -210,7 +220,9 @@ fun TasksPage(onBack: () -> Unit, bottomBar: @Composable () -> Unit, onOpenFolde
                 !loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 tasks.isEmpty() -> EmptyState(icon = Icons.Outlined.TaskAlt, title = stringResource(R.string.tasks_none))
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-                    items(tasks, key = { it.id }) { task -> TaskRow(task, onOpenFolder) }
+                    items(tasks, key = { it.id }) { task ->
+                        TaskRow(task, onOpenFolder, storages.find { it.id == movedIn(task) }) { removing = it }
+                    }
                     next?.let { token ->
                         item(key = "more") {
                             TextButton(onClick = {
@@ -227,7 +239,34 @@ fun TasksPage(onBack: () -> Unit, bottomBar: @Composable () -> Unit, onOpenFolde
             }
         }
     }
+
+    removing?.let { s ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text(stringResource(R.string.disconnect_title, s.name.ifEmpty { CrUri.rootLabel(s.uri) })) },
+            text = { Text(stringResource(R.string.disconnect_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    removing = null
+                    scope.launch {
+                        disconnectStorage(context, s)
+                            .onSuccess { reloadStorages() }
+                            .onFailure { error = userError(it).resolve(context) }
+                    }
+                }) { Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
 }
+
+/** The report of a copy between Fylvo and connected storages, null for other tasks. */
+private fun copyReport(task: TaskItem) = task.summary?.props?.get("connected_copy") as? JsonObject
+
+/** The storage a completed "Move everything to Fylvo" copied, null for anything else. */
+private fun movedIn(task: TaskItem): String? =
+    if (task.status != "completed") null
+    else (copyReport(task)?.get("storage") as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() }
 
 @StringRes
 fun taskTypeLabel(type: String): Int = when (type) {
@@ -236,11 +275,12 @@ fun taskTypeLabel(type: String): Int = when (type) {
     "relocate" -> R.string.task_relocate
     "import" -> R.string.task_import
     "remote_download" -> R.string.task_remote_download
+    "connected_copy" -> R.string.task_connected_copy
     else -> R.string.task_other
 }
 
 @Composable
-private fun TaskRow(task: TaskItem, onOpenFolder: (String) -> Unit) {
+private fun TaskRow(task: TaskItem, onOpenFolder: (String) -> Unit, movedIn: ConnectedStorage?, onDisconnect: (ConnectedStorage) -> Unit) {
     val props = task.summary?.props
     fun prop(key: String) = (props?.get(key) as? JsonPrimitive)?.content
     val sources = (props?.get("src_multiple") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content } ?: listOfNotNull(prop("src"))
@@ -275,5 +315,18 @@ private fun TaskRow(task: TaskItem, onOpenFolder: (String) -> Unit) {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         if (ArchiveRepository.running(task)) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+        copyReport(task)?.takeIf { !ArchiveRepository.running(task) }?.let { report ->
+            fun count(key: String) = (report[key] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+            Text(
+                stringResource(R.string.copy_counts, count("copied"), count("skipped"), count("failed")),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        movedIn?.let { s ->
+            Text(stringResource(R.string.move_in_done), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+            TextButton(onClick = { onDisconnect(s) }, contentPadding = PaddingValues(0.dp)) {
+                Text(stringResource(R.string.move_in_disconnect), color = MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }

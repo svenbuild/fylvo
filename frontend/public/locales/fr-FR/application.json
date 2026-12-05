@@ -365,6 +365,7 @@
     "activity": "Activité",
     "goToSharedLink": "Aller au lien partagé",
     "saveShortcut": "Enregistrer le lien de partage comme raccourci",
+    "connectedMoveIn": "Move everything to Fylvo",
     "customizeIcon": "Personnaliser l'icône",
     "tags": "Tags",
     "apply": "Appliquer",
@@ -926,6 +927,9 @@
     "connectedCopyEndedFull": "La copie s'est terminée car il n'y a plus d'espace dans la destination.",
     "connectedCopyEndedStopped": "La copie a été arrêtée avant la fin, ou son stockage connecté a été déconnecté. Relancez-la pour copier le reste : ce qui existe déjà est ignoré.",
     "connectedCopyMore": "… et {{num}} de plus.",
+    "connectedMoveInConfirm": "Everything in \"{{name}}\" is copied into the folder \"{{name}}\" in your files. Nothing at {{provider}} is changed or deleted. Started again later, it copies only what is new.",
+    "connectedMoveInDone": "Everything is in Fylvo now. If you no longer need the storage, you can disconnect it.",
+    "connectedMoveInDisconnect": "Disconnect storage",
     "connectedCopyReason": {
       "same": "Un fichier de même nom et de même taille existe déjà, non copié",
       "link": "Raccourci, non suivi",
@@ -936,7 +940,7 @@
       "too_large": "Trop volumineux pour la destination",
       "no_name": "Aucun nom libre dans la destination",
       "failed": "Échec",
-      "not_reached": "Une partie du contenu n'a pas été copiée (limite de 20 000 éléments, ou un dossier n'a pas pu être lu entièrement)",
+      "not_reached": "Une partie du contenu n'a pas été copiée (un dossier n'a pas pu être lu entièrement)",
       "stopped": "Arrêté"
     },
     "notifyStoragePolicyChange": "Me notifier en cas de changement de stratégie de stockage",
