@@ -140,8 +140,9 @@ func (s *ConnectedMoveInService) CreateConnectedMoveIn(c *gin.Context) (*TaskRes
 // both would be moved into one folder. The folder is never chosen by what else is
 // connected, so a run again always finds the one before.
 func sameName(storages []*connected.Storage, id, name string) bool {
+	folder := func(name string) string { return connected.Fold(connected.CopyName(name)) }
 	for _, st := range storages {
-		if st.ID != id && connected.Fold(st.Name) == connected.Fold(name) {
+		if st.ID != id && folder(st.Name) == folder(name) {
 			return true
 		}
 	}

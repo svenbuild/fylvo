@@ -549,6 +549,7 @@ func TestConnectedMoveIn(t *testing.T) {
 	drives := []*connected.Storage{{ID: "a", Name: "Google Drive"}, {ID: "b", Name: "google drive"}, {ID: "c", Name: "Work"}}
 	require.True(t, sameName(drives, "a", "Google Drive"))
 	require.False(t, sameName(drives, "c", "Work"))
+	require.True(t, sameName(append(drives, &connected.Storage{ID: "d", Name: "Work?"}), "c", "Work:"), "one folder at the target")
 
 	// The folder of what is shared is named in the account's language.
 	e.alex.Settings.Language = "de-DE"
