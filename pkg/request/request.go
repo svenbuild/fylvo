@@ -45,7 +45,6 @@ type HTTPClient struct {
 	mu         sync.Mutex
 	options    *options
 	tpsLimiter TPSLimiter
-	l          logging.Logger
 	config     conf.ConfigProvider
 }
 

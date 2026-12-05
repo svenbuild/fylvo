@@ -71,7 +71,8 @@ func CaptchaRequired(enabled func(c *gin.Context) bool) gin.HandlerFunc {
 
 			c.Request.Body = io.NopCloser(bytes.NewReader(bodyData))
 			switch settings.CaptchaType(c) {
-			case setting.CaptchaNormal, setting.CaptchaTcaptcha:
+			// Fylvo: "tcaptcha" (removed) of older installations uses the graphic captcha.
+			case setting.CaptchaNormal, "tcaptcha":
 				if service.Ticket == "" || !base64Captcha.VerifyCaptcha(service.Ticket, service.Captcha) {
 					c.JSON(200, serializer.ErrWithDetails(c, serializer.CodeCaptchaError, captchaNotMatch, err))
 					c.Abort()

@@ -10,7 +10,6 @@ import (
 )
 
 var (
-	isEject    bool
 	confPath   string
 	scriptName string
 )

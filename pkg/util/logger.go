@@ -2,9 +2,10 @@ package util
 
 import (
 	"fmt"
-	"github.com/fatih/color"
 	"sync"
 	"time"
+
+	"github.com/fatih/color"
 )
 
 const (
@@ -62,25 +63,6 @@ func (ll *Logger) Println(prefix string, msg string) {
 		time.Now().Format("2006-01-02 15:04:05"),
 		msg,
 	)
-}
-
-// Panic fatal error
-func (ll *Logger) Panic(format string, v ...interface{}) {
-	if LevelError > ll.level {
-		return
-	}
-	msg := fmt.Sprintf(format, v...)
-	ll.Println("Panic", msg)
-	panic(msg)
-}
-
-// Error error
-func (ll *Logger) Error(format string, v ...interface{}) {
-	if LevelError > ll.level {
-		return
-	}
-	msg := fmt.Sprintf(format, v...)
-	ll.Println("Error", msg)
 }
 
 // Warning warning

@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
@@ -10,7 +11,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/gin-gonic/gin"
-	"github.com/samber/lo"
 )
 
 func GetUser(c *gin.Context) (*ent.User, error) {
@@ -46,22 +46,6 @@ func (s *SearchUserService) Search(c *gin.Context) ([]*ent.User, error) {
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeDBError, "Failed to search user", err)
 	}
-
-	return res, nil
-}
-
-// ListAllGroups lists all groups.
-func ListAllGroups(c *gin.Context) ([]*ent.Group, error) {
-	dep := dependency.FromContext(c)
-	groupClient := dep.GroupClient()
-	res, err := groupClient.ListAll(c)
-	if err != nil {
-		return nil, serializer.NewError(serializer.CodeDBError, "Failed to list all groups", err)
-	}
-
-	res = lo.Filter(res, func(g *ent.Group, index int) bool {
-		return g.ID != inventory.AnonymousGroupID
-	})
 
 	return res, nil
 }

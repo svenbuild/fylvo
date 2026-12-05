@@ -3,6 +3,7 @@ package crontab
 import (
 	"context"
 	"fmt"
+
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
@@ -15,9 +16,8 @@ import (
 type (
 	CronTaskFunc     func(ctx context.Context)
 	cornRegistration struct {
-		t      setting.CronType
-		config string
-		fn     CronTaskFunc
+		t  setting.CronType
+		fn CronTaskFunc
 	}
 )
 

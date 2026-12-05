@@ -64,19 +64,6 @@ func NewSMTPPool(config setting.Provider, logger logging.Logger) *SMTPPool {
 	return client
 }
 
-// NewSMTPClient creates a new SMTP send queue
-// Deprecated
-func NewSMTPClient(config SMTPConfig) *SMTPPool {
-	client := &SMTPPool{
-		Config: config,
-		ch:     make(chan *message, 30),
-	}
-
-	client.Init()
-
-	return client
-}
-
 // Send sends an email
 func (client *SMTPPool) Send(ctx context.Context, to, title, body string) error {
 	if !client.chOpen.Load() {

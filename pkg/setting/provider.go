@@ -12,7 +12,6 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth/requestinfo"
-	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 )
 
 type (
@@ -256,8 +255,6 @@ const (
 	stringListDefault          = "DEFAULT"
 	stringListDefaultSeparator = ","
 )
-
-var defaultBoolSet = &boolset.BooleanSet{}
 
 type (
 	SiteHostAllowListGetter interface {
@@ -963,20 +960,6 @@ func (s *settingProvider) getStringListRaw(ctx context.Context, name string, def
 	}
 
 	return strings.Split(val, stringListDefaultSeparator), val
-}
-
-func (s *settingProvider) getBoolSet(ctx context.Context, name string) *boolset.BooleanSet {
-	val := s.getString(ctx, name, "")
-	if val == "" {
-		return defaultBoolSet
-	}
-
-	res, err := boolset.FromString(val)
-	if err != nil {
-		return defaultBoolSet
-	}
-
-	return res
 }
 
 func UseFirstSiteUrl(ctx context.Context) context.Context {

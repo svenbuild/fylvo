@@ -145,14 +145,6 @@ func WithThumb(isThumb bool) EntitySourceOption {
 	})
 }
 
-// WithDisableCryptor disable cryptor for file source, file stream will be
-// presented as is.
-func WithDisableCryptor() EntitySourceOption {
-	return EntitySourceOptionFunc(func(option any) {
-		option.(*EntitySourceOptions).DisableCryptor = true
-	})
-}
-
 func (f EntitySourceOptionFunc) Apply(option any) {
 	f(option)
 }

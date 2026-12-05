@@ -2,11 +2,12 @@ package request
 
 import (
 	"context"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 )
 
 // Option extra settings for sending requests
@@ -48,13 +49,6 @@ func (o *options) clone() options {
 	newOptions := *o
 	newOptions.header = o.header.Clone()
 	return newOptions
-}
-
-// WithTransport sets the request Transport
-func WithTransport(transport *http.Transport) Option {
-	return optionFunc(func(o *options) {
-		o.transport = transport
-	})
 }
 
 // WithTimeout sets the request timeout
@@ -125,13 +119,6 @@ func WithTPSLimit(token string, tps float64, burst int) Option {
 func WithLogger(logger logging.Logger) Option {
 	return optionFunc(func(o *options) {
 		o.logger = logger
-	})
-}
-
-// WithCorrelationID set correlation ID for logging requests
-func WithCorrelationID() Option {
-	return optionFunc(func(o *options) {
-		o.withCorrelationID = true
 	})
 }
 

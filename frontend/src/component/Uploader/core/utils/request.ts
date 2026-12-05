@@ -1,5 +1,4 @@
 import axios, { AxiosRequestConfig } from "axios";
-import type { Response } from "../../../../api/request.ts";
 import { HTTPError, isUnreachable, TransformResponseError } from "../errors";
 
 export const { CancelToken } = axios;
@@ -20,12 +19,6 @@ const baseConfig = {
   ],
 };
 
-const cdBackendConfig = {
-  ...baseConfig,
-  baseURL: "/api/v4",
-  withCredentials: true,
-};
-
 export function request<T = any>(url: string, config?: AxiosRequestConfig) {
   return axios.request<T>({ ...baseConfig, ...config, url }).catch((err) => {
     if (axios.isCancel(err)) {
@@ -38,8 +31,4 @@ export function request<T = any>(url: string, config?: AxiosRequestConfig) {
 
     throw new HTTPError(err, url);
   });
-}
-
-export function requestAPI<T = any>(url: string, config?: AxiosRequestConfig) {
-  return request<Response<T>>(url, { ...cdBackendConfig, ...config });
 }

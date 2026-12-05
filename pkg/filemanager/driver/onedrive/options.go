@@ -8,7 +8,6 @@ type Option interface {
 }
 
 type options struct {
-	redirect          string
 	code              string
 	refreshToken      string
 	conflictBehavior  string
@@ -22,13 +21,6 @@ type optionFunc func(*options)
 func WithCode(t string) Option {
 	return optionFunc(func(o *options) {
 		o.code = t
-	})
-}
-
-// WithRefreshToken sets the API RefreshToken
-func WithRefreshToken(t string) Option {
-	return optionFunc(func(o *options) {
-		o.refreshToken = t
 	})
 }
 

@@ -34,7 +34,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-contrib/static"
 	"github.com/go-webauthn/webauthn/webauthn"
-	"github.com/robfig/cron/v3"
 	"github.com/samber/lo"
 	"github.com/ua-parser/uap-go/uaparser"
 )
@@ -179,7 +178,6 @@ type dependency struct {
 	mediaMetaQueue        queue.Queue
 	entityRecycleQueue    queue.Queue
 	remoteDownloadQueue   queue.Queue
-	ioIntenseQueueTask    queue.Task
 	mediaMeta             mediameta.Extractor
 	thumbPipeline         thumb.Generator
 	mimeDetector          mime.MimeDetector
@@ -189,14 +187,12 @@ type dependency struct {
 	webauthn              *webauthn.WebAuthn
 	parser                *uaparser.Parser
 	parserOnce            sync.Once
-	cron                  *cron.Cron
 	masterEncryptKeyVault encrypt.MasterEncryptKeyVault
 	eventHub              eventhub.EventHub
 	searchIndexer         searcher.SearchIndexer
 	textExtractor         searcher.TextExtractor
 
 	configPath        string
-	isPro             bool
 	requiredDbVersion string
 
 	// Protects inner deps that can be reloaded at runtime.
@@ -314,7 +310,7 @@ func (d *dependency) ServerStaticFS() static.ServeFileSystem {
 		return d.serverStaticFS
 	}
 
-	sfs, err := statics.NewServerStaticFS(d.Logger(), d.Statics(), d.isPro)
+	sfs, err := statics.NewServerStaticFS(d.Logger(), d.Statics())
 	if err != nil {
 		d.panicError(err)
 	}
@@ -337,12 +333,7 @@ func (d *dependency) DBClient() *ent.Client {
 		d.rawEntClient = client
 	}
 
-	proSuffix := ""
-	if d.isPro {
-		proSuffix = "-pro"
-	}
-
-	client, err := inventory.InitializeDBClient(d.Logger(), d.rawEntClient, d.KV(), d.requiredDbVersion+proSuffix)
+	client, err := inventory.InitializeDBClient(d.Logger(), d.rawEntClient, d.KV(), d.requiredDbVersion)
 	if err != nil {
 		d.panicError(err)
 	}

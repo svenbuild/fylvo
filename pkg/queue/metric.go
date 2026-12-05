@@ -25,11 +25,6 @@ type metric struct {
 	suspendingTasks uint64
 }
 
-// NewMetric for default metric structure
-func NewMetric() Metric {
-	return &metric{}
-}
-
 func (m *metric) IncBusyWorker() {
 	atomic.AddUint64(&m.busyWorkers, 1)
 }

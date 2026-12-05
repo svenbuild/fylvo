@@ -1,14 +1,13 @@
 package middleware
 
 import (
-	"github.com/cloudreve/Cloudreve/v4/application/dependency"
-	"github.com/cloudreve/Cloudreve/v4/pkg/sessionstore"
 	"net/http"
 	"strings"
 
+	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/pkg/sessionstore"
+
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
-	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 )
@@ -43,25 +42,4 @@ func Session(dep dependency.Dep) gin.HandlerFunc {
 	})
 
 	return sessions.Sessions(SessionName, Store)
-}
-
-// CSRFInit initializes the CSRF token
-func CSRFInit() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		util.SetSession(c, map[string]interface{}{"CSRF": true})
-		c.Next()
-	}
-}
-
-// CSRFCheck checks the CSRF token
-func CSRFCheck() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if check, ok := util.GetSession(c, "CSRF").(bool); ok && check {
-			c.Next()
-			return
-		}
-
-		c.JSON(200, serializer.ErrDeprecated(serializer.CodeNoPermissionErr, "Invalid origin", nil))
-		c.Abort()
-	}
 }

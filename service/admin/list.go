@@ -1,9 +1,5 @@
 package admin
 
-import (
-	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-)
-
 // AdminListService dashboard list entries service
 type (
 	AdminListService struct {
@@ -16,11 +12,3 @@ type (
 	}
 	AdminListServiceParamsCtx struct{}
 )
-
-// GroupList gets the group list
-func (service *NoParamService) GroupList() serializer.Response {
-	//var res []model.Group
-	//model.DB.Model(&model.Group{}).Find(&res)
-	//return serializer.Response{Data: res}
-	return serializer.Response{}
-}

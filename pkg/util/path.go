@@ -1,7 +1,6 @@
 package util
 
 import (
-	"context"
 	"os"
 	"path"
 	"path/filepath"
@@ -60,13 +59,6 @@ func DataPath(child string) string {
 	}
 
 	return filepath.Join(dataPath, child)
-}
-
-// MkdirIfNotExist create directory if not exist
-func MkdirIfNotExist(ctx context.Context, p string) {
-	if !Exists(p) {
-		os.MkdirAll(p, 0700)
-	}
 }
 
 // SlashClean is equivalent to but slightly more efficient than
