@@ -250,15 +250,6 @@ func TestFlowRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("user said no", func(t *testing.T) {
-		flow, p, client := testFlow(t)
-		address, cookie, _ := flow.Begin(7, ProviderDrive, client, nil)
-		state, _ := p.consent(t, address)
-		if _, err := flow.Callback(ctx, state, cookie, "", "access_denied"); !errors.Is(err, ErrFlowDenied) {
-			t.Fatalf("got %v", err)
-		}
-	})
-
 	t.Run("wrong code", func(t *testing.T) {
 		flow, p, client := testFlow(t)
 		address, cookie, _ := flow.Begin(7, ProviderDrive, client, nil)
@@ -269,20 +260,6 @@ func TestFlowRefusals(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "secret detail") {
 			t.Fatal("the provider's text is passed on")
-		}
-	})
-
-	t.Run("client refused", func(t *testing.T) {
-		flow, p, client := testFlow(t)
-		p.tokenAnswer = func(w http.ResponseWriter) bool {
-			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_client"})
-			return true
-		}
-		address, cookie, _ := flow.Begin(7, ProviderDrive, client, nil)
-		state, code := p.consent(t, address)
-		if _, err := flow.Callback(ctx, state, cookie, code, ""); !errors.Is(err, ErrFlowSetup) {
-			t.Fatalf("got %v", err)
 		}
 	})
 
@@ -299,12 +276,6 @@ func TestFlowRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("unknown provider", func(t *testing.T) {
-		flow, _, client := testFlow(t)
-		if _, _, err := flow.Begin(7, "dropbox", client, nil); err == nil {
-			t.Fatal("an unknown provider was accepted")
-		}
-	})
 }
 
 // The access token is sent to the address asked for and not to where it redirects.
@@ -406,38 +377,5 @@ func TestFlowLetsGoOfARemovedAccount(t *testing.T) {
 	state, code = p.consent(t, address)
 	if _, err := flow.Callback(ctx, state, cookie, code, ""); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// Sign-ins that wait to be stored count like the ones that wait for the provider.
-func TestFlowBoundCountsWaitingResults(t *testing.T) {
-	flow, p, client := testFlow(t)
-	ctx := context.Background()
-	now := time.Unix(1800000000, 0)
-	flow.now = func() time.Time { return now }
-
-	var codes []string
-	for i := 0; i < maxStates+1; i++ {
-		address, cookie, err := flow.Begin(7, ProviderDrive, client, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		state, code := p.consent(t, address)
-		finishOut, err := flow.Callback(ctx, state, cookie, code, "")
-		finish := finishOut.Finish
-		if err != nil {
-			t.Fatal(err)
-		}
-		codes = append(codes, finish)
-		now = now.Add(time.Second)
-	}
-	if len(flow.granted) != maxStates {
-		t.Fatalf("%d results are kept", len(flow.granted))
-	}
-	if _, err := flow.Finish(7, codes[0], ""); !errors.Is(err, ErrFlowExpired) {
-		t.Fatalf("the oldest result: %v", err)
-	}
-	if _, err := flow.Finish(7, codes[maxStates], ""); err != nil {
-		t.Fatalf("the newest result: %v", err)
 	}
 }

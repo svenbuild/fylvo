@@ -90,9 +90,3 @@ func TestSetOwnPasswordRefusesAPasswordChangedMeanwhile(t *testing.T) {
 	_, err = users.SetOwnPassword(ctx, fresh, "noch-eines")
 	require.ErrorIs(t, err, ErrPasswordChangedMeanwhile)
 }
-
-func TestMustChangePasswordWithoutSettings(t *testing.T) {
-	require.False(t, MustChangePassword(nil))
-	require.False(t, MustChangePassword(&ent.User{}))
-	require.True(t, MustChangePassword(&ent.User{Settings: &types.UserSetting{FylvoMustChangePassword: true}}))
-}

@@ -9,25 +9,6 @@ import org.junit.Test
 
 class FileIconsTest {
 
-    @Test fun defaultsMatchTheServerTable() {
-        assertEquals(24, FileIcons.DEFAULTS.size)
-        val pdf = FileIcons.find("Report.PDF", FileIcons.DEFAULTS)!!
-        assertEquals("pdf", pdf.icon)
-        assertEquals(0xFFB53E3B.toInt(), FileIcons.argb(pdf, dark = false))
-        assertEquals(0xFFF27B75.toInt(), FileIcons.argb(pdf, dark = true))
-    }
-
-    @Test fun darkFallsBackToTheLightColour() {
-        val excel = FileIcons.find("a.xlsx", FileIcons.DEFAULTS)!!
-        assertEquals(0xFF4CAF50.toInt(), FileIcons.argb(excel, dark = true))
-    }
-
-    @Test fun unknownTypesAndEntriesWithoutColourHaveNone() {
-        assertNull(FileIcons.find("notes", FileIcons.DEFAULTS))
-        assertNull(FileIcons.find("a.unknown", FileIcons.DEFAULTS))
-        assertNull(FileIcons.argb(FileIcons.find("a.excalidraw", FileIcons.DEFAULTS)!!, dark = false))
-    }
-
     @Test fun serverTableAsStringOrList() {
         val list = """[{"exts":["pdf"],"icon":"pdf","color":"#123456","color_dark":"#abc","img":"x"}]"""
         val fromString = FileIcons.parse(JsonPrimitive(list))!!

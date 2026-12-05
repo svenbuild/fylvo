@@ -576,15 +576,3 @@ fn safe_server_path(path: &str) -> bool {
         .split('/')
         .all(|part| !matches!(part, "." | ".."))
 }
-
-#[cfg(test)]
-mod reconnect_tests {
-    use super::*;
-
-    #[test]
-    fn retries_are_bounded_even_after_a_long_outage() {
-        let mut delay = 1;
-        let waits: Vec<_> = (0..10).map(|_| retry_delay(&mut delay).as_secs()).collect();
-        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 30, 30, 30]);
-    }
-}

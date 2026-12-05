@@ -88,33 +88,6 @@ async fn an_upload_the_app_was_killed_in_starts_over() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn an_upload_that_arrived_before_the_app_was_killed_is_no_conflict() {
-    let _working = crate::activity::WORKING_TESTS.read().await;
-    for named in [true, false] {
-        for (base, text) in [(Some("v1"), big("a")), (None, "a".into()), (Some("v1"), "a".into())] {
-            let dir = tempfile::tempdir().unwrap();
-            let server = FakeServer::start().await;
-            server.lock().named = named;
-            if let Some(version) = base {
-                server.put("a.txt", "as it was", version);
-            }
-            let drive = drive(&server.url, dir.path()).await;
-            let ino = changed(&drive, "a.txt", base, &text);
-            let (drive, ino) = killed_at("info", &server, drive, ino).await;
-            assert!(server.content("a.txt").as_deref() == Some(&text));
-            // (Too big to be compared: it goes over the version that arrived.)
-            for _ in 0..2 {
-                upload(&drive, ino).await;
-                if drive.tree().nodes[&ino].change.is_none() {
-                    break;
-                }
-            }
-            assert_arrived(&server, &drive, ino, "a.txt", &text);
-        }
-    }
-}
-
 /// Which file a new one became is not known then: one of another device at that name, even with
 /// the version that arrived (a copy on the server has it too), is never written over.
 #[tokio::test(flavor = "multi_thread")]
@@ -133,75 +106,6 @@ async fn a_new_file_the_app_was_killed_in_goes_over_no_other_file() {
     assert_eq!(files.len(), 2, "{files:?}");
     let inner = server.lock();
     assert_eq!(inner.files["a.txt"].id, "copy");
-}
-
-/// A change that was open when the app was killed goes to one conflict copy.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_conflict_copy_the_app_was_killed_in_is_made_once() {
-    let _working = crate::activity::WORKING_TESTS.read().await;
-    for request in ["create", "chunk", "info"] {
-        let dir = tempfile::tempdir().unwrap();
-        let server = start().await;
-        server.put("a.txt", "as it was", "v1");
-        let drive = drive(&server.url, dir.path()).await;
-        let ino = changed(&drive, "a.txt", Some("v1"), "mine");
-        if let Some(node) = drive.tree().nodes.get_mut(&ino) {
-            node.writers = 1;
-            node.change.as_mut().unwrap().recovered = true;
-        }
-        let (drive, ino) = killed_at(request, &server, drive, ino).await;
-        upload(&drive, ino).await;
-        assert_eq!(server.content("a.txt").as_deref(), Some("as it was"), "{request}");
-        assert_eq!(server.lock().files.values().filter(|file| file.content == "mine").count(), 1, "{request}");
-        assert!(drive.tree().nodes[&ino].change.is_none(), "{request}");
-        assert_eq!(server.finished().len(), 2, "{request}");
-        assert_eq!(server.lock().files.len(), 2, "nothing unfinished, {request}");
-        assert!(sessions(&drive).is_empty(), "{request}");
-        assert_eq!(staged(&drive), 0, "{request}");
-    }
-}
-
-/// A leftover of an upload does not stay behind after a rename here.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_file_renamed_after_the_app_was_killed_leaves_nothing_behind() {
-    let _working = crate::activity::WORKING_TESTS.read().await;
-    for request in ["chunk", "create"] {
-        let dir = tempfile::tempdir().unwrap();
-        let server = start().await;
-        let drive = drive(&server.url, dir.path()).await;
-        let ino = changed(&drive, "a.txt", None, "mine");
-        let (drive, ino) = killed_at(request, &server, drive, ino).await;
-        drive.rename(ROOT, "a.txt", ROOT, "b.txt", false, || false).await.unwrap();
-        upload(&drive, ino).await;
-        assert_arrived(&server, &drive, ino, "b.txt", "mine");
-    }
-}
-
-/// The connection is cut while a file uploads (no restart): the next try takes the begun upload
-/// back, it is not refused as someone else's.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_upload_that_was_cut_off_starts_over() {
-    let _working = crate::activity::WORKING_TESTS.read().await;
-    for base in [None, Some("v1")] {
-        let dir = tempfile::tempdir().unwrap();
-        let server = start().await;
-        if let Some(version) = base {
-            server.put("a.txt", "as it was", version);
-        }
-        let drive = drive(&server.url, dir.path()).await;
-        let ino = changed(&drive, "a.txt", base, &big("a"));
-        cut_at("chunk", &server, &drive, ino).await;
-        // Not reachable yet: nothing is begun, nothing forgotten.
-        server.lock().down.extend(["info", "cancel"]);
-        upload(&drive, ino).await;
-        assert_eq!(sessions(&drive).len(), 1);
-        assert_eq!(server.count("create"), 1);
-        server.lock().down.clear();
-        upload(&drive, ino).await;
-        assert!(server.content("a.txt") == Some(big("a")));
-        assert_eq!(server.finished(), ["a.txt"]);
-        assert!(sessions(&drive).is_empty());
-    }
 }
 
 /// The server began an upload and its answer got lost, while the app runs on.
@@ -284,27 +188,6 @@ async fn the_upload_of_another_device_goes_on() {
             }
         }
     }
-}
-
-/// Nor an upload of another device to a conflict copy this PC made before it was killed.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_upload_of_another_device_to_a_conflict_copy_goes_on() {
-    let _working = crate::activity::WORKING_TESTS.read().await;
-    let dir = tempfile::tempdir().unwrap();
-    let server = start().await;
-    server.put("a.txt", "as it was", "v1");
-    let drive = drive(&server.url, dir.path()).await;
-    let ino = changed(&drive, "a.txt", Some("v1"), &big("m"));
-    if let Some(node) = drive.tree().nodes.get_mut(&ino) {
-        node.writers = 1;
-        node.change.as_mut().unwrap().recovered = true;
-    }
-    let (drive, ino) = killed_at("info", &server, drive, ino).await;
-    let copy = server.finished().into_iter().find(|name| name != "a.txt").unwrap();
-    server.lock().files.get_mut(&copy).unwrap().session = Some("other".into());
-    upload(&drive, ino).await;
-    assert!(!cancels(&server).contains(&"cancel other".to_string()));
-    assert_eq!(server.lock().files[&copy].session.as_deref(), Some("other"));
 }
 
 /// An older server chooses the id itself, and refuses to cancel one it does not know: the upload

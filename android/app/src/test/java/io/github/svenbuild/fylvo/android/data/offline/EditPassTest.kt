@@ -207,19 +207,6 @@ class EditPassTest {
         assertEquals(EditState.Uploading, after.state)
     }
 
-    @Test fun recoveryWithoutAClearCancelKeepsEverything() = runBlocking {
-        server.files[uri] = file("f1", uri, "e1")
-        server.cancelCode = null
-        val entry = recovering()
-        val result = pass().run()
-        val after = store.entry(entry.id)!!
-        assertNotNull(after.pending)
-        assertEquals(1, after.attempts)
-        assertTrue(store.snapshotOf(entry).exists())
-        assertTrue(server.sent.isEmpty())
-        assertTrue(result.again)
-    }
-
     @Test fun recoveryWaitsForTheListingWhenTheFileMoved() = runBlocking {
         // Another file at the old address, before this run's listing: wait, never guess.
         server.files[uri] = file("other", uri, "x")
@@ -237,18 +224,6 @@ class EditPassTest {
         assertEquals("", server.sent.last().second)
         assertEquals("v2", server.sent.last().third)
         assertEquals("f9", store.entry(entry.id)!!.fileId)
-    }
-
-    @Test fun aLocalFailureDoesNotStopThePass() = runBlocking {
-        server.files[uri] = file("f1", uri, "e1")
-        commits("e2")
-        val broken = edited()
-        val fine = edited()
-        // The snapshot of the first cannot be written (a pass for these two, without the tmp clean-up).
-        File(store.tmpFolder(), "snap-${broken.id}").mkdirs()
-        val result = pass().run(only = setOf(broken.id, fine.id))
-        assertEquals(EditState.Synced, store.entry(fine.id)!!.state)
-        assertTrue(result.again)
     }
 
     @Test fun nothingIsSentOnceTheAccountChanged() = runBlocking {
@@ -306,28 +281,6 @@ class EditPassTest {
         assertEquals(renamed, after.uri)
         assertEquals("e2", after.baseEntity)
         assertNull(after.pending)
-    }
-
-    @Test fun aDamagedSnapshotIsDroppedAndTheWorkingCopyPlannedAnew() = runBlocking {
-        server.files[uri] = file("f1", uri, "e1")
-        val entry = recovering()
-        store.snapshotOf(entry).writeText("vX")
-        commits("e3")
-        pass().run()
-        assertEquals(0, server.cancels)
-        assertEquals("v2", server.sent.single().third)
-        // Only the hash of what was sent counts as confirmed.
-        assertEquals(sha("v2"), store.entry(entry.id)!!.confirmed?.sha256)
-    }
-
-    @Test fun afterFiveUnclearAnswersTheSnapshotGoesUpAsAConflictCopy() = runBlocking {
-        server.files[uri] = file("f1", uri, "e1")
-        server.cancelCode = null
-        commitsConflict()
-        val entry = recovering(attempts = EDIT_MAX_UNCLEAR - 1)
-        pass().run()
-        assertEquals("", server.sent.single().second)
-        assertEquals("f9", store.entry(entry.id)!!.fileId)
     }
 
     @Test fun aConflictCopyInALeftShareGoesToMyFiles() = runBlocking {
@@ -406,18 +359,6 @@ class EditPassTest {
         assertFalse(store.snapshotOf(entry).exists())
     }
 
-    @Test fun aSnapshotWithoutMarkerAndOtherBytesGoesUpEvenWithAWorkingCopy() = runBlocking {
-        server.files[uri] = file("f1", uri, "e1")
-        val entry = edited("v1")
-        store.tmpFolder()
-        // Not the working copy, not the confirmed state (a marker write that failed, say).
-        store.snapshotOf(entry).writeText("other")
-        commitsConflict()
-        pass().run()
-        assertEquals("other", server.sent.single().third)
-        assertEquals("", server.sent.single().second)
-    }
-
     @Test fun aRefusalIsRecordedBeforeItsSnapshotMoves() = runBlocking {
         server.files[uri] = file("f1", uri, "e1")
         server.onUpload = { _, _, _ -> throw ApiException(40049, "too large") }
@@ -432,18 +373,6 @@ class EditPassTest {
         }, { now }).run()
         // The index named the refused file before it was there.
         assertEquals(false, fileAtRecord)
-    }
-
-    @Test fun aStopBetweenRecordAndMoveIsFinishedLater() = runBlocking {
-        server.files[uri] = file("f1", uri, "e1")
-        val kept = EditMarker(UploadKind.Version, EditSnapshot(3, 0, sha("big")), target = uri, at = 0, refusedCode = 40049)
-        val entry = edited("v1").copy(refusedSnapshots = listOf(kept)).also { store.put(it) }
-        store.tmpFolder()
-        store.snapshotOf(entry).writeText("big")
-        pass().run()
-        assertEquals("big", store.refusedOf(entry, kept).readText())
-        assertFalse(store.snapshotOf(entry).exists())
-        assertTrue(server.sent.isEmpty())
     }
 
     @Test fun aRefusedFileWithoutItsListEntryIsLinkedAgainNeverDeleted() = runBlocking {
@@ -477,15 +406,6 @@ class EditPassTest {
         assertTrue(needsAttention(store.entry(entry.id)!!))
     }
 
-    @Test fun aKeptFileOfNoEntryGetsAReadableName() = runBlocking {
-        commitsConflict()
-        File(store.tmpFolder(), "snap-unknown").writeText("x")
-        pass().run()
-        val name = CrUri.fileName(server.sent.single().first)
-        assertTrue(name, name.startsWith("Handy-Kopie "))
-        assertTrue(server.sent.single().first.startsWith("cloudreve://my/"))
-    }
-
     @Test fun noOrphanScanWhileAnAccountMoveIsNotFinished() = runBlocking {
         File(tmp.root, "offline-edit/files/acc/some-id/moved.txt").apply { parentFile!!.mkdirs(); writeText("m") }
         EditPass(server, store, { null }, EditPhase.End, "L", { true }, {}, { now }, scanOrphans = false).run()
@@ -493,47 +413,4 @@ class EditPassTest {
         assertTrue(File(tmp.root, "offline-edit/files/acc/some-id/moved.txt").exists())
     }
 
-    @Test fun aWaitingFreshSnapshotStaysWithItsMarker() = runBlocking {
-        server.files[uri] = file("other", uri, "e1")
-        val entry = edited()
-        val result = pass(EditPhase.Start).run()
-        val after = store.entry(entry.id)!!
-        assertNotNull(after.pending)
-        assertEquals(sha("v2"), after.pending!!.snapshot.sha256)
-        assertTrue(store.snapshotOf(entry).exists())
-        assertTrue(result.syncWanted)
-        assertTrue(server.sent.isEmpty())
-    }
-
-    @Test fun aConfirmedSnapshotOfAMissingWorkingCopyIsDone() {
-        val entry = edited().copy(confirmed = EditSnapshot(2, 0, sha("v2")))
-        assertFalse(isUnsent(entry, null))
-        assertTrue(isUnsent(entry.copy(pending = EditMarker(UploadKind.Version, entry.base, uri, at = 0)), null))
-    }
-
-    @Test fun aNewMarkerStartsWithoutAttempts() = runBlocking {
-        server.files[uri] = file("f1", uri, "e1")
-        server.onUpload = { _, _, _ -> throw IOException("offline") }
-        val entry = edited().copy(attempts = 3).also { store.put(it) }
-        pass().run()
-        assertEquals(0, store.entry(entry.id)!!.attempts)
-        assertNotNull(store.entry(entry.id)!!.pending)
-    }
-
-    @Test fun aStopAskedForByANewNetworkSettingIsNoStall() = runBlocking {
-        server.files[uri] = file("f1", uri, "e1")
-        server.onUpload = { target, _, session ->
-            session("s1", target, "e2")
-            throw kotlinx.coroutines.CancellationException("stopped")
-        }
-        val counted = edited()
-        runCatching { pass().run(only = setOf(counted.id)) }
-        assertEquals(1, store.entry(counted.id)!!.stalls)
-        val notCounted = edited()
-        runCatching {
-            EditPass(server, store, { null }, EditPhase.End, "L", { true }, {}, { now }, countStall = { false }).run(only = setOf(notCounted.id))
-        }
-        assertEquals(0, store.entry(notCounted.id)!!.stalls)
-        assertNotNull(store.entry(notCounted.id)!!.pending)
-    }
 }

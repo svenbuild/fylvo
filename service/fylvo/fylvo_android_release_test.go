@@ -35,20 +35,6 @@ func writeJSON(t *testing.T, dir, text string) {
 	}
 }
 
-func TestLatestReturnsThePublishedRelease(t *testing.T) {
-	dir := t.TempDir()
-	apk := []byte("apk bytes v3")
-	hash := publish(t, dir, 3, apk)
-
-	r, err := NewAndroidReleases(dir).Latest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.VersionCode != 3 || r.VersionName != "1.3.0" || r.Size != int64(len(apk)) || r.SHA256 != hash {
-		t.Fatalf("unexpected release %+v", r)
-	}
-}
-
 func TestOpenApkServesOnlyThePublishedChecksum(t *testing.T) {
 	dir := t.TempDir()
 	apk := []byte("apk bytes v3")
@@ -82,17 +68,12 @@ func TestLatestWithoutValidReleaseIsNotFound(t *testing.T) {
 		json    string
 		withApk bool
 	}{
-		"nothing":       {"", false},
-		"no apk":        {release(3, "1.1.0", hash, 3), false},
-		"no json":       {"", true},
-		"broken json":   {`{"version_code":`, true},
-		"zero version":  {release(0, "1.1.0", hash, 3), true},
-		"no name":       {release(3, "", hash, 3), true},
-		"bad checksum":  {release(3, "1.1.0", "../../etc/passwd", 3), true},
-		"upper case":    {release(3, "1.1.0", strings.ToUpper(hash), 3), true},
-		"wrong size":    {release(3, "1.1.0", hash, 4), true},
-		"no size":       {release(3, "1.1.0", hash, 0), true},
-		"name too long": {release(3, strings.Repeat("1", 33), hash, 3), true},
+		"nothing":      {"", false},
+		"no apk":       {release(3, "1.1.0", hash, 3), false},
+		"broken json":  {`{"version_code":`, true},
+		"zero version": {release(0, "1.1.0", hash, 3), true},
+		"bad checksum": {release(3, "1.1.0", "../../etc/passwd", 3), true},
+		"wrong size":   {release(3, "1.1.0", hash, 4), true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

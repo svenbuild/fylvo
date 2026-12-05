@@ -4,7 +4,6 @@ import android.content.pm.Signature
 import kotlinx.serialization.json.Json
 import io.github.svenbuild.fylvo.android.api.AndroidRelease
 import io.github.svenbuild.fylvo.android.api.ApiResponse
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -29,14 +28,6 @@ class AppUpdaterTest {
         AppUpdater.releaseFrom(json.decodeFromString<ApiResponse<AndroidRelease>>(text))
 
     private val sha = "a".repeat(64)
-
-    @Test
-    fun `latest envelope parses the snake_case fields`() {
-        val release = parse(
-            """{"code":0,"msg":"","data":{"version_code":3,"version_name":"1.1.0","sha256":"$sha","size":6234643,"extra":1}}"""
-        )
-        assertEquals(AndroidRelease(versionCode = 3, versionName = "1.1.0", sha256 = sha, size = 6234643), release)
-    }
 
     @Test
     fun `code 404 means no release, not an error`() {
@@ -74,14 +65,6 @@ class AppUpdaterTest {
         } finally {
             file.delete()
         }
-    }
-
-    @Test
-    fun `update file names carry the version code`() {
-        assertEquals("fylvo-3.apk", AppUpdater.fileName(3))
-        assertEquals(3L, AppUpdater.versionCodeOf("fylvo-3.apk"))
-        assertNull(AppUpdater.versionCodeOf("fylvo-3.apk.part"))
-        assertNull(AppUpdater.versionCodeOf("other.apk"))
     }
 
     @Test

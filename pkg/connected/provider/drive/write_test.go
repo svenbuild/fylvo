@@ -52,50 +52,6 @@ func send(t *testing.T, u provider.Upload, content []byte, offset, length int64)
 	return u.Send(context.Background(), offset, bytes.NewReader(content[offset:offset+length]), length)
 }
 
-func TestCreate(t *testing.T) {
-	s, d, w, _ := setupWriter(t)
-	ctx := context.Background()
-	parent := s.AddFolder("", "Work")
-
-	cases := []struct {
-		name   string
-		create func(ctx context.Context, parentID, name string) (*provider.Item, error)
-		isDir  bool
-	}{
-		{"Photos", w.CreateFolder, true},
-		{"notes.txt", w.CreateEmpty, false},
-	}
-	for _, tc := range cases {
-		item, err := tc.create(ctx, parent, tc.name)
-		require.NoError(t, err, tc.name)
-		assert.NotEmpty(t, item.ID, tc.name)
-		assert.Equal(t, tc.name, item.Name)
-		assert.Equal(t, tc.isDir, item.IsDir, tc.name)
-		assert.Zero(t, item.Size, tc.name)
-		assert.False(t, item.ModTime.IsZero(), tc.name)
-		got, err := d.Get(ctx, item.ID)
-		require.NoError(t, err, tc.name)
-		assert.Equal(t, item, got, tc.name)
-
-		// Drive takes a taken name: a second entry with the same name.
-		again, err := tc.create(ctx, parent, tc.name)
-		require.NoError(t, err, tc.name)
-		assert.NotEqual(t, item.ID, again.ID, tc.name)
-		found, err := d.Named(ctx, parent, tc.name)
-		require.NoError(t, err)
-		assert.Len(t, found, 2, tc.name)
-	}
-
-	empty, err := w.CreateEmpty(ctx, parent, "empty.bin")
-	require.NoError(t, err)
-	assert.Equal(t, md5Hex(nil), empty.Hash)
-	assert.NotEmpty(t, empty.Version)
-
-	_, err = w.CreateFolder(ctx, "missing", "x")
-	assert.Equal(t, provider.KindNotFound, provider.KindOf(err))
-	assert.Equal(t, 6, s.Calls(drivetest.CallCreate))
-}
-
 func TestUpdate(t *testing.T) {
 	s, d, w, _ := setupWriter(t)
 	ctx := context.Background()

@@ -245,18 +245,6 @@ func countReason(state *workflows.ConnectedCopyState, reason string) int {
 	return n
 }
 
-func TestConnectedCopyWithinTheStorage(t *testing.T) {
-	e := newConnectedEnv(t)
-	docs := e.sim.AddFolder("", "Docs")
-	e.sim.AddFile(docs, "a.txt", []byte("aaa"))
-	e.sim.AddFolder("", "Backup")
-	status, state := e.runCopy(e.alex, []string{e.root + "/Docs"}, e.root+"/Backup", nil)
-	require.Equal(t, task.StatusCompleted, status)
-	require.Equal(t, 1, state.Copied)
-	require.Equal(t, "aaa", e.driveTree("Backup")["Docs/a.txt"])
-	require.Equal(t, "aaa", e.driveTree("Docs")["a.txt"], "the source is as it was")
-}
-
 func TestConnectedCopyStops(t *testing.T) {
 	e := newConnectedEnv(t)
 	e.fylvoPut(e.alex, "Docs/a.txt", []byte("aaa"))

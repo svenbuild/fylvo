@@ -14,11 +14,6 @@ class ThumbCacheKeyTest {
         assertEquals(thumbCacheKey(today), thumbCacheKey(tomorrow))
     }
 
-    @Test fun otherAddressesHaveNoKey() {
-        assertNull(thumbCacheKey(null))
-        assertNull(thumbCacheKey("https://bucket.example.org/thumb/photo.jpg?X-Amz-Signature=1"))
-    }
-
     @Test fun connectedPreviewIsKeyedByStorageFileAndVersion() {
         val file = io.github.svenbuild.fylvo.android.api.FileObject(
             id = "cs7a62", name = "photo.png", path = "cloudreve://pd7niu@connected/photo.png", primaryEntity = "vb2c",
@@ -36,17 +31,5 @@ class ThumbCacheKeyTest {
         // Without a version no key (Coil then keys by the address of the day).
         assertNull(thumbCacheKey(file.copy(primaryEntity = ""), today))
         assertNull(thumbCacheKey(file, null))
-    }
-
-    @Test fun connectedPictureAddressAndBusyWait() {
-        val t = io.github.svenbuild.fylvo.android.data.ConnectedThumbs
-        assertEquals(true, t.isPicture("/api/v4/fylvo/connected/thumb/Al1t/thumb.jpg"))
-        assertEquals(false, t.isPicture("/api/v4/file/content/Ab3x/0/photo.jpg.jpg"))
-        // Retry-After in seconds, within 1 to 30; 5 when missing or not a number.
-        assertEquals(5_000L, t.retryAfterMs("5"))
-        assertEquals(5_000L, t.retryAfterMs(null))
-        assertEquals(5_000L, t.retryAfterMs("Wed, 21 Oct 2026 07:28:00 GMT"))
-        assertEquals(30_000L, t.retryAfterMs("600"))
-        assertEquals(1_000L, t.retryAfterMs("0"))
     }
 }

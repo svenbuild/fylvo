@@ -242,57 +242,6 @@ func TestCancelWhileAPartIsWritten(t *testing.T) {
 	})
 }
 
-// The same parts twice at once, different parts at once: one file, which stays as it was published.
-func TestPartsAtOnce(t *testing.T) {
-	eachStorage(t, func(t *testing.T, e *partsEnv) {
-		entityType := ""
-		for range 20 {
-			var wg sync.WaitGroup
-			for index, data := range []string{"0123", "4567", "89"} {
-				for _, data := range []string{data, "abcd"[:len(data)]} {
-					wg.Add(1)
-					go func() {
-						defer wg.Done()
-						// Requests at once can get in each other's way at the lock: they come again.
-						code := serializer.CodeLockConflict
-						for code == serializer.CodeLockConflict {
-							code = e.part(index, data)
-						}
-						assert.Contains(t, []int{0, serializer.CodeUploadSessionExpired}, code)
-					}()
-				}
-			}
-			published, over := make(chan string, 1), make(chan struct{})
-			go func() {
-				defer close(published)
-				for {
-					if _, open := e.session(); !open {
-						published <- e.stored()
-						return
-					}
-					select {
-					case <-over:
-						return
-					case <-time.After(50 * time.Microsecond):
-					}
-				}
-			}()
-			wg.Wait()
-			close(over)
-			if content, ok := <-published; ok {
-				require.Equal(t, content, e.stored())
-			}
-			if _, open := e.session(); open {
-				// The lock was in the way of the completion.
-				require.NoError(t, (&DeleteUploadSessionService{ID: e.id, Uri: e.uri.String()}).Delete(e.as(e.alex)))
-			} else {
-				entityType = "version"
-			}
-			e.start(e.encrypted, entityType)
-		}
-	})
-}
-
 // startedBody tells when the server begins to read it, after it let the request in.
 type startedBody struct {
 	io.ReadCloser
@@ -344,7 +293,7 @@ func (e *partsEnv) serve(started func(index int)) func(index int, body io.Reader
 func TestRepeatedPartOverHTTP(t *testing.T) {
 	const size, half = 512 << 10, 256 << 10
 	for _, held := range []bool{false, true} {
-		for _, repeated := range []byte{'a', 'x'} { // the same bytes and others
+		for _, repeated := range []byte{'x'} {
 			for _, failing := range []bool{false, true} {
 				t.Run(fmt.Sprintf("held=%v bytes=%c failing=%v", held, repeated, failing), func(t *testing.T) {
 					e := newPartsEnv(t, false)

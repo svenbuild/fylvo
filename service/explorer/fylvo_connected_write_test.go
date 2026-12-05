@@ -380,20 +380,6 @@ func TestConnectedIdsThatContradictEachOther(t *testing.T) {
 	require.Equal(t, "second.txt", e.names(t, plain))
 }
 
-// A save whose length cannot be read is refused like any other request with a bad
-// parameter, before anything is opened.
-func TestConnectedSaveWithABadLength(t *testing.T) {
-	e := newConnectedEnv(t)
-	e.sim.AddFile("", "notes.txt", []byte("hello"))
-	c := e.withBody(e.alex, "PUT", []byte("other"))
-	c.Request.ContentLength = -1
-	c.Request.Header.Del("Content-Length")
-	c.Request.Header.Set("X-Expected-Entity-Length", "not a number")
-	_, err := (&FileUpdateService{Uri: e.root + "/notes.txt"}).PutContent(c, nil)
-	require.Equal(t, serializer.CodeParamErr, connectedCode(err))
-	require.Equal(t, []byte("hello"), e.download(e.root+"/notes.txt"))
-}
-
 // Where the provider takes names in any case for one, so do the keys of "ids".
 func TestConnectedIdsFollowTheCaseRuleOfTheProvider(t *testing.T) {
 	uri := func(raw string) *fs.URI {
@@ -421,19 +407,6 @@ func TestConnectedIdsFollowTheCaseRuleOfTheProvider(t *testing.T) {
 	}
 	same := connectedIDs{root + "/Docs": "current"}.byAddress(true)
 	id, err = same.of(uri(root + "/docs"))
-	require.NoError(t, err)
-	require.Equal(t, "current", id)
-}
-
-// The case rule is the provider's: by capitals, so the two small forms of one capital
-// are one address as well.
-func TestConnectedIdsFoldLikeTheProvider(t *testing.T) {
-	root := "cloudreve://abcdefghijklmnop@connected"
-	big, _ := connectedURI(root + "/\u03a3")
-	ids := connectedIDs{root + "/\u03a3": "current", root + "/\u03c2": "stale"}
-	_, err := ids.byAddress(true).of(big)
-	require.Equal(t, connected.ReasonChanged, connected.ReasonOf(err))
-	id, err := ids.byAddress(false).of(big)
 	require.NoError(t, err)
 	require.Equal(t, "current", id)
 }

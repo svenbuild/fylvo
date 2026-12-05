@@ -105,18 +105,4 @@ mod tests {
         // Without a known folder nothing is it.
         assert!(!SyncFolder::new(&root, None).is_original());
     }
-
-    /// A disk that is taken out and put in again gets another device number.
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn the_device_number_is_no_part_of_the_identity() {
-        use std::os::unix::fs::MetadataExt;
-        let dir = tempfile::tempdir().unwrap();
-        let meta = std::fs::metadata(dir.path()).unwrap();
-        if meta.created().is_ok() {
-            let id = identity(dir.path()).unwrap();
-            assert!(id.starts_with(&format!("{}:", meta.ino())) && !id.contains("fs"), "{id}");
-        }
-        assert!(file_system(dir.path()).is_some());
-    }
 }

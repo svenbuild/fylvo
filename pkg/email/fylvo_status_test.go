@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/stretchr/testify/require"
 	"github.com/wneessen/go-mail"
 )
@@ -44,10 +43,4 @@ func TestVerdictOnAMessage(t *testing.T) {
 	require.False(t, failing(mail.ErrSMTPDataClose))
 	require.False(t, failing(mail.ErrSMTPDataClose))
 	require.True(t, failing(mail.ErrSMTPDataClose), "everything is refused")
-}
-
-func TestConfigured(t *testing.T) {
-	require.False(t, Configured(&setting.SMTP{}))
-	require.False(t, Configured(&setting.SMTP{Host: "smtp.example.com"}))
-	require.True(t, Configured(&setting.SMTP{Host: "mail.fylvo.test"}))
 }

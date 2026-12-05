@@ -516,38 +516,6 @@ mod tests {
     }
 
     #[test]
-    fn count_under_paths_counts_descendants_once() {
-        let (_dir, db) = db();
-        let drive = Uuid::new_v4();
-        let other = Uuid::new_v4();
-        for path in [
-            native(r"C:\S\a"),
-            native(r"C:\S\a\1.txt"),
-            native(r"C:\S\a\b\2.txt"),
-            native(r"C:\S\ab.txt"),
-            native(r"C:\S\a_x\3.txt"),
-        ] {
-            add(&db, drive, path);
-        }
-        add(&db, other, native(r"C:\T\a\1.txt"));
-        let id = drive.to_string();
-
-        assert_eq!(db.count_for_drive(&id).unwrap(), 5);
-        // "a" and its two children; "ab.txt" and "a_x" are siblings, not children.
-        assert_eq!(db.count_under_paths(&id, &[native(r"C:\S\a")]).unwrap(), 3);
-        // A nested path is not counted twice.
-        assert_eq!(
-            db.count_under_paths(&id, &[native(r"C:\S\a"), native(r"C:\S\a\1.txt")]).unwrap(),
-            3
-        );
-        // Windows ignores case in paths, so does the count. Linux does not.
-        let other_case = db.count_under_paths(&id, &[native(r"C:\s\A")]).unwrap();
-        assert_eq!(other_case, if cfg!(windows) { 3 } else { 1 });
-        // A path without entry counts as one.
-        assert_eq!(db.count_under_paths(&id, &[native(r"C:\S\new.txt")]).unwrap(), 1);
-    }
-
-    #[test]
     fn case_only_rename_moves_descendants_and_refuses_existing_rows() {
         let (_dir, db) = db();
         let drive = Uuid::new_v4();

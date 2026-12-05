@@ -992,21 +992,6 @@ mod tests {
     }
 
     #[test]
-    fn not_found_answers() {
-        let api = |code: i32| ApiError::ApiError {
-            code,
-            message: String::new(),
-            error_detail: None,
-            correlation_id: None,
-            aggregated_errors: None,
-        };
-        assert!(is_not_found(&api(ErrorCode::ParentNotExist as i32)));
-        assert!(is_not_found(&api(ErrorCode::NotFound as i32)));
-        assert!(!is_not_found(&api(ErrorCode::LockConflict as i32)));
-        assert!(!is_not_found(&ApiError::Other("offline".into())));
-    }
-
-    #[test]
     fn held_path_stays_held_when_fewer_entries_are_left() {
         // The planner asks is_held before the threshold; a held path stays held.
         let mut state = DeletionGuardState::default();

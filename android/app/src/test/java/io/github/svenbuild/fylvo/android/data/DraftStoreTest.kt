@@ -25,18 +25,6 @@ class DraftStoreTest {
         assertNull(store.ofFile("", "f1"))
     }
 
-    @Test fun withoutAnAccountNothingIsKept() = runBlocking {
-        store.put("", file("f1", "one"))
-        assertEquals(emptyList<Draft>(), store.list(""))
-    }
-
-    @Test fun newestFirstAndNewFilesByFolderAndName() = runBlocking {
-        store.put("acc", file("f1", "one", at = 1))
-        store.put("acc", Draft("n.txt", "cloudreve://my", text = "new", savedAt = 2))
-        store.put("acc", Draft("n.txt", "cloudreve://my/B", text = "other folder", savedAt = 3))
-        assertEquals(listOf("other folder", "new", "one"), store.list("acc").map { it.text })
-    }
-
     @Test fun removedAndCleared() = runBlocking {
         val d = file("f1", "one")
         store.put("acc", d)

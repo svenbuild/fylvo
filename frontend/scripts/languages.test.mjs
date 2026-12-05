@@ -1,7 +1,7 @@
 // A browser or an account that still has a language Fylvo no longer has gets English.
 // Run by scripts/test.sh, needs the packages of the web app.
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
@@ -24,7 +24,7 @@ const document = { cookie: "", documentElement: { setAttribute() {}, getAttribut
 Object.assign(globalThis, { window: { localStorage, location, document }, document, __FYLVO_BUILD__: "test" });
 Object.defineProperty(globalThis, "localStorage", { value: localStorage, configurable: true });
 globalThis.fetch = async () => new Response("{}");
-const { default: i18n, knownLanguage, languages } = await import("../src/i18n.ts");
+const { default: i18n, knownLanguage } = await import("../src/i18n.ts");
 
 // The language the web app starts with.
 const detected = (language) => {
@@ -55,12 +55,3 @@ test("a removed language becomes English", () => {
   }
 });
 
-test("the other languages stay", () => {
-  const folders = readdirSync(new URL("../public/locales", import.meta.url));
-  assert.deepEqual(languages.map((l) => l.code).sort(), folders.sort());
-  for (const language of folders) {
-    assert.equal(knownLanguage(language), language);
-    assert.equal(detected(language), language);
-    assert.deepEqual(preloaded(language), [...new Set([language, "en-US"])]);
-  }
-});

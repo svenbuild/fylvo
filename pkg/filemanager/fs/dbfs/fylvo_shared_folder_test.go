@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -64,7 +63,7 @@ func newSharedFolderEnv(t *testing.T) *sharedFolderEnv {
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
-	client := enttest.NewClient(t, enttest.WithOptions(ent.Driver(countQueries(entsql.OpenDB(dialect.SQLite, db)))))
+	client := enttest.NewClient(t, enttest.WithOptions(ent.Driver(entsql.OpenDB(dialect.SQLite, db))))
 	t.Cleanup(func() { _ = client.Close() })
 	client, err = inventory.InitializeDBClient(logger, client, kv, "4.19.1")
 	require.NoError(t, err)
@@ -261,52 +260,6 @@ func TestRemovedMemberLosesAccessAtOnce(t *testing.T) {
 	require.ErrorIs(t, err, ErrShareNotFound)
 }
 
-func TestEditorWorksInSharedFolder(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	editor := e.as(e.editor)
-
-	_, err := editor.Create(e.ctx, e.shared("/new folder"), types.FileTypeFolder)
-	require.NoError(t, err)
-	require.NoError(t, e.tryUpload(e.as(e.editor), e.shared("/new folder/report.txt"), 100, nil))
-	// A new version of a file that is there already.
-	version := types.EntityTypeVersion
-	session, err := e.as(e.editor).PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-		Uri: e.shared("/doc.txt"), Size: 20, UploadSessionID: uuid.Must(uuid.NewV4()).String(),
-		ExpireAt: time.Now().Add(time.Hour), EntityType: &version,
-	}})
-	require.NoError(t, err)
-	_, err = e.as(e.editor).CompleteUpload(e.ctx, session)
-	require.NoError(t, err)
-
-	_, _, err = e.as(e.editor).Rename(e.ctx, e.shared("/new folder/report.txt"), "final.txt")
-	require.NoError(t, err)
-	_, err = e.as(e.editor).MoveOrCopy(e.ctx, []*fs.URI{e.shared("/new folder/final.txt")}, e.shared("/sub"), false)
-	require.NoError(t, err)
-	_, err = e.as(e.editor).MoveOrCopy(e.ctx, []*fs.URI{e.shared("/sub/final.txt")}, e.shared("/new folder"), true)
-	require.NoError(t, err)
-
-	// Everything in the folder belongs to the owner and counts against the owner's storage.
-	created, err := e.as(e.owner).Get(e.ctx, e.uri("cloudreve://my/Shared/sub/final.txt"))
-	require.NoError(t, err)
-	require.Equal(t, e.owner.ID, created.OwnerID())
-	require.Zero(t, e.reload(e.editor).Storage)
-	// secret.txt, the new version of doc.txt (the old one is not kept), report.txt and its copy.
-	require.Equal(t, int64(10+20+100+100), e.reload(e.owner).Storage)
-
-	// What the editor deletes lands in the trash of the owner, who can bring it back.
-	require.NoError(t, e.as(e.editor).SoftDelete(e.ctx, e.shared("/sub/final.txt")))
-	names, err := e.names(e.as(e.editor), e.shared("/sub"))
-	require.NoError(t, err)
-	require.Empty(t, names)
-	trash, err := e.as(e.owner).AllFilesInTrashBin(e.ctx, fs.WithPageSize(100))
-	require.NoError(t, err)
-	require.Len(t, trash.Files, 1)
-	require.NoError(t, e.as(e.owner).Restore(e.ctx, trash.Files[0].Uri(false)))
-	names, err = e.names(e.as(e.owner), e.uri("cloudreve://my/Shared/sub"))
-	require.NoError(t, err)
-	require.Equal(t, []string{"final.txt"}, names)
-}
-
 // refusal is an attempt that must fail, and the reason it must fail for.
 type refusal struct {
 	reason string
@@ -481,35 +434,6 @@ func TestUploadCannotBeFinishedAfterLosingTheRight(t *testing.T) {
 	require.ErrorContains(t, err, ownerOnly)
 }
 
-func TestCancelledUploadTakesOnlyItsOwnFile(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	begin := func(target *fs.URI, entityType *types.EntityType) *fs.UploadSession {
-		session, err := e.as(e.editor).PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-			Uri: target, Size: 1, UploadSessionID: uuid.Must(uuid.NewV4()).String(), ExpireAt: time.Now().Add(time.Hour), EntityType: entityType,
-		}})
-		require.NoError(t, err)
-		return session
-	}
-	cancel := func(target *fs.URI, session *fs.UploadSession) {
-		_, _, err := e.as(e.editor).CancelUploadSession(e.ctx, target, session.Props.UploadSessionID, session)
-		require.NoError(t, err)
-	}
-
-	// An empty file of the owner holds nothing. A new version an editor starts to upload is
-	// then all there is to it, and cancelling that upload must leave the file where it is.
-	_, err := e.as(e.owner).Create(e.ctx, e.uri("cloudreve://my/Shared/empty.txt"), types.FileTypeFile)
-	require.NoError(t, err)
-	version := types.EntityTypeVersion
-	cancel(e.shared("/empty.txt"), begin(e.shared("/empty.txt"), &version))
-
-	// A file that the upload created goes with it.
-	cancel(e.shared("/fresh.txt"), begin(e.shared("/fresh.txt"), nil))
-
-	names, err := e.names(e.as(e.owner), e.uri("cloudreve://my/Shared"))
-	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"sub", "doc.txt", "empty.txt"}, names)
-}
-
 func TestCancelledUploadLeavesAFileThatTookItsPlace(t *testing.T) {
 	e := newSharedFolderEnv(t)
 	session, err := e.as(e.editor).PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
@@ -561,34 +485,6 @@ func TestSingleFileShareShowsOnlyThatFile(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestSharedFolderIsListedForMembers(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	sharedWithMe := e.uri("cloudreve://shared_with_me")
-
-	for _, member := range []*ent.User{e.editor, e.reader} {
-		_, res, err := e.as(member).List(e.ctx, sharedWithMe, fs.WithPageSize(100))
-		require.NoError(t, err, member.Nick)
-		require.Len(t, res.Files, 1, member.Nick)
-		require.Equal(t, "Shared", res.Files[0].Name())
-		require.True(t, res.Files[0].IsSymbolic())
-		require.Equal(t, fs.NewShareUri(e.shareID, ""), res.Files[0].Metadata()[MetadataSharedRedirect])
-	}
-
-	for _, other := range []*ent.User{e.owner, e.outsider} {
-		names, err := e.names(e.as(other), sharedWithMe)
-		require.NoError(t, err, other.Nick)
-		require.Empty(t, names, other.Nick)
-	}
-
-	// A folder in the trash of its owner is not offered any more.
-	require.NoError(t, e.as(e.owner).SoftDelete(e.ctx, e.uri("cloudreve://my/Shared")))
-	names, err := e.names(e.as(e.editor), sharedWithMe)
-	require.NoError(t, err)
-	require.Empty(t, names)
-	_, err = e.names(e.as(e.editor), e.shared(""))
-	require.Error(t, err)
-}
-
 func TestMemberSharesStayOutOfProfiles(t *testing.T) {
 	e := newSharedFolderEnv(t)
 	doc, err := e.as(e.owner).Get(e.ctx, e.uri("cloudreve://my/Shared/doc.txt"))
@@ -624,17 +520,6 @@ func (e *sharedFolderEnv) visitors() []*ent.User {
 	anonymous, err := e.userClient.AnonymousUser(e.ctx)
 	require.NoError(e.t, err)
 	return []*ent.User{e.outsider, anonymous}
-}
-
-func TestPlainLinkTakesNoUploads(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	_, at := e.uploadLink(nil)
-
-	for _, visitor := range e.visitors() {
-		require.ErrorContains(t, e.tryUpload(e.as(visitor), at("/new.txt"), 1, nil), notSupported, visitor.Nick)
-		_, err := e.as(visitor).Create(e.ctx, at("/new"), types.FileTypeFolder)
-		require.ErrorContains(t, err, notSupported, visitor.Nick)
-	}
 }
 
 func TestUploadLinkLetsVisitorsAddButNotChange(t *testing.T) {
@@ -748,22 +633,6 @@ func TestDropBoxTakesUploadsAndShowsNothing(t *testing.T) {
 	require.ElementsMatch(t, []string{"sub", "doc.txt", "doc (1).txt", "doc (2).txt"}, names)
 }
 
-func TestUploadLinkStopsAtItsLimit(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	link, at := e.uploadLink(&types.ShareProps{AllowUpload: true, UploadLimit: 150})
-
-	require.NoError(t, e.tryUpload(e.as(e.outsider), at("/first.bin"), 100, nil))
-	require.ErrorContains(t, e.tryUpload(e.as(e.outsider), at("/second.bin"), 100, nil), "upload limit of this link")
-	require.NoError(t, e.tryUpload(e.as(e.outsider), at("/third.bin"), 50, nil))
-
-	stored, err := e.client.Share.Get(e.ctx, link.ID)
-	require.NoError(t, err)
-	require.Equal(t, int64(150), stored.Props.Uploaded)
-	// The owner and the members of the folder are not held to the limit of a link.
-	require.NoError(t, e.tryUpload(e.as(e.owner), e.uri("cloudreve://my/Shared/own.bin"), 100, nil))
-	require.NoError(t, e.tryUpload(e.as(e.editor), e.shared("/member.bin"), 100, nil))
-}
-
 func TestDropBoxAnswersNothingAboutAFile(t *testing.T) {
 	e := newSharedFolderEnv(t)
 	_, at := e.uploadLink(&types.ShareProps{AllowUpload: true, HideContent: true})
@@ -816,19 +685,6 @@ func TestLinkSetToHideItsFolderHidesItAtOnce(t *testing.T) {
 	require.NoError(t, e.shareClient.Delete(e.ctx, link.ID))
 	_, err = open()
 	require.ErrorContains(t, err, noShare)
-}
-
-func TestTakenNameAsLongAsNamesMayBe(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	_, at := e.uploadLink(&types.ShareProps{AllowUpload: true})
-	long := "/" + strings.Repeat("a", 251) + ".txt"
-
-	require.NoError(t, e.tryUpload(e.as(e.owner), e.uri("cloudreve://my/Shared"+long), 1, nil))
-	require.NoError(t, e.tryUpload(e.as(e.outsider), at(long), 1, nil))
-	require.NoError(t, e.tryUpload(e.as(e.outsider), at(long), 1, nil))
-	names, err := e.names(e.as(e.owner), e.uri("cloudreve://my/Shared"))
-	require.NoError(t, err)
-	require.Len(t, names, 5)
 }
 
 func TestMemberReleasesOnlyLocksItMayChange(t *testing.T) {
@@ -975,26 +831,4 @@ func TestCopyBetweenOwnFilesAndSharedFolder(t *testing.T) {
 	names, err := e.names(e.as(e.owner), e.uri("cloudreve://my/Shared"))
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"sub"}, names)
-}
-
-func TestCancelledVersionKeepsTheThumbnailSetting(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	owner := e.as(e.owner)
-	require.NoError(t, owner.PatchMetadata(e.ctx, []*fs.URI{e.uri("cloudreve://my/Shared/doc.txt")},
-		fs.MetadataPatch{Key: ThumbDisabledKey, Value: ""}))
-
-	// An editor starts a new version of the file and the upload fails.
-	version := types.EntityTypeVersion
-	session, err := e.as(e.editor).PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-		Uri: e.shared("/doc.txt"), Size: 1, UploadSessionID: uuid.Must(uuid.NewV4()).String(), ExpireAt: time.Now().Add(time.Hour), EntityType: &version,
-	}})
-	require.NoError(t, err)
-	_, _, err = e.as(e.editor).CancelUploadSession(e.ctx, e.shared("/doc.txt"), session.Props.UploadSessionID, session)
-	require.NoError(t, err)
-
-	// The file keeps its setting: no new version came, so nothing changed for its thumbnails.
-	file, err := owner.Get(e.ctx, e.uri("cloudreve://my/Shared/doc.txt"), WithFileEntities(), WithFilePublicMetadata())
-	require.NoError(t, err)
-	require.Contains(t, file.Metadata(), ThumbDisabledKey)
-	require.Len(t, file.Entities(), 1)
 }

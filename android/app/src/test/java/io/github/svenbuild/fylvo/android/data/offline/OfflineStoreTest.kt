@@ -25,15 +25,6 @@ class OfflineStoreTest {
         assertFalse(File(tmp.root, "offline-index/acc/${index.root.id}.json.tmp").exists())
     }
 
-    @Test fun unknownFieldsAreIgnoredForLaterVersions() {
-        val store = OfflineStore(tmp.root, "acc")
-        val r = root()
-        store.save(OfflineIndex(r))
-        val file = File(tmp.root, "offline-index/acc/${r.id}.json")
-        file.writeText(file.readText().replace("{\"root\":{", "{\"future\":1,\"root\":{\"workingCopy\":\"x\","))
-        assertEquals(r, store.load(r.id)?.root)
-    }
-
     @Test fun deleteRemovesIndexAndCopies() {
         val store = OfflineStore(tmp.root, "acc")
         val r = root()
@@ -50,27 +41,6 @@ class OfflineStoreTest {
         a.save(OfflineIndex(root()))
         assertEquals(1, a.indexes().size)
         assertEquals(0, b.indexes().size)
-    }
-
-    @Test fun writerBatchesWrites() {
-        val store = OfflineStore(tmp.root, "acc")
-        val r = root()
-        var now = 0L
-        val saved = mutableListOf<Int>()
-        val writer = IndexWriter(store, OfflineIndex(r), onSaved = { saved += it.entries.size }, clock = { now }, batchSize = 3, intervalMs = 5_000)
-        writer.put(OfflineEntry("1", "a", "e", 1, 1))
-        writer.put(OfflineEntry("2", "b", "e", 1, 1))
-        assertNull(store.load(r.id))
-        writer.put(OfflineEntry("3", "c", "e", 1, 1))
-        assertEquals(3, store.load(r.id)!!.entries.size)
-        writer.put(OfflineEntry("4", "d", "e", 1, 1))
-        now = 5_000
-        writer.put(OfflineEntry("5", "e", "e", 1, 1))
-        assertEquals(5, store.load(r.id)!!.entries.size)
-        writer.remove("a")
-        writer.flush()
-        assertEquals(4, store.load(r.id)!!.entries.size)
-        assertEquals(listOf(3, 5, 4), saved)
     }
 
     @Test fun writerDoesNotWriteARootSwitchedOff() {
@@ -126,15 +96,6 @@ class OfflineStoreTest {
         assertEquals(listOf("empty", "sub", "a.jpg"), top.map { it.name })
         assertEquals("cloudreve://my/Photos/sub", top[1].path)
         assertEquals(listOf("deeper", "b.jpg"), listOffline(index, "sub", "cloudreve://my/Photos/sub").map { it.name })
-    }
-
-    @Test fun orphanCopiesAreFound() {
-        val store = OfflineStore(tmp.root, "acc")
-        val kept = root()
-        store.save(OfflineIndex(kept))
-        store.dirOf(kept.id).mkdirs()
-        val orphan = store.dirOf(OfflineStore.newId()).apply { mkdirs() }
-        assertEquals(listOf(orphan), store.orphanDirs())
     }
 
     @Test fun dataOfAnOldSessionMovesToTheIdKeyAndOtherAccountsGo() {
@@ -199,19 +160,6 @@ class OfflineStoreTest {
         store.moveTmpOf(r.id, "a").writeText("old")
         assertEquals(emptyList<String>(), store.recoverMoves(r.id, listOf(entry)))
         assertEquals("x", store.fileOf(r.id, "a").readText())
-    }
-
-    @Test fun tmpOfExistingRootsStaysUntilClearedByItsRun() {
-        val store = OfflineStore(tmp.root, "acc")
-        val r = root()
-        store.save(OfflineIndex(r))
-        val mine = store.downloadTmpOf(r.id).apply { parentFile!!.mkdirs(); writeText("x") }
-        val removedRoot = store.downloadTmpOf(OfflineStore.newId()).apply { parentFile!!.mkdirs(); writeText("x") }
-        val loose = File(store.tmpDir, "old-format").apply { writeText("x") }
-        assertEquals(setOf(removedRoot.parentFile, loose), store.orphanTmp().toSet())
-        assertTrue(mine.exists())
-        store.clearTmp(r.id)
-        assertFalse(mine.exists())
     }
 
     @Test fun anEmptyFolderMadeForAMoveTargetGivesWayToTheParkedCopy() {

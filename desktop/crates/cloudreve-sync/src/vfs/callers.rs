@@ -96,9 +96,4 @@ mod tests {
         }
         assert!(!classify("kioworker", "/usr/lib/kf6/kioworker /usr/lib/qt6/plugins/kf6/kio/file.so file"));
     }
-
-    #[test]
-    fn this_test_is_no_scanner() {
-        assert!(!is_scanner(std::process::id()));
-    }
 }

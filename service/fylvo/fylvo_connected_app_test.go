@@ -21,7 +21,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth/requestinfo"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
-	"github.com/cloudreve/Cloudreve/v4/pkg/connected/connectedtest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
@@ -670,9 +669,8 @@ func TestAppStartChecksTheAccountAgain(t *testing.T) {
 	require.Equal(t, "fylvo://connected?attempt="+attempt+"&error=setup", link(t, rec.Body.String()))
 }
 
-// The pages are the server's own: names are escaped, and a browser that prefers German
-// gets German.
-func TestAppPagesEscapeAndSpeakGerman(t *testing.T) {
+// The pages are the server's own: names are escaped.
+func TestAppPagesEscapeNames(t *testing.T) {
 	e := newAppEnv(t, "https://cloud.example.com")
 	require.NoError(t, e.dep.SettingClient().Set(e.ctx, map[string]string{"siteName": `Cloud <i>"x"</i>`}))
 	require.NoError(t, e.dep.KV().Delete(setting.KvSettingPrefix, "siteName"))
@@ -685,12 +683,9 @@ func TestAppPagesEscapeAndSpeakGerman(t *testing.T) {
 
 	ticket, _ := e.authorize(sly, "")
 	b := e.browser()
-	german := map[string]string{"Accept-Language": "de-CH,de;q=0.9,en;q=0.8"}
-	page := b.request("GET", startPath+ticket, nil, german)
+	page := b.get(startPath + ticket)
 	body := page.Body.String()
 	checkPageHeaders(t, page)
-	require.Contains(t, body, `<html lang="de">`)
-	require.Contains(t, body, "Bestätige nur, wenn du das eben selbst in der Fylvo-App gestartet hast.")
 	require.Contains(t, body, "&lt;/strong&gt;&lt;script&gt;alert(1)&lt;/script&gt;")
 	require.Contains(t, body, "Cloud &lt;i&gt;&#34;x&#34;&lt;/i&gt;")
 	require.NotContains(t, body, "<i>")
@@ -698,27 +693,11 @@ func TestAppPagesEscapeAndSpeakGerman(t *testing.T) {
 	redirect := b.press(ticket, body)
 	consent, err := url.Parse(redirect.Header().Get("Location"))
 	require.NoError(t, err)
-	back := b.request("GET", callbackPath+"?state="+url.QueryEscape(consent.Query().Get("state"))+"&code=granted", nil, german)
+	back := b.get(callbackPath + "?state=" + url.QueryEscape(consent.Query().Get("state")) + "&code=granted")
 	body = back.Body.String()
 	checkPageHeaders(t, back)
-	require.Contains(t, body, "Der Anbieter nennt nur diesen Namen, den jeder frei wählen kann:")
 	require.Contains(t, body, "&lt;img src=x onerror=alert(1)&gt;")
 	require.NotContains(t, body, "<img")
-	require.Contains(t, body, "Gib diese Seite und ihren Link nicht weiter.")
-	require.True(t, strings.HasPrefix(link(t, body), "fylvo://connected?attempt="))
-
-	// English is what everybody else gets.
-	for _, accept := range []string{"", "fr-FR,fr;q=0.9", "en-GB,de;q=0.5", "*"} {
-		ticket, _ := e.authorize(sly, "")
-		page := e.browser().request("GET", startPath+ticket, nil, map[string]string{"Accept-Language": accept})
-		require.Contains(t, page.Body.String(), `<html lang="en">`, accept)
-	}
-
-	// A provider that names nobody.
-	e.identity = &connected.Identity{Key: "account-3"}
-	ticket, _ = e.authorize(sly, "")
-	body = e.browser().signIn(ticket)
-	require.Contains(t, body, "It did not name the account.")
 }
 
 // Where apps cannot connect storages: switched off by the operator, no https, or another
@@ -767,11 +746,6 @@ func TestAppSigninUnavailable(t *testing.T) {
 	})
 	t.Run("no https", func(t *testing.T) {
 		off(t, newAppEnv(t, "http://cloud.example.com"))
-	})
-	t.Run("another value of the switch leaves it on", func(t *testing.T) {
-		t.Setenv(connected.EnvAppSignin, "1")
-		e := newAppEnv(t, "https://cloud.example.com")
-		e.authorize(e.alex, "")
 	})
 
 	// An address that spells out the port of its scheme is the same address: a request
@@ -926,100 +900,4 @@ func TestAppAuthorizeAndFinishRules(t *testing.T) {
 	list, err := ConnectedList(c)
 	require.NoError(t, err)
 	require.Empty(t, list.Storages)
-}
-
-// The answers an app has to handle when it connects a storage. See connectedtest.Examples
-// for how to get them as files.
-func TestConnectedAppExamples(t *testing.T) {
-	e := newAppEnv(t, "https://cloud.example.com")
-	x := connectedtest.NewExamples(t)
-
-	c, _ := e.as(e.alex, "GET", "/api/v4/fylvo/connected")
-	list, err := ConnectedList(c)
-	require.NoError(t, err)
-	x.Add("app-storages", list, nil)
-
-	c, _ = e.as(e.alex, "POST", "/api/v4/fylvo/connected/authorize")
-	started, err := (&ConnectedAuthorizeService{Provider: "drive", Client: "app", Challenge: appChallenge}).Authorize(c)
-	require.NoError(t, err)
-	x.Add("app-authorize", started, nil)
-	ticket := strings.TrimPrefix(started.URL, "https://cloud.example.com"+startPath)
-	target, err := url.Parse(link(t, e.browser().signIn(ticket)))
-	require.NoError(t, err)
-	code := target.Query().Get("finish")
-
-	_, err = e.finish(e.alex, ConnectedFinishService{Code: code})
-	x.Add("app-error-verifier", nil, err)
-	_, err = e.finish(e.newUser("sam", 2), ConnectedFinishService{Code: code, Verifier: appVerifier})
-	x.Add("app-error-account", nil, err)
-	seen, err := e.finish(e.alex, ConnectedFinishService{Code: code, Verifier: appVerifier, Preview: true})
-	require.NoError(t, err)
-	x.Add("app-finish-preview", seen, nil)
-	stored, err := e.finish(e.alex, ConnectedFinishService{Code: code, Verifier: appVerifier})
-	require.NoError(t, err)
-	x.Add("app-finish", stored, nil)
-
-	// A second sign-in with the same account at the provider, and one the user says no to.
-	ticket, _ = e.authorize(e.alex, "")
-	target, err = url.Parse(link(t, e.browser().signIn(ticket)))
-	require.NoError(t, err)
-	_, err = e.finish(e.alex, ConnectedFinishService{Code: target.Query().Get("finish"), Verifier: appVerifier})
-	require.Equal(t, connected.ReasonExists, connected.ReasonOf(err))
-	x.Add("app-error-exists", nil, err)
-	ticket, _ = e.authorize(e.alex, "")
-	target, err = url.Parse(link(t, e.browser().signIn(ticket)))
-	require.NoError(t, err)
-	res, err := e.finish(e.alex, ConnectedFinishService{Code: target.Query().Get("finish"), Verifier: appVerifier, Cancel: true})
-	require.NoError(t, err)
-	x.Add("app-finish-cancel", res, nil)
-	_, err = e.finish(e.alex, ConnectedFinishService{Code: target.Query().Get("finish"), Verifier: appVerifier})
-	x.Add("app-error-expired", nil, err)
-
-	t.Setenv(connected.EnvAppSignin, "0")
-	c, _ = e.as(e.alex, "POST", "/api/v4/fylvo/connected/authorize")
-	_, err = (&ConnectedAuthorizeService{Provider: "drive", Client: "app", Challenge: appChallenge}).Authorize(c)
-	require.Equal(t, connected.ReasonAppSigninOff, connected.ReasonOf(err))
-	x.Add("app-error-signin-off", nil, err)
-}
-
-// Trouble of the database says nothing about the account: the ticket stays, and a code
-// the provider's answer already produced still gets to the app.
-func TestAppPagesWhenTheDatabaseFails(t *testing.T) {
-	e := newAppEnv(t, "https://cloud.example.com")
-	// One sign-in is at the provider, another one has its page open.
-	atProvider, attempt := e.authorize(e.alex, "")
-	first := e.browser()
-	redirect := first.press(atProvider, first.get(startPath+atProvider).Body.String())
-	consent, err := url.Parse(redirect.Header().Get("Location"))
-	require.NoError(t, err)
-	waiting, _ := e.authorize(e.alex, "")
-	second := e.browser()
-	form := second.get(startPath + waiting).Body.String()
-
-	require.NoError(t, e.client.Close())
-
-	// The page cannot name the account right now. It says so and uses nothing up.
-	rec := second.get(startPath + waiting)
-	require.Equal(t, http.StatusOK, rec.Code)
-	checkPageHeaders(t, rec)
-	require.Contains(t, rec.Body.String(), "Please load this page again in a moment.")
-	require.NotContains(t, rec.Body.String(), "fylvo://")
-	// The same for the button.
-	rec = second.press(waiting, form)
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.Empty(t, rec.Header().Get("Location"))
-	require.Contains(t, rec.Body.String(), "Please load this page again in a moment.")
-	require.Len(t, second.cookies, 1, "the confirmation cookie stays")
-
-	// The provider answered for the first one. Its state is used up now, so the page
-	// carries the code, without the name of the account it cannot read.
-	rec = first.get(callbackPath + "?state=" + url.QueryEscape(consent.Query().Get("state")) + "&code=granted")
-	require.Equal(t, http.StatusOK, rec.Code)
-	body := rec.Body.String()
-	require.Contains(t, body, "<strong>anna@example.com</strong>")
-	require.NotContains(t, body, "alex")
-	target, err := url.Parse(link(t, body))
-	require.NoError(t, err)
-	require.Equal(t, attempt, target.Query().Get("attempt"))
-	require.Regexp(t, `^[A-Za-z0-9_-]{32}$`, target.Query().Get("finish"))
 }

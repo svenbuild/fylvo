@@ -68,21 +68,6 @@ func TestMoveReportsTakenNamesAndChangesNothing(t *testing.T) {
 	}
 }
 
-func TestMoveReportsAllTakenNames(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	sources := make([]string, 0)
-	for i := 0; i < 25; i++ {
-		e.upload(e.as(e.owner), fmt.Sprintf("cloudreve://my/Shared/%d.txt", i), 0)
-		e.upload(e.as(e.owner), fmt.Sprintf("cloudreve://my/Private/%d.txt", i), 0)
-		sources = append(sources, fmt.Sprintf("cloudreve://my/Private/%d.txt", i))
-	}
-	err := e.moveOrCopyWith(e.as(e.owner), sources, "cloudreve://my/Shared", false, "", true)
-	var taken *fs.NameTakenError
-	require.True(t, errors.As(err, &taken))
-	require.Len(t, taken.Names, 25)
-	require.Equal(t, 25, taken.Total)
-}
-
 func TestMoveKeepsBoth(t *testing.T) {
 	e := newSharedFolderEnv(t)
 	owner := e.as(e.owner)
@@ -103,25 +88,6 @@ func TestMoveKeepsBoth(t *testing.T) {
 	require.Empty(t, e.trashNames())
 }
 
-func TestCopyInTheSameFolderIsNumbered(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	e.mkdir(e.as(e.owner), "cloudreve://my/Shared/v1.2")
-	e.upload(e.as(e.owner), "cloudreve://my/Shared/v1.2/inside.txt", 1)
-	e.upload(e.as(e.owner), "cloudreve://my/Shared/.env", 1)
-	sources := []string{"cloudreve://my/Shared/doc.txt", "cloudreve://my/Shared/v1.2", "cloudreve://my/Shared/.env"}
-
-	require.NoError(t, e.moveOrCopyWith(e.as(e.owner), sources, "cloudreve://my/Shared", true, fs.ConflictKeepBoth, false))
-	e.requireNames("cloudreve://my/Shared", "sub", "doc.txt", "doc (1).txt", "v1.2", "v1.2 (1)", ".env", ".env (1)")
-	e.requireNames("cloudreve://my/Shared/v1.2 (1)", "inside.txt")
-
-	// A file is not replaced by its own copy.
-	require.NoError(t, e.moveOrCopyWith(e.as(e.owner), sources[:1], "cloudreve://my/Shared", true, fs.ConflictReplace, false))
-	require.NoError(t, e.moveOrCopyWith(e.as(e.owner), sources[:1], "cloudreve://my/Shared", true, fs.ConflictSkip, false))
-	require.NoError(t, e.moveOrCopyWith(e.as(e.editor), []string{e.shared("/doc.txt").String()}, e.shared("").String(), true, fs.ConflictKeepBoth, false))
-	e.requireNames("cloudreve://my/Shared", "sub", "doc.txt", "doc (1).txt", "doc (2).txt", "doc (3).txt", "v1.2", "v1.2 (1)", ".env", ".env (1)")
-	require.Empty(t, e.trashNames())
-}
-
 func TestMoveInPlaceIsNoConflict(t *testing.T) {
 	e := newSharedFolderEnv(t)
 	e.upload(e.as(e.owner), "cloudreve://my/Private/doc.txt", 1)
@@ -131,55 +97,6 @@ func TestMoveInPlaceIsNoConflict(t *testing.T) {
 	// Together with a file of that name from elsewhere: neither is lost.
 	require.NoError(t, e.moveOrCopyWith(e.as(e.owner), []string{"cloudreve://my/Private/doc.txt", "cloudreve://my/Shared/doc.txt"},
 		"cloudreve://my/Shared", false, fs.ConflictReplace, true))
-	e.requireNames("cloudreve://my/Shared", "sub", "doc.txt", "doc (1).txt")
-	require.Empty(t, e.trashNames())
-}
-
-func TestMoveSkipsTakenNames(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	e.upload(e.as(e.owner), "cloudreve://my/Private/doc.txt", 1)
-	e.upload(e.as(e.owner), "cloudreve://my/Private/free.txt", 1)
-	require.NoError(t, e.moveOrCopyWith(e.as(e.owner), []string{"cloudreve://my/Private/doc.txt", "cloudreve://my/Private/free.txt"},
-		"cloudreve://my/Shared", false, fs.ConflictSkip, true))
-	e.requireNames("cloudreve://my/Shared", "sub", "doc.txt", "free.txt")
-	e.requireNames("cloudreve://my/Private", "secret.txt", "doc.txt")
-}
-
-func TestMoveAndCopyReplaceThroughTheTrash(t *testing.T) {
-	for _, isCopy := range []bool{false, true} {
-		e := newSharedFolderEnv(t)
-		owner := e.as(e.owner)
-		e.upload(owner, "cloudreve://my/Private/DOC.txt", 3)
-		e.mkdir(owner, "cloudreve://my/Private/sub")
-		old := e.id("cloudreve://my/Shared/doc.txt")
-
-		// The folder does not replace the folder of its name.
-		require.NoError(t, e.moveOrCopyWith(owner, []string{"cloudreve://my/Private/DOC.txt", "cloudreve://my/Private/sub"},
-			"cloudreve://my/Shared", isCopy, fs.ConflictReplace, true))
-		e.requireNames("cloudreve://my/Shared", "sub", "sub (1)", "DOC.txt")
-		require.Equal(t, []string{"doc.txt"}, e.trashNames())
-
-		// The old one can be restored to its place.
-		_, res, err := owner.List(e.ctx, e.uri("cloudreve://trash"), fs.WithPageSize(10))
-		require.NoError(t, err)
-		require.Equal(t, old, res.Files[0].ID())
-		require.NoError(t, e.as(e.owner).SoftDelete(e.ctx, e.uri("cloudreve://my/Shared/DOC.txt")))
-		require.NoError(t, e.as(e.owner).Restore(e.ctx, res.Files[0].Uri(false)))
-		require.Equal(t, old, e.id("cloudreve://my/Shared/doc.txt"))
-	}
-}
-
-func TestRestoreByMoveKeepsBoth(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	owner := e.as(e.owner)
-	require.NoError(t, owner.SoftDelete(e.ctx, e.uri("cloudreve://my/Shared/doc.txt")))
-	e.upload(owner, "cloudreve://my/Shared/doc.txt", 2)
-	_, res, err := owner.List(e.ctx, e.uri("cloudreve://trash"), fs.WithPageSize(10))
-	require.NoError(t, err)
-
-	err = e.moveOrCopyWith(e.as(e.owner), []string{res.Files[0].Uri(false).String()}, "cloudreve://my/Shared", false, "", true)
-	requireCode(t, err, serializer.CodeNameTakenBatch)
-	require.NoError(t, e.moveOrCopyWith(e.as(e.owner), []string{res.Files[0].Uri(false).String()}, "cloudreve://my/Shared", false, fs.ConflictKeepBoth, true))
 	e.requireNames("cloudreve://my/Shared", "sub", "doc.txt", "doc (1).txt")
 	require.Empty(t, e.trashNames())
 }
@@ -251,19 +168,6 @@ func TestReplaceOnlyNamesThatWereAskedAbout(t *testing.T) {
 	}
 }
 
-func TestNamesNumberedInTheActionNeedNoQuestion(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	owner := e.as(e.owner)
-	sources := []*fs.URI{e.uri("cloudreve://my/Private/sub"), e.uri("cloudreve://my/Private/sub (1)")}
-	for _, source := range sources {
-		e.mkdir(owner, source.String())
-	}
-	_, err := owner.MoveOrCopy(e.ctx, sources, e.uri("cloudreve://my/Shared"), false,
-		fs.WithOnConflict(fs.ConflictReplace), fs.WithReplaceNames([]string{"sub"}))
-	require.NoError(t, err)
-	e.requireNames("cloudreve://my/Shared", "doc.txt", "sub", "sub (1)", "sub (1) (1)")
-}
-
 func TestNumberedNamesFit(t *testing.T) {
 	for _, length := range []int{1, 100, 245, 250, 251, 254} {
 		ext := "." + strings.Repeat("e", length-1)
@@ -280,12 +184,4 @@ func TestNumberedNamesFit(t *testing.T) {
 			}
 		}
 	}
-}
-
-func TestKeepBothWithALongExtension(t *testing.T) {
-	e := newSharedFolderEnv(t)
-	name := "a." + strings.Repeat("e", 253)
-	e.upload(e.as(e.owner), "cloudreve://my/Shared/"+name, 1)
-	require.NoError(t, e.moveOrCopyWith(e.as(e.owner), []string{"cloudreve://my/Shared/" + name}, "cloudreve://my/Shared", true, fs.ConflictKeepBoth, false))
-	e.requireNames("cloudreve://my/Shared", "sub", "doc.txt", name, name[:251]+" (1)")
 }

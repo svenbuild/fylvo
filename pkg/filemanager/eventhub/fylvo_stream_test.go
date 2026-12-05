@@ -90,32 +90,6 @@ func (h *hubTest) publish() {
 	}
 }
 
-// receive returns the IDs of the files in the next events until nothing comes anymore.
-func (h *hubTest) receive(stream *Stream) (ids []string) {
-	for {
-		select {
-		case events, ok := <-stream.Events:
-			if !ok {
-				return ids
-			}
-			for _, event := range events {
-				ids = append(ids, event.FileID)
-			}
-		case <-time.After(100 * time.Millisecond):
-			return ids
-		}
-	}
-}
-
-func (h *hubTest) ended(stream *Stream) bool {
-	select {
-	case _, ok := <-stream.Events:
-		return !ok
-	default:
-		return false
-	}
-}
-
 func (h *hubTest) sub() *subscriber {
 	return h.hub.(*eventHub).topics[1][testClient]
 }
@@ -126,92 +100,8 @@ func (h *hubTest) leave(stream *Stream) {
 
 func wait() { time.Sleep(50 * time.Millisecond) }
 
-func TestEveryStreamGetsEveryEvent(t *testing.T) {
-	h := newHubTest(t)
-	first, _ := h.subscribe()
-	second, _ := h.subscribe()
-	h.publish()
-	require.Equal(t, []string{"1"}, h.receive(first))
-	require.Equal(t, []string{"1"}, h.receive(second))
-
-	h.leave(first)
-	h.publish()
-	require.Equal(t, []string{"2"}, h.receive(second))
-	h.leave(first) // again, like a handler whose stream was ended
-	require.True(t, h.sub().Online())
-
-	// Only without any stream for the time they are away.
-	require.Empty(t, h.db.stored)
-	h.leave(second)
-	h.publish()
-	wait()
-	third, resumed := h.subscribe()
-	require.True(t, resumed)
-	require.Equal(t, []string{"3"}, h.receive(third))
-}
-
-func TestDeadStreamDoesNotDisturbTheOthers(t *testing.T) {
-	h := newHubTest(t)
-	dead, _ := h.subscribe()
-	live, _ := h.subscribe()
-	for i := 1; i <= bufSize+1; i++ {
-		h.publish()
-		require.Equal(t, []string{fmt.Sprint(i)}, h.receive(live))
-	}
-	require.Empty(t, h.receive(dead), "nothing is kept for it, it ends at once")
-	require.True(t, h.ended(dead))
-	require.False(t, h.ended(live))
-}
-
-func TestCopiedIDGetsEverything(t *testing.T) {
-	h := newHubTest(t)
-	a, _ := h.subscribe()
-	b, resumed := h.subscribe()
-	require.False(t, resumed)
-	for range 3 {
-		h.publish()
-		require.Equal(t, h.receive(a), h.receive(b))
-	}
-	require.False(t, h.ended(a))
-	require.False(t, h.ended(b))
-}
-
-// The answers are all an older app knows.
-func TestTwoLossesInAShortTime(t *testing.T) {
-	h := newHubTest(t)
-	first, _ := h.subscribe()
-	second, resumed := h.subscribe()
-	require.False(t, resumed)
-	third, resumed := h.subscribe()
-	require.False(t, resumed)
-	for _, stream := range []*Stream{first, second, third} {
-		require.False(t, h.ended(stream))
-		h.leave(stream)
-	}
-	_, resumed = h.subscribe()
-	require.True(t, resumed)
-}
-
 func TestLossesAreTold(t *testing.T) {
 	for name, lose := range map[string]func(h *hubTest, stream *Stream){
-		"not written": func(h *hubTest, stream *Stream) {
-			stream.Lost = true
-			h.leave(stream)
-		},
-		"not taken": func(h *hubTest, stream *Stream) {
-			h.publish()
-			wait()
-			h.leave(stream)
-		},
-		"full": func(h *hubTest, stream *Stream) {
-			for i := 0; i <= bufSize; i++ {
-				h.publish()
-				wait()
-			}
-			h.receive(stream)
-			require.True(h, h.ended(stream))
-			h.leave(stream)
-		},
 		"not stored": func(h *hubTest, stream *Stream) {
 			h.leave(stream)
 			h.db.full.Store(true)

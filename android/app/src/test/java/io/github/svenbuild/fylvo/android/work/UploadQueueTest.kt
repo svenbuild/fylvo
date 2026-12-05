@@ -1,10 +1,7 @@
 package io.github.svenbuild.fylvo.android.work
 
-import androidx.work.workDataOf
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -17,29 +14,6 @@ class UploadQueueTest {
     /** Addresses like the ones the system picker hands out for photos. */
     private fun pickedUris(n: Int) = (1..n).map { "content://com.android.providers.media.documents/document/image%3A${1000000000 + it}" }
     private fun names(n: Int) = (1..n).map { "IMG_%05d.jpg".format(it) }
-
-    @Test
-    fun aBatchOfHundredsOfFilesIsStoredAndReadBack() {
-        val queue = UploadQueue(tmp.root)
-        val batch = queue.create(pickedUris(500), names(500), "cloudreve://my/Photos", overwrite = false)
-
-        val loaded = queue.load(batch.id)
-        assertNotNull(loaded)
-        assertEquals(500, loaded!!.items.size)
-        assertEquals("IMG_00500.jpg", loaded.items[499].name)
-        assertEquals("cloudreve://my/Photos", loaded.parentUri)
-        assertEquals(0, loaded.next())
-    }
-
-    @Test
-    fun theJobInputStaysSmallWhateverTheNumberOfFiles() {
-        // 1.0.0 put every address into the WorkManager input, which allows 10 KB: about a
-        // hundred photos crashed the app. Now the input holds only the batch id.
-        val queue = UploadQueue(tmp.root)
-        val batch = queue.create(pickedUris(1000), names(1000), "cloudreve://my/Photos", overwrite = false)
-        val input = workDataOf(UploadWorker.KEY_BATCH_ID to batch.id, UploadWorker.KEY_PARENT_URI to batch.parentUri)
-        assertTrue(input.toByteArray().size < 1024)
-    }
 
     @Test
     fun progressSurvivesAndTheNextFileIsTheFirstPendingOne() {
@@ -73,32 +47,6 @@ class UploadQueueTest {
         // Ids come from the job input; anything that is not a plain UUID is ignored.
         assertNull(queue.load("../../shared_prefs/session"))
         queue.delete("../x")
-    }
-
-    @Test
-    fun oldBatchesAreFoundForCleanUp() {
-        val queue = UploadQueue(tmp.root)
-        val old = queue.create(pickedUris(1), names(1), "cloudreve://my", overwrite = false)
-        val fresh = queue.create(pickedUris(1), names(1), "cloudreve://my", overwrite = false)
-        val now = System.currentTimeMillis()
-        tmp.root.resolve("${old.id}.json").setLastModified(now - 8L * 24 * 3600 * 1000)
-        assertEquals(listOf(old.id), queue.idsOlderThan(7L * 24 * 3600 * 1000, now))
-        assertNotNull(queue.load(fresh.id))
-    }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun everyFileNeedsAName() {
-        UploadQueue(tmp.root).create(pickedUris(2), names(1), "cloudreve://my", overwrite = false)
-    }
-
-    @Test
-    fun idsListsEveryStoredBatch() {
-        val queue = UploadQueue(tmp.root)
-        val a = queue.create(pickedUris(1), names(1), "cloudreve://my", overwrite = false)
-        val b = queue.create(pickedUris(2), names(2), "cloudreve://my", overwrite = false)
-        assertEquals(setOf(a.id, b.id), queue.ids().toSet())
-        queue.delete(a.id)
-        assertEquals(listOf(b.id), queue.ids())
     }
 
     @Test

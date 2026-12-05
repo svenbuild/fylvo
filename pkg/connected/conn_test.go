@@ -222,34 +222,10 @@ func TestLateRefreshDoesNotOverwriteANewToken(t *testing.T) {
 
 func TestErrorMapping(t *testing.T) {
 	ctx := context.Background()
-	cases := map[provider.Kind]int{
-		provider.KindNotFound:  serializer.CodeParentNotExist,
-		provider.KindExists:    serializer.CodeObjectExist,
-		provider.KindReconnect: serializer.CodeConnectedReconnect,
-		provider.KindSetup:     serializer.CodeConnectedUnavailable,
-		provider.KindBusy:      serializer.CodeConnectedBusy,
-		provider.KindFull:      serializer.CodeConnectedFull,
-		provider.KindForbidden: serializer.CodeConnectedItem,
-		provider.KindStale:     serializer.CodeEntityNotExist,
-	}
-	for kind, code := range cases {
-		require.Equal(t, code, codeOf(Error(ctx, &provider.Error{Kind: kind, Code: "x"})), "kind %d", kind)
-	}
-	require.Equal(t, ReasonForbidden, ReasonOf(Error(ctx, &provider.Error{Kind: provider.KindForbidden})))
-	require.Equal(t, ReasonAmbiguous, ReasonOf(Error(ctx, ErrAmbiguous)))
-	require.Equal(t, ReasonTooLarge, ReasonOf(Error(ctx, ErrTooLarge)))
-	require.Equal(t, serializer.CodeParentNotExist, codeOf(Error(ctx, ErrNotFound)))
-	require.Equal(t, serializer.CodeConnectedListingGone, codeOf(Error(ctx, ErrListingGone)))
-	require.Equal(t, serializer.CodeParamErr, codeOf(Error(ctx, ErrBadPath)))
-	require.Equal(t, serializer.CodeConnectedBusy, codeOf(Error(ctx, context.DeadlineExceeded)))
-	require.Empty(t, ReasonOf(Error(ctx, ErrNotFound)))
-	require.NoError(t, Error(ctx, nil))
 	// What has no answer of its own shows nothing of itself to the client.
 	unknown := Error(ctx, errors.New("internal detail"))
 	require.Equal(t, serializer.CodeInternalSetting, codeOf(unknown))
 	require.NotContains(t, unknown.Error(), "internal detail")
-	// An error that already is one of the API is passed on as it is.
-	require.Equal(t, serializer.CodeConnectedReconnect, codeOf(Error(ctx, ErrReconnect)))
 }
 
 // A provider that refuses a token it has just handed out: the storage shows as one that

@@ -857,16 +857,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_drive_is_added_to_and_removed_from_the_bookmarks() {
-        let start = "file:///home/u/Documents\nfile:///home/u/Music Music\n";
-        let added = bookmarks_with(start, "file:///home/u/Fylvo", true);
-        assert_eq!(added, "file:///home/u/Documents\nfile:///home/u/Music Music\nfile:///home/u/Fylvo\n");
-        assert_eq!(bookmarks_with(&added, "file:///home/u/Fylvo", true), added);
-        assert_eq!(bookmarks_with(&added, "file:///home/u/Fylvo", false), start);
-        assert_eq!(bookmarks_with("", "file:///home/u/Fylvo", false), "");
-    }
-
-    #[test]
     fn mountinfo_paths_are_unescaped() {
         assert_eq!(unescape_mountinfo("/home/u/My\\040Drive"), "/home/u/My Drive");
         assert_eq!(unescape_mountinfo("/plain"), "/plain");

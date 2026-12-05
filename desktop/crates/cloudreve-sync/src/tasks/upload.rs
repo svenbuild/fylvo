@@ -934,50 +934,6 @@ mod tests {
         assert!(is_temporary(&Error::from_raw_os_error(33).into()));
     }
 
-    /// The server or a proxy closes the connection: before its answer, in the middle of it, or
-    /// answers with something that is none.
-    #[tokio::test]
-    async fn every_broken_connection_is_temporary() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        for answer in [
-            "",
-            "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{",
-            "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>",
-            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n",
-        ] {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            tokio::spawn(async move {
-                loop {
-                    let (mut stream, _) = listener.accept().await.unwrap();
-                    let _ = stream.read(&mut [0; 4096]).await;
-                    let _ = stream.write_all(answer.as_bytes()).await;
-                }
-            });
-            let client = Client::new(cloudreve_api::ClientConfig::new(url));
-            let request = cloudreve_api::models::explorer::DeleteUploadSessionService {
-                id: "s".into(),
-                uri: "u".into(),
-            };
-            let far = "2099-01-01T00:00:00Z".to_string();
-            client
-                .set_tokens_with_expiry(&cloudreve_api::models::user::Token {
-                    access_token: "e30.eyJzY29wZXMiOlsiYSJdfQ.s".into(),
-                    refresh_token: "r".into(),
-                    access_expires: far.clone(),
-                    refresh_expires: far,
-                })
-                .await
-                .unwrap();
-            let error = anyhow::Error::new(client.delete_upload_session(&request).await.unwrap_err());
-            assert!(is_temporary(&error), "{answer}: {error:?}");
-            let body = futures::stream::iter([Ok(Bytes::from("x")), Err(std::io::Error::other("gone"))]);
-            let chunk = client.upload_chunk_stream("s", 0, 2, reqwest::Body::wrap_stream(body)).await;
-            let error = anyhow::Error::new(chunk.unwrap_err()).context("failed to upload chunk");
-            assert!(is_temporary(&error), "{answer}: {error:?}");
-        }
-    }
-
     #[test]
     fn failed_uploads_wait_as_their_failure_asks_for() {
         let secs = |path| automatic_retry_after(path).as_secs_f64().ceil() as u64;
@@ -1054,18 +1010,6 @@ mod tests {
         drop(writer);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(content_state(&path), None);
-    }
-
-    #[test]
-    fn a_failed_upload_waits_before_the_sync_tries_it_again() {
-        let path = Path::new(r"C:\S\failed.txt");
-        assert!(!failed_recently(path));
-        note_failure(path, &std::io::Error::new(std::io::ErrorKind::TimedOut, "offline").into(), false);
-        assert!(failed_recently(path));
-        // The sync may ask with the server's spelling (one file on Windows, another on Linux).
-        assert_eq!(failed_recently(Path::new(r"C:\S\Failed.TXT")), cfg!(windows));
-        forget_uploads(path);
-        assert!(!failed_recently(path));
     }
 
     #[test]

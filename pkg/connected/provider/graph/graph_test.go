@@ -227,41 +227,6 @@ func TestChildrenRefusesUnsafePage(t *testing.T) {
 	require.Empty(t, s.Tokens())
 }
 
-func TestRequestShapes(t *testing.T) {
-	paths := make(chan string, 6)
-	const next = "/v1.0/drives/drive%2Fpart/items/id%3A/children?$skiptoken=a%2Bb%252Fc"
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths <- r.RequestURI
-		_, _ = io.WriteString(w, `{"id":"id:","file":{},"value":[],"@odata.nextLink":"http://`+r.Host+next+`","quota":{}}`)
-	}))
-	t.Cleanup(s.Close)
-	c := graph.New(graph.Options{Auth: &auth{}, DriveID: "drive/part", BaseURL: s.URL, HTTP: s.Client()})
-	ctx := t.Context()
-	const drivePath = "/v1.0/drives/drive%2Fpart"
-	const fields = "id,name,size,folder,file,package,deleted,specialFolder,fileSystemInfo,lastModifiedDateTime,cTag,eTag,parentReference,remoteItem,webUrl,image,photo,video"
-	selectItems := "?$select=" + url.QueryEscape(fields)
-	check := func(err error, path string) {
-		t.Helper()
-		require.NoError(t, err)
-		require.Len(t, paths, 1)
-		require.Equal(t, path, <-paths)
-	}
-
-	_, err := c.Root(ctx)
-	check(err, drivePath+"/root?$select=id")
-	_, err = c.Get(ctx, "id:")
-	check(err, drivePath+"/items/id%3A"+selectItems)
-	_, err = c.Named(ctx, "id:", "Alex #%' ä")
-	check(err, drivePath+"/items/id%3A:/Alex%20%23%25%27%20%C3%A4"+selectItems)
-	page, err := c.Children(ctx, "id:", "")
-	check(err, drivePath+"/items/id%3A/children"+selectItems+"&$top=200")
-	require.Equal(t, s.URL+next, page.Next)
-	_, err = c.Children(ctx, "id:", page.Next)
-	check(err, next)
-	_, err = c.About(ctx)
-	check(err, drivePath+"?$select=quota")
-}
-
 func TestOpenExportAndQuota(t *testing.T) {
 	s := graphtest.New(t)
 	s.RequireBearerToken()

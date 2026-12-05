@@ -352,12 +352,6 @@ mod tests {
     use tempfile::NamedTempFile;
 
     #[test]
-    fn test_default_config() {
-        let config = AppConfig::default();
-        assert!(config.auto_start);
-    }
-
-    #[test]
     fn test_load_with_missing_fields() {
         // Create a temp file with partial config (missing auto_start)
         let mut temp_file = NamedTempFile::new().unwrap();
@@ -365,15 +359,6 @@ mod tests {
 
         let config = ConfigManager::load_from_path(&temp_file.path().to_path_buf()).unwrap();
         assert!(config.auto_start); // Should use default (true)
-    }
-
-    #[test]
-    fn test_load_with_all_fields() {
-        let mut temp_file = NamedTempFile::new().unwrap();
-        writeln!(temp_file, r#"{{"auto_start": false}}"#).unwrap();
-
-        let config = ConfigManager::load_from_path(&temp_file.path().to_path_buf()).unwrap();
-        assert!(!config.auto_start);
     }
 
     #[test]

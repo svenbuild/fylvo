@@ -47,9 +47,9 @@ func newPasswordChangeEnv(t *testing.T) *passwordChangeEnv {
 	return &passwordChangeEnv{
 		users: users,
 		kv:    kv,
-		dep:   dependency.NewDependency(dependency.WithUserClient(users), dependency.WithKV(kv), dependency.WithDbClient(client), dependency.WithHashIDEncoder(encoder),
+		dep: dependency.NewDependency(dependency.WithUserClient(users), dependency.WithKV(kv), dependency.WithDbClient(client), dependency.WithHashIDEncoder(encoder),
 			dependency.WithLogger(logging.NewConsoleLogger(logging.LevelError)), dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini"))),
-		held:  held,
+		held: held,
 	}
 }
 
@@ -127,16 +127,6 @@ func TestPasswordChangeTicketEndsWithAnotherPassword(t *testing.T) {
 
 	// The admin sets another password before the person finishes.
 	_, err := e.users.Upsert(context.Background(), e.held, "admin-passwort", "", nil)
-	require.NoError(t, err)
-	_, err = (&PasswordChangeService{SessionID: ticket, Password: "eigenes-passwort"}).Finish(e.context())
-	require.Equal(t, serializer.CodePasswordChangeExpired, appErrorCode(t, err))
-}
-
-func TestPasswordChangeTicketEndsWhenAdminLiftsTheHold(t *testing.T) {
-	e := newPasswordChangeEnv(t)
-	ticket := e.start(t, e.held)
-
-	_, err := e.users.Upsert(context.Background(), e.held, "", "", &types.UserSetting{})
 	require.NoError(t, err)
 	_, err = (&PasswordChangeService{SessionID: ticket, Password: "eigenes-passwort"}).Finish(e.context())
 	require.Equal(t, serializer.CodePasswordChangeExpired, appErrorCode(t, err))

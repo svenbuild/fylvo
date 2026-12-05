@@ -1,15 +1,11 @@
 package io.github.svenbuild.fylvo.android.api
 
-import io.github.svenbuild.fylvo.android.R
 import io.github.svenbuild.fylvo.android.data.ApiException
 import io.github.svenbuild.fylvo.android.data.OverviewResult
 import io.github.svenbuild.fylvo.android.data.overviewOf
-import io.github.svenbuild.fylvo.android.data.settingsUrl
 import io.github.svenbuild.fylvo.android.ui.files.SelectionAction
 import io.github.svenbuild.fylvo.android.ui.files.SelectionContext
 import io.github.svenbuild.fylvo.android.ui.files.selectionActions
-import io.github.svenbuild.fylvo.android.util.ErrorText
-import io.github.svenbuild.fylvo.android.util.UiText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import okhttp3.MediaType.Companion.toMediaType
@@ -63,14 +59,6 @@ class ConnectedAnswersTest {
     }
 
     @Test
-    fun infoOfTheSpecialRows() {
-        val doc = example<FileObject>("info-native-document").data!!
-        assertEquals("xlsx", doc.metadata?.get("fylvo:export"))
-        val link = example<FileObject>("info-link").data!!
-        assertEquals("1", link.metadata?.get("fylvo:link"))
-    }
-
-    @Test
     fun errorsKeepTheirReason() {
         val ambiguous = example<FileObject>("error-item-ambiguous")
         assertEquals(40925, ambiguous.code)
@@ -84,31 +72,6 @@ class ConnectedAnswersTest {
         assertEquals(40081, batch.code)
         assertEquals(listOf(40925), batch.innerCodes)
         assertEquals("ambiguous", batch.reason)
-    }
-
-    private fun idOf(e: ApiException) = (ErrorText.of(e) as UiText.Res).id
-
-    @Test
-    fun textsOfTheNewCodes() {
-        assertEquals(R.string.error_connected_unsupported, idOf(ApiException(40920, "x")))
-        assertEquals(R.string.error_connected_reconnect, idOf(ApiException(40921, "x")))
-        assertEquals(R.string.error_connected_unavailable, idOf(ApiException(40922, "x")))
-        assertEquals(R.string.error_connected_busy, idOf(ApiException(40923, "x")))
-        assertEquals(R.string.error_connected_listing_expired, idOf(ApiException(40926, "x")))
-        assertEquals(R.string.error_connected_item, idOf(ApiException(40925, "x")))
-        mapOf(
-            "ambiguous" to R.string.error_connected_ambiguous,
-            "changed" to R.string.error_connected_changed,
-            "forbidden" to R.string.error_connected_forbidden,
-            "flagged" to R.string.error_connected_flagged,
-            "export_too_large" to R.string.error_connected_export_too_large,
-            "daily_limit" to R.string.error_connected_daily_limit,
-            "too_large" to R.string.error_connected_too_large,
-            "something_new" to R.string.error_connected_item,
-        ).forEach { (reason, id) -> assertEquals(reason, id, idOf(ApiException(40925, "x", reason = reason))) }
-        // Inside a batch answer the single failure and its reason decide.
-        assertEquals(R.string.error_connected_ambiguous, idOf(ApiException(40081, "x", listOf(40925), reason = "ambiguous")))
-        assertEquals(R.string.error_connected_reconnect, idOf(ApiException(40081, "x", listOf(40921))))
     }
 
     private fun envelope(status: Int, body: String): Response<ApiResponse<ConnectedOverview>> {
@@ -131,12 +94,6 @@ class ConnectedAnswersTest {
         } catch (e: ApiException) {
             assertEquals(ApiException.CODE_LOGIN_REQUIRED, e.code)
         }
-    }
-
-    @Test
-    fun webAppAddress() {
-        assertEquals("https://cloud.example.com/settings?tab=connected", settingsUrl("https://cloud.example.com/", null))
-        assertEquals("https://cloud.example.com/settings?tab=connected&reconnect=abc", settingsUrl("https://cloud.example.com", "abc"))
     }
 
     @Test

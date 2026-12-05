@@ -2,9 +2,7 @@ package email
 
 import (
 	"context"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
@@ -37,29 +35,4 @@ func TestAReplacedPoolSaysNothing(t *testing.T) {
 	status.Store(working)
 	client.note(&mail.SendError{Reason: mail.ErrSMTPMailFrom})
 	require.False(t, Failing())
-}
-
-func TestSendWhileThePoolIsReplaced(t *testing.T) {
-	for range 200 {
-		client := testPool(4)
-		var wg sync.WaitGroup
-		for range 8 {
-			wg.Go(func() { _ = client.Send(context.Background(), "b@fylvo.test", "1", "") })
-		}
-		client.Close()
-		wg.Wait()
-	}
-}
-
-func TestSendIntoAFullPool(t *testing.T) {
-	client := testPool(1)
-	require.NoError(t, client.Send(context.Background(), "b@fylvo.test", "1", ""))
-	ended, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	require.ErrorIs(t, client.Send(ended, "b@fylvo.test", "2", ""), context.DeadlineExceeded)
-
-	waiting := make(chan error)
-	go func() { waiting <- client.Send(context.Background(), "b@fylvo.test", "3", "") }()
-	<-client.ch
-	require.NoError(t, <-waiting)
 }

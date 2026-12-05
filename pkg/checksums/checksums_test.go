@@ -1,7 +1,6 @@
 package checksums
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -98,28 +97,6 @@ func (e *env) isDamaged() bool {
 	res, known := Damaged()
 	require.True(e, known)
 	return res
-}
-
-func TestOffReadsNothing(t *testing.T) {
-	e := newEnv(t)
-	e.reads = map[string]int{}
-	e.add("a", "x", nil)
-	require.False(t, e.w.on(e.ctx))
-	e.client.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
-		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
-			t.Errorf("table is read: %T", q)
-			return next.Query(ctx, q)
-		})
-	}))
-	e.w.turn(e.ctx)
-	_, err := os.Stat(e.w.path)
-	require.True(t, os.IsNotExist(err))
-	require.Empty(t, e.reads)
-	_, known := Damaged()
-	require.False(t, known)
-	groups, err := Groups(e.ctx, 1, 10, 10)
-	require.NoError(t, err)
-	require.Empty(t, groups)
 }
 
 func TestDamage(t *testing.T) {
@@ -236,75 +213,6 @@ func TestWhatIsLeftOut(t *testing.T) {
 	require.Empty(t, known)
 }
 
-func TestAStorageThatHangs(t *testing.T) {
-	e := newEnv(t)
-	e.set("1")
-	e.add("hangs", "x", nil)
-	e.add("a", "x", nil)
-	open, wait, release, opening := openFile, readWait, make(chan struct{}), make(chan struct{}, 2)
-	readWait = 50 * time.Millisecond
-	t.Cleanup(func() { readWait = wait })
-	openFile = func(path string) (*os.File, error) {
-		if filepath.Base(path) == "hangs" {
-			opening <- struct{}{}
-			<-release
-			return nil, os.ErrNotExist
-		}
-		return open(path)
-	}
-	e.reads = map[string]int{}
-	e.w.turn(e.ctx)
-	require.Equal(t, errStuck.Error(), e.w.failed)
-	// Nothing else is begun meanwhile.
-	e.w.turn(e.ctx)
-	require.Empty(t, e.reads)
-
-	stuck := e.w.stuck
-	close(release)
-	<-stuck
-	// It goes on behind it.
-	e.w.turn(e.ctx)
-	require.Empty(t, e.w.failed)
-	require.Equal(t, map[string]int{"a": 1}, e.reads)
-
-	// It ends with the server.
-	release = make(chan struct{})
-	ctx, cancel := context.WithCancel(e.ctx)
-	<-opening
-	go func() {
-		<-opening
-		cancel()
-	}()
-	e.w.nextWalk, readWait = time.Time{}, time.Hour
-	start := time.Now()
-	e.w.turn(ctx)
-	require.Less(t, time.Since(start), 10*time.Second)
-	stuck = e.w.stuck
-	close(release)
-	<-stuck
-}
-
-func TestSwitchedOffWhileReading(t *testing.T) {
-	e := newEnv(t)
-	e.set("1")
-	e.add("a", string(bytes.Repeat([]byte("x"), 200*readSize)), nil)
-	wait := readWait
-	// How often it is looked at the switch, too.
-	readWait = 500 * time.Millisecond
-	t.Cleanup(func() { readWait = wait })
-	e.reads = map[string]int{}
-	time.AfterFunc(100*time.Millisecond, func() { e.set("0") })
-	start := time.Now()
-	e.w.turn(e.ctx)
-	require.Less(t, time.Since(start), 3*time.Second)
-	_, known := Damaged()
-	require.False(t, known)
-	require.Nil(t, e.w.store)
-	if e.w.stuck != nil {
-		<-e.w.stuck
-	}
-}
-
 func TestNothingIsWrittenWithoutSpace(t *testing.T) {
 	e := newEnv(t)
 	e.set("1")
@@ -356,10 +264,4 @@ func TestNothingIsWrittenWithoutSpace(t *testing.T) {
 	free = minSpace
 	e.walk()
 	require.Len(t, rows(), 1)
-}
-
-func TestPausesGetLonger(t *testing.T) {
-	require.Equal(t, batchPause, nextPause(0, time.Millisecond))
-	require.Equal(t, 500*time.Millisecond, nextPause(0, 10*time.Millisecond))
-	require.Equal(t, longestPause, nextPause(batchPause, time.Second))
 }

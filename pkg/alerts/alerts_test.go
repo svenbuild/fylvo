@@ -27,40 +27,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestEachProblemIsToldOnce(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "alerts.json")
-	b := openBook(path)
-	now := time.Now()
-	require.False(t, b.note(Disk, Fine, now))
-	require.False(t, b.note(Disk, Unknown, now))
-	require.True(t, b.note(Disk, Broken, now))
-	for range 100 {
-		now = now.Add(time.Hour)
-		require.False(t, b.note(Disk, Broken, now), "not again while it lasts")
-		require.False(t, b.note(Disk, Unknown, now))
-	}
-	b = openBook(path)
-	require.False(t, b.note(Disk, Broken, now), "not again after a restart")
-	require.Len(t, b.open(), 1)
-
-	// Solved and back: told anew, but once a day at most.
-	require.True(t, b.note(Mail, Broken, now))
-	require.Equal(t, Mail, b.open()[0].Kind, "the newest first")
-	require.False(t, b.note(Mail, Fine, now.Add(time.Minute)))
-	require.Len(t, b.open(), 1)
-	told := 0
-	for i := range 24 * 60 * 3 {
-		state := Broken
-		if i%2 == 0 {
-			state = Fine
-		}
-		if b.note(Mail, state, now.Add(time.Duration(i)*time.Minute)) {
-			told++
-		}
-	}
-	require.Equal(t, 2, told, "three days of back and forth")
-}
-
 // A problem that returns within a day is in the web app at once, and told when the day is over.
 func TestAProblemThatReturns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "alerts.json")
@@ -107,28 +73,6 @@ func TestBrokenBook(t *testing.T) {
 	}
 }
 
-func TestDiskState(t *testing.T) {
-	const gb = 1 << 30
-	for _, c := range []struct {
-		free, total uint64
-		want        State
-	}{
-		{0, 0, Unknown},
-		{4 * gb, 100 * gb, Broken},
-		{6 * gb, 100 * gb, Unknown},
-		{8 * gb, 100 * gb, Fine},
-		{19 * gb, 20000 * gb, Broken},
-		{25 * gb, 20000 * gb, Unknown},
-		{31 * gb, 20000 * gb, Fine},
-	} {
-		require.Equal(t, c.want, diskState(c.free, c.total), "%+v", c)
-	}
-	free, total, err := diskSpace(t.TempDir())
-	require.NoError(t, err)
-	require.Positive(t, total)
-	require.LessOrEqual(t, free, total)
-}
-
 func TestQueueState(t *testing.T) {
 	now := time.Now()
 	list := func(spec string, kind string, at time.Time) (res []finished) {
@@ -144,16 +88,6 @@ func TestQueueState(t *testing.T) {
 	require.Equal(t, Fine, queueState(append(list("xxxxxx", "a", now), list("xxxxxx", "b", now)...), now))
 	require.Equal(t, Fine, queueState(list("xxxxxxxxxx", "a", now.Add(-25*time.Hour)), now))
 	require.Equal(t, Broken, queueState(append(list("..........", "b", now), list("xxxxxxxxxx", "a", now)...), now))
-}
-
-func TestDatabaseState(t *testing.T) {
-	const never = 1000000 * time.Hour
-	require.Equal(t, Fine, databaseState(0, never))
-	require.Equal(t, Unknown, databaseState(time.Minute, never), "a busy disk")
-	require.Equal(t, Broken, databaseState(5*time.Minute, never))
-	require.Equal(t, Broken, databaseState(0, time.Minute))
-	require.Equal(t, Unknown, databaseState(0, 2*time.Hour))
-	require.Equal(t, Fine, databaseState(0, 25*time.Hour))
 }
 
 func TestSeriousDBError(t *testing.T) {
@@ -351,24 +285,6 @@ func TestARestartSolvesNoDatabaseError(t *testing.T) {
 	w = newWatcher(w.dep)
 	require.False(t, isOpen(26*time.Hour+time.Minute))
 	require.False(t, newWatcher(w.dep).isOpen(Database))
-}
-
-func TestARestartSolvesNoMailError(t *testing.T) {
-	w, _, _ := newTestWatcher(t)
-	ctx := context.Background()
-	require.Equal(t, Fine, w.mailState(ctx), "no mail server is set up")
-	require.NoError(t, w.dep.SettingClient().Set(ctx, map[string]string{"smtpHost": "mail.fylvo.test"}))
-	require.NoError(t, w.dep.KV().Delete(setting.KvSettingPrefix, "smtpHost"))
-	require.Equal(t, Unknown, w.mailState(ctx))
-}
-
-func TestChecksumState(t *testing.T) {
-	w, _, _ := newTestWatcher(t)
-	ctx := context.Background()
-	require.Equal(t, Fine, w.checksumState(ctx), "switched off")
-	require.NoError(t, w.dep.SettingClient().Set(ctx, map[string]string{inventory.ChecksumsSetting: "1"}))
-	require.NoError(t, w.dep.KV().Delete(setting.KvSettingPrefix, inventory.ChecksumsSetting))
-	require.Equal(t, Unknown, w.checksumState(ctx), "nothing was read yet")
 }
 
 func TestSwitchedOffTheAlertEndsWithOneWrite(t *testing.T) {

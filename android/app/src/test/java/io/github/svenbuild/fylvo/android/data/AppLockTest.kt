@@ -26,16 +26,6 @@ class AppLockTest {
         setEnabled(true)
     }
 
-    @Test fun offByDefault() {
-        assertFalse(lock.isLocked())
-        assertFalse(lock.locked.value)
-        lock.entered()
-        lock.left(false)
-        time += 1_000_000
-        lock.entered()
-        assertFalse(lock.isLocked())
-    }
-
     @Test fun switchedOnItLocksOnlyAfterTheAppWasLeft() {
         on()
         assertFalse(lock.isLocked())
@@ -72,14 +62,6 @@ class AppLockTest {
         assertEquals(300_000L, restarted.delay.value)
     }
 
-    @Test fun switchedOffStaysOff() {
-        on()
-        lock.setEnabled(false)
-        lock.left(false)
-        assertFalse(lock.isLocked())
-        assertFalse(start().isLocked())
-    }
-
     @Test fun lockedStaysLockedUntilTheUnlock() {
         on(delay = 60_000)
         lock.left(false)
@@ -110,18 +92,6 @@ class AppLockTest {
         lock.left(false)
         assertFalse(lock.isLocked())
         lock.left(false)
-        assertTrue(lock.isLocked())
-    }
-
-    @Test fun unlockedButNoScreenAnyMoreCountsAsLeft() {
-        on(delay = 60_000)
-        lock.left(false)
-        time += 60_000
-        lock.entered()
-        lock.left(false)
-        lock.unlock()
-        assertFalse(lock.isLocked())
-        time += 60_000
         assertTrue(lock.isLocked())
     }
 

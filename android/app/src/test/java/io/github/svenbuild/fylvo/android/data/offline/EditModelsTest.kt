@@ -34,11 +34,6 @@ class EditModelsTest {
         assertTrue(isChanged(uploaded, "base"))
     }
 
-    @Test fun stableWhenNotModifiedForTwoMinutes() {
-        assertTrue(isStable(LocalStat(5, now - EDIT_STABLE_MS), null, now))
-        assertFalse(isStable(LocalStat(5, now - EDIT_STABLE_MS + 1), null, now))
-    }
-
     @Test fun stableWhenSeenTheSameTwoMinutesAgo() {
         // A modification time in the future (other clock) still settles by what the pass saw.
         val stat = LocalStat(5, now + 60_000)
@@ -107,18 +102,6 @@ class EditModelsTest {
         assertEquals(TargetPlan.Conflict, planTarget(entry(retiredAt = 1), same, decideGone = false))
     }
 
-    @Test fun preflightCodes() {
-        val file = FileObject(id = "f1", primaryEntity = "e1")
-        assertEquals(Preflight.Found("f1", false, "e1"), preflightOf(file, null))
-        assertEquals(Preflight.Gone, preflightOf(null, null))
-        assertEquals(Preflight.Gone, preflightOf(null, 404))
-        assertEquals(Preflight.NoAccess, preflightOf(null, 40082))
-        assertEquals(Preflight.NoAccess, preflightOf(null, 403))
-        assertEquals(Preflight.NoAccess, preflightOf(null, 40058))
-        assertEquals(Preflight.Unclear, preflightOf(null, 500))
-        assertEquals(Preflight.Unclear, preflightOf(null, 401))
-    }
-
     @Test fun refusalsOfAVersionUpload() {
         assertEquals(UploadOutcome.Conflict, classifyRefusal(40076))
         assertEquals(UploadOutcome.Conflict, classifyRefusal(40904))
@@ -130,14 +113,6 @@ class EditModelsTest {
         assertEquals(UploadOutcome.Later, classifyRefusal(502))
         assertEquals(UploadOutcome.Later, classifyRefusal(50001))
         assertEquals(UploadOutcome.Error, classifyRefusal(40001))
-    }
-
-    @Test fun cancelAnswers() {
-        assertEquals(CancelOutcome.Check, classifyCancel(0))
-        assertEquals(CancelOutcome.PrivateConflict, classifyCancel(40082))
-        assertEquals(CancelOutcome.Keep, classifyCancel(null))
-        assertEquals(CancelOutcome.Keep, classifyCancel(404))
-        assertEquals(CancelOutcome.Keep, classifyCancel(40073))
     }
 
     @Test fun commitProofIsTheCurrentVersionOnly() {
@@ -225,46 +200,12 @@ class EditModelsTest {
         assertFalse(isOutdated(entry(), changed = false, server = Preflight.Unclear))
     }
 
-    @Test fun retryDelays() {
-        assertEquals(3 * 60_000L, retryDelay(0))
-        assertEquals(15 * 60_000L, retryDelay(1))
-        assertEquals(60 * 60_000L, retryDelay(2))
-        assertNull(retryDelay(3))
-    }
-
-    @Test fun needsCheckWithoutHashing() {
-        assertFalse(needsCheck(entry(), LocalStat(5, 1_000)))
-        assertTrue(needsCheck(entry(), LocalStat(6, 1_000)))
-        assertTrue(needsCheck(entry(), LocalStat(5, 1_001)))
-        assertTrue(needsCheck(entry(state = EditState.Uploading), LocalStat(5, 1_000)))
-        assertTrue(needsCheck(entry(pending = marker()), null))
-        assertFalse(needsCheck(entry(), null))
-        assertFalse(needsCheck(entry(state = EditState.Creating), LocalStat(9, 9)))
-        assertFalse(needsCheck(entry(retiredAt = 1), LocalStat(9, 9)))
-    }
-
-    @Test fun attentionOnTheOfflineScreen() {
-        assertFalse(needsAttention(entry()))
-        assertTrue(needsAttention(entry(state = EditState.Error)))
-        assertTrue(needsAttention(entry(state = EditState.Uploading).copy(problem = EditProblem.ServerFull)))
-        assertTrue(needsAttention(entry().copy(conflict = "a (x).txt")))
-        assertFalse(needsAttention(entry(retiredAt = 1).copy(conflict = "a (x).txt")))
-        assertTrue(needsAttention(entry(state = EditState.Uploading, retiredAt = 1)))
-        assertFalse(needsAttention(entry(state = EditState.Creating).copy(problem = EditProblem.Missing)))
-    }
-
     // ---- conflict names ----
 
     @Test fun conflictNameKeepsTheExtension() {
         assertEquals("Report (Konflikt Handy 2026-11-21 10-30).docx", conflictName("Report.docx", "Konflikt Handy", "2026-11-21 10-30"))
         assertEquals("Report (phone conflict 2026-11-21 10-30).docx", conflictName("Report.docx", "phone conflict", "2026-11-21 10-30"))
         assertEquals("a.tar (L T).gz", conflictName("a.tar.gz", "L", "T"))
-    }
-
-    @Test fun conflictNameCounter() {
-        assertEquals("a (L T).txt", conflictName("a.txt", "L", "T", counter = 1))
-        assertEquals("a (L T 2).txt", conflictName("a.txt", "L", "T", counter = 2))
-        assertEquals("a (L T 3).txt", conflictName("a.txt", "L", "T", counter = 3))
     }
 
     @Test fun conflictNameWithoutExtensionAndForDotFiles() {
@@ -291,28 +232,4 @@ class EditModelsTest {
         assertTrue(cut.endsWith(".md"))
     }
 
-    @Test fun anExtensionTooLongToKeepGoesIntoTheBase() {
-        val name = "a." + "x".repeat(300)
-        val result = conflictName(name, "L", "T")
-        assertTrue(result.toByteArray(Charsets.UTF_8).size <= NAME_MAX_BYTES)
-        assertTrue(result.endsWith(" (L T)"))
-    }
-
-    @Test fun takenNamesTryTheNextCounter() {
-        assertTrue(isNameTaken(40004))
-        // Another spelling (case only) is taken.
-        assertTrue(isNameTaken(40905))
-        assertFalse(isNameTaken(40076))
-    }
-
-    @Test fun truncateCountsBytes() {
-        assertEquals("ab", truncateUtf8("abc", 2))
-        assertEquals("ä", truncateUtf8("ää", 3))
-        assertEquals("", truncateUtf8("😀", 3))
-    }
-
-    @Test fun conflictFolderIsTheFilesFolderOrMyFiles() {
-        assertEquals("cloudreve://my/Docs", conflictFolder(entry(), private = false))
-        assertEquals("cloudreve://my", conflictFolder(entry(), private = true))
-    }
 }

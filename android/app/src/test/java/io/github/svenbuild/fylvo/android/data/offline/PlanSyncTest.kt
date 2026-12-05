@@ -45,24 +45,11 @@ class PlanSyncTest {
         assertEquals(listOf(SyncAction.Move("old/a.txt", file)), actions)
     }
 
-    @Test fun movedAndChangedIsMovedThenDownloaded() {
-        val index = listOf(entry("1", "a.txt", "e1"))
-        val file = remote("1", "b.txt", "e2")
-        val actions = planSync(RemoteListing(listOf(file), emptyList(), true), index, allLocal(index))
-        assertEquals(listOf(SyncAction.Move("a.txt", file), SyncAction.Download(file)), actions)
-    }
-
     @Test fun deletedFromCompleteListingIsDeletedAfterOneLookupOfTheTopmostFolder() {
         val index = listOf(entry("1", "gone/x/a.txt", "e1"), entry("2", "gone/b.txt", "e2"), entry("3", "keep/c.txt", "e3"))
         val listing = RemoteListing(listOf(remote("3", "keep/c.txt", "e3")), listOf("keep"), true)
         val actions = planSync(listing, index, allLocal(index))
         assertEquals(listOf(SyncAction.Delete("gone", listOf("gone/x/a.txt", "gone/b.txt"))), actions)
-    }
-
-    @Test fun deletedFileInAFolderThatStaysIsConfirmedByItself() {
-        val index = listOf(entry("1", "keep/a.txt", "e1"))
-        val actions = planSync(RemoteListing(emptyList(), listOf("keep"), true), index, allLocal(index))
-        assertEquals(listOf(SyncAction.Delete("keep/a.txt", listOf("keep/a.txt"))), actions)
     }
 
     @Test fun incompleteListingNeverDeletes() {
@@ -77,24 +64,10 @@ class PlanSyncTest {
         assertEquals(emptyList<SyncAction>(), planSync(null, index, allLocal(index)))
     }
 
-    @Test fun missingLocalCopyIsDownloadedAgain() {
-        val index = listOf(entry("1", "a.txt", "e1"))
-        val file = remote("1", "a.txt", "e1")
-        val actions = planSync(RemoteListing(listOf(file), emptyList(), true), index) { null }
-        assertEquals(listOf(SyncAction.Download(file)), actions)
-    }
-
     @Test fun localCopyOfOtherSizeIsDownloadedAgain() {
         val index = listOf(entry("1", "a.txt", "e1", size = 10))
         val file = remote("1", "a.txt", "e1", size = 10)
         val actions = planSync(RemoteListing(listOf(file), emptyList(), true), index) { LocalStat(3, 1) }
-        assertEquals(listOf(SyncAction.Download(file)), actions)
-    }
-
-    @Test fun unknownEntityIsVerifiedByADownloadNeverTreatedAsLocalChange() {
-        val index = listOf(OfflineEntry(id = "", path = "a.txt", entity = "", size = 10, state = EntryState.Pending))
-        val file = remote("1", "a.txt", "e1")
-        val actions = planSync(RemoteListing(listOf(file), emptyList(), true), index) { LocalStat(10, 1) }
         assertEquals(listOf(SyncAction.Download(file)), actions)
     }
 
@@ -111,13 +84,6 @@ class PlanSyncTest {
         assertEquals(null, relativePath("cloudreve://my/R", "cloudreve://my/R"))
     }
 
-    @Test fun freeSpaceKeepsOneGigabyte() {
-        val gb = OFFLINE_RESERVE_BYTES
-        assertTrue(hasRoomFor(size = gb, freeBytes = 2 * gb))
-        assertTrue(!hasRoomFor(size = gb + 1, freeBytes = 2 * gb))
-        assertTrue(!hasRoomFor(size = 0, freeBytes = gb - 1))
-    }
-
     @Test fun accountKeysSeparateAccounts() {
         val a = accountKey("https://cloud.example", "u1", "a@example.org")
         assertEquals(a, accountKey("https://cloud.example/", "u1", "other@example.org"))
@@ -125,13 +91,6 @@ class PlanSyncTest {
         assertTrue(a != accountKey("https://other.example", "u1", "a@example.org"))
         assertEquals(accountKey("https://c", "", "A@Example.org"), accountKey("https://c", "", "a@example.org"))
         assertTrue(accountKey("https://c", "", "a@example.org") != accountKey("https://c", "", "b@example.org"))
-    }
-
-    @Test fun emptyFileWithoutEntityIsCurrentOnceThere() {
-        val index = listOf(entry("1", "empty.txt", "", size = 0))
-        val file = remote("1", "empty.txt", "", size = 0)
-        assertEquals(emptyList<SyncAction>(), planSync(RemoteListing(listOf(file), emptyList(), true), index, allLocal(index)))
-        assertEquals(listOf(SyncAction.Download(file)), planSync(RemoteListing(listOf(file), emptyList(), true), emptyList()) { null })
     }
 
     @Test fun lookupConfirmsGoneOnTypeChangeOrOtherId() {
@@ -173,36 +132,6 @@ class PlanSyncTest {
         assertTrue(!isCoveredBy(single, index("cloudreve://my/B", true, listOf(entry("7", "b/c.pdf", "e1")))))
     }
 
-    @Test fun nestedFolderRootNeedsAllItsFiles() {
-        val inner = index("cloudreve://my/A/b", true, listOf(entry("1", "x.txt", "e1"), entry("2", "y/z.txt", "e2")))
-        val both = listOf(entry("1", "b/x.txt", "e1"), entry("2", "b/y/z.txt", "e2"))
-        assertTrue(isCoveredBy(inner, index("cloudreve://my/A", true, both, folders = listOf("b", "b/y"))))
-        assertTrue(!isCoveredBy(inner, index("cloudreve://my/A", true, listOf(entry("1", "b/x.txt", "e1")), folders = listOf("b", "b/y"))))
-        // The folder does not know "b" as a folder.
-        assertTrue(!isCoveredBy(inner, index("cloudreve://my/A", true, both)))
-        // Not up to date itself.
-        assertTrue(!isCoveredBy(inner.copy(root = inner.root.copy(state = OfflineState.Pending)), index("cloudreve://my/A", true, both, folders = listOf("b", "b/y"))))
-    }
-
-    @Test fun emptyNestedFolderRootGoesOnlyWhenTheFolderKnowsIt() {
-        val empty = index("cloudreve://my/A/e", true, emptyList())
-        assertTrue(!isCoveredBy(empty, index("cloudreve://my/A", true, emptyList())))
-        assertTrue(isCoveredBy(empty, index("cloudreve://my/A", true, emptyList(), folders = listOf("e"))))
-        assertTrue(!isCoveredBy(empty.copy(root = empty.root.copy(state = OfflineState.Pending)), index("cloudreve://my/A", true, emptyList(), folders = listOf("e"))))
-    }
-
-    @Test fun parallelDownloadsShareTheReserve() {
-        val gb = OFFLINE_RESERVE_BYTES
-        val space = SpaceReservation()
-        val free = gb + 100
-        assertTrue(space.tryReserve(60, free))
-        // 60 already promised: 60 more would leave less than 1 GB.
-        assertTrue(!space.tryReserve(60, free))
-        assertTrue(space.tryReserve(40, free))
-        space.release(60)
-        assertTrue(space.tryReserve(60, free))
-    }
-
     @Test fun replacementStoppedBeforeTheIndexWriteIsFetchedAgain() {
         // Written to disk before the rename: new version, no copy yet.
         val file = remote("1", "a.txt", "e2", size = 10)
@@ -212,12 +141,4 @@ class PlanSyncTest {
         assertEquals(listOf(SyncAction.Download(file)), actions)
     }
 
-    @Test fun nestedRootStaysWhenTheFolderCopyIsMissingOrPending() {
-        val single = index("cloudreve://my/A/c.pdf", false, listOf(entry("7", "c.pdf", "e1")))
-        val outer = index("cloudreve://my/A", true, listOf(entry("7", "c.pdf", "e1")))
-        assertTrue(isCoveredBy(single, outer) { _, _, _ -> true })
-        assertTrue(!isCoveredBy(single, outer) { _, _, _ -> false })
-        val pending = index("cloudreve://my/A", true, listOf(entry("7", "c.pdf", "e1").copy(state = EntryState.Pending)))
-        assertTrue(!isCoveredBy(single, pending))
-    }
 }

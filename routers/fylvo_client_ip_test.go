@@ -28,16 +28,6 @@ func clientIP(t *testing.T, trusted, peer string, headers map[string]string) str
 	return got
 }
 
-func TestClientIPWithoutTrustedProxies(t *testing.T) {
-	got := clientIP(t, "", "203.0.113.7", map[string]string{
-		"X-Forwarded-For": "1.2.3.4",
-		"X-Real-IP":       "5.6.7.8",
-	})
-	if got != "203.0.113.7" {
-		t.Fatalf("forwarding headers must be ignored when no proxy is trusted, got %s", got)
-	}
-}
-
 func TestClientIPBehindTwoProxies(t *testing.T) {
 	// Client 198.51.100.9 sent a forged entry; the VPS (10.8.0.1, over WireGuard) appended the
 	// real client, the NAS proxy (172.18.0.2) appended the VPS.

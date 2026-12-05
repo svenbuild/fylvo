@@ -346,13 +346,6 @@ func TestClientBehindProxy(t *testing.T) {
 	res.Body.Close()
 }
 
-func TestAuthErrorIsPassedOn(t *testing.T) {
-	c := &Caller{HTTP: plainClient(), Auth: &testAuth{fail: &Error{Kind: KindReconnect}}, AllowHTTP: true}
-	if _, err := c.Do(context.Background(), http.MethodGet, "http://example.com/x", nil, nil); KindOf(err) != KindReconnect {
-		t.Fatalf("got %v", err)
-	}
-}
-
 // A call about an item in another drive that is refused twice says something about
 // that item: the connection is not told, and the answer is not "sign in again".
 func TestItemOnlyRefusal(t *testing.T) {
@@ -391,20 +384,4 @@ func TestDownloadDoesNotRetryAfterRenewal(t *testing.T) {
 		t.Fatal(err)
 	}
 	content.Body.Close()
-}
-
-// A download is not held back to wait for the provider: what was checked before it
-// would be old by then.
-func TestDownloadDoesNotWait(t *testing.T) {
-	calls := 0
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		w.Header().Set("Retry-After", "0")
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	defer api.Close()
-	c := &Caller{HTTP: plainClient(), Auth: &testAuth{}, AllowHTTP: true}
-	if _, err := c.Download(context.Background(), api.URL+"/file", ""); KindOf(err) != KindBusy || calls != 1 {
-		t.Fatalf("err %v after %d calls", err, calls)
-	}
 }

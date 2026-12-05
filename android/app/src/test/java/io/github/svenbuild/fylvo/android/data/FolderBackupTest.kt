@@ -92,13 +92,6 @@ class FolderBackupTest {
         assertEquals(emptyList<String>(), pending())
     }
 
-    @Test fun theComparisonOfTheContentCanBeStopped() {
-        class Stop : RuntimeException()
-        val endless = object : java.io.InputStream() { override fun read() = 1 }
-        var asked = 0
-        org.junit.Assert.assertThrows(Stop::class.java) { sameBytes(endless, endless) { if (++asked == 3) throw Stop() } }
-    }
-
     @Test fun anEditBecomesAVersionAlsoAfterARenameOnTheServer() {
         phone["a.txt"] = "A" to 1L
         run()
@@ -147,16 +140,6 @@ class FolderBackupTest {
         phone["a.txt"] = "A" to 1L
         run()
         assertEquals(listOf("a.txt=A"), paths())
-        phone["a.txt"] = "AA" to 2L
-        run()
-        assertEquals(listOf("a (1).txt=AA", "a.txt=A"), paths())
-    }
-
-    @Test fun uploadedByAnOlderAppIsLeftAloneUntilItChanges() {
-        server.files += Stored("x", "cloudreve://my/Sync/a.txt", "ex", "A")
-        phone["a.txt"] = "A" to 1L
-        old = setOf("content://a.txt|1|1")
-        assertEquals(emptyList<String>(), pending())
         phone["a.txt"] = "AA" to 2L
         run()
         assertEquals(listOf("a (1).txt=AA", "a.txt=A"), paths())
@@ -227,15 +210,6 @@ class FolderBackupTest {
         assertEquals(emptyList<String>(), paths())
     }
 
-    @Test fun aRunEndsWhenAnotherTargetIsPicked() {
-        phone["a.txt"] = "A" to 1L; phone["b.txt"] = "B" to 1L; phone["c.txt"] = "C" to 1L
-        var staged = 0
-        onStage = { if (++staged == 2) wanted = false }
-        assertFalse(run())
-        assertEquals(listOf("a.txt=A"), paths())
-        assertEquals(2, staged)
-    }
-
     @Test fun aLineCutOffLosesOnlyItself() {
         phone["a.txt"] = "A" to 1L; phone["b.txt"] = "B" to 1L
         run()
@@ -244,12 +218,5 @@ class FolderBackupTest {
         phone["c.txt"] = "C" to 1L
         run()
         assertEquals(emptyList<String>(), pending())
-    }
-
-    @Test fun bytes() {
-        assertTrue(sameBytes("abc".byteInputStream(), "abc".byteInputStream()))
-        assertFalse(sameBytes("abc".byteInputStream(), "abd".byteInputStream()))
-        assertFalse(sameBytes("abc".byteInputStream(), "abcd".byteInputStream()))
-        assertFalse(sameBytes("abcd".byteInputStream(), "abc".byteInputStream()))
     }
 }

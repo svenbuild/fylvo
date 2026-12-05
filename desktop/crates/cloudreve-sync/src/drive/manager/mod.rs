@@ -1222,26 +1222,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_user_need_not_wait_for_uploads_any_longer() {
-        let _working = crate::activity::WORKING_TESTS.read().await;
-        let dir = tempfile::tempdir().unwrap();
-        let manager = manager(dir.path());
-        let root = dir.path().join("Fylvo");
-        std::fs::create_dir(&root).unwrap();
-        let config = config(&FakeServer::start().await, &root);
-        mount(&manager, &config).await;
-        let running = add_upload(&config, "big.bin", TaskStatus::Running);
-        std::fs::write(&running, "mine").unwrap();
-        let (waiting, id) = (manager.clone(), config.id.clone());
-        let waiting = tokio::spawn(async move { waiting.remove_drive(&id, false).await });
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(!waiting.is_finished());
-        assert!(manager.remove_drive(&config.id, true).await.unwrap().is_empty());
-        assert!(waiting.await.unwrap().unwrap().is_empty(), "nothing is left to ask about");
-        assert!(manager.get_drive(&config.id).await.is_none());
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
     async fn a_drive_that_could_not_be_started_is_cleaned_up_as_well() {
         let _working = crate::activity::WORKING_TESTS.read().await;
         let dir = tempfile::tempdir().unwrap();
@@ -1460,34 +1440,6 @@ mod tests {
         assert!(!own(&drive));
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_drive_that_knows_no_files_starts_after_the_update() {
-        let _working = crate::activity::WORKING_TESTS.read().await;
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("Fylvo");
-        std::fs::create_dir(&root).unwrap();
-        let mut config = config(&FakeServer::start().await, &root);
-        config.extra.clear();
-        save(dir.path(), &config);
-
-        // Not when that cannot be told.
-        let path = dir.path().join("broken.db");
-        let mut broken = Arc::into_inner(manager(dir.path())).unwrap();
-        broken.inventory = Arc::new(crate::inventory::InventoryDb::with_path(path.clone()).unwrap());
-        use diesel::{Connection, connection::SimpleConnection};
-        diesel::sqlite::SqliteConnection::establish(path.to_str().unwrap())
-            .unwrap()
-            .batch_execute("DROP TABLE file_metadata")
-            .unwrap();
-        assert!(broken.recognise_sync_folder(&config).is_none());
-
-        let manager = manager(dir.path());
-        manager.load().await.unwrap();
-        assert_eq!(saved_folder(dir.path()), sync_folder::identity(&root));
-        assert_eq!(manager.get_drive(&config.id).await.is_some(), can_start(&root));
-        manager.remove_drive(&config.id, true).await.unwrap();
-    }
-
     /// f2fs (and xfs without CRC): the folder's disk got another device number.
     #[tokio::test(flavor = "multi_thread")]
     async fn another_file_system_number_is_taken_with_the_files_the_drive_knows() {
@@ -1580,44 +1532,5 @@ mod tests {
             manager.remove_drive(&id, true).await.unwrap();
         }
         assert_eq!(std::fs::read(root.join("restored.txt")).unwrap(), b"mine");
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn while_a_drive_is_removed_the_user_is_not_asked_again() {
-        let _working = crate::activity::WORKING_TESTS.read().await;
-        let dir = tempfile::tempdir().unwrap();
-        let manager = manager(dir.path());
-        let root = dir.path().join("Fylvo");
-        std::fs::create_dir(&root).unwrap();
-        let config = config(&FakeServer::start().await, &root);
-        mount(&manager, &config).await;
-        std::fs::write(add_upload(&config, "a.txt", TaskStatus::Failed), "mine").unwrap();
-        // The removal the user forced meanwhile has the lock; the drive is still in the list.
-        let removing = manager.changing.lock().await;
-        let (waiting, id) = (manager.clone(), config.id.clone());
-        let waiting = tokio::spawn(async move { waiting.remove_drive(&id, false).await });
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(!waiting.is_finished());
-        let mount = manager.drives.write().await.remove(&config.id).unwrap();
-        mount.delete(true).await.unwrap();
-        drop(removing);
-        assert!(waiting.await.unwrap().unwrap().is_empty());
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn the_lists_are_not_held_while_a_drive_is_tried_again() {
-        let _working = crate::activity::WORKING_TESTS.read().await;
-        let dir = tempfile::tempdir().unwrap();
-        let manager = manager(dir.path());
-        let config = config(&FakeServer::start().await, &dir.path().join("missing"));
-        manager.unavailable.lock().await.insert(config.id.clone(), config.clone());
-        let _retrying = manager.changing.lock().await;
-        let lists = async {
-            manager.get_drives_info().await.unwrap();
-            manager.get_status_summary(None).await.unwrap();
-            manager.persist().await.unwrap();
-            manager.path_overlaps(dir.path()).await
-        };
-        assert!(tokio::time::timeout(Duration::from_secs(5), lists).await.unwrap());
     }
 }

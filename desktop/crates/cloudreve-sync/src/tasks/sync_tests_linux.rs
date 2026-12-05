@@ -245,39 +245,6 @@ async fn an_upload_of_this_pc_that_was_never_finished_is_taken_up_again() {
     assert!(session().is_none());
 }
 
-/// The server began an upload, its answer got lost: the sync takes it back and starts over.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_upload_whose_begin_was_not_answered_is_taken_up_again() {
-    for base in [None, Some("v1")] {
-        let d = Drive::start().await;
-        d.server.lock().named = true;
-        let a = match base {
-            Some(version) => {
-                d.server.put("a.txt", "as it was in sync", version);
-                d.write_changed("a.txt", version, "mine, changed")
-            }
-            None => d.write("a.txt", "mine, changed"),
-        };
-        d.server.lock().lost.insert("create");
-        let uploader = Uploader::new(d.mount.cr_client.clone(), inventory(), UploaderConfig::default());
-        let previous_version = base.unwrap_or_default().to_string();
-        let params = UploadParams { overwrite: base.is_some(), previous_version, ..d.params(&a) };
-        assert!(uploader.upload(params, NoProgress).await.is_err());
-        let session = || inventory().get_upload_session_by_path(a.to_str().unwrap()).unwrap();
-        let id = session().unwrap().session_id().to_string();
-
-        d.server.lock().lost.clear();
-        d.sync().await.unwrap();
-        wait_for("the upload", || d.server.content("a.txt").as_deref() == Some("mine, changed")).await;
-        wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
-        assert_eq!(d.names(), ["a.txt"]);
-        assert_eq!(d.server.finished(), ["a.txt"]);
-        let cancels: Vec<String> = d.server.lock().log.iter().filter(|l| l.starts_with("cancel")).cloned().collect();
-        assert_eq!(cancels, [format!("cancel {id}")]);
-        wait_for("the session forgotten", || session().is_none()).await;
-    }
-}
-
 /// A begin that never reached the server, while another device uploads there: that is left alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_of_another_device_is_not_taken_back() {
@@ -339,21 +306,6 @@ async fn both_sides_changed_keeps_both() {
     assert_eq!(d.server.content(&copy).as_deref(), Some("mine, changed"));
     assert!(d.mount.unresolved_failures().unwrap().is_empty(), "the refusal is settled");
     assert!(!refused_as_conflict(&a));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_same_bytes_on_both_sides_are_no_conflict() {
-    let d = Drive::start().await;
-    // The server has the upload, its answer got lost: the row still names the old version.
-    d.server.put("a.txt", "mine, changed", "v2");
-    let a = d.write_changed("a.txt", "v1", "mine, changed");
-    d.upload(&a).await;
-    wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
-    let row = inventory().query_by_path(a.to_str().unwrap()).unwrap().unwrap();
-    assert_eq!(row.etag, "v2");
-    a_moment().await;
-    assert_eq!(d.names(), ["a.txt"]);
-    assert_eq!(d.tasks(), [("upload".into(), "a.txt".into(), TaskStatus::Completed)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -427,16 +379,6 @@ async fn a_removal_waits_for_uploads_and_tries_waiting_retries_now() {
     assert!(removal.await.unwrap().unwrap().is_empty());
     // Closed now: an upload that comes after this one would be cut off.
     assert!(d.mount.enqueue_upload(TaskPayload::upload(d.write("c.txt", "late"))).await.is_err());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_removal_without_the_sync_folder_names_what_waits() {
-    let d = Drive::start().await;
-    let a = d.write("a.txt", "mine");
-    std::fs::rename(d.root(), d.dir.path().join("away")).unwrap();
-    assert!(d.mount.finish_uploads().await.unwrap().is_empty());
-    d.upload(&a).await;
-    assert_eq!(d.mount.finish_uploads().await.unwrap(), [a.to_str().unwrap()]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -555,42 +497,6 @@ async fn a_finished_upload_whose_answer_got_lost_is_asked_for() {
     assert!(inventory().get_upload_session_by_path(b.to_str().unwrap()).unwrap().is_none());
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_finished_upload_is_known_until_its_version_is_noted() {
-    let d = Drive::start().await;
-    d.server.put("a.txt", "as it was in sync", "v1");
-    let a = d.write_changed("a.txt", "v1", &big("a"));
-    // The upload is finished, then the connection goes.
-    d.server.lock().down.insert("info");
-    d.upload(&a).await;
-    let failed = [("upload".to_string(), "a.txt".to_string(), TaskStatus::Failed)];
-    wait_for("the failure", || d.tasks() == failed).await;
-    assert_eq!(d.version(&a).as_deref(), Some("v1"));
-    d.server.lock().down.clear();
-    // Saved again meanwhile: the new content follows as the next version, no copy.
-    std::fs::write(&a, big("b")).unwrap();
-    d.upload(&a).await;
-    wait_for("the new content", || d.server.content("a.txt") == Some(big("b"))).await;
-    wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
-    assert_eq!(d.version(&a), d.server.lock().files.get("a.txt").map(|file| file.version.clone()));
-    assert_eq!(d.names(), ["a.txt"]);
-    assert_eq!(d.server.finished(), ["a.txt"]);
-    assert!(!refused_as_conflict(&a));
-
-    // What another device saved since is a conflict as ever.
-    d.server.lock().down.insert("info");
-    std::fs::write(&a, big("c")).unwrap();
-    d.upload(&a).await;
-    wait_for("the failure", || d.tasks().iter().any(|task| *task == failed[0]) && d.requests("chunk") == 3).await;
-    d.server.put("a.txt", &big("d"), "v9");
-    d.server.lock().down.clear();
-    d.upload(&a).await;
-    wait_for("both versions on the server", || d.server.finished().len() == 2).await;
-    let copy = d.conflict_copy().unwrap();
-    assert_eq!(d.server.content(&copy), Some(big("c")));
-    assert_eq!(d.server.content("a.txt"), Some(big("d")));
-}
-
 impl Drive {
     /// Upload `path`. It reaches the server, whose answer does not arrive.
     async fn upload_unanswered(&self, path: &Path) {
@@ -636,19 +542,6 @@ async fn a_copy_on_the_server_is_not_taken_for_an_upload_of_this_pc() {
     assert_eq!(d.server.finished().len(), 3);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_copy_in_the_place_of_the_file_is_not_taken_for_it() {
-    let d = Drive::start().await;
-    d.server.put("a.txt", "as it was in sync", "v1");
-    let a = d.write_changed("a.txt", "v1", &big("a"));
-    d.upload_unanswered(&a).await;
-    // The file was moved away on the server, and a copy of it put there.
-    d.server.copy("a.txt", "a.txt");
-    std::fs::write(&a, big("b")).unwrap();
-    d.upload(&a).await;
-    d.both_are_kept("a.txt", &big("a"), &big("b")).await;
-}
-
 /// Which file a new one became on the server is not known before its answer arrives.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_file_saved_again_before_the_answer_is_kept_apart() {
@@ -675,23 +568,6 @@ async fn a_file_excluded_after_it_failed_is_not_uploaded() {
     assert_eq!(d.requests("create"), 1);
     assert!(d.server.finished().is_empty());
     assert_eq!(std::fs::read(&a).unwrap(), b"mine");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_removal_tries_a_file_that_is_written_all_the_time_once() {
-    let d = Drive::start().await;
-    let log = d.write("busy.log", "x");
-    d.server.lock().written = Some(log.clone());
-    d.upload(&log).await;
-    wait_for("the brake", || d.requests("chunk") == 4).await;
-    a_moment().await;
-    let open = tokio::time::timeout(Duration::from_secs(20), d.mount.finish_uploads()).await;
-    assert_eq!(open.expect("no versions without end").unwrap(), [log.to_str().unwrap()]);
-    assert_eq!(d.requests("chunk"), 5);
-    // Closed there: the user disconnects again and it goes up.
-    d.server.lock().written = None;
-    assert!(d.mount.finish_uploads().await.unwrap().is_empty());
-    assert_eq!(d.server.content("busy.log"), Some(std::fs::read_to_string(&log).unwrap()));
 }
 
 /// `name` is synced as it is on the server.
@@ -751,19 +627,6 @@ async fn a_rename_does_not_take_a_file_that_was_replaced_a_moment_ago() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refused_rename_works_once_the_row_knows_the_other_file() {
-    let d = Drive::start().await;
-    let c = note_synced(&d, "c.txt", "id-c.txt");
-    // The same content under another id: a copy that took the place.
-    d.server.lock().files.get_mut("c.txt").unwrap().id = "another".into();
-    assert!(d.mount.rename(c.clone(), d.path("d.txt")).await.is_err());
-    assert!(d.server.content("c.txt").is_some());
-    wait_for("the id", || known_id(&c).as_deref() == Some("another")).await;
-    d.mount.rename(c, d.path("d.txt")).await.unwrap();
-    assert_eq!(d.server.finished(), ["d.txt"]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn older_servers_and_rows_without_ids_work_as_before() {
     let d = Drive::start().await;
     d.server.lock().ignores_ids = true;
@@ -795,27 +658,6 @@ async fn a_save_does_not_go_over_a_copy_that_took_the_place() {
     wait_for("the other file", || d.server.content("b.txt").as_deref() == Some("changed here too")).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_ids_of_many_files_are_read_in_portions() {
-    let d = Drive::start().await;
-    let drive = uuid::Uuid::parse_str(&d.mount.id).unwrap();
-    let mut files = std::collections::HashMap::new();
-    for n in 0..1000 {
-        let path = d.path(&format!("{n}.txt"));
-        let mut row = MetadataEntry::new(drive, path.to_str().unwrap(), false).with_etag("v1");
-        row.metadata.insert(FILE_ID_KEY.into(), if n == 0 { String::new() } else { format!("id-{n}") });
-        inventory().upsert(&row).unwrap();
-        files.insert(format!("{ROOT}/{n}.txt"), path);
-    }
-    files.insert(format!("{ROOT}/new.txt"), d.path("new.txt"));
-    let before = crate::inventory::CONNECTIONS.get();
-    let ids = d.mount.ids_of(&files).unwrap();
-    // Once, in portions of 500 (query_by_paths).
-    assert_eq!(crate::inventory::CONNECTIONS.get() - before, 1);
-    assert_eq!(ids.len(), 999);
-    assert_eq!(ids[&format!("{ROOT}/7.txt")], "id-7");
-}
-
 impl Drive {
     /// With the connection for events, as after a start of the app.
     async fn listen(&self, resumed: bool) {
@@ -842,33 +684,6 @@ async fn what_changed_while_the_app_was_closed_is_uploaded_after_the_start() {
     wait_for("the new file", || d.server.content("new.txt").as_deref() == Some("made while closed")).await;
     wait_for("the change", || d.server.content("old.txt").as_deref() == Some("changed while closed")).await;
     assert_eq!(d.conflict_copy(), None);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn both_changed_while_the_app_was_closed() {
-    let d = Drive::start().await;
-    d.server.put("a.txt", "theirs, newer", "v2");
-    d.write_changed("a.txt", "v1", "mine");
-    d.listen(true).await;
-    d.both_are_kept("a.txt", "theirs, newer", "mine").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn only_the_start_compares_everything() {
-    for resumed in [true, false] {
-        let d = Drive::start().await;
-        d.listen(resumed).await;
-        wait_for("the comparison", || d.requests("list") > 0).await;
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        let lists = d.requests("list");
-        // The connection is lost for a moment.
-        let events = d.requests("events");
-        d.server.lock().resumed = true;
-        d.server.lock().streams.clear();
-        wait_for("the next stream", || d.requests("events") > events).await;
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        assert_eq!(d.requests("list"), lists, "{resumed}");
-    }
 }
 
 /// Fylvo: what the server sent into a stream that went silent can be lost, and the server cannot

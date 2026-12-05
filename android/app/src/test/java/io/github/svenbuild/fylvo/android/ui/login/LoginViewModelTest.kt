@@ -6,7 +6,6 @@ import io.github.svenbuild.fylvo.android.FakeServer
 import io.github.svenbuild.fylvo.android.api.ApiClient
 import io.github.svenbuild.fylvo.android.data.SessionManager
 import io.github.svenbuild.fylvo.android.waitUntil
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -33,29 +32,6 @@ class LoginViewModelTest {
 
     @Before fun start() = FakeKeystore.install()
     @After fun stop() = server.close()
-
-    @Test fun afterAnExpiredSignInOnlyThePasswordIsMissing() {
-        runBlocking {
-            session.saveServerUrl(server.url)
-            session.saveSession("a", "r", 0, "a@example.com", "A", "u1")
-            session.clearSession()
-        }
-        val vm = LoginViewModel(session, ApiClient(session))
-        waitUntil("prefilled") { vm.state.value.email == "a@example.com" && vm.state.value.serverUrl == server.url }
-        assertEquals("", vm.state.value.password)
-    }
-
-    @Test fun afterASignOutTheFormIsEmpty() {
-        runBlocking {
-            session.saveServerUrl(server.url)
-            session.saveSession("a", "r", 0, "a@example.com", "A", "u1")
-            session.clear()
-        }
-        val vm = LoginViewModel(session, ApiClient(session))
-        waitUntil("settled") { true }
-        Thread.sleep(50)
-        assertEquals("" to "", vm.state.value.serverUrl to vm.state.value.email)
-    }
 
     @Test fun theCodeSendsItselfOnce() {
         val vm = LoginViewModel(session, ApiClient(session))

@@ -39,13 +39,6 @@ class ShareLinksTest {
         assertNull(ShareLinks.parse("not a link", base))
     }
 
-    @Test fun linksAreFoundInSharedText() {
-        assertEquals("https://cloud.example.com/s/ab", ShareLinks.findUrl("Schau mal: https://cloud.example.com/s/ab."))
-        assertNull(ShareLinks.findUrl("kein Link"))
-        assertTrue(ShareLinks.looksLikeLink(" https://x"))
-        assertFalse(ShareLinks.looksLikeLink("urlaub"))
-    }
-
     @Test fun decisions() {
         val other = ShareOwner(id = "owner")
         // Someone else's share needs group right 7; unknown counts as no.

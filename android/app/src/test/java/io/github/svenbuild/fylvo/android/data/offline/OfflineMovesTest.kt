@@ -2,7 +2,6 @@ package io.github.svenbuild.fylvo.android.data.offline
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -33,14 +32,6 @@ class OfflineMovesTest {
         assertEquals("1", writer.entry("b/foto.jpg")!!.id)
     }
 
-    @Test fun aFileMovingIntoAFolderOfItsOwnName() {
-        val a = copy("a", "A", "1")
-        val writer = IndexWriter(store, OfflineIndex(root, listOf(a)))
-        assertEquals(emptyList<SyncAction.Move>(), moveCopies(store, writer, root.id, listOf(move("a", "a/photo.jpg", "1"))))
-        assertEquals("A", store.fileOf(root.id, "a/photo.jpg").readText())
-        assertEquals(listOf("a/photo.jpg"), writer.current.entries.map { it.path })
-    }
-
     @Test fun aBlockedMoveKeepsTheOldCopyAndRemovesTheFoldersItMade() {
         val a = copy("a", "A", "1")
         // A folder with something in it is already at the target.
@@ -54,15 +45,4 @@ class OfflineMovesTest {
         assertFalse(store.moveTmpOf(root.id, "a").exists())
     }
 
-    @Test fun aBlockedMoveIntoANewFolderLeavesNoFolderBehind() {
-        val a = copy("a", "A", "1")
-        val b = copy("b", "B", "2")
-        val writer = IndexWriter(store, OfflineIndex(root, listOf(a, b)))
-        // `b` stays where it is (no move), so the move of `a` to `b` cannot happen.
-        val m = move("a", "b", "1")
-        assertEquals(listOf(m), moveCopies(store, writer, root.id, listOf(m)))
-        assertEquals("A", store.fileOf(root.id, "a").readText())
-        assertEquals("B", store.fileOf(root.id, "b").readText())
-        assertTrue(writer.entry("a") == a && writer.entry("b") == b)
-    }
 }

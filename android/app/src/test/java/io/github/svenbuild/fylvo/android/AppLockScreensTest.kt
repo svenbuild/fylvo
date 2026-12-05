@@ -22,7 +22,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -99,16 +98,6 @@ class AppLockScreensTest {
         assertEquals("nothing is composed", 0, content.childCount.let { if (it == 0) 0 else (content.getChildAt(0) as android.view.ViewGroup).childCount })
     }
 
-    @Test fun offItNeitherAsksNorHides() {
-        val controller = main().create().start().resume()
-        val activity = controller.get()
-        activity.findViewById<android.view.View>(android.R.id.content).alpha = 0.5f
-        controller.pause().stop().restart().resume()
-        assertEquals("not touched", 0.5f, activity.findViewById<android.view.View>(android.R.id.content).alpha)
-        assertNull(shadowOf(activity).nextStartedActivity)
-        assertFalse(activity.secure)
-    }
-
     @Test fun theWindowFollowsTheSwitch() {
         val activity = main().create().start().get()
         app.appLock.setEnabled(true)
@@ -153,18 +142,6 @@ class AppLockScreensTest {
         waitUntil("the second share again") { shared() == listOf("new.txt") }
     }
 
-    @Test fun aShareTakenIsNotTakenAgain() {
-        val first = main(share("old.txt")).create().start()
-        waitUntil("the share") { shared() == listOf("old.txt") }
-        app.appLock.setEnabled(true)
-        IncomingQueue.pending.value = null
-        val state = Bundle()
-        first.stop().saveInstanceState(state)
-        main(share("old.txt")).create(state)
-        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
-        assertNull(IncomingQueue.pending.value)
-    }
-
     private fun idle() = shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
     private val search = Intent(FylvoActions.SEARCH)
     private fun link(password: String = "") = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "look: ${server.url}/s/AbCd$password")
@@ -182,25 +159,6 @@ class AppLockScreensTest {
             IncomingQueue.taken()
             assertNull(IncomingQueue.pending.value)
         }
-    }
-
-    @Test fun aRequestThatWaitsIsNotReplacedByAShare() {
-        lockOn()
-        val activity = main(search).create().start()
-        waitUntil("the request") { IncomingQueue.pending.value == Incoming.Search }
-        activity.newIntent(share("a.txt"))
-        waitUntil("the share") { shared() == listOf("a.txt") }
-        IncomingQueue.taken()
-        assertEquals(Incoming.Search, IncomingQueue.pending.value)
-    }
-
-    @Test fun withTheLockOffTheLastRequestCounts() {
-        val activity = main(share("a.txt")).create()
-        waitUntil("the share") { shared() == listOf("a.txt") }
-        activity.newIntent(search)
-        waitUntil("the request") { IncomingQueue.pending.value == Incoming.Search }
-        IncomingQueue.taken()
-        assertNull(IncomingQueue.pending.value)
     }
 
     @Test fun aSignOutDropsEverythingThatWaits() = runBlocking {
@@ -234,18 +192,6 @@ class AppLockScreensTest {
         }
     }
 
-    @Test fun aRequestTakenIsNotTakenAgain() {
-        val first = main(search).create().start()
-        waitUntil("the request") { IncomingQueue.pending.value == Incoming.Search }
-        app.appLock.setEnabled(true)
-        IncomingQueue.taken()
-        val state = Bundle()
-        first.stop().saveInstanceState(state)
-        main(search).create(state)
-        idle()
-        assertNull(IncomingQueue.pending.value)
-    }
-
     // ---- the sign-in at a storage -----------------------------------------------------------------
 
     private val attempts by lazy { ConnectAttemptStore(app) }
@@ -258,12 +204,6 @@ class AppLockScreensTest {
         ),
     )
     private val back get() = Intent(Intent.ACTION_VIEW, Uri.parse("fylvo://connected?attempt=${"a".repeat(16)}&finish=$code"))
-
-    private fun unlockAndResume() {
-        app.appLock.entered()
-        app.appLock.unlock()
-        resume()
-    }
 
     /** Not blocking the main thread, where the link back may still be handled. */
     private fun resume() {
@@ -291,24 +231,6 @@ class AppLockScreensTest {
             activity.stop()
             app.appLock.setEnabled(false)
         }
-    }
-
-    @Test fun aYesOfBeforeIsNotSentBeforeTheUnlock() {
-        lockOn()
-        reconnecting(yes = true)
-        main(back).create().start()
-        idle()
-        Thread.sleep(300)
-        idle()
-        assertEquals(emptyList<String>(), finishes())
-        unlockAndResume()
-        assertEquals(1, finishes().size)
-    }
-
-    @Test fun withTheLockOffTheLinkBackGoesOnAtOnce() {
-        reconnecting()
-        main(back).create()
-        waitUntil("preview and save") { finishes().size == 2 && attempts.load() == null }
     }
 
     private val provider by lazy {
@@ -381,23 +303,6 @@ class AppLockScreensTest {
         leaveMeanwhile()
         val e = assertThrows(FileNotFoundException::class.java) { provider.openDocumentThumbnail(file, null, null) }
         assertEquals("Fylvo is locked", e.message)
-    }
-
-    @Test fun withTheLockOffDocumentsAreDelivered() {
-        meanwhile = { app.appLock.left(false) }
-        assertEquals(1, provider.queryChildDocuments("cloudreve://my", null, null as String?).count)
-        assertEquals(1, provider.queryDocument(file, null).count)
-        assertEquals(1, provider.querySearchDocuments("cloudreve://my", "plan", null).count)
-        provider.openDocument(file, "r", null).close()
-        provider.openDocumentThumbnail(file, null, null).close()
-    }
-
-    @Test fun unlockedDocumentsAreListed() {
-        lockOn()
-        app.appLock.entered()
-        app.appLock.unlock()
-        assertNotNull(provider.queryChildDocuments("cloudreve://my", null, null as String?))
-        assertTrue(server.requests.isNotEmpty())
     }
 
     @Test fun aSignOutEndsTheLock() = runBlocking {

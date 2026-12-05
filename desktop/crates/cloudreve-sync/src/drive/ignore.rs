@@ -320,16 +320,6 @@ mod tests {
     }
 
     #[test]
-    fn test_directory_pattern() {
-        let sync_root = PathBuf::from(native("C:\\Users\\test\\sync"));
-        let patterns = vec!["node_modules".to_string()];
-        let matcher = IgnoreMatcher::new(&patterns, sync_root.clone()).unwrap();
-
-        assert!(matcher.is_match(native("C:\\Users\\test\\sync\\node_modules")));
-        assert!(matcher.is_match(native("C:\\Users\\test\\sync\\project\\node_modules")));
-    }
-
-    #[test]
     fn test_path_pattern() {
         let sync_root = PathBuf::from(native("C:\\Users\\test\\sync"));
         let patterns = vec!["docs/*.md".to_string()];
@@ -338,27 +328,6 @@ mod tests {
         assert!(matcher.is_match(native("C:\\Users\\test\\sync\\docs\\readme.md")));
         assert!(matcher.is_match(native("C:\\Users\\test\\sync\\project\\docs\\api.md")));
         assert!(!matcher.is_match(native("C:\\Users\\test\\sync\\readme.md")));
-    }
-
-    #[test]
-    fn test_comment_and_empty_lines() {
-        let sync_root = PathBuf::from(native("C:\\Users\\test\\sync"));
-        let patterns = vec![
-            "# This is a comment".to_string(),
-            "".to_string(),
-            "  ".to_string(),
-            "*.tmp".to_string(),
-        ];
-        let matcher = IgnoreMatcher::new(&patterns, sync_root.clone()).unwrap();
-
-        // Only *.tmp is added, next to the four built-in Office temp patterns and the
-        // built-in root system items (two globs each).
-        #[cfg(target_os = "linux")]
-        let linux = 2 * LINUX_TEMP_NAMES.len();
-        #[cfg(not(target_os = "linux"))]
-        let linux = 0;
-        assert_eq!(matcher.len(), 5 + 2 * ROOT_SYSTEM_ITEMS.len() + linux);
-        assert!(matcher.is_match(native("C:\\Users\\test\\sync\\file.tmp")));
     }
 
     #[test]

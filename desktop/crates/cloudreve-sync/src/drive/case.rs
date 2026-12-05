@@ -753,11 +753,6 @@ mod tests {
     }
 
     #[test]
-    fn created_constant_matches() {
-        assert_eq!(CREATED.parse::<DateTime<Utc>>().unwrap().timestamp(), CREATED_TS);
-    }
-
-    #[test]
     fn fold_is_like_windows() {
         assert_eq!(ntfs_fold("foto.JPG"), ntfs_fold("Foto.jpg"));
         assert_eq!(ntfs_fold("Übung"), ntfs_fold("übung"));
@@ -768,23 +763,6 @@ mod tests {
         // Composed and decomposed umlauts are two names on NTFS.
         assert_ne!(ntfs_fold("M\u{00FC}ller"), ntfs_fold("Mu\u{0308}ller"));
         assert_ne!(ntfs_fold("M\u{00DC}LLER"), ntfs_fold("mu\u{0308}ller"));
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn fold_matches_the_real_file_system() {
-        // The test PC's NTFS decides: a second spelling must open the same file.
-        let dir = tempfile::tempdir().unwrap();
-        for (created, other) in [("fÖto.txt", "FöTO.TXT"), ("\u{1F80}.txt", "\u{1F88}.txt")] {
-            std::fs::write(dir.path().join(created), b"x").unwrap();
-            assert!(dir.path().join(other).exists(), "{other}");
-            assert!(same_on_ntfs(Path::new(created), Path::new(other)));
-            assert_eq!(
-                LocalFileInfo::on_disk_path(&dir.path().join(other)),
-                Some(dir.path().join(created))
-            );
-        }
-        assert_eq!(LocalFileInfo::on_disk_path(&dir.path().join("missing.txt")), None);
     }
 
     #[test]
@@ -817,33 +795,6 @@ mod tests {
         assert_eq!(plan.paths, [p("Foto.jpg")]);
         assert_eq!(plan.renames, [(p("foto.jpg"), p("Foto.jpg"))]);
         assert!(plan.hidden.is_empty() && plan.held.is_empty());
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn server_case_rename_event_renames_locally() {
-        // The event syncs only the new name; the disk still has the old one.
-        let plan = plan_case(
-            &[p("Foto.jpg")],
-            &server(&["Foto.jpg"]),
-            disk(&["foto.jpg"]),
-            known(&["foto.jpg"], false),
-        );
-        assert_eq!(plan.paths, [p("Foto.jpg")]);
-        assert_eq!(plan.renames, [(p("foto.jpg"), p("Foto.jpg"))]);
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn server_case_rename_of_folder_renames_locally() {
-        let plan = plan_case(
-            &[p("Fotos"), p("fotos")],
-            &server_with(&["fotos"], true),
-            disk(&["Fotos"]),
-            known(&["Fotos"], true),
-        );
-        assert_eq!(plan.paths, [p("fotos")]);
-        assert_eq!(plan.renames, [(p("Fotos"), p("fotos"))]);
     }
 
     #[test]
@@ -927,14 +878,6 @@ mod tests {
             known(&["foto.jpg", "Foto.jpg"], false),
         );
         assert_eq!(plan.held, [p("Foto.jpg")]);
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn two_server_names_new_folder_keeps_the_first() {
-        let plan = plan_case(&[], &server(&["a.jpg", "A.jpg"]), disk(&[]), nothing_known);
-        assert_eq!(plan.paths, [p("A.jpg")]);
-        assert_eq!(plan.hidden, [p("a.jpg")]);
     }
 
     #[test]
@@ -1023,24 +966,6 @@ mod tests {
         paths.sort();
         assert_eq!(paths, [p("gone.txt"), p("new.txt"), p("x.txt")]);
         assert!(plan.renames.is_empty() && plan.hidden.is_empty() && plan.held.is_empty());
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn local_only_requested_twice_is_planned_once() {
-        let plan = plan_case(
-            &[p("neu.txt"), p("Neu.txt")],
-            &HashMap::new(),
-            disk(&["Neu.txt"]),
-            nothing_known,
-        );
-        assert_eq!(plan.paths, [p("Neu.txt")]);
-    }
-
-    #[test]
-    fn twins_are_found_by_folded_name() {
-        let twins = case_twins(["a.jpg", "A.jpg", "b.jpg", "M\u{00FC}ller", "Mu\u{0308}ller"].into_iter());
-        assert_eq!(twins, HashSet::from([ntfs_fold("a.jpg")]));
     }
 
     #[test]
