@@ -130,6 +130,7 @@
     "50010": "El nodo deseado no está disponible.",
     "50011": "Error al consultar metadatos del archivo.",
     "40925_ambiguous": "Este nombre existe más de una vez en el proveedor. Cambia allí el nombre de uno de los elementos.",
+    "40925_same_name": "Another connected storage has the same name. Please rename one of them first.",
     "40925_changed": "Este elemento se modificó mientras tanto en el proveedor. Vuelve a cargar la carpeta.",
     "40925_forbidden": "El proveedor no permite esto para este elemento.",
     "40925_flagged": "El proveedor ha bloqueado este archivo.",

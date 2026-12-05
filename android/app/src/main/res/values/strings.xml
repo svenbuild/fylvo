@@ -545,6 +545,7 @@
     <string name="error_connected_listing_expired">The list has expired. Please refresh it.</string>
     <string name="error_connected_item">This item cannot be used.</string>
     <string name="error_connected_ambiguous">This name exists more than once in the folder. Rename one of them at the provider.</string>
+    <string name="error_connected_same_name">Another connected storage has the same name. Rename one of them first.</string>
     <string name="error_connected_changed">The file has changed. Please try again.</string>
     <string name="error_connected_forbidden">The provider does not allow access to this file.</string>
     <string name="error_connected_flagged">The provider has blocked this file.</string>

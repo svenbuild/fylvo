@@ -123,7 +123,10 @@ func (s *ConnectedMoveInService) CreateConnectedMoveIn(c *gin.Context) (*TaskRes
 	if err != nil {
 		return nil, err
 	}
-	t, err := workflows.NewConnectedMoveInTask(c, s.Storage, moveInFolder(storages, s.Storage, name), sharedWithMeName(req.user))
+	if sameName(storages, s.Storage, name) {
+		return nil, connected.ItemError(connected.ReasonSameName)
+	}
+	t, err := workflows.NewConnectedMoveInTask(c, s.Storage, name, sharedWithMeName(req.user))
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to create task", err)
 	}
@@ -133,22 +136,16 @@ func (s *ConnectedMoveInService) CreateConnectedMoveIn(c *gin.Context) (*TaskRes
 	return BuildTaskResponse(t, dep.HashIDEncoder()), nil
 }
 
-// moveInFolder is the folder of the account's files the storage id of that name is moved
-// into: its name, with the account at the provider when another storage has the same
-// name, so that the two never share a folder.
-func moveInFolder(storages []*connected.Storage, id, name string) string {
-	account, twice := "", false
+// sameName tells whether another storage of the account has the name of the storage id:
+// both would be moved into one folder. The folder is never chosen by what else is
+// connected, so a run again always finds the one before.
+func sameName(storages []*connected.Storage, id, name string) bool {
 	for _, st := range storages {
-		if st.ID == id {
-			account = st.Account
-		} else if connected.Fold(st.Name) == connected.Fold(name) {
-			twice = true
+		if st.ID != id && connected.Fold(st.Name) == connected.Fold(name) {
+			return true
 		}
 	}
-	if twice && account != "" {
-		return name + " (" + account + ")"
-	}
-	return name
+	return false
 }
 
 // sharedWithMeName is the folder for what others shared with the account, in the

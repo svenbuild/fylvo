@@ -442,6 +442,8 @@ const (
 	ReasonExportTooLarge = "export_too_large"
 	ReasonDailyLimit     = "daily_limit"
 	ReasonTooLarge       = "too_large"
+	// ReasonSameName: another storage of the account has the same name.
+	ReasonSameName = "same_name"
 )
 
 // ReasonData is the data of an error answer that says why as one word for programs.

@@ -130,6 +130,7 @@
     "50010": "Nó desejado não está disponível.",
     "50011": "Falha ao consultar metadados do arquivo.",
     "40925_ambiguous": "Este nome existe mais de uma vez no provedor. Renomeie um deles por lá.",
+    "40925_same_name": "Another connected storage has the same name. Please rename one of them first.",
     "40925_changed": "Este item foi alterado no provedor nesse meio-tempo. Recarregue a pasta.",
     "40925_forbidden": "O provedor não permite isso para este item.",
     "40925_flagged": "O provedor bloqueou este arquivo.",

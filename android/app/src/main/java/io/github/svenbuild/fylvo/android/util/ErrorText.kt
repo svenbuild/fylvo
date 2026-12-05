@@ -97,6 +97,7 @@ private fun connectedItemText(reason: String?): Int = when (reason) {
     "export_too_large" -> R.string.error_connected_export_too_large
     "daily_limit" -> R.string.error_connected_daily_limit
     "too_large" -> R.string.error_connected_too_large
+    "same_name" -> R.string.error_connected_same_name
     else -> R.string.error_connected_item
 }
 

@@ -130,6 +130,7 @@
     "50010": "Le nœud désiré n'est pas disponible.",
     "50011": "Échec de la requête des métadonnées du fichier.",
     "40925_ambiguous": "Ce nom existe plusieurs fois chez le fournisseur. Renommez-y l'un des éléments.",
+    "40925_same_name": "Another connected storage has the same name. Please rename one of them first.",
     "40925_changed": "Cet élément a été modifié chez le fournisseur entre-temps. Veuillez recharger le dossier.",
     "40925_forbidden": "Le fournisseur ne l'autorise pas pour cet élément.",
     "40925_flagged": "Le fournisseur a bloqué ce fichier.",

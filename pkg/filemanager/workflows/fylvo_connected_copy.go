@@ -477,13 +477,19 @@ func (w *copyWalk) level(ctx context.Context, items []*copyItem, parent string, 
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				if err != nil && !w.counting {
-					w.m.note(it.show, CopyNoteNotReached)
+				items[i] = nil
+				if err != nil {
+					// What it has left is not reached; nothing below it is looked for.
+					if !w.counting {
+						w.m.note(it.show, CopyNoteNotReached)
+					}
+					w.resuming = false
+					w.done(it, depth)
+					continue
 				}
 				if err := w.into(ctx, it, step.Target, depth, children, true); err != nil {
 					return err
 				}
-				items[i] = nil
 				w.resuming = false
 				continue
 			}
@@ -499,6 +505,8 @@ func (w *copyWalk) level(ctx context.Context, items []*copyItem, parent string, 
 		if !w.counting && w.files >= ConnectedCopyStageFiles || w.entries > 0 && time.Now().After(w.stageEnd) {
 			return errCopyStage
 		}
+		// Counted before a folder is entered, so the stage can end on the way down.
+		w.entries++
 		var err error
 		if w.counting {
 			err = w.tally(ctx, it, parent, depth)
@@ -508,7 +516,6 @@ func (w *copyWalk) level(ctx context.Context, items []*copyItem, parent string, 
 		if err != nil {
 			return err
 		}
-		w.entries++
 		items[i] = nil
 	}
 	if w.resuming && depth < len(w.resume) {

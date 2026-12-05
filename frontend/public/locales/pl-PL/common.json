@@ -130,6 +130,7 @@
     "50010": "Żądany węzeł jest niedostępny.",
     "50011": "Nie udało się pobrać metadanych pliku.",
     "40925_ambiguous": "Ta nazwa występuje u dostawcy więcej niż raz. Zmień tam nazwę jednego z elementów.",
+    "40925_same_name": "Another connected storage has the same name. Please rename one of them first.",
     "40925_changed": "Ten element został w międzyczasie zmieniony u dostawcy. Załaduj folder ponownie.",
     "40925_forbidden": "Dostawca nie zezwala na to dla tego elementu.",
     "40925_flagged": "Dostawca zablokował ten plik.",

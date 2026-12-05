@@ -545,11 +545,10 @@ func TestConnectedMoveIn(t *testing.T) {
 	require.Equal(t, "new", e.fylvoTree(e.alex, "Google Drive")["Docs/new.txt"])
 	require.Len(t, e.fylvoTree(e.alex, ""), 13, "no second folder for the storage")
 
-	// A second storage of the same name gets a folder of its own.
-	drives := []*connected.Storage{{ID: "a", Name: "Google Drive", Account: "a@example.com"},
-		{ID: "b", Name: "google drive", Account: "b@example.com"}, {ID: "c", Name: "Work", Account: "c@example.com"}}
-	require.Equal(t, "Google Drive (a@example.com)", moveInFolder(drives, "a", "Google Drive"))
-	require.Equal(t, "Work", moveInFolder(drives, "c", "Work"))
+	// A second storage of the same name: renamed first, so the two never share a folder.
+	drives := []*connected.Storage{{ID: "a", Name: "Google Drive"}, {ID: "b", Name: "google drive"}, {ID: "c", Name: "Work"}}
+	require.True(t, sameName(drives, "a", "Google Drive"))
+	require.False(t, sameName(drives, "c", "Work"))
 
 	// The folder of what is shared is named in the account's language.
 	e.alex.Settings.Language = "de-DE"

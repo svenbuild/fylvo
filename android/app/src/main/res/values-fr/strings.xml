@@ -557,6 +557,7 @@
     <string name="error_connected_listing_expired">La liste a expiré. Veuillez l\'actualiser.</string>
     <string name="error_connected_item">Cet élément ne peut pas être utilisé.</string>
     <string name="error_connected_ambiguous">Ce nom existe plusieurs fois dans le dossier. Renommez l\'un des éléments chez le fournisseur.</string>
+    <string name="error_connected_same_name">Another connected storage has the same name. Rename one of them first.</string>
     <string name="error_connected_changed">Le fichier a été modifié. Veuillez réessayer.</string>
     <string name="error_connected_forbidden">Le fournisseur n\'autorise pas l\'accès à ce fichier.</string>
     <string name="error_connected_flagged">Le fournisseur a bloqué ce fichier.</string>

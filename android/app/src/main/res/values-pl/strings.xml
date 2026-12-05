@@ -578,6 +578,7 @@
     <string name="error_connected_listing_expired">Lista wygasła. Odśwież ją.</string>
     <string name="error_connected_item">Tego elementu nie można użyć.</string>
     <string name="error_connected_ambiguous">Ta nazwa występuje w folderze więcej niż raz. Zmień nazwę jednego z elementów u dostawcy.</string>
+    <string name="error_connected_same_name">Another connected storage has the same name. Rename one of them first.</string>
     <string name="error_connected_changed">Plik został zmieniony. Spróbuj ponownie.</string>
     <string name="error_connected_forbidden">Dostawca nie zezwala na dostęp do tego pliku.</string>
     <string name="error_connected_flagged">Dostawca zablokował ten plik.</string>
