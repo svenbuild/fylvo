@@ -12,7 +12,7 @@ import (
 // Fylvo: the account of a user may still have a language that was removed.
 func TestRemovedLanguageGetsEnglishMails(t *testing.T) {
 	// An existing installation still has templates in these languages.
-	removed := []string{"ar-AR", "ja-JP", "ko-KR", "zh-CN", "zh-TW", "ru-RU"}
+	removed := []string{"es-ES", "fr-FR", "it-IT", "pl-PL", "pt-BR", "ar-AR", "ja-JP", "ko-KR", "zh-CN", "zh-TW", "ru-RU"}
 	var old []setting.EmailTemplate
 	for _, language := range append(removed, "en-US", "de-DE") {
 		old = append(old, setting.EmailTemplate{Language: language})

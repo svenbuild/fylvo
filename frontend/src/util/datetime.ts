@@ -4,11 +4,6 @@ import timezone from "dayjs/plugin/timezone";
 import utc from "dayjs/plugin/utc";
 import { register } from "timeago.js";
 import de from "timeago.js/esm/lang/de";
-import es from "timeago.js/esm/lang/es";
-import fr from "timeago.js/esm/lang/fr";
-import it from "timeago.js/esm/lang/it";
-import pl from "timeago.js/esm/lang/pl";
-import pt_BR from "timeago.js/esm/lang/pt_BR";
 import i18next from "../i18n";
 import SessionManager, { UserSettings } from "../session";
 
@@ -16,10 +11,9 @@ dayjs.extend(utc);
 dayjs.extend(timezone);
 dayjs.extend(duration);
 
-// Relative times ("vor 5 Minuten") follow the UI language. The keys are the
-// "timeAgoLocaleCode" values of the locale files; English is built in.
-const timeAgoLocales = { de_DE: de, es_ES: es, fr_FR: fr, it_IT: it, pl_PL: pl, pt_BR };
-Object.entries(timeAgoLocales).forEach(([code, locale]) => register(code, locale));
+// Relative times ("vor 5 Minuten") follow the UI language. The name is the
+// "timeAgoLocaleCode" value of the German locale files; English is built in.
+register("de_DE", de);
 
 let userTimezone = "";
 try {

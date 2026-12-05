@@ -15,12 +15,7 @@ import androidx.core.os.LocaleListCompat
 enum class AppLanguage(val tag: String) {
     DEVICE(""),
     ENGLISH("en"),
-    GERMAN("de"),
-    FRENCH("fr"),
-    SPANISH("es"),
-    PORTUGUESE("pt-BR"),
-    ITALIAN("it"),
-    POLISH("pl");
+    GERMAN("de");
 
     fun apply() = AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
 
@@ -28,7 +23,15 @@ enum class AppLanguage(val tag: String) {
         fun current(): AppLanguage {
             val locales = AppCompatDelegate.getApplicationLocales()
             if (locales.isEmpty) return DEVICE
-            return entries.find { it != DEVICE && it.tag.substringBefore('-') == locales[0]?.language } ?: DEVICE
+            return entries.find { it != DEVICE && it.tag == locales[0]?.language } ?: DEVICE
+        }
+
+        /**
+         * A choice of a language Fylvo no longer has becomes English. Left alone, Android would
+         * go on with the next language of the device, and no entry of the list would match.
+         */
+        fun replaceRemoved() {
+            if (!AppCompatDelegate.getApplicationLocales().isEmpty && current() == DEVICE) ENGLISH.apply()
         }
     }
 }
