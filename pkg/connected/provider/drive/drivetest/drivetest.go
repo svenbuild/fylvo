@@ -95,6 +95,8 @@ type entry struct {
 	resourceKey                string
 	// viewOnly: the account may read the file but not its revisions.
 	viewOnly bool
+	// shared: another account shared the entry with this one (see Share).
+	shared bool
 
 	// Binary files only: the current revision and all stored ones.
 	revision  string
@@ -291,6 +293,14 @@ func (s *Server) AddOther(parentID, name, mimeType string) string {
 	return s.add(parentID, name, mimeType).id
 }
 
+// Touch sets the time the entry was last changed, as an edit of a document at the
+// provider does.
+func (s *Server) Touch(id string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.must(id).modTime = at
+}
+
 // SetContent stores new content as a new revision, with a new checksum and time. The
 // earlier revisions stay downloadable.
 func (s *Server) SetContent(id string, content []byte) {
@@ -307,6 +317,18 @@ func (s *Server) setContent(e *entry, content []byte) {
 	s.n++
 	e.revision = fmt.Sprintf("rev%03d", s.n)
 	e.revisions[e.revision] = bytes.Clone(content)
+}
+
+// Elsewhere is a folder of another account, as parentID: what is added there is not in
+// the drive, and reached only when it is shared (see Share).
+const Elsewhere = "elsewhere"
+
+// Share makes the entry one that another account shared with this one: it is listed
+// under "Shared with me".
+func (s *Server) Share(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.must(id).shared = true
 }
 
 // SetViewOnly makes a file one the account may read but whose revisions it may not, as

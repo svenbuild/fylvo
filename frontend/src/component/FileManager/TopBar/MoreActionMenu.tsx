@@ -1,14 +1,21 @@
 import { ListItemIcon, ListItemText, MenuProps, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { usePopupState } from "material-ui-popup-state/hooks";
+import { useSnackbar } from "notistack";
 import { useCallback, useContext } from "react";
 import { useTranslation } from "react-i18next";
+import { sendConnectedMoveIn } from "../../../api/api.ts";
+import { ConnectedProvider } from "../../../api/connected.ts";
 import { clearSelected } from "../../../redux/fileManagerSlice.ts";
 import { setShortcutsDialog } from "../../../redux/globalStateSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
+import { confirmOperation } from "../../../redux/thunks/dialog.ts";
 import { createShareShortcut, isMacbook } from "../../../redux/thunks/file.ts";
 import { inverseSelection, pinCurrentView, refreshFileList, selectAll } from "../../../redux/thunks/filemanager.ts";
 import SessionManager from "../../../session";
-import { Filesystem } from "../../../util/uri.ts";
+import CrUri, { Filesystem } from "../../../util/uri.ts";
+import { ViewTaskAction } from "../../Common/Snackbar/snackbar.tsx";
+import { useConnectedStorage } from "../Connected/useConnectedStorages.ts";
+import CloudDownloadOutlined from "../../Icons/CloudDownloadOutlined.tsx";
 import { KeyIndicator } from "../../Frame/NavBar/SearchBar.tsx";
 import ArrowSync from "../../Icons/ArrowSync.tsx";
 import Border from "../../Icons/Border.tsx";
@@ -29,6 +36,10 @@ const MoreActionMenu = ({ onClose, ...rest }: MenuProps) => {
     (state) =>
       fs == Filesystem.connected && state.fileManager[fmIndex].pure_path == state.fileManager[fmIndex].path_root,
   );
+  // Fylvo: "Move everything to Fylvo", for the storage that is open. Rarely needed, so only here.
+  const path = useAppSelector((state) => state.fileManager[fmIndex].path);
+  const storage = useConnectedStorage(fs == Filesystem.connected && path ? new CrUri(path).id() : undefined);
+  const { enqueueSnackbar } = useSnackbar();
   const dispatch = useAppDispatch();
   const isLogin = !!SessionManager.currentLoginOrNull();
   const theme = useTheme();
@@ -68,6 +79,25 @@ const MoreActionMenu = ({ onClose, ...rest }: MenuProps) => {
     onClose && onClose({}, "escapeKeyDown");
     dispatch(setShortcutsDialog(true));
   }, [dispatch, onClose]);
+
+  const onMoveInClicked = useCallback(() => {
+    onClose && onClose({}, "escapeKeyDown");
+    if (!storage) {
+      return;
+    }
+    const provider = storage.provider == ConnectedProvider.onedrive ? "Microsoft" : "Google";
+    dispatch(confirmOperation(t("application:setting.connectedMoveInConfirm", { name: storage.name, provider })))
+      .then(() => dispatch(sendConnectedMoveIn(storage.id)))
+      .then(() =>
+        enqueueSnackbar({
+          message: t("application:modals.connectedCopyStarted"),
+          variant: "success",
+          action: ViewTaskAction(),
+        }),
+      )
+      // Cancelled, or an error the request showed.
+      .catch(() => {});
+  }, [dispatch, onClose, storage, t, enqueueSnackbar]);
 
   const onRefreshClicked = useCallback(() => {
     onClose && onClose({}, "escapeKeyDown");
@@ -139,6 +169,15 @@ const MoreActionMenu = ({ onClose, ...rest }: MenuProps) => {
         </ListItemIcon>
         <ListItemText>{t("application:fileManager.invertSelection")}</ListItemText>
       </SquareMenuItem>
+      {storage && <DenseDivider />}
+      {storage && (
+        <SquareMenuItem onClick={onMoveInClicked}>
+          <ListItemIcon>
+            <CloudDownloadOutlined fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>{t("application:fileManager.connectedMoveIn")}</ListItemText>
+        </SquareMenuItem>
+      )}
       {!isMobile && <DenseDivider />}
       {!isMobile && (
         <SquareMenuItem onClick={onShortcutsClicked}>

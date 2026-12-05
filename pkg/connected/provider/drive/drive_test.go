@@ -577,3 +577,22 @@ func TestRevisionRefusedForLackOfRights(t *testing.T) {
 	_, err = d.Open(ctx, item, "")
 	assert.Equal(t, provider.KindForbidden, provider.KindOf(err))
 }
+
+func TestShared(t *testing.T) {
+	s, d, _ := setup(t)
+	team := s.AddFolder(drivetest.Elsewhere, "Team")
+	s.AddFile(team, "plan.txt", []byte("plan"))
+	s.Share(team)
+	gone := s.AddFile(drivetest.Elsewhere, "gone.txt", []byte("x"))
+	s.Share(gone)
+	s.Trash(gone)
+	s.AddFile(drivetest.Elsewhere, "private.txt", []byte("x"))
+	s.AddFile("", "own.txt", []byte("x"))
+
+	page, err := d.(provider.Sharer).Shared(context.Background(), "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Team"}, names(page.Items))
+	inside, err := d.Children(context.Background(), page.Items[0].ID, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"plan.txt"}, names(inside.Items))
+}

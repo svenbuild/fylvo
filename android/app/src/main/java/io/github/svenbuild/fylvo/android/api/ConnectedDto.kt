@@ -26,6 +26,10 @@ data class ConnectedProvider(
     val configured: Boolean = false,
 )
 
+/** Fylvo: "Move everything to Fylvo" for the storage with this id. */
+@Serializable
+data class MoveInRequest(val storage: String)
+
 @Serializable
 data class ConnectedStorage(
     val id: String = "",

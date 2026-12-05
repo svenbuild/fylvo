@@ -325,6 +325,7 @@
     "activity": "Activity",
     "goToSharedLink": "Go to shared link",
     "saveShortcut": "Save share link as shortcut",
+    "connectedMoveIn": "Move everything to Fylvo",
     "customizeIcon": "Customize icon",
     "tags": "Tags",
     "apply": "Apply",
@@ -831,6 +832,10 @@
     "connectedCopyEndedFull": "The copy ended because there is no room left at the target.",
     "connectedCopyEndedStopped": "The copy was stopped before its end, or its connected storage was disconnected. Start it again to copy the rest: what is there already is passed over.",
     "connectedCopyMore": "… and {{num}} more.",
+    "connectedMoveInConfirm": "Everything in \"{{name}}\" is copied into the folder \"{{name}}\" in your files. Nothing at {{provider}} is changed or deleted. Started again later, it copies only what is new.",
+    "connectedMoveInDone": "Everything is in Fylvo now. If you no longer need the storage, you can disconnect it.",
+    "connectedMoveInPartly": "Not everything could be copied. Nothing at the provider is deleted: if you no longer need the storage, you can still disconnect it.",
+    "connectedMoveInDisconnect": "Disconnect storage",
     "connectedCopyReason": {
       "same": "Same name and same size already there, not copied",
       "link": "Shortcut, not followed",
@@ -841,7 +846,7 @@
       "too_large": "Too large for the target",
       "no_name": "No free name at the target",
       "failed": "Failed",
-      "not_reached": "Not everything below was copied (limit of 20,000 entries, or a folder could not be read whole)",
+      "not_reached": "Not everything in it was copied (it could not be read whole, or has names that cannot be used here)",
       "stopped": "Stopped"
     },
     "treeView": "Tree view",

@@ -55,7 +55,13 @@ export interface ConnectedCopyReport {
   folders: number;
   notes?: { path: string; reason: string }[];
   notes_left?: number;
+  // How many notes name an entry that is not at the target (all but "same").
+  missed?: number;
   stopped?: string;
+  // The storage that was moved in whole ("Move everything to Fylvo"), "" for other copies.
+  storage?: string;
+  // Its name, which is also the folder it is copied into.
+  name?: string;
 }
 
 export interface ConnectedCopyService {

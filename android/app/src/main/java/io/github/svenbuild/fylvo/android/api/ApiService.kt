@@ -252,6 +252,10 @@ interface ApiService {
     @HTTP(method = "DELETE", path = "api/v4/fylvo/connected/{id}")
     suspend fun connectDelete(@Path("id") id: String, @Tag session: SessionTag): Response<ApiResponse<Unit>>
 
+    /** Fylvo: copies the whole storage into a folder of the own files, as a task. */
+    @POST("api/v4/workflow/copy/storage")
+    suspend fun moveInStorage(@Body request: MoveInRequest, @Tag session: SessionTag): Response<ApiResponse<TaskItem>>
+
     @GET("api/v4/fylvo/connected/upload/{session}")
     suspend fun connectedUploadState(@Path("session") session: String): Response<ApiResponse<ConnectedUploadState>>
 

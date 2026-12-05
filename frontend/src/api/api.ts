@@ -970,6 +970,13 @@ export function sendConnectedCopy(req: ConnectedCopyService): ThunkResponse<Task
   };
 }
 
+// Fylvo: copies a whole connected storage into a folder of the own files ("Move everything to Fylvo").
+export function sendConnectedMoveIn(storage: string): ThunkResponse<TaskResponse> {
+  return async (dispatch) => {
+    return await dispatch(send("/workflow/copy/storage", { data: { storage }, method: "POST" }, { ...defaultOpts }));
+  };
+}
+
 // Fylvo: stops a copy between Fylvo and connected storages; what is copied stays.
 export function sendCancelConnectedCopy(id: string): ThunkResponse {
   return async (dispatch, _getState) => {

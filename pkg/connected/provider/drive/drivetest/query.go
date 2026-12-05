@@ -14,6 +14,7 @@ var errQuery = errors.New("drivetest: query not understood")
 //	trashed = true|false
 //	name = '<name>'        name != '<name>'
 //	mimeType = '<type>'    mimeType != '<type>'
+//	sharedWithMe = true
 //
 // Strings escape a backslash and a single quote with a backslash, as at Drive. An empty
 // query matches every entry. Anything else is an error, as Drive answers 400 to it.
@@ -66,6 +67,11 @@ func parseTerm(left, op, right token) (func(*entry) bool, error) {
 		}
 		want := right.word == "true"
 		return func(e *entry) bool { return (e.trashed == want) == equal }, nil
+	case "sharedWithMe":
+		if right != (token{word: "true"}) || !equal {
+			return nil, errQuery
+		}
+		return func(e *entry) bool { return e.shared }, nil
 	case "name":
 		if !right.quoted {
 			return nil, errQuery

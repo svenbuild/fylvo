@@ -417,6 +417,11 @@ func InitRouter(dep dependency.Dep) *gin.Engine {
 				controllers.FromJSON[explorer.ConnectedCopyService](explorer.ConnectedCopyParamCtx{}),
 				controllers.CreateConnectedCopy,
 			)
+			wf.POST("copy/storage",
+				middleware.RequiredScopes(types.ScopeWorkflowWrite, types.ScopeFilesWrite),
+				controllers.FromJSON[explorer.ConnectedMoveInService](explorer.ConnectedMoveInParamCtx{}),
+				controllers.CreateConnectedMoveIn,
+			)
 			wf.DELETE("copy/:id",
 				middleware.RequiredScopes(types.ScopeWorkflowWrite),
 				middleware.HashID(hashid.TaskID),

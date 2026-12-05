@@ -129,6 +129,7 @@
     "50010": "Desired node is unavailable.",
     "50011": "Failed to query file metadata.",
     "40925_ambiguous": "This name exists more than once at the provider. Rename one of them there.",
+    "40925_same_name": "Another connected storage has the same name. Please rename one of them first.",
     "40925_changed": "This item was changed at the provider meanwhile. Please reload the folder.",
     "40925_forbidden": "The provider does not allow this for this item.",
     "40925_flagged": "The provider has blocked this file.",

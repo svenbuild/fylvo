@@ -5,6 +5,7 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
@@ -26,6 +27,12 @@ type (
 		Dst string   `json:"dst" binding:"required"`
 	}
 	ConnectedCopyParamCtx struct{}
+
+	// ConnectedMoveInService starts "Move everything to Fylvo" for a connected storage.
+	ConnectedMoveInService struct {
+		Storage string `json:"storage" binding:"required"`
+	}
+	ConnectedMoveInParamCtx struct{}
 )
 
 // copyEnd is one end of a copy: a folder or file of Fylvo or of a connected storage.
@@ -95,6 +102,60 @@ func (s *ConnectedCopyService) CreateConnectedCopy(c *gin.Context) (*TaskRespons
 		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to queue task", err)
 	}
 	return BuildTaskResponse(t, hasher), nil
+}
+
+// CreateConnectedMoveIn answers POST /workflow/copy/storage: the whole storage is copied
+// into a folder of the account's own files named after it, what is shared with the
+// account into a folder inside it. A run again copies only what is new.
+func (s *ConnectedMoveInService) CreateConnectedMoveIn(c *gin.Context) (*TaskResponse, error) {
+	dep := dependency.FromContext(c)
+	uri, ok := connectedURI(connected.RootURI(s.Storage))
+	if !ok {
+		return nil, serializer.NewError(serializer.CodeParamErr, "Invalid storage", nil)
+	}
+	req, err := openConnected(c, uri)
+	if err != nil {
+		return nil, err
+	}
+	name := req.conn.Name
+	storages, err := req.m.List(c, req.user.ID)
+	req.done()
+	if err != nil {
+		return nil, err
+	}
+	if sameName(storages, s.Storage, name) {
+		return nil, connected.ItemError(connected.ReasonSameName)
+	}
+	t, err := workflows.NewConnectedMoveInTask(c, s.Storage, name, sharedWithMeName(req.user))
+	if err != nil {
+		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to create task", err)
+	}
+	if err := dep.IoIntenseQueue(c).QueueTask(c, t); err != nil {
+		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to queue task", err)
+	}
+	return BuildTaskResponse(t, dep.HashIDEncoder()), nil
+}
+
+// sameName tells whether another storage of the account has the name of the storage id:
+// both would be moved into one folder. The folder is never chosen by what else is
+// connected, so a run again always finds the one before.
+func sameName(storages []*connected.Storage, id, name string) bool {
+	folder := func(name string) string { return connected.Fold(connected.CopyName(name)) }
+	for _, st := range storages {
+		if st.ID != id && folder(st.Name) == folder(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// sharedWithMeName is the folder for what others shared with the account, in the
+// language of the account as far as the server knows it.
+func sharedWithMeName(u *ent.User) string {
+	if u != nil && u.Settings != nil && strings.HasPrefix(strings.ToLower(u.Settings.Language), "de") {
+		return "Mit mir geteilt"
+	}
+	return "Shared with me"
 }
 
 // checkEnd checks one address of a copy: that it is there and that the account may read

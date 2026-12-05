@@ -130,6 +130,7 @@
     "50010": "Gewünschter Knoten ist nicht verfügbar.",
     "50011": "Fehler beim Abfragen der Datei-Metadaten.",
     "40925_ambiguous": "Diesen Namen gibt es beim Anbieter mehrfach. Bitte einen davon dort umbenennen.",
+    "40925_same_name": "Ein anderer verbundener Speicher hat denselben Namen. Bitte zuerst einen davon umbenennen.",
     "40925_changed": "Dieses Element wurde beim Anbieter inzwischen geändert. Bitte den Ordner neu laden.",
     "40925_forbidden": "Der Anbieter erlaubt das für dieses Element nicht.",
     "40925_flagged": "Der Anbieter hat diese Datei gesperrt.",

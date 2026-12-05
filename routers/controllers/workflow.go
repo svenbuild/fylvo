@@ -79,6 +79,18 @@ func CreateConnectedCopy(c *gin.Context) {
 	c.JSON(200, serializer.Response{Data: resp})
 }
 
+// CreateConnectedMoveIn copies a whole connected storage into Fylvo (Fylvo).
+func CreateConnectedMoveIn(c *gin.Context) {
+	service := ParametersFromContext[*explorer.ConnectedMoveInService](c, explorer.ConnectedMoveInParamCtx{})
+	resp, err := service.CreateConnectedMoveIn(c)
+	if err != nil {
+		c.JSON(200, serializer.Err(c, err))
+		c.Abort()
+		return
+	}
+	c.JSON(200, serializer.Response{Data: resp})
+}
+
 // CancelConnectedCopy stops a copy between Fylvo and connected storages (Fylvo).
 func CancelConnectedCopy(c *gin.Context) {
 	if err := explorer.CancelConnectedCopy(c, hashid.FromContext(c)); err != nil {

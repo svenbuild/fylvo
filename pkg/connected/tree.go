@@ -354,32 +354,17 @@ func (t *Tree) load(ctx context.Context, c *Conn, folderID string, folder *provi
 	r, done := t.read(key, c.AccountKey)
 	defer done()
 	l := newListing(c.P.CaseInsensitive())
-	for page, pages := "", 0; ; pages++ {
+	err := l.readAll(func(page string) (*provider.Page, error) {
 		c.P.Known(folder)
 		p, err := c.P.Children(ctx, folderID, page)
-		if err != nil {
-			if provider.KindOf(err) == provider.KindNotFound {
-				return nil, ErrNotFound
-			}
-			return nil, err
+		if provider.KindOf(err) == provider.KindNotFound {
+			return nil, ErrNotFound
 		}
-		for _, it := range p.Items {
-			l.add(it)
-		}
-		// Counted by entry: one that shows up twice while the folder changes is one.
-		if len(l.ids) > maxRows {
-			return nil, ErrTooLarge
-		}
-		if p.Next == "" {
-			break
-		}
-		if p.Next == page || pages >= maxPages {
-			// A provider that goes in circles has not told the whole folder.
-			return nil, &provider.Error{Kind: provider.KindIncomplete}
-		}
-		page = p.Next
+		return p, err
+	})
+	if err != nil {
+		return nil, err
 	}
-	l.ids = nil
 	l.at = t.now()
 	l.account = c.AccountKey
 
@@ -399,6 +384,81 @@ func (t *Tree) load(ctx context.Context, c *Conn, folderID string, folder *provi
 	t.makeRoom(len(l.entries))
 	t.listings[key] = l
 	return l, nil
+}
+
+// readAll reads every page of a listing into l.
+func (l *listing) readAll(next func(page string) (*provider.Page, error)) error {
+	for page, pages := "", 0; ; pages++ {
+		p, err := next(page)
+		if err != nil {
+			return err
+		}
+		for _, it := range p.Items {
+			l.add(it)
+		}
+		// Counted by entry: one that shows up twice while the folder changes is one.
+		if len(l.ids) > maxRows {
+			return ErrTooLarge
+		}
+		if p.Next == "" {
+			break
+		}
+		if p.Next == page || pages >= maxPages {
+			// A provider that goes in circles has not told the whole folder.
+			return &provider.Error{Kind: provider.KindIncomplete}
+		}
+		page = p.Next
+	}
+	l.ids = nil
+	return nil
+}
+
+// rows are the entries of the listing as rows of their own, below path, by name.
+func (l *listing) rows(path string, viaLink bool) []*Row {
+	rows := make([]*Row, 0, len(l.entries))
+	for _, e := range l.entries {
+		row := *e
+		row.Path = joinPath(path, row.Name)
+		row.ViaLink = viaLink || row.Link != nil
+		rows = append(rows, &row)
+	}
+	sortRows(rows, Order{By: "name"})
+	return rows
+}
+
+// Children returns the entries of the folder row, with their paths below its path, and
+// how many entries the listing leaves out. For work on the server that goes through a
+// storage folder by folder (a copy).
+func (t *Tree) Children(ctx context.Context, c *Conn, folder *Row) ([]*Row, int, error) {
+	if !folder.Enterable() {
+		return nil, 0, ErrNotFound
+	}
+	l, err := t.load(ctx, c, folder.ContentID(), &folder.Item)
+	if err != nil {
+		return nil, 0, err
+	}
+	return l.rows(folder.Path, folder.ViaLink), l.omitted, nil
+}
+
+// Shares tells whether the provider of c lists what is shared with the account.
+func (c *Conn) Shares() bool {
+	_, ok := c.P.(provider.Sharer)
+	return ok
+}
+
+// Shared returns what other accounts shared with the account of c, as Children does for
+// a folder; ErrUnsupported where the provider does not tell it. The entries lie in no
+// folder of the storage: their paths are their names.
+func (t *Tree) Shared(ctx context.Context, c *Conn) ([]*Row, int, error) {
+	sharer, ok := c.P.(provider.Sharer)
+	if !ok {
+		return nil, 0, ErrUnsupported
+	}
+	l := newListing(c.P.CaseInsensitive())
+	if err := l.readAll(func(page string) (*provider.Page, error) { return sharer.Shared(ctx, page) }); err != nil {
+		return nil, 0, err
+	}
+	return l.rows("", false), l.omitted, nil
 }
 
 // sweep drops what is too old. The caller holds t.mu.

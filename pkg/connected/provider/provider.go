@@ -148,6 +148,13 @@ type Thumbnailer interface {
 	Thumbnail(ctx context.Context, item *Item, size int) (*Content, error)
 }
 
+// Sharer is a provider that tells what other accounts shared with the connection's account.
+type Sharer interface {
+	// Shared returns one page of the entries shared with the account, as Children does
+	// for a folder. They lie in no folder of the connection's drive.
+	Shared(ctx context.Context, page string) (*Page, error)
+}
+
 // Kind classifies an error of a provider.
 type Kind int
 
