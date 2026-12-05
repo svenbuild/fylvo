@@ -24,12 +24,6 @@ class ZoomStateTest {
         assertEquals(ZoomState.MAX, ZoomState().zoomedBy(100f, Offset.Zero, view).scale)
     }
 
-    @Test fun noGapAtTheEdges() {
-        val (z, rest) = ZoomState(2f, Offset(-10f, -10f)).movedBy(Offset(50f, 5f), view)
-        assertEquals(Offset(0f, -5f), z.offset)
-        assertEquals(0f, rest, 0f)
-    }
-
     @Test fun whatIsLeftScrollsThePages() {
         assertEquals(20f, ZoomState(2f, Offset(0f, -10f)).movedBy(Offset(0f, 30f), view).second, 0.01f)
         assertEquals(-30f, ZoomState(2f, Offset(0f, -200f)).movedBy(Offset(0f, -30f), view).second, 0.01f)

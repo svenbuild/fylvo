@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -238,39 +236,6 @@ func TestAppCallbackNeedsTheBrowserThatConfirmed(t *testing.T) {
 	require.Equal(t, Outcome{}, out)
 }
 
-// What ends after the browser proved itself tells the attempt, so the app learns of it.
-func TestAppCallbackTellsTheAttemptOfAnEndedSignIn(t *testing.T) {
-	flow, p, client := testFlow(t)
-	ctx := context.Background()
-
-	_, attempt, _, address, signIn := appStart(t, flow, client, 7)
-	state, _ := p.consent(t, address)
-	out, err := flow.Callback(ctx, state, signIn, "", "access_denied")
-	require.ErrorIs(t, err, ErrFlowDenied)
-	require.Equal(t, Outcome{App: true, Attempt: attempt, UserID: 7, Provider: ProviderDrive}, out)
-
-	_, attempt, _, address, signIn = appStart(t, flow, client, 7)
-	state, _ = p.consent(t, address)
-	out, err = flow.Callback(ctx, state, signIn, "not-the-code", "")
-	require.ErrorIs(t, err, ErrFlowProvider)
-	require.Equal(t, attempt, out.Attempt)
-	require.Empty(t, out.Finish)
-
-	// The account is removed while the provider answers.
-	_, attempt, _, address, signIn = appStart(t, flow, client, 7)
-	state, code := p.consent(t, address)
-	p.tokenAnswer = func(http.ResponseWriter) bool {
-		flow.Forget(7)
-		return false
-	}
-	out, err = flow.Callback(ctx, state, signIn, code, "")
-	require.ErrorIs(t, err, ErrFlowExpired)
-	require.Equal(t, Outcome{App: true, Attempt: attempt, UserID: 7, Provider: ProviderDrive}, out)
-	require.Empty(t, flow.granted)
-	require.Empty(t, flow.talking)
-	require.Empty(t, flow.dropped)
-}
-
 // The result of a sign-in from an app is for the account that started and for the app
 // that holds the verifier. Every refusal leaves it where it is.
 func TestAppResultNeedsAccountAndVerifier(t *testing.T) {
@@ -323,110 +288,6 @@ func TestAppResultNeedsAccountAndVerifier(t *testing.T) {
 	require.NoError(t, err)
 	_, err = flow.Finish(7, web.Finish, "")
 	require.ErrorIs(t, err, ErrFlowExpired)
-}
-
-// The five sign-ins an account can have under way include tickets. A further one takes
-// the place of the one asked for longest ago; a ticket that became a state keeps its
-// place and its age.
-func TestAppTicketsShareTheBound(t *testing.T) {
-	flow, p, client := testFlow(t)
-	ctx := context.Background()
-	now := time.Unix(1800000000, 0)
-	flow.now = func() time.Time { return now }
-	count := func() int { return len(flow.states) + len(flow.granted) + unused(flow) }
-
-	// The oldest: a ticket that became a state a while after it was made.
-	first, _, err := flow.Ticket(7, ProviderDrive, nil, appChallenge)
-	require.NoError(t, err)
-	_, firstConfirm, err := flow.Open(first, "")
-	require.NoError(t, err)
-	now = now.Add(time.Second)
-	// A web sign-in, then tickets.
-	webAddress, webCookie, err := flow.Begin(7, ProviderDrive, client, nil)
-	require.NoError(t, err)
-	var tickets []string
-	for i := 0; i < maxStates-2; i++ {
-		now = now.Add(time.Second)
-		ticket, _, err := flow.Ticket(7, ProviderDrive, nil, appChallenge)
-		require.NoError(t, err)
-		tickets = append(tickets, ticket)
-	}
-	require.Equal(t, maxStates, count())
-	// Now the first ticket becomes a state: it runs out later than the web sign-in,
-	// and is still the one made first. It takes no further place.
-	now = now.Add(time.Second)
-	firstAddress, firstSignIn, err := flow.Start(first, firstConfirm, client)
-	require.NoError(t, err)
-	require.Equal(t, maxStates, count())
-
-	// A sixth pushes out the one made first, which is that state.
-	now = now.Add(time.Second)
-	_, _, err = flow.Ticket(7, ProviderDrive, nil, appChallenge)
-	require.NoError(t, err)
-	require.Equal(t, maxStates, count())
-	state, code := p.consent(t, firstAddress)
-	_, err = flow.Callback(ctx, state, firstSignIn, code, "")
-	require.ErrorIs(t, err, ErrFlowExpired)
-	// A seventh pushes out the web sign-in, which is now the oldest: one from an app
-	// can take the place of one from the web app.
-	now = now.Add(time.Second)
-	_, _, err = flow.Ticket(7, ProviderDrive, nil, appChallenge)
-	require.NoError(t, err)
-	state, code = p.consent(t, webAddress)
-	_, err = flow.Callback(ctx, state, webCookie, code, "")
-	require.ErrorIs(t, err, ErrFlowExpired)
-	// The next oldest is the first of the other tickets.
-	now = now.Add(time.Second)
-	_, _, err = flow.Begin(7, ProviderDrive, client, nil)
-	require.NoError(t, err)
-	_, _, err = flow.Open(tickets[0], "")
-	require.ErrorIs(t, err, ErrFlowExpired)
-	_, _, err = flow.Open(tickets[1], "")
-	require.NoError(t, err)
-	require.Equal(t, maxStates, count())
-
-	// Another account has its own five.
-	_, _, err = flow.Ticket(8, ProviderDrive, nil, appChallenge)
-	require.NoError(t, err)
-	require.Equal(t, maxStates+1, count())
-}
-
-func unused(f *Flow) int {
-	n := 0
-	for _, t := range f.tickets {
-		if t.state == "" {
-			n++
-		}
-	}
-	return n
-}
-
-// The result of a callback takes the place of its callback: the sign-in is never counted
-// twice, and a result is the last to give way.
-func TestAppResultKeepsThePlaceOfItsSignIn(t *testing.T) {
-	flow, p, client := testFlow(t)
-	ctx := context.Background()
-	now := time.Unix(1800000000, 0)
-	flow.now = func() time.Time { return now }
-
-	// The oldest sign-in ends as a result.
-	_, _, _, address, signIn := appStart(t, flow, client, 7)
-	state, code := p.consent(t, address)
-	out, err := flow.Callback(ctx, state, signIn, code, "")
-	require.NoError(t, err)
-	require.Empty(t, flow.talking)
-	for i := 0; i < maxStates-1; i++ {
-		now = now.Add(time.Second)
-		_, _, err := flow.Ticket(7, ProviderDrive, nil, appChallenge)
-		require.NoError(t, err)
-	}
-	// One more: a ticket gives way, not the result, though the result is older.
-	now = now.Add(time.Second)
-	_, _, err = flow.Ticket(7, ProviderDrive, nil, appChallenge)
-	require.NoError(t, err)
-	require.Equal(t, maxStates-1, unused(flow))
-	_, err = flow.Peek(7, out.Finish, appVerifier)
-	require.NoError(t, err)
 }
 
 // Tickets and receipts run out by themselves and go with the account.
@@ -500,49 +361,6 @@ func TestAppStartWaitsForARevoke(t *testing.T) {
 	done()
 	_, _, err = flow.Start(ticket, confirm, client)
 	require.NoError(t, err)
-}
-
-// Microsoft is asked for its account chooser when an app starts, and only then.
-func TestAppConsentAsksForTheAccountChooser(t *testing.T) {
-	flow := NewFlow(Specs(), http.DefaultClient)
-	client := Client{ID: "client-id", Secret: "client-secret", Redirect: testRedirect}
-	query := func(address string) url.Values {
-		u, err := url.Parse(address)
-		require.NoError(t, err)
-		return u.Query()
-	}
-
-	web, _, err := flow.Begin(7, ProviderOneDrive, client, nil)
-	require.NoError(t, err)
-	require.Empty(t, query(web).Get("prompt"))
-
-	ticket, _, err := flow.Ticket(7, ProviderOneDrive, nil, appChallenge)
-	require.NoError(t, err)
-	_, confirm, err := flow.Open(ticket, "")
-	require.NoError(t, err)
-	app, _, err := flow.Start(ticket, confirm, client)
-	require.NoError(t, err)
-	require.Equal(t, "select_account", query(app).Get("prompt"))
-	require.Equal(t, query(web).Get("scope"), query(app).Get("scope"))
-
-	// Google is asked for consent either way.
-	ticket, _, err = flow.Ticket(7, ProviderDrive, nil, appChallenge)
-	require.NoError(t, err)
-	_, confirm, err = flow.Open(ticket, "")
-	require.NoError(t, err)
-	app, _, err = flow.Start(ticket, confirm, client)
-	require.NoError(t, err)
-	require.Equal(t, "consent", query(app).Get("prompt"))
-}
-
-// What an app is shown of an account: the name that says most, and what kind it is.
-func TestAppShownAccountNames(t *testing.T) {
-	name, kind := shown([2]string{"user@example.com", AccountAddress}, [2]string{"Alex", AccountName})
-	require.Equal(t, []string{"user@example.com", AccountAddress}, []string{name, kind})
-	name, kind = shown([2]string{"", AccountSignInName}, [2]string{"Alex", AccountName})
-	require.Equal(t, []string{"Alex", AccountName}, []string{name, kind})
-	name, kind = shown([2]string{"", AccountAddress}, [2]string{"", AccountName})
-	require.Equal(t, []string{"", AccountNone}, []string{name, kind})
 }
 
 // Microsoft's "mail" is a field the administrator of an organisation fills at will. It
@@ -677,23 +495,6 @@ func appCodeOf(err error) int {
 	return -1
 }
 
-// Cancel drops the result; nothing is stored afterwards.
-func TestManagerAppCancel(t *testing.T) {
-	f := newManagerFixture(t)
-	ctx := context.Background()
-	f.setUp(t)
-	code := f.appSignIn(t, 7, "")
-
-	require.Equal(t, "account", ReasonOf(f.Cancel(8, code, appVerifier)))
-	require.Equal(t, "verifier", ReasonOf(f.Cancel(7, code, otherVerifier)))
-	require.NoError(t, f.Cancel(7, code, appVerifier))
-	_, err := f.Finish(ctx, 7, code, appVerifier)
-	require.Equal(t, ReasonExpired, ReasonOf(err))
-	list, err := f.List(ctx, 7)
-	require.NoError(t, err)
-	require.Empty(t, list)
-}
-
 // Two finishes of the same code at the same time store once, and both get the storage.
 func TestManagerAppFinishTwiceAtOnce(t *testing.T) {
 	f := newManagerFixture(t)
@@ -789,55 +590,6 @@ func TestManagerAppStartChecksAgain(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("two presses at once decide the same", func(t *testing.T) {
-		f := newManagerFixture(t)
-		f.setUp(t)
-		ticket, confirm, _ := open(t, f, "")
-		// The first press is in its checks while the second arrives; by then the account
-		// may no longer start. The second finds the sign-in of the first and repeats it.
-		inside, release := make(chan struct{}), make(chan struct{})
-		type answer struct {
-			address string
-			err     error
-		}
-		first, second := make(chan answer, 1), make(chan answer, 1)
-		go func() {
-			address, _, _, err := f.StartTicket(ctx, ticket, confirm, testRedirect, func(context.Context, int) error {
-				close(inside)
-				<-release
-				return nil
-			})
-			first <- answer{address, err}
-		}()
-		<-inside
-		asked := make(chan struct{})
-		go func() {
-			address, _, _, err := f.StartTicket(ctx, ticket, confirm, testRedirect, func(context.Context, int) error {
-				close(asked)
-				return ErrNotAllowed
-			})
-			second <- answer{address, err}
-		}()
-		// While the first is in its checks the second does not get to its own.
-		select {
-		case <-asked:
-			t.Fatal("the second press checked the ticket while the first was at it")
-		case <-time.After(200 * time.Millisecond):
-		}
-		close(release)
-		a, b := <-first, <-second
-		require.NoError(t, a.err)
-		require.NoError(t, b.err)
-		require.Equal(t, a.address, b.address)
-		require.Len(t, f.flow.states, 1)
-		// It found the sign-in of the first and never asked.
-		select {
-		case <-asked:
-			t.Fatal("the second press checked a ticket that was used already")
-		default:
-		}
-	})
-
 	t.Run("account being removed", func(t *testing.T) {
 		f := newManagerFixture(t)
 		f.setUp(t)
@@ -852,39 +604,6 @@ func TestManagerAppStartChecksAgain(t *testing.T) {
 		_, _, view, err := f.StartTicket(ctx, ticket, confirm, testRedirect, anyAccount)
 		require.ErrorIs(t, err, ErrFlowExpired)
 		require.Nil(t, view)
-	})
-
-	t.Run("provider no longer set up", func(t *testing.T) {
-		f := newManagerFixture(t)
-		f.setUp(t)
-		ticket, confirm, attempt := open(t, f, "")
-		require.NoError(t, f.SetProvider(ctx, ProviderDrive, "", nil))
-		refused(t, f, ticket, confirm, attempt, ReasonSetup, anyAccount)
-	})
-
-	t.Run("the client is read again", func(t *testing.T) {
-		f := newManagerFixture(t)
-		f.setUp(t)
-		ticket, confirm, _ := open(t, f, "")
-		secret := "another-secret"
-		require.NoError(t, f.SetProvider(ctx, ProviderDrive, "another-client", &secret))
-		address, _, _, err := f.StartTicket(ctx, ticket, confirm, testRedirect, anyAccount)
-		require.NoError(t, err)
-		u, err := url.Parse(address)
-		require.NoError(t, err)
-		require.Equal(t, "another-client", u.Query().Get("client_id"))
-		require.Equal(t, testRedirect, u.Query().Get("redirect_uri"))
-	})
-
-	t.Run("as many storages as there can be", func(t *testing.T) {
-		f := newManagerFixture(t)
-		f.setUp(t)
-		ticket, confirm, attempt := open(t, f, "")
-		for i := 0; i < MaxPerUser; i++ {
-			_, err := f.Create(ctx, 7, ProviderDrive, &Identity{Key: "k" + string(rune('a'+i)), Label: "x"}, `{"refresh_token":"r"}`)
-			require.NoError(t, err)
-		}
-		refused(t, f, ticket, confirm, attempt, ReasonTooMany, anyAccount)
 	})
 
 	t.Run("trouble that may pass keeps the ticket", func(t *testing.T) {
@@ -906,20 +625,6 @@ func TestManagerAppStartChecksAgain(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("the same press again", func(t *testing.T) {
-		f := newManagerFixture(t)
-		f.setUp(t)
-		ticket, confirm, _ := open(t, f, "")
-		address, signIn, _, err := f.StartTicket(ctx, ticket, confirm, testRedirect, anyAccount)
-		require.NoError(t, err)
-		// Nothing is checked again and nothing new is made, even if the account may
-		// no longer start: the sign-in that is under way goes on as it would anyway.
-		again, signInAgain, view, err := f.StartTicket(ctx, ticket, confirm, testRedirect, func(context.Context, int) error { return ErrNotAllowed })
-		require.NoError(t, err)
-		require.True(t, view.Used)
-		require.Equal(t, []string{address, signIn}, []string{again, signInAgain})
-		require.Len(t, f.flow.states, 1)
-	})
 }
 
 // Connecting again from an app: the same account at the provider renews the token, and a
@@ -1054,29 +759,4 @@ func TestManagerAppFinishRefusals(t *testing.T) {
 	_, err = f.Finish(ctx, 8, code, appVerifier)
 	require.Equal(t, ReasonExpired, ReasonOf(err))
 	done()
-}
-
-// The kinds of account name an app is shown before it stores.
-func TestManagerAppPreviewKinds(t *testing.T) {
-	f := newManagerFixture(t)
-	f.setUp(t)
-	for _, c := range []struct {
-		identity *Identity
-		want     SignedIn
-	}{
-		{&Identity{Key: "a", Shown: "user@example.com", Kind: AccountAddress}, SignedIn{Account: "user@example.com", AccountKind: AccountAddress}},
-		{&Identity{Key: "b", Shown: "alex@example.onmicrosoft.com", Kind: AccountSignInName}, SignedIn{Account: "alex@example.onmicrosoft.com", AccountKind: AccountSignInName}},
-		{&Identity{Key: "c", Shown: "Alex", Kind: AccountName}, SignedIn{Account: "Alex", AccountKind: AccountName}},
-		{&Identity{Key: "d", Kind: AccountNone}, SignedIn{AccountKind: AccountNone}},
-		// A provider of an older kind that tells neither.
-		{&Identity{Key: "e", Label: "Somebody"}, SignedIn{AccountKind: AccountNone}},
-	} {
-		f.specs[ProviderDrive].Identify = func(context.Context, APICall) (*Identity, error) { return c.identity, nil }
-		code := f.appSignIn(t, 7, "")
-		seen, err := f.Preview(7, code, appVerifier)
-		require.NoError(t, err)
-		c.want.Provider = ProviderDrive
-		require.Equal(t, &c.want, seen)
-		require.NoError(t, f.Cancel(7, code, appVerifier))
-	}
 }

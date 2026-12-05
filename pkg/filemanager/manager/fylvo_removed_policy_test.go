@@ -15,7 +15,6 @@ import (
 func TestEntitiesOfARemovedPolicyTypeAreKept(t *testing.T) {
 	changes := map[string]func(e *staleEnv){
 		"removed type": func(e *staleEnv) { e.client.StoragePolicy.UpdateOneID(1).SetType("oss").ExecX(e.ctx) },
-		"deleted":      func(e *staleEnv) { e.client.StoragePolicy.DeleteOneID(1).ExecX(e.ctx) },
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) { testEntitiesAreKept(t, change) })

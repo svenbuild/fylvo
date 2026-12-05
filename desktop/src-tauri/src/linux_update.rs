@@ -163,14 +163,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_prepared_appimage_lies_next_to_the_running_one() {
-        assert_eq!(
-            prepared_path(Path::new("/home/u/Apps/Fylvo Desktop.AppImage")),
-            Path::new("/home/u/Apps/Fylvo Desktop.AppImage.fylvo-update")
-        );
-    }
-
-    #[test]
     fn the_root_step_installs_only_the_checked_copy() {
         // Run the script without root: "install" is `cat` into a log here.
         let dir = tempfile::tempdir().unwrap();

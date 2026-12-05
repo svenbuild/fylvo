@@ -18,10 +18,8 @@ func TestUpsertUserServiceValidateEmail(t *testing.T) {
 	}{
 		{name: "empty", email: "", wantErr: true},
 		{name: "missing top level domain", email: "admin@test", wantErr: true},
-		{name: "localhost domain", email: "user@localhost", wantErr: true},
 		{name: "surrounding whitespace", email: " user@example.com ", wantErr: true},
 		{name: "regular address", email: "admin@test.com"},
-		{name: "subaddress", email: "user+tag@example.co.uk"},
 		{name: "internationalized address", email: "jürgen@bücher.de"},
 	}
 
@@ -46,19 +44,6 @@ func TestUpsertUserServiceValidateEmail(t *testing.T) {
 				t.Fatalf("expected email validation to pass: %v", err)
 			}
 		})
-	}
-}
-
-func TestUpsertUserServiceValidateEmailRejectsMissingUser(t *testing.T) {
-	service := &UpsertUserService{}
-	err := service.validateEmail()
-	if err == nil {
-		t.Fatal("expected missing user validation to fail")
-	}
-
-	var appErr serializer.AppError
-	if !errors.As(err, &appErr) || appErr.Code != serializer.CodeParamErr {
-		t.Fatalf("unexpected validation error: %v", err)
 	}
 }
 

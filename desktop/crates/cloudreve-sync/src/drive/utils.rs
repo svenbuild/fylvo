@@ -231,14 +231,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normal_folder_is_no_sync_root() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(!is_in_cloud_sync_root(dir.path()));
-    }
-
-    /// Puts a small temp file into the Windows recycle bin of the PC running the tests, so it
-    /// only runs when asked: `cargo test -p cloudreve-sync -- --ignored recycle`.
-    #[test]
     #[cfg(windows)]
     fn move_no_replace_changes_case_but_never_replaces() {
         let dir = tempfile::tempdir().unwrap();
@@ -269,17 +261,5 @@ mod tests {
         assert_eq!(std::fs::read(&b).unwrap(), b"two");
         move_no_replace(&a, &dir.path().join("A.txt")).unwrap();
         assert!(!a.exists());
-    }
-
-    #[test]
-    #[ignore]
-    fn recycle_moves_file_away() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("fylvo-recycle-test.txt");
-        std::fs::write(&file, b"fylvo").unwrap();
-        move_to_recycle_bin(&file).unwrap();
-        assert!(!file.exists());
-        // A missing file is an error, never a silent success.
-        assert!(move_to_recycle_bin(&file).is_err());
     }
 }

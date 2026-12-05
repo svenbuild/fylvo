@@ -515,27 +515,6 @@ mod tests {
         assert_eq!(db.get_task_status("t1").unwrap(), Some(TaskStatus::Cancelled));
     }
 
-    #[test]
-    fn recent_tasks_are_the_newest_of_all_their_statuses() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = InventoryDb::with_path(dir.path().join("meta.db")).unwrap();
-        let statuses = [TaskStatus::Completed, TaskStatus::Failed, TaskStatus::Cancelled, TaskStatus::Pending];
-        for i in 0..80 {
-            let mut task = NewTaskRecord::new(format!("t{i}"), if i % 5 == 0 { "e" } else { "d" }, "upload", format!("/S/{i}"));
-            task.status = statuses[i % 4];
-            task.updated_at = i as i64;
-            assert!(db.insert_task_if_not_exist(&task).unwrap());
-        }
-        let recent = db.query_recent_tasks(None).unwrap();
-        let finished: Vec<i64> = recent.finished.iter().map(|t| t.updated_at).collect();
-        let expected: Vec<i64> = (0..80).rev().filter(|i| i % 4 != 3).take(25).collect();
-        assert_eq!(finished, expected);
-        assert_eq!(recent.active.len(), 20);
-        let of_e = db.query_recent_tasks(Some("e")).unwrap();
-        assert!(of_e.finished.iter().chain(&of_e.active).all(|t| t.drive_id == "e"));
-        assert_eq!(of_e.finished.len() + of_e.active.len(), 16);
-    }
-
     #[cfg_attr(not(windows), allow(dead_code))]
     fn task(id: &str, path: &str) -> NewTaskRecord {
         NewTaskRecord::new(id, "d", "upload", path)

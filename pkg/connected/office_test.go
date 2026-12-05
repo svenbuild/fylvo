@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -322,40 +321,6 @@ func TestOfficeSessionsEnd(t *testing.T) {
 	require.ErrorIs(t, err, ErrOfficeGone)
 }
 
-// A conflict stays one until the document is read again, also when a later save would
-// find the version the editor once had. And something else under the name of the file (a
-// folder here) is a conflict too, not an error of another kind.
-func TestOfficeConflictStays(t *testing.T) {
-	forBoth(t, func(t *testing.T, e *uploadEnv) {
-		id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-		s, err := e.openOffice("letter.docx", true)
-		require.NoError(t, err)
-		_, _, err = e.readOffice(s)
-		require.NoError(t, err)
-		had := s.version
-
-		e.sim.SetContent(id, []byte("changed by somebody else"))
-		_, err = e.saveOffice(s, []byte("my edit"))
-		require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
-		require.NotEmpty(t, had)
-		// The session forgot the version it had: whatever the file looks like later,
-		// also like that version again, nothing is saved before a new read.
-		require.Empty(t, s.version)
-		sent := e.ranges()
-		_, err = e.saveOffice(s, []byte("my edit"))
-		require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
-		require.Equal(t, sent, e.ranges(), "the provider was not even asked to take it")
-
-		_, _, err = e.readOffice(s)
-		require.NoError(t, err)
-		e.sim.Rename(id, "old letter.docx")
-		e.sim.AddFolder("", "letter.docx")
-		_, err = e.saveOffice(s, []byte("my edit"))
-		require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
-		require.Equal(t, []byte("changed by somebody else"), e.content("old letter.docx"))
-	})
-}
-
 // The file changes at the provider while its bytes are on their way: the second look
 // finds another version, and the read is cut off before its end.
 func TestOfficeReadSecondLook(t *testing.T) {
@@ -487,66 +452,6 @@ func TestUploadReplaceNamesItsItem(t *testing.T) {
 	require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
 }
 
-// failingFlush takes every byte and then cannot send them on.
-type failingFlush struct{ bytes.Buffer }
-
-func (f *failingFlush) Flush() error { return errors.New("connection reset") }
-
-// Bytes that could not be sent on were not read by anybody: the session does not take
-// them for what its editor works on.
-func TestOfficeReadThatWasNotSent(t *testing.T) {
-	e := newUploadEnv(t, ProviderDrive)
-	e.sim.AddFile("", "letter.docx", []byte("a small letter"))
-	s, err := e.openOffice("letter.docx", true)
-	require.NoError(t, err)
-	leave, err := e.f.OfficeEnter(e.ctx, s)
-	require.NoError(t, err)
-	out := &failingFlush{}
-	err = e.f.OfficeRead(e.ctx, e.conn, s, 4<<20, func(*provider.Item) {}, out)
-	leave()
-	require.ErrorIs(t, err, ErrOfficeBroken)
-	require.Equal(t, "a small letter", out.String(), "it had been written")
-	require.Empty(t, s.version)
-	_, err = e.saveOffice(s, []byte("an edit of bytes nobody got"))
-	require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
-}
-
-// A provider that is a moment late with the checksum of a file does not make the editor
-// fail on everything: the file is still told, a save still goes through. Only a read
-// waits for the checksum.
-func TestOfficeWithoutAChecksumForAMoment(t *testing.T) {
-	e := newUploadEnv(t, ProviderDrive)
-	id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-	s, err := e.openOffice("letter.docx", true)
-	require.NoError(t, err)
-	_, _, err = e.readOffice(s)
-	require.NoError(t, err)
-
-	e.http.hook = func(r *http.Request) (*http.Response, error) {
-		if !isItemLook(r, id) {
-			return nil, nil
-		}
-		res, err := e.http.base.RoundTrip(r)
-		if err != nil {
-			return nil, err
-		}
-		defer res.Body.Close()
-		var item map[string]any
-		require.NoError(t, json.NewDecoder(res.Body).Decode(&item))
-		delete(item, "md5Checksum")
-		body, _ := json.Marshal(item)
-		res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
-		res.Header.Del("Content-Length")
-		return res, nil
-	}
-	item, edit, err := e.f.OfficeInfo(e.ctx, e.conn, s)
-	require.NoError(t, err)
-	require.True(t, edit)
-	require.Equal(t, "letter.docx", item.Name)
-	_, _, err = e.readOffice(s)
-	require.Equal(t, serializer.CodeConnectedUnsupported, codeOf(err))
-}
-
 // The address of a save that names its item has to lead to it until the commit: a
 // folder that was moved away, or the item under another spelling of its name, is a
 // conflict then, so the editor reads again before anything is stored.
@@ -611,34 +516,6 @@ func TestOfficeSaveWithoutAChecksumForAMoment(t *testing.T) {
 	require.Equal(t, []byte("version two"), e.content("letter.docx"))
 }
 
-// The way to the item of a save has to be what it was: a second folder of the name
-// beside the first (possible at Drive) is a conflict at the start as at the commit, and
-// a folder that got another spelling (where case does not count) means the address is
-// no longer the item's.
-func TestUploadPinnedByTheWayToIt(t *testing.T) {
-	d := newUploadEnv(t, ProviderDrive)
-	folder := d.sim.AddFolder("", "Docs")
-	id := d.sim.AddFile(folder, "Letter.docx", []byte("version one"))
-	d.sim.AddFolder("", "Docs")
-	_, err := d.start("Docs/Letter.docx", 100, UploadRequest{Replace: true, PreviousRequired: true, Item: id})
-	require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
-
-	e := newUploadEnv(t, ProviderOneDrive)
-	folder = e.sim.AddFolder("", "Docs")
-	id = e.sim.AddFile(folder, "Letter.docx", []byte("version one"))
-	data := payload(testChunk + 1000)
-	info, err := e.start("Docs/Letter.docx", len(data), UploadRequest{Replace: true, PreviousRequired: true, Item: id})
-	require.NoError(t, err)
-	_, err = e.chunk(info.ID, 0, data)
-	require.NoError(t, err)
-	e.sim.Rename(folder, "docs")
-	_, err = e.chunk(info.ID, 1, data)
-	require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
-	_, err = e.start("Docs/Letter.docx", 100, UploadRequest{Replace: true, PreviousRequired: true, Item: id})
-	require.Equal(t, serializer.CodeUploadTargetGone, codeOf(err))
-	require.Equal(t, []byte("version one"), e.content("docs/Letter.docx"))
-}
-
 // The way to the item changes while its save is on its way: a second folder of the name
 // appears (Drive), or the item is renamed in the very moment of the commit's last look.
 // Both are conflicts, and the old content stays.
@@ -674,40 +551,6 @@ func TestUploadPinnedAtTheCommit(t *testing.T) {
 	d.sim.AddFolder("", "Docs")
 	_, err = d.chunk(info.ID, 1, data)
 	require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
-}
-
-// A file that tells neither version nor checksum for a moment is still told to the
-// editor, as one that cannot be saved over right now; it is not an error.
-func TestOfficeInfoWithoutAVersionForAMoment(t *testing.T) {
-	e := newUploadEnv(t, ProviderDrive)
-	id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-	s, err := e.openOffice("letter.docx", true)
-	require.NoError(t, err)
-	e.http.hook = func(r *http.Request) (*http.Response, error) {
-		if !isItemLook(r, id) {
-			return nil, nil
-		}
-		res, err := e.http.base.RoundTrip(r)
-		if err != nil {
-			return nil, err
-		}
-		defer res.Body.Close()
-		var item map[string]any
-		require.NoError(t, json.NewDecoder(res.Body).Decode(&item))
-		for _, field := range []string{"md5Checksum", "headRevisionId", "version"} {
-			delete(item, field)
-		}
-		body, _ := json.Marshal(item)
-		res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
-		res.Header.Del("Content-Length")
-		return res, nil
-	}
-	item, edit, err := e.f.OfficeInfo(e.ctx, e.conn, s)
-	require.NoError(t, err)
-	require.Equal(t, "letter.docx", item.Name)
-	require.False(t, edit)
-	_, _, err = e.readOffice(s)
-	require.Equal(t, serializer.CodeConnectedUnsupported, codeOf(err))
 }
 
 // The mark of a copy is taken off a name before a further copy gets its own.

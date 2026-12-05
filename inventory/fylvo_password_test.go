@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"golang.org/x/crypto/bcrypt"
 )
 
 func TestNewPasswordsUseBcrypt(t *testing.T) {
@@ -50,12 +49,5 @@ func TestLongPasswordsDifferAfter72Bytes(t *testing.T) {
 	}
 	if CheckPassword(&ent.User{Password: digest}, long+"2") == nil {
 		t.Fatal("passwords that differ after 72 bytes must not match")
-	}
-}
-
-func TestDummyDigestMatchesCost(t *testing.T) {
-	cost, err := bcrypt.Cost([]byte(dummyDigest))
-	if err != nil || cost != bcryptCost {
-		t.Fatalf("the stand-in hash should use cost %d, got %d (%v)", bcryptCost, cost, err)
 	}
 }

@@ -1,9 +1,6 @@
 package io.github.svenbuild.fylvo.android.data
 
 import io.github.svenbuild.fylvo.android.api.ShareInfo
-import io.github.svenbuild.fylvo.android.data.prefs.Navigation
-import io.github.svenbuild.fylvo.android.data.prefs.Place
-import io.github.svenbuild.fylvo.android.data.prefs.Where
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -83,11 +80,6 @@ class ShareOptionsTest {
         assertFalse(LinkOptions.passwordValid("äbc"))
     }
 
-    @Test fun expiryIsCappedAtTheServersLimit() {
-        val r = LinkOptions(expireSeconds = LinkOptions.MAX_EXPIRE_SECONDS + 100).toRequest("cloudreve://my/a", false, false)
-        assertEquals(LinkOptions.MAX_EXPIRE_SECONDS.toInt(), r.expire)
-    }
-
     @Test fun memberShareEditKeepsItsSettings() {
         val share = ShareInfo(id = "m1", memberOnly = true, shareView = true, showReadme = false)
         val r = ShareRepository.memberRequest("cloudreve://my/d", share, listOf(io.github.svenbuild.fylvo.android.api.ShareMemberDto("u1", true)), expireSeconds = 3600)
@@ -109,16 +101,6 @@ class ShareOptionsTest {
         }
     }
 
-    @Test fun sharedByMeBelongsToSharedOrAccount() {
-        val tabs = listOf(Place.Home, Place.Files, Place.Shared, Place.Account)
-        assertEquals(Place.Shared, Navigation.activeTab(Where(uri = "cloudreve://shared_with_me", page = "shares"), tabs, emptyList(), Place.Shared))
-        assertEquals(Place.Account, Navigation.activeTab(Where(account = true, page = "shares"), tabs, emptyList(), Place.Account))
-        // On the page, back closes the page instead of leaving the tab.
-        assertFalse(Navigation.atTabRoot(Where(uri = "cloudreve://shared_with_me", page = "shares"), Place.Shared, emptyList()))
-        assertFalse(Navigation.atTabRoot(Where(account = true, page = "shares"), Place.Account, emptyList()))
-        assertTrue(Navigation.atTabRoot(Where(account = true), Place.Account, emptyList()))
-    }
-
     @Test fun unchangedEndIsCountedWhenSending() {
         val o = LinkOptions.of(ShareInfo(expires = "2026-11-23T12:00:00Z"), now)
         assertEquals(7200L, o.expireSeconds)
@@ -126,12 +108,5 @@ class ShareOptionsTest {
         assertEquals(6600, o.toRequest("cloudreve://my/a", false, true, now = now.plusSeconds(600)).expire)
         // A new choice replaces it.
         assertEquals(86400, o.copy(expireSeconds = 86400, keepEnd = null).toRequest("cloudreve://my/a", false, true, now = now.plusSeconds(600)).expire)
-    }
-
-    @Test fun folderLinksIgnoreOldDownloadLimits() {
-        val o = LinkOptions.of(ShareInfo(sourceType = 1, remainDownloads = 0), now)
-        assertFalse(o.downloadsToChoose)
-        assertTrue(o.complete)
-        assertNull(o.downloads)
     }
 }

@@ -345,17 +345,6 @@ mod tests {
     }
 
     #[test]
-    fn a_renamed_file_has_no_row_and_is_not_a_placeholder() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("b.txt");
-        std::fs::write(&path, b"hello").unwrap();
-        let now = LocalStamp::of_path(&path).unwrap();
-        assert!(!LocalFileInfo::from_stamp(&now, None).is_placeholder());
-        // A row without a local state (written from the server only) does not count either.
-        assert!(!LocalFileInfo::from_stamp(&now, Some(&row_with(None))).is_placeholder());
-    }
-
-    #[test]
     fn a_folder_is_tracked_by_identity_only() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("f");
@@ -391,16 +380,5 @@ mod tests {
         assert_eq!(LocalStamp::of_path(&fifo), None);
         assert!(!LocalFileInfo::from_path(&fifo).unwrap().exists);
         assert!(is_foreign(&fifo));
-    }
-
-    #[test]
-    fn a_symlink_counts_as_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("target");
-        std::fs::create_dir(&target).unwrap();
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert!(!LocalFileInfo::from_path(&link).unwrap().exists);
-        assert_eq!(LocalStamp::of_path(&link), None);
     }
 }

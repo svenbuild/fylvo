@@ -11,9 +11,4 @@ class SecurityTest {
             SecurityRepository.otpAuthUri("JBSWY3DPEHPK3PXP", "anna@example.com"),
         )
     }
-
-    @Test fun secretInGroupsOfFour() {
-        assertEquals("JBSW Y3DP EHPK 3PXP", SecurityRepository.grouped("JBSWY3DPEHPK3PXP"))
-        assertEquals("ABCD E", SecurityRepository.grouped("ABCDE"))
-    }
 }

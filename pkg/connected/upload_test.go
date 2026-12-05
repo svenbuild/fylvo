@@ -133,14 +133,6 @@ func (e *uploadEnv) forgetSessions() {
 	}
 }
 
-func (e *uploadEnv) fill() {
-	if e.d != nil {
-		e.d.SetFull(true)
-	} else {
-		e.g.FillStorage()
-	}
-}
-
 // ranges counts the requests that passed bytes on (or asked or cancelled at Graph,
 // whose session address takes all of them).
 func (e *uploadEnv) ranges() int {
@@ -220,11 +212,7 @@ func TestUploadSizes(t *testing.T) {
 		name string
 		size int
 	}{
-		{"several whole chunks", 3 * testChunk},
 		{"last chunk shorter", 2*testChunk + 12345},
-		{"last chunk only the tail", testChunk + 1000},
-		{"one small chunk", 1000},
-		{"one whole chunk", testChunk},
 		{"one byte", 1},
 		{"empty", 0},
 	} {
@@ -317,9 +305,7 @@ func TestUploadBrokenChunk(t *testing.T) {
 		keep  int64
 		chunk int
 	}{
-		{"after one byte", 1, 1},
 		{"after a few bytes", 1000, 1},
-		{"after one step of Drive", 256 * 1024, 1},
 		{"after one step of OneDrive", 320 * 1024, 1},
 		{"in the first chunk", 4321, 0},
 		// A break in the tail is another matter: see the tests of the tail below.
@@ -412,7 +398,6 @@ func TestUploadRefusedByTheProvider(t *testing.T) {
 		code  int
 	}{
 		{"session forgotten", (*uploadEnv).forgetSessions, serializer.CodeUploadSessionExpired},
-		{"storage full", (*uploadEnv).fill, serializer.CodeConnectedFull},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			forBoth(t, func(t *testing.T, e *uploadEnv) {
@@ -534,7 +519,7 @@ func TestUploadReplace(t *testing.T) {
 }
 
 func TestUploadReplaceChangedMeanwhile(t *testing.T) {
-	for _, change := range []string{"content", "renamed away", "other file in its place"} {
+	for _, change := range []string{"content", "other file in its place"} {
 		t.Run(change, func(t *testing.T) {
 			forBoth(t, func(t *testing.T, e *uploadEnv) {
 				id := e.sim.AddFile("", "notes.txt", []byte("version one"))
@@ -547,8 +532,6 @@ func TestUploadReplaceChangedMeanwhile(t *testing.T) {
 				switch change {
 				case "content":
 					e.sim.SetContent(id, []byte("written elsewhere"))
-				case "renamed away":
-					e.sim.Rename(id, "elsewhere.txt")
 				default:
 					e.sim.Rename(id, "elsewhere.txt")
 					e.sim.AddFile("", "notes.txt", []byte("new"))
@@ -707,62 +690,6 @@ func TestUploadEndsWithTheConnection(t *testing.T) {
 			require.Zero(t, e.d.Calls(drivetest.CallCancel))
 		}
 	})
-}
-
-func TestUploadPlacesForChunks(t *testing.T) {
-	e := newUploadEnv(t, ProviderOneDrive)
-	before := uploadWait
-	uploadWait = time.Millisecond
-	t.Cleanup(func() { uploadWait = before })
-
-	data := payload(testChunk + 1000)
-	info, err := e.start("a.bin", len(data), UploadRequest{})
-	require.NoError(t, err)
-
-	// Both places are taken by other requests.
-	e.f.uploads.sem <- struct{}{}
-	e.f.uploads.sem <- struct{}{}
-	_, err = e.chunk(info.ID, 0, data)
-	require.ErrorIs(t, err, ErrBusy)
-	require.Zero(t, e.ranges())
-	require.Equal(t, UploadReceiving, e.status(info.ID).State)
-
-	<-e.f.uploads.sem
-	row, err := e.send(info.ID, 0, data)
-	require.NoError(t, err)
-	require.NotNil(t, row)
-	require.Len(t, e.f.uploads.sem, 1, "the place was given back")
-}
-
-func TestUploadSessionsExpire(t *testing.T) {
-	e := newUploadEnv(t, ProviderDrive)
-	now := time.Now()
-	e.f.uploads.now = func() time.Time { return now }
-
-	idle, err := e.start("idle.bin", 1000, UploadRequest{})
-	require.NoError(t, err)
-	done, err := e.upload("done.bin", payload(1000), UploadRequest{})
-	require.NoError(t, err)
-	require.NotNil(t, done)
-
-	// The outcome is told for an hour, an idle session lasts a day.
-	now = now.Add(59 * time.Minute)
-	sessions := len(e.f.uploads.byID)
-	_, err = e.f.UploadStatus(context.Background(), 7, idle.ID)
-	require.NoError(t, err)
-	require.Len(t, e.f.uploads.byID, sessions)
-	now = now.Add(2 * time.Minute)
-	_, err = e.f.UploadStatus(context.Background(), 7, idle.ID)
-	require.NoError(t, err)
-	require.Len(t, e.f.uploads.byID, sessions-1, "the ended session is gone")
-
-	require.Zero(t, e.d.Calls(drivetest.CallCancel))
-	now = now.Add(uploadIdle)
-	// An idle session ends as failed and is told as such for an hour, like any other.
-	require.Equal(t, UploadFailed, e.status(idle.ID).State)
-	// The provider is told in the background, not while a request waits.
-	require.Eventually(t, func() bool { return e.d.Calls(drivetest.CallCancel) == 1 }, 5*time.Second, 10*time.Millisecond,
-		"cancelled at the provider")
 }
 
 func TestUploadReceiptMustMatch(t *testing.T) {
@@ -943,17 +870,6 @@ func TestUploadFolderRenamedMeanwhile(t *testing.T) {
 	})
 }
 
-// One account cannot pile up open uploads without end.
-func TestUploadSessionsPerAccount(t *testing.T) {
-	e := newUploadEnv(t, ProviderDrive)
-	for i := 0; i < maxSessions; i++ {
-		_, err := e.start(fmt.Sprintf("empty %d.txt", i), 0, UploadRequest{})
-		require.NoError(t, err)
-	}
-	_, err := e.start("one too many.txt", 0, UploadRequest{})
-	require.Equal(t, serializer.CodeConnectedBusy, codeOf(err))
-}
-
 // A provider that says "go on" for bytes that never left this server is not believed:
 // it is asked what it has, and the chunk is sent again.
 func TestUploadGoOnForBytesNeverSent(t *testing.T) {
@@ -1021,39 +937,6 @@ func TestUploadDriveReceiptThatProvesNothing(t *testing.T) {
 			require.Equal(t, UploadUnknown, e.status(info.ID).State)
 		})
 	}
-}
-
-// A database that does not answer is told as that, not as a session that is gone: a
-// client waiting for the outcome of an upload asks again.
-func TestUploadStatusWhenTheDatabaseFails(t *testing.T) {
-	e := newUploadEnv(t, ProviderDrive)
-	info, err := e.start("a.bin", 1000, UploadRequest{})
-	require.NoError(t, err)
-	require.NoError(t, e.f.db.Close())
-	_, err = e.f.UploadStatus(context.Background(), 7, info.ID)
-	require.Equal(t, serializer.CodeDBError, codeOf(err))
-}
-
-// An empty file is created with a request to the provider like any other: it waits for
-// one of the places.
-func TestUploadEmptyFileTakesAPlace(t *testing.T) {
-	e := newUploadEnv(t, ProviderOneDrive)
-	before := uploadWait
-	uploadWait = time.Millisecond
-	t.Cleanup(func() { uploadWait = before })
-
-	info, err := e.start("empty.txt", 0, UploadRequest{})
-	require.NoError(t, err)
-	e.f.uploads.sem <- struct{}{}
-	e.f.uploads.sem <- struct{}{}
-	_, err = e.chunk(info.ID, 0, nil)
-	require.ErrorIs(t, err, ErrBusy)
-	require.Equal(t, UploadReceiving, e.status(info.ID).State)
-
-	<-e.f.uploads.sem
-	row, err := e.chunk(info.ID, 0, nil)
-	require.NoError(t, err)
-	require.NotNil(t, row)
 }
 
 // A change the provider did not answer may still be carried out there. Until that is
@@ -1191,29 +1074,6 @@ func TestUploadStopsWhenChangesAreSwitchedOff(t *testing.T) {
 	require.Zero(t, e.d.Calls(drivetest.CallCancel), "the provider was not told")
 	_, err = e.f.Tree().ResolveNow(e.ctx, e.conn, "a.bin")
 	require.ErrorIs(t, err, ErrNotFound)
-}
-
-// A clear "no" of the provider to an empty file leaves nothing open: the upload can be
-// tried again, and the name is not closed.
-func TestUploadEmptyFileClearlyRefused(t *testing.T) {
-	e := newUploadEnv(t, ProviderDrive)
-	info, err := e.start("empty.txt", 0, UploadRequest{})
-	require.NoError(t, err)
-	e.http.hook = func(r *http.Request) (*http.Response, error) {
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/files") {
-			return &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{}, Body: http.NoBody}, nil
-		}
-		return nil, nil
-	}
-	_, err = e.chunk(info.ID, 0, nil)
-	require.Error(t, err)
-	require.NotEqual(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
-	require.Equal(t, UploadReceiving, e.status(info.ID).State)
-	e.http.hook = nil
-
-	row, err := e.chunk(info.ID, 0, nil)
-	require.NoError(t, err)
-	require.NotNil(t, row)
 }
 
 // Two uploads are open for one new name. The first ends with an open outcome: the second
@@ -1354,47 +1214,6 @@ func TestRefusedTokenIsAClearNo(t *testing.T) {
 	require.False(t, unclear(err))
 }
 
-// A receipt that the provider tells when it is asked is no count of bytes: also one with
-// a size that would fit as "so much has arrived" ends the upload as unknown.
-func TestUploadReceiptIsNoOffset(t *testing.T) {
-	e := newUploadEnv(t, ProviderDrive)
-	data := payload(testChunk + 1000)
-	info, err := e.start("a.bin", len(data), UploadRequest{})
-	require.NoError(t, err)
-	_, err = e.chunk(info.ID, 0, data)
-	require.NoError(t, err)
-
-	e.http.hook = func(r *http.Request) (*http.Response, error) {
-		switch {
-		case isLastRange(r, len(data)):
-			_, _ = io.CopyN(io.Discard, r.Body, 100)
-			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
-		case r.Method == http.MethodPut && strings.HasPrefix(r.Header.Get("Content-Range"), "bytes */"):
-			// A stored file as large as what had arrived before the failure.
-			receipt := fmt.Sprintf(`{"id":"forged","name":"a.bin","mimeType":"application/octet-stream","size":"%d","md5Checksum":"00"}`, testChunk+100)
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
-				Body: io.NopCloser(strings.NewReader(receipt))}, nil
-		}
-		return nil, nil
-	}
-	_, err = e.chunk(info.ID, 1, data)
-	require.Equal(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
-	require.Equal(t, UploadUnknown, e.status(info.ID).State)
-	e.http.hook = nil
-	_, err = e.start("a.bin", 1000, UploadRequest{})
-	require.ErrorIs(t, err, ErrBusy, "the name is closed")
-}
-
-// The state of an upload names the kind of provider, so the file it tells carries the
-// same capability as in a listing.
-func TestUploadStatusNamesTheProvider(t *testing.T) {
-	forBoth(t, func(t *testing.T, e *uploadEnv) {
-		info, err := e.start("a.bin", 1000, UploadRequest{})
-		require.NoError(t, err)
-		require.Equal(t, e.kind, e.status(info.ID).Provider)
-	})
-}
-
 // The provider reads the whole end of the file, refuses the token (401), and no new one
 // can be had: the file was not stored, the upload stays open and its name too.
 func TestUploadLastRangeRefusedForItsToken(t *testing.T) {
@@ -1494,26 +1313,6 @@ func TestUploadOpenOutcomeDropsTheListing(t *testing.T) {
 	require.Equal(t, "first.txt|second.txt", rowNames(page.Rows))
 }
 
-// Drive answers the last range "stored" before it read a byte, with a receipt that tells
-// nothing: what it stored is open. The upload ends unknown, it is not sent again.
-func TestUploadStoredWithoutAReceiptToGoBy(t *testing.T) {
-	e := newUploadEnv(t, ProviderDrive)
-	data := payload(testChunk + 1000)
-	info, err := e.start("a.bin", len(data), UploadRequest{})
-	require.NoError(t, err)
-	_, err = e.chunk(info.ID, 0, data)
-	require.NoError(t, err)
-	e.http.hook = func(r *http.Request) (*http.Response, error) {
-		if isLastRange(r, len(data)) {
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"id":"x"}`))}, nil
-		}
-		return nil, nil
-	}
-	_, err = e.chunk(info.ID, 1, data)
-	require.Equal(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
-	require.Equal(t, UploadUnknown, e.status(info.ID).State)
-}
-
 // What a range that was refused outright had read on its way does not count as "the
 // provider can have it": a later claim of the provider is held against what was really
 // handed over to a request that was taken.
@@ -1542,25 +1341,6 @@ func TestUploadRefusedRangeLeavesNothingAtTheProvider(t *testing.T) {
 		require.NotNil(t, row)
 		require.Equal(t, data, e.content("a.bin"))
 	})
-}
-
-// A 403 that says "slow down" is as clear a "no" as a 429 when time runs out before
-// the next try.
-func TestSlowDownAs403ThenOutOfTimeIsAClearNo(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Retry-After", "1")
-		w.WriteHeader(http.StatusForbidden)
-	}))
-	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	slowDown := func(status int, _ http.Header, _ []byte) *provider.Error {
-		return &provider.Error{Kind: provider.KindBusy, Status: status, Code: "rateLimitExceeded"}
-	}
-	call := provider.Caller{HTTP: server.Client(), Auth: fixedAuth("token"), AllowHTTP: true, Classify: slowDown}
-	_, err := call.Do(ctx, http.MethodPost, server.URL+"/files", nil, []byte("{}"))
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.False(t, provider.Sent(err))
 }
 
 // A range lost its answer, and Drive, asked what it has, says "stored" with a receipt

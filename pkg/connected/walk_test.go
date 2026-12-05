@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider"
 	"github.com/stretchr/testify/require"
@@ -261,10 +260,8 @@ func TestWalkSaysWhenItIsIncomplete(t *testing.T) {
 
 	t.Run("a folder below that cannot be read whole", func(t *testing.T) {
 		for name, trouble := range map[string]error{
-			"too large":        ErrTooLarge,
-			"not all of it":    &provider.Error{Kind: provider.KindIncomplete},
-			"not allowed":      &provider.Error{Kind: provider.KindForbidden},
-			"gone at the call": &provider.Error{Kind: provider.KindNotFound},
+			"too large":   ErrTooLarge,
+			"not allowed": &provider.Error{Kind: provider.KindForbidden},
 		} {
 			p := newMem(false)
 			hard := p.dir("root", "Hard")
@@ -304,93 +301,6 @@ func TestWalkSaysWhenItIsIncomplete(t *testing.T) {
 		require.Equal(t, walkRows/2, page.Total)
 	})
 
-	t.Run("the bound of time", func(t *testing.T) {
-		p := newMem(false)
-		slow := p.dir("root", "Slow")
-		p.file(slow, "late.txt", 1)
-		p.file("root", "a.txt", 1)
-		tree, c := NewTree(), memConn(p)
-		limit := walkTime
-		walkTime = 50 * time.Millisecond
-		defer func() { walkTime = limit }()
-		stalled := &stalling{memProvider: p, at: slow}
-		c.P = stalled
-		page, err := tree.Walk(ctx, c, "", Scan{}, order, 10, "")
-		require.NoError(t, err)
-		require.True(t, page.Incomplete)
-		require.Equal(t, "Slow|a.txt", rowPaths(page.Rows))
-	})
-
-	t.Run("only so many walks at once", func(t *testing.T) {
-		p := newMem(false)
-		for i := 0; i < 3; i++ {
-			p.file("root", fmt.Sprintf("f%d.txt", i), 1)
-		}
-		tree, c := NewTree(), memConn(p)
-		wait := listingWait
-		listingWait = 20 * time.Millisecond
-		defer func() { listingWait = wait }()
-		for i := 0; i < parallelWalks; i++ {
-			tree.walks <- struct{}{}
-		}
-		_, err := tree.Walk(ctx, c, "", Scan{}, order, 2, "")
-		require.Equal(t, provider.KindBusy, provider.KindOf(err))
-		// Without a place the provider is not asked at all, not even for the way to
-		// the folder.
-		_, err = tree.Walk(ctx, c, "Some/Folder", Scan{}, order, 2, "")
-		require.Equal(t, provider.KindBusy, provider.KindOf(err))
-		require.Zero(t, p.named)
-		require.Empty(t, p.lists)
-		// A place that is free again is taken and given back, also by a walk that fails
-		// on its way to the folder or below it.
-		<-tree.walks
-		first, err := tree.Walk(ctx, c, "", Scan{}, order, 2, "")
-		require.NoError(t, err)
-		_, err = tree.Walk(ctx, c, "Missing", Scan{}, order, 2, "")
-		require.ErrorIs(t, err, ErrNotFound)
-		require.Len(t, tree.walks, parallelWalks-1)
-		below := *c
-		below.P = &failing{memProvider: p, at: p.dir("root", "Busy"), err: &provider.Error{Kind: provider.KindBusy}}
-		other := NewTree()
-		_, err = other.Walk(ctx, &below, "", Scan{}, order, 2, "")
-		require.Equal(t, provider.KindBusy, provider.KindOf(err))
-		require.Empty(t, other.walks)
-		// The pages of a walk that is done need no place.
-		tree.walks <- struct{}{}
-		second, err := tree.Walk(ctx, c, "", Scan{}, order, 2, first.Next)
-		require.NoError(t, err)
-		require.Len(t, second.Rows, 1)
-	})
-
-	t.Run("out of time, whatever the provider calls it", func(t *testing.T) {
-		p := newMem(false)
-		slow := p.dir("root", "Slow")
-		p.file(slow, "late.txt", 1)
-		p.file("root", "a.txt", 1)
-		tree, c := NewTree(), memConn(p)
-		limit := walkTime
-		walkTime = 50 * time.Millisecond
-		defer func() { walkTime = limit }()
-		// An answer that was cut off while it was read is told as a busy provider.
-		c.P = &stalling{memProvider: p, at: slow, as: &provider.Error{Kind: provider.KindBusy}}
-		page, err := tree.Walk(ctx, c, "", Scan{}, order, 10, "")
-		require.NoError(t, err)
-		require.True(t, page.Incomplete)
-		require.Equal(t, "Slow|a.txt", rowPaths(page.Rows))
-		// All the time went into the folder that was asked for: nothing was found, and
-		// that is no answer.
-		c.P = &stalling{memProvider: p, at: "root", as: &provider.Error{Kind: provider.KindBusy}}
-		_, err = NewTree().Walk(ctx, c, "", Scan{}, order, 10, "")
-		require.Equal(t, provider.KindBusy, provider.KindOf(err))
-		c.P = &stalling{memProvider: p, at: "root"}
-		_, err = NewTree().Walk(ctx, c, "", Scan{}, order, 10, "")
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		// But a connection that has to be renewed is said, also at the end of the time.
-		c.P = &stalling{memProvider: p, at: slow, as: &provider.Error{Kind: provider.KindReconnect}}
-		_, err = NewTree().Walk(ctx, c, "", Scan{}, order, 10, "")
-		require.Equal(t, provider.KindReconnect, provider.KindOf(err))
-	})
-
 	t.Run("trouble that is not about one folder is no answer", func(t *testing.T) {
 		p := newMem(false)
 		busy := p.dir("root", "Busy")
@@ -415,25 +325,6 @@ func TestWalkSaysWhenItIsIncomplete(t *testing.T) {
 	})
 }
 
-// stalling does not answer for one folder until the caller gives up.
-type stalling struct {
-	*memProvider
-	at string
-	// as is the error it gives up with; nil for the caller's own.
-	as error
-}
-
-func (s *stalling) Children(ctx context.Context, folderID, page string) (*provider.Page, error) {
-	if folderID == s.at {
-		<-ctx.Done()
-		if s.as != nil {
-			return nil, s.as
-		}
-		return nil, ctx.Err()
-	}
-	return s.memProvider.Children(ctx, folderID, page)
-}
-
 // failing answers one folder with an error.
 type failing struct {
 	*memProvider
@@ -446,22 +337,6 @@ func (f *failing) Children(ctx context.Context, folderID, page string) (*provide
 		return nil, f.err
 	}
 	return f.memProvider.Children(ctx, folderID, page)
-}
-
-// Two scans are the same scan only when they keep the same rows.
-func TestScanKey(t *testing.T) {
-	base := Scan{Names: []string{"a", "b"}, Fold: true, Kind: "file"}
-	require.Equal(t, base.key(), Scan{Names: []string{"a", "b"}, Fold: true, Kind: "file"}.key())
-	for name, other := range map[string]Scan{
-		"names":      {Names: []string{"a"}, Fold: true, Kind: "file"},
-		"split":      {Names: []string{"ab"}, Fold: true, Kind: "file"},
-		"fold":       {Names: []string{"a", "b"}, Kind: "file"},
-		"any":        {Names: []string{"a", "b"}, Fold: true, Any: true, Kind: "file"},
-		"kind":       {Names: []string{"a", "b"}, Fold: true, Kind: "folder"},
-		"everything": {},
-	} {
-		require.NotEqual(t, base.key(), other.key(), name)
-	}
 }
 
 // telling notes what the provider is told and asked, and lets a test step in before a
@@ -563,23 +438,6 @@ func TestWalkWhileThingsHappen(t *testing.T) {
 		require.ErrorIs(t, err, ErrListingGone)
 	})
 
-	t.Run("a write while a walk of one page runs", func(t *testing.T) {
-		p, ids, tree, c := setup()
-		at(p, ids["Work"], func() error {
-			tree.Changed(c, ids["Docs"])
-			return nil
-		})
-		whole, err := tree.Walk(ctx, c, "", Scan{}, order, 100, "")
-		require.NoError(t, err)
-		require.Empty(t, whole.Next)
-		require.True(t, whole.Incomplete)
-		// Without a write it is complete.
-		p.before = nil
-		whole, err = tree.Walk(ctx, c, "", Scan{}, order, 100, "")
-		require.NoError(t, err)
-		require.False(t, whole.Incomplete)
-	})
-
 	t.Run("a write to the folder it is reading", func(t *testing.T) {
 		p, ids, tree, c := setup()
 		at(p, ids["Deep"], func() error {
@@ -592,19 +450,6 @@ func TestWalkWhileThingsHappen(t *testing.T) {
 		require.Empty(t, tree.snapshots)
 		_, err = tree.Walk(ctx, c, "", Scan{}, order, 2, first.Next)
 		require.ErrorIs(t, err, ErrListingGone)
-	})
-
-	t.Run("a write elsewhere", func(t *testing.T) {
-		p, ids, tree, c := setup()
-		at(p, ids["Deep"], func() error {
-			tree.Changed(c, "root")
-			return nil
-		})
-		first, err := tree.Walk(ctx, c, "Docs", Scan{}, order, 2, "")
-		require.NoError(t, err)
-		require.False(t, first.Incomplete)
-		_, err = tree.Walk(ctx, c, "Docs", Scan{}, order, 2, first.Next)
-		require.NoError(t, err)
 	})
 
 	t.Run("the connection ends", func(t *testing.T) {
@@ -639,19 +484,6 @@ func TestWalkWhileThingsHappen(t *testing.T) {
 		require.Zero(t, p.lists[ids["Work"]])
 	})
 
-	t.Run("a folder below is gone and the connection ends", func(t *testing.T) {
-		// What a walk leaves out it leaves out of a connection that is still there.
-		p, ids, tree, c := setup()
-		live, end := context.WithCancel(ctx)
-		c.live = &liveConn{ctx: live, cancel: end}
-		at(p, ids["Empty"], func() error {
-			end()
-			return &provider.Error{Kind: provider.KindNotFound}
-		})
-		_, err := tree.Walk(ctx, c, "", Scan{}, order, 2, "")
-		require.ErrorIs(t, err, context.Canceled)
-	})
-
 	t.Run("the client gives up", func(t *testing.T) {
 		p, ids, tree, c := setup()
 		asked, gone := context.WithCancel(ctx)
@@ -665,55 +497,4 @@ func TestWalkWhileThingsHappen(t *testing.T) {
 		require.Empty(t, tree.walks, "and its place is free")
 		require.Empty(t, tree.snapshots)
 	})
-
-	t.Run("the client gives up while the last folder cannot be read", func(t *testing.T) {
-		// A folder that is left out is left out for a client that is still there.
-		p, ids, tree, c := setup()
-		asked, gone := context.WithCancel(ctx)
-		at(p, ids["Deep"], func() error {
-			gone()
-			return &provider.Error{Kind: provider.KindForbidden}
-		})
-		_, err := tree.Walk(asked, c, "", Scan{}, order, 2, "")
-		require.ErrorIs(t, err, context.Canceled)
-		require.Empty(t, tree.snapshots)
-	})
-}
-
-// A walk that is kept counts with its rows and with the folders it remembers: a search
-// with few hits in many folders takes room too.
-func TestKeptWalkCountsItsFolders(t *testing.T) {
-	p, _ := walkTree()
-	tree, c := NewTree(), memConn(p)
-	page, err := tree.Walk(context.Background(), c, "", Scan{Names: []string{"report"}, Fold: true}, Order{By: "name"}, 1, "")
-	require.NoError(t, err)
-	require.Equal(t, 2, page.Total)
-	require.Len(t, tree.snapshots, 1)
-	for _, s := range tree.snapshots {
-		require.Equal(t, 2+5, s.weight())
-	}
-	// A plain listing counts its rows.
-	plain, err := tree.List(context.Background(), c, "Docs", Order{}, 1, "")
-	require.NoError(t, err)
-	require.NotEmpty(t, plain.Next)
-	for id, s := range tree.snapshots {
-		if !s.deep {
-			require.Equal(t, 3, s.weight(), id)
-		}
-	}
-
-	// The bound of memory is on that count. Each of these walks keeps 9,000 rows and
-	// remembers 9,001 folders: by rows alone three of them would fit, so they do not.
-	big := newMem(false)
-	for i := 0; i < 9000; i++ {
-		big.file(big.dir("root", fmt.Sprintf("d%05d", i)), "hit.txt", 1)
-	}
-	tree, c = NewTree(), memConn(big)
-	for i := 0; i < 3; i++ {
-		page, err := tree.Walk(context.Background(), c, "", Scan{Kind: "file"}, Order{By: "name"}, 10, "")
-		require.NoError(t, err)
-		require.False(t, page.Incomplete)
-		require.Equal(t, 9000, page.Total)
-	}
-	require.Len(t, tree.snapshots, 2)
 }

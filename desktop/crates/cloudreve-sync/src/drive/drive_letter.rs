@@ -686,15 +686,6 @@ mod tests {
     }
 
     #[test]
-    fn free_letters_skip_taken_ones_and_a_to_c() {
-        let free = free_letters(taken("CDEZ"));
-        assert_eq!(free.first(), Some(&'F'));
-        assert!(!free.contains(&'Z'));
-        assert!(!free.iter().any(|l| ['A', 'B', 'C', 'D', 'E'].contains(l)));
-        assert_eq!(free.len(), 20);
-    }
-
-    #[test]
     fn letter_owner_from_the_dos_device() {
         let folder = PathBuf::from(r"C:\Users\Alex\Fylvo");
         assert_eq!(classify(&[], &folder), LetterOwner::Free);

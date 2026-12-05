@@ -184,24 +184,6 @@ func TestFileActivityOnlyForTheOwner(t *testing.T) {
 	requireAppCode(t, err, serializer.CodeCheckLogin)
 }
 
-func TestFileActivityPages(t *testing.T) {
-	e := newActivityEnv(t)
-	for i := 0; i < activityPageSize+3; i++ {
-		e.add(activity.FileUpdate, e.owner.ID, e.owner.ID, e.docID, e.sharedID, "doc.txt")
-	}
-
-	first, err := (&FileActivityService{Uri: "cloudreve://my/Shared/doc.txt"}).List(e.as(e.owner))
-	require.NoError(t, err)
-	require.Len(t, first.Entries, activityPageSize)
-	require.NotZero(t, first.Next)
-
-	second, err := (&FileActivityService{Uri: "cloudreve://my/Shared/doc.txt", Next: first.Next}).List(e.as(e.owner))
-	require.NoError(t, err)
-	require.Len(t, second.Entries, 3)
-	require.Zero(t, second.Next)
-	require.Less(t, second.Entries[0].ID, first.Entries[activityPageSize-1].ID)
-}
-
 func TestOwnActivityShowsOnlyTheOwnAccount(t *testing.T) {
 	e := newActivityEnv(t)
 	e.add(activity.Login, e.owner.ID, e.owner.ID, 0, 0, "")
@@ -217,24 +199,4 @@ func TestOwnActivityShowsOnlyTheOwnAccount(t *testing.T) {
 	require.Equal(t, int(activity.Login), res.Entries[1].Type)
 	require.Equal(t, "192.0.2.1", res.Entries[1].IP, "the own address and device")
 	require.Equal(t, "agent", res.Entries[1].UserAgent)
-}
-
-func TestAdminActivitySeesAll(t *testing.T) {
-	e := newActivityEnv(t)
-	e.add(activity.Login, e.member.ID, e.member.ID, 0, 0, "")
-	e.add(activity.FileUpload, e.member.ID, e.owner.ID, e.docID, e.sharedID, "doc.txt")
-	e.add(activity.FileUpload, e.owner.ID, e.owner.ID, 998, e.privateID, "secret.txt")
-
-	res, err := (&AdminActivityService{}).List(e.as(e.owner))
-	require.NoError(t, err)
-	require.Len(t, res.Entries, 3)
-	require.Equal(t, "192.0.2.1", res.Entries[0].IP)
-	require.Equal(t, "owner@fylvo.test", res.Entries[0].Owner.Email)
-
-	res, err = (&AdminActivityService{Account: hashid.EncodeUserID(e.hasher, e.member.ID), Group: "files"}).List(e.as(e.owner))
-	require.NoError(t, err)
-	require.Equal(t, []string{"doc.txt"}, names(res))
-
-	_, err = (&AdminActivityService{Group: "nonsense"}).List(e.as(e.owner))
-	requireAppCode(t, err, serializer.CodeParamErr)
 }

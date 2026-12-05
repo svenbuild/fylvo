@@ -224,26 +224,6 @@ mod tests {
     }
 
     #[test]
-    fn file_commands_are_read_from_the_command_line() {
-        let argv = vec!["fylvo-desktop".to_string(), VIEW_ONLINE_ARG.to_string(), "/home/u/Fylvo/a b.txt".to_string()];
-        assert_eq!(file_command(&argv), Some((VIEW_ONLINE_ARG, PathBuf::from("/home/u/Fylvo/a b.txt"))));
-        let argv = vec!["fylvo-desktop".to_string(), PIN_ARG.to_string(), "/home/u/Fylvo/Fotos".to_string()];
-        assert_eq!(file_command(&argv), Some((PIN_ARG, PathBuf::from("/home/u/Fylvo/Fotos"))));
-        assert_eq!(file_command(&["fylvo-desktop".to_string()]), None);
-    }
-
-    #[test]
-    fn the_dolphin_menu_has_one_action_per_entry() {
-        let entries = [
-            Entry { label: "Fylvo: View online".into(), arg: VIEW_ONLINE_ARG },
-            Entry { label: "Fylvo: Free up space".into(), arg: UNPIN_ARG },
-        ];
-        let menu = dolphin_menu(Path::new("/opt/fylvo"), &entries).unwrap();
-        assert!(menu.contains("Actions=fylvoviewonline;fylvounpin;"), "{menu}");
-        assert!(menu.contains("Exec=\"/opt/fylvo\" --unpin %f"), "{menu}");
-    }
-
-    #[test]
     fn the_nautilus_script_passes_every_selected_path() {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("log");

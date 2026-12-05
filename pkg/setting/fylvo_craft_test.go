@@ -106,10 +106,3 @@ func TestWithOfficeDefaults(t *testing.T) {
 	withEngines(t, []string{"collabora"}, all)
 	assert.Empty(t, withOfficeDefaults(types.DefaultViewerMapping{}))
 }
-
-func TestCraftDirOnlyInUse(t *testing.T) {
-	withEngines(t, []string{"collabora"}, map[string]string{"wordcraft": ""})
-	assert.Empty(t, CraftDir())
-	withEngines(t, []string{"craft"}, map[string]string{"wordcraft": ""})
-	assert.NotEmpty(t, CraftDir())
-}

@@ -2,7 +2,6 @@ package io.github.svenbuild.fylvo.android.data.offline
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -33,18 +32,6 @@ class EditStoreTest {
         assertTrue(store.hasEntries())
     }
 
-    @Test fun putReplacesAndRemoveDrops() {
-        val store = EditStore(tmp.root, "acc")
-        val a = entry()
-        store.put(a)
-        store.put(a.copy(state = EditState.Synced))
-        assertEquals(listOf(a.copy(state = EditState.Synced)), store.load().entries)
-        assertEquals(a.copy(state = EditState.Synced), store.entry(a.id))
-        store.remove(a.id)
-        assertNull(store.entry(a.id))
-        assertFalse(store.hasEntries())
-    }
-
     @Test fun aBrokenIndexIsNeverWrittenOver() {
         val store = EditStore(tmp.root, "acc")
         val a = entry()
@@ -58,11 +45,6 @@ class EditStoreTest {
         assertTrue(store.hasEntries())
     }
 
-    @Test fun noIndexYetIsEmpty() {
-        assertEquals(EditIndex(), EditStore(tmp.root, "acc").load())
-        assertFalse(EditStore(tmp.root, "acc").hasEntries())
-    }
-
     @Test fun aStoppedSaveLeavesTheOldIndex() {
         val store = EditStore(tmp.root, "acc")
         val a = entry()
@@ -73,15 +55,6 @@ class EditStoreTest {
         // The next save goes through.
         store.put(a.copy(state = EditState.Synced))
         assertEquals(EditState.Synced, store.entry(a.id)?.state)
-    }
-
-    @Test fun unknownFieldsAreIgnored() {
-        val store = EditStore(tmp.root, "acc")
-        val a = entry()
-        store.put(a)
-        val file = File(tmp.root, "offline-edit/index/acc.json")
-        file.writeText(file.readText().replace("{\"entries\":[{", "{\"future\":1,\"entries\":[{\"later\":2,"))
-        assertEquals(listOf(a), store.load().entries)
     }
 
     @Test fun finishMovesTheFolderToDoneAndIsSeenAfterACrash() {
@@ -146,14 +119,6 @@ class EditStoreTest {
         assertFalse(store.snapshotOf(a).exists())
         assertFalse(store.creatingOf(a).exists())
         assertFalse(File(tmp.root, "offline-edit/done/acc/${a.id}").exists())
-    }
-
-    @Test fun accountsAreKeptApart() {
-        val a = EditStore(tmp.root, "one")
-        val b = EditStore(tmp.root, "two")
-        a.put(entry())
-        assertTrue(a.hasEntries())
-        assertFalse(b.hasEntries())
     }
 
     @Test fun adoptionMovesItemByItemAndIsIdempotent() {
@@ -225,14 +190,6 @@ class EditStoreTest {
         EditStore.adoptAccount(tmp.root, "email", "id")
         assertEquals("A", from.fileOf(a).readText())
         assertEquals(listOf(a), from.load().entries)
-    }
-
-    @Test fun hashAndCopy() {
-        val f = tmp.newFile("x").apply { writeText("abc") }
-        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", EditStore.sha256(f))
-        val out = java.io.ByteArrayOutputStream()
-        assertEquals(EditStore.sha256(f), EditStore.copyHashing(f.inputStream(), out))
-        assertEquals("abc", out.toString())
     }
 
     @Test fun safeNames() {

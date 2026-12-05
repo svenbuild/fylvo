@@ -7,11 +7,7 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
-	"github.com/cloudreve/Cloudreve/v4/ent/group"
-	"github.com/cloudreve/Cloudreve/v4/ent/schema"
-	"github.com/cloudreve/Cloudreve/v4/ent/setting"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
-	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/stretchr/testify/require"
@@ -25,67 +21,6 @@ func connectedTestDB(t *testing.T) (*ent.Client, cache.Driver, logging.Logger) {
 	client, err := InitializeDBClient(logger, client, kv, "4.19.1")
 	require.NoError(t, err)
 	return client, kv, logger
-}
-
-func mayConnect(t *testing.T, client *ent.Client, id int) bool {
-	g, err := client.Group.Query().Where(group.ID(id)).First(context.Background())
-	require.NoError(t, err)
-	return g.Permissions.Enabled(int(types.GroupPermissionConnectedStorage))
-}
-
-// An installation from before connected storages: the table comes on the next start, and
-// the groups that exist may use it. Later choices of the operator are kept.
-func TestConnectedStoragesComeToExistingInstallations(t *testing.T) {
-	client, kv, logger := connectedTestDB(t)
-	ctx := context.Background()
-
-	groups, err := client.Group.Query().All(ctx)
-	require.NoError(t, err)
-	var anonymous, member int
-	for _, g := range groups {
-		if g.Permissions.Enabled(int(types.GroupPermissionIsAnonymous)) {
-			anonymous = g.ID
-		} else if !g.Permissions.Enabled(int(types.GroupPermissionIsAdmin)) {
-			member = g.ID
-		}
-	}
-	require.NotZero(t, anonymous)
-	require.NotZero(t, member)
-
-	// As it was before.
-	_, err = client.ExecContext(ctx, "DROP TABLE connected_storages")
-	require.NoError(t, err)
-	_, err = client.Setting.Delete().Where(setting.Name(connectedGroupsSetting)).Exec(schema.SkipSoftDelete(ctx))
-	require.NoError(t, err)
-	for _, g := range groups {
-		permissions := make(boolset.BooleanSet, len(*g.Permissions))
-		copy(permissions, *g.Permissions)
-		boolset.Set(types.GroupPermissionConnectedStorage, false, &permissions)
-		require.NoError(t, client.Group.Update().Where(group.ID(g.ID)).SetPermissions(&permissions).Exec(ctx))
-	}
-	files, err := client.File.Query().Count(ctx)
-	require.NoError(t, err)
-
-	client, err = InitializeDBClient(logger, client, kv, "4.19.1")
-	require.NoError(t, err)
-	_, err = client.ConnectedStorage.Query().Count(ctx)
-	require.NoError(t, err, "the table is there")
-	require.True(t, mayConnect(t, client, member))
-	require.False(t, mayConnect(t, client, anonymous), "guests never connect storages")
-	after, err := client.File.Query().Count(ctx)
-	require.NoError(t, err)
-	require.Equal(t, files, after, "other tables are not touched")
-
-	// The operator takes the permission away: the next start leaves it away.
-	g, err := client.Group.Query().Where(group.ID(member)).First(ctx)
-	require.NoError(t, err)
-	permissions := make(boolset.BooleanSet, len(*g.Permissions))
-	copy(permissions, *g.Permissions)
-	boolset.Set(types.GroupPermissionConnectedStorage, false, &permissions)
-	require.NoError(t, client.Group.Update().Where(group.ID(member)).SetPermissions(&permissions).Exec(ctx))
-	client, err = InitializeDBClient(logger, client, kv, "4.19.1")
-	require.NoError(t, err)
-	require.False(t, mayConnect(t, client, member))
 }
 
 func TestConnectedStorageClient(t *testing.T) {

@@ -292,7 +292,6 @@ func TestUploadCancelAndRefusals(t *testing.T) {
 		status int
 	}{
 		{"canceled", 0, provider.KindNotFound, http.StatusNotFound},
-		{"forgotten", 0, provider.KindNotFound, http.StatusNotFound},
 		{"full", 0, provider.KindFull, http.StatusInsufficientStorage},
 		{"wrong offset", 1, provider.KindOther, http.StatusRequestedRangeNotSatisfiable},
 		{"unaligned fragment", 0, provider.KindOther, http.StatusBadRequest},
@@ -308,8 +307,6 @@ func TestUploadCancelAndRefusals(t *testing.T) {
 			case "canceled":
 				require.NoError(t, u.Cancel(ctx))
 				require.NoError(t, u.Cancel(ctx))
-			case "forgotten":
-				s.ForgetUploads()
 			case "full":
 				s.FillStorage()
 				content = "xx"

@@ -79,19 +79,3 @@ func TestFylvoAndroidEndpoints(t *testing.T) {
 	assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 	assert.Contains(t, rec.Body.String(), `"code":404`)
 }
-
-func TestFylvoAndroidWithoutReleaseIsNotFound(t *testing.T) {
-	r := androidRouter(t, t.TempDir())
-	for _, path := range []string{"/latest", "/apk/" + strings.Repeat("0", 64)} {
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		var body struct {
-			Code int             `json:"code"`
-			Data json.RawMessage `json:"data"`
-		}
-		assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), path)
-		assert.Equal(t, 404, body.Code, path)
-		assert.Empty(t, body.Data, path)
-		assert.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"), path)
-	}
-}

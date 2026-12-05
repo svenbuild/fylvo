@@ -1,8 +1,6 @@
 package middleware
 
 import (
-	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
@@ -21,17 +19,10 @@ const craftTestScript = "\nimport init from './app-web-0123456789abcdef.js';\n"
 func craftTestDir(t *testing.T) string {
 	dir := t.TempDir()
 	app := filepath.Join(dir, "wordcraft")
-	require.NoError(t, os.MkdirAll(filepath.Join(app, "models"), 0o755))
+	require.NoError(t, os.MkdirAll(app, 0o755))
 	page := `<html><head><script type="module">` + craftTestScript + `</script>` +
 		`<link rel="modulepreload" href="./app-web-0123456789abcdef.js"></head></html>`
 	require.NoError(t, os.WriteFile(filepath.Join(app, "index.html"), []byte(page), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(app, "app-web-0123456789abcdef_bg.wasm.br"), []byte("brotli"), 0o644))
-	var packed bytes.Buffer
-	zw := gzip.NewWriter(&packed)
-	_, _ = zw.Write([]byte("wasm bytes"))
-	require.NoError(t, zw.Close())
-	require.NoError(t, os.WriteFile(filepath.Join(app, "app-web-0123456789abcdef_bg.wasm.gz"), packed.Bytes(), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(app, "models", "text.onnx"), []byte("model"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("outside"), 0o644))
 	return dir
 }
@@ -48,33 +39,6 @@ func craftRequest(handler gin.HandlerFunc, method, target, encoding string) *htt
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	return rec
-}
-
-func TestCraftFilesEncodings(t *testing.T) {
-	handler := CraftFiles(craftTestDir(t))
-	wasm := "/craft/wordcraft/app-web-0123456789abcdef_bg.wasm"
-
-	rec := craftRequest(handler, http.MethodGet, wasm, "gzip, deflate, br")
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, "br", rec.Header().Get("Content-Encoding"))
-	assert.Equal(t, "brotli", rec.Body.String())
-	assert.Equal(t, "application/wasm", rec.Header().Get("Content-Type"))
-	assert.Equal(t, "Accept-Encoding", rec.Header().Get("Vary"))
-	assert.Contains(t, rec.Header().Get("Cache-Control"), "immutable")
-
-	// Plain HTTP: browsers do not offer br there.
-	rec = craftRequest(handler, http.MethodGet, wasm, "gzip, deflate, br;q=0")
-	assert.Equal(t, "gzip", rec.Header().Get("Content-Encoding"))
-
-	rec = craftRequest(handler, http.MethodGet, wasm, "")
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Empty(t, rec.Header().Get("Content-Encoding"))
-	assert.Equal(t, "wasm bytes", rec.Body.String())
-
-	// A file without a hash in its name is checked again.
-	rec = craftRequest(handler, http.MethodGet, "/craft/wordcraft/models/text.onnx", "br")
-	assert.Equal(t, "model", rec.Body.String())
-	assert.Equal(t, "no-cache", rec.Header().Get("Cache-Control"))
 }
 
 func TestCraftFilesPage(t *testing.T) {

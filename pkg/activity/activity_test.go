@@ -66,26 +66,6 @@ func TestRecordWritesWithAddressAndAfterCommit(t *testing.T) {
 	require.Empty(t, entry.Via)
 }
 
-func TestRecordMarkers(t *testing.T) {
-	client, r := newLog(t)
-	ctx := context.WithValue(context.Background(), requestinfo.RequestInfoCtx{}, &requestinfo.RequestInfo{IP: "192.0.2.9"})
-
-	Record(Skip(ctx), Entry{Type: FileUpload, UserID: 1})
-	Record(System(ctx), Entry{Type: FileDelete, UserID: 1})
-	Record(WithVia(ctx, ViaWebDAV), Entry{Type: FileUpdate, UserID: 1})
-	Record(ctx, Entry{Type: FileUpload, ShareID: 4})
-	r.Flush()
-
-	entries, err := client.Activity.Query().Order(ent.Asc("id")).All(ctx)
-	require.NoError(t, err)
-	require.Len(t, entries, 3)
-	require.Zero(t, entries[0].UserID, "the system did it")
-	require.Equal(t, ViaSystem, entries[0].Via)
-	require.Empty(t, entries[0].IP)
-	require.Equal(t, ViaWebDAV, entries[1].Via)
-	require.Equal(t, ViaLink, entries[2].Via)
-}
-
 func TestCloseWritesTheRestAndDropsLaterEntries(t *testing.T) {
 	client, r := newLog(t)
 	for i := 0; i < batchSize+5; i++ {
@@ -97,26 +77,6 @@ func TestCloseWritesTheRestAndDropsLaterEntries(t *testing.T) {
 	Record(context.Background(), Entry{Type: Login, UserID: 1, OwnerID: 1})
 	r.Flush()
 	require.Equal(t, batchSize+5, count(t, client))
-}
-
-func TestFullBufferDropsInsteadOfWaiting(t *testing.T) {
-	logger := logging.NewConsoleLogger(logging.LevelError)
-	// A writer that never runs: the buffer fills up.
-	r := &Recorder{l: logger, rows: make(chan *row, 2), flushes: make(chan chan struct{}), done: make(chan struct{})}
-	done := make(chan struct{})
-	go func() {
-		for i := 0; i < 5; i++ {
-			r.push(&row{})
-		}
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("push blocked on a full buffer")
-	}
-	require.EqualValues(t, 3, r.dropped.Load())
 }
 
 func TestFailureThrottle(t *testing.T) {

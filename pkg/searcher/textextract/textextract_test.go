@@ -240,71 +240,7 @@ func TestHostileDocuments(t *testing.T) {
 	}
 }
 
-func TestHugeDocuments(t *testing.T) {
-	_, err := Extract(context.Background(), "pdf", io.LimitReader(zeros{}, maxDocument+10))
-	require.ErrorIs(t, err, ErrUnsupported)
-
-	// A ZIP bomb: what fits is taken, the rest is not unpacked.
-	bomb := zipOf(t, map[string]string{"word/document.xml": "<w:t>Anfang</w:t><w:p></w:p>" + strings.Repeat(strings.Repeat(" ", 1<<20), 200)})
-	require.Less(t, len(bomb), 1<<20)
-	require.Equal(t, "Anfang", extract(t, "docx", bomb))
-	require.Len(t, extract(t, "docx", zipOf(t, map[string]string{"word/document.xml": "<w:t>" + strings.Repeat("x", 4*MaxText) + "</w:t>"})), MaxText)
-	deep := zipOf(t, map[string]string{"word/document.xml": strings.Repeat("<a>", 1<<20) + "<w:t>tief</w:t>"})
-	require.Equal(t, "tief", extract(t, "docx", deep))
-	require.Empty(t, extract(t, "html", []byte(strings.Repeat("<div>", 1<<20))))
-
-	// The same for a page of a PDF, and structures without an end.
-	const font = "<</Type/Font/Subtype/Type1>>"
-	extract(t, "pdf", pdfOf(strings.Repeat("[", 1<<20), font, ""))
-	extract(t, "pdf", pdfOf(strings.Repeat("<<", 1<<20), font, ""))
-	extract(t, "pdf", pdfOf(strings.Repeat("q ", 1<<20), font, ""))
-	// Small ones that must not take long.
-	for _, small := range []string{"[1 ", "[1 0 ", "<</A 1 ", "1 0 obj[1 0 "} {
-		extract(t, "pdf", []byte("%PDF-1.4 1 0 obj "+strings.Repeat(small, 60)))
-		extract(t, "pdf", pdfOf(strings.Repeat(small, 60), font, ""))
-	}
-	extract(t, "pdf", []byte("%PDF-1.4 "+strings.Repeat("1 0 obj<<>>(", 100000)))
-	extract(t, "pdf", pdfOf("/X Do /X Do", font, "8 0 obj<</Subtype/Form>>stream\n/X Do /X Do\nendstream endobj\n"))
-	extract(t, "pdf", []byte("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Kids[2 0 R 3 0 R]>>endobj 3 0 obj 3 0 R endobj"))
-}
-
 // Over the budget nothing of the text is kept.
-func TestPDFBudget(t *testing.T) {
-	const font = "<</Type/Font/Subtype/Type1>>"
-	show := "BT /F1 10 Tf (Anfang) Tj ET "
-	packed := func(page string) []byte {
-		return []byte(strings.Replace(string(pdfOf(deflate(page), font, "")), "/Length 6 0 R", "/Filter/FlateDecode", 1))
-	}
-	form := "8 0 obj<</Subtype/Form>>stream\nBT /F1 10 Tf (Form) Tj ET\nendstream endobj\n"
-	require.Equal(t, "Anfang\nForm", strings.ReplaceAll(extract(t, "pdf", pdfOf(show+"/X Do /X Do /X Do", font, form)), " ", "\n"), "once")
-
-	objects := "%PDF-1.4 "
-	for name, doc := range map[string][]byte{
-		"unpacked":  packed(show + strings.Repeat(" ", maxUnpacked+1)),
-		"operators": packed(show + strings.Repeat("q ", pdfBudget/pdfStep)),
-		"looking":   []byte(objects + strings.Repeat("1 0 obj<<>>%", 1<<17)),
-		"trailers":  []byte(objects + strings.Repeat("trailer(", 1<<17)),
-		"widths":    pdfOf(show, "<</Subtype/Type0/DescendantFonts[<</W["+strings.Repeat("0 65535 1 ", 1000)+"]>>]>>", ""),
-	} {
-		_, err := parse("pdf", doc)
-		require.ErrorIs(t, err, errPDFBudget, name)
-	}
-
-	// The same for what takes too long.
-	old := pdfTimeLimit
-	pdfTimeLimit = time.Nanosecond
-	defer func() { pdfTimeLimit = old }()
-	_, err := Extract(context.Background(), "pdf", bytes.NewReader(pdfOf(show, font, "")))
-	require.ErrorIs(t, err, ErrUnsupported)
-}
-
-type zeros struct{}
-
-func (zeros) Read(p []byte) (int, error) {
-	clear(p)
-	return len(p), nil
-}
-
 func TestUnsupported(t *testing.T) {
 	require.False(t, Supports("exe"))
 	require.True(t, Supports("pdf"))

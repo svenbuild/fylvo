@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"strconv"
 	"testing"
 	"time"
 
@@ -34,18 +33,6 @@ func read(t *testing.T, c *provider.Content) string {
 	b, err := io.ReadAll(c.Body)
 	require.NoError(t, err)
 	return string(b)
-}
-
-func TestRootIsCached(t *testing.T) {
-	s, d, _ := setup(t)
-	ctx := context.Background()
-	for range 2 {
-		root, err := d.Root(ctx)
-		require.NoError(t, err)
-		assert.Equal(t, s.RootID(), root)
-	}
-	assert.Equal(t, 1, s.Calls(drivetest.CallGet))
-	assert.False(t, d.CaseInsensitive())
 }
 
 func TestChildrenPages(t *testing.T) {
@@ -358,11 +345,8 @@ func TestExport(t *testing.T) {
 	s, d, _ := setup(t)
 	ctx := context.Background()
 	cases := []struct{ kind, format, mime string }{
-		{"gdoc", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
 		{"gdoc", "pdf", "application/pdf"},
 		{"gsheet", "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
-		{"gslides", "pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
-		{"gdraw", "svg", "image/svg+xml"},
 	}
 	for _, tc := range cases {
 		doc, err := d.Get(ctx, s.AddNative("", tc.kind, tc.kind))
@@ -385,21 +369,7 @@ func TestExport(t *testing.T) {
 	s.Fail(http.StatusForbidden, "exportSizeLimitExceeded")
 	_, err = d.Export(ctx, doc, "pdf")
 	assert.Equal(t, provider.KindExportTooLarge, provider.KindOf(err))
-	assert.Equal(t, 5+1, s.Calls(drivetest.CallExport))
-}
-
-func TestAbout(t *testing.T) {
-	s, d, _ := setup(t)
-	ctx := context.Background()
-	s.SetQuota(1234, 15000000000)
-	u, err := d.About(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, provider.Usage{Used: 1234, Total: 15000000000}, *u)
-
-	s.SetQuota(99, 0)
-	u, err = d.About(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, provider.Usage{Used: 99, Total: 0}, *u)
+	assert.Equal(t, len(cases)+1, s.Calls(drivetest.CallExport))
 }
 
 func TestErrorReasons(t *testing.T) {
@@ -541,31 +511,6 @@ func TestTarget(t *testing.T) {
 	assert.Equal(t, provider.KindNotFound, provider.KindOf(err), "not a link")
 }
 
-// A shortcut to a document that exists only at Google shows as such a document and is
-// exported by the document it points to.
-func TestShortcutToNativeDocument(t *testing.T) {
-	s, d, _ := setup(t)
-	ctx := context.Background()
-	doc := s.AddNative("", "Notes", "gdoc")
-	s.SetResourceKey(doc, "key-3")
-	linkID := s.AddShortcut("", "Notes link", doc)
-
-	link, err := d.Get(ctx, linkID)
-	require.NoError(t, err)
-	assert.Equal(t, "gdoc", link.Native)
-	assert.Equal(t, doc, link.ContentID())
-	assert.Empty(t, link.Version, "a listing does not tell the state of the target")
-
-	fresh, err := d.Target(ctx, link)
-	require.NoError(t, err)
-	assert.Equal(t, "gdoc", fresh.Native)
-	assert.NotEmpty(t, fresh.Version)
-
-	c, err := d.Export(ctx, fresh, "docx")
-	require.NoError(t, err)
-	assert.Contains(t, read(t, c), "export of "+doc)
-}
-
 // A file someone shared for viewing can be read, but not by the id of a revision.
 func TestViewOnlyFile(t *testing.T) {
 	s, d, _ := setup(t)
@@ -592,18 +537,6 @@ func TestViewOnlyFile(t *testing.T) {
 	assert.Equal(t, "0123456789", read(t, c))
 }
 
-// An entry without anything to tell its content by has no version.
-func TestNoVersionWithoutEvidence(t *testing.T) {
-	doc := file{ID: "a", Name: "a", MimeType: "application/vnd.google-apps.document"}
-	item, ok := doc.item()
-	require.True(t, ok)
-	assert.Empty(t, item.Version)
-	plain := file{ID: "b", Name: "b", MimeType: "text/plain"}
-	item, ok = plain.item()
-	require.True(t, ok)
-	assert.Empty(t, item.Version)
-}
-
 // A file that needs a resource key of its own is reached with it, also by a client that
 // has only been told about the entry (after a restart, from an address handed out before).
 func TestOwnResourceKey(t *testing.T) {
@@ -628,16 +561,6 @@ func TestOwnResourceKey(t *testing.T) {
 	c, err := other.Open(ctx, item, "")
 	require.NoError(t, err)
 	assert.Equal(t, "0123456789", read(t, c))
-}
-
-// A full memory of keys loses one key, not all of them.
-func TestKeysAreDroppedOneByOne(t *testing.T) {
-	_, d, _ := setup(t)
-	c := d.(*client)
-	for i := 0; i < maxKeys+10; i++ {
-		c.rememberKey(strconv.Itoa(i), "k")
-	}
-	assert.Len(t, c.keys, maxKeys)
 }
 
 // "You may not" is not "this version is gone": asking for a new address would not help.

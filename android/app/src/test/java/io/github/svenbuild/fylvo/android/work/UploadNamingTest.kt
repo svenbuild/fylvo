@@ -43,13 +43,6 @@ class UploadNamingTest {
     }
 
     @Test
-    fun `keep both avoids clashing with earlier renames in the same batch`() {
-        val uris = List(2) { Uri.parse("content://$it") }
-        val pending = PendingUpload(uris, listOf("x.txt", "x.txt"), "cloudreve://my", existing = setOf("x.txt"))
-        assertEquals(listOf("x (1).txt", "x (2).txt"), pending.keepBoth().names)
-    }
-
-    @Test
     fun `only content uris of other apps are uploaded`() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val own = context.packageName

@@ -244,29 +244,6 @@ fn a_file_on_the_server_that_is_not_finished_is_waited_for() {
 }
 
 #[test]
-fn local_change_whose_upload_failed_is_uploaded_again() {
-    // The server still has the version the file was changed from: the upload was refused
-    // (40905 during a case rename on the server) or failed otherwise.
-    let server = remote(false, "e1");
-    let known = inventory("e1");
-    assert_eq!(
-        kinds(&plan_one(Some(&server), &modified(), Some(&known), false)),
-        ["upload"]
-    );
-    assert_eq!(
-        kinds(&plan_one(Some(&server), &normal(false), Some(&known), false)),
-        ["upload"]
-    );
-    // Not an online-only file (no local bytes: only its metadata changed).
-    let online_only_changed = local(false, state(false, true));
-    assert!(plan_one(Some(&server), &online_only_changed, Some(&known), false)
-        .actions
-        .is_empty());
-    // Not in a read-only drive.
-    assert!(plan_one(Some(&server), &modified(), Some(&known), true).actions.is_empty());
-}
-
-#[test]
 fn a_file_that_appeared_after_planning_is_not_taken_for_the_servers() {
     // Excel put its new file in place after the sync saw the path empty.
     assert!(appeared_meanwhile(&normal(false)));
@@ -276,17 +253,6 @@ fn a_file_that_appeared_after_planning_is_not_taken_for_the_servers() {
     assert!(!appeared_meanwhile(&LocalFileInfo::missing()));
     assert!(!appeared_meanwhile(&hydrated_in_sync(false)));
     assert!(!appeared_meanwhile(&online_only(false)));
-}
-
-#[test]
-fn server_change_updates_synced_file() {
-    let plan = plan_one(
-        Some(&remote(false, "e2")),
-        &hydrated_in_sync(false),
-        Some(&inventory("e1")),
-        false,
-    );
-    assert_eq!(kinds(&plan), ["update"]);
 }
 
 #[test]

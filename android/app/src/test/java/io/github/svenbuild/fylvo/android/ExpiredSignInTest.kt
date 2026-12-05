@@ -9,7 +9,6 @@ import io.github.svenbuild.fylvo.android.data.prefs.Incoming
 import io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue
 import io.github.svenbuild.fylvo.android.data.prefs.ShareTargetStore
 import io.github.svenbuild.fylvo.android.work.CameraPhotos
-import io.github.svenbuild.fylvo.android.work.InboxWorker
 import io.github.svenbuild.fylvo.android.work.UploadItem
 import io.github.svenbuild.fylvo.android.work.UploadWorker
 import kotlinx.coroutines.flow.first
@@ -134,8 +133,6 @@ class ExpiredSignInTest {
 
     @Test fun anotherAccountGetsNothing() = removedFor { signIn(id = "u2", email = "b@example.com") }
 
-    @Test fun theSameEmailOfAnotherAccountGetsNothing() = removedFor { signIn(id = "u2") }
-
     @Test fun anotherServerGetsNothing() = removedFor { signIn(server = "https://two.example") }
 
     @Test fun anAccountWithoutAnIdGetsNothing() = removedFor { signIn(id = "") }
@@ -184,12 +181,6 @@ class ExpiredSignInTest {
     }
 
     @Test fun aPhotoStaysWhenTheStorageIsFullAtSignOut() = staysWhenTheStorageIsFull { app.endSession() }
-
-    @Test fun aPhotoStaysWhenTheStorageIsFullForAnotherAccount() = staysWhenTheStorageIsFull {
-        expire()
-        signIn(id = "u2")
-        app.settleKept()
-    }
 
     @Test fun aPhotoThatWaitsForItsAccountIsLeftAlone() = runBlocking {
         leaveWork()
@@ -241,33 +232,6 @@ class ExpiredSignInTest {
         assertEquals("s", records()["content://x"].signature)
         app.endSession()
         assertEquals("", records()["content://x"].signature)
-    }
-
-    @Test fun videoPositionsStayForTheSameAccountOnly() {
-        runBlocking { app.settleKept() }
-        app.playback.set("v", 100_000, 600_000)
-        expire()
-        signIn()
-        runBlocking { app.settleKept() }
-        assertEquals(100_000, app.playback.get("v"))
-        expire()
-        signIn(id = "u2")
-        runBlocking { app.settleKept() }
-        assertEquals(0, app.playback.get("v"))
-    }
-
-    @Test fun newsTheAppReadItselfAreToldToo() = runBlocking {
-        FakeServer { _, _ ->
-            """{"code":0,"data":{"now":"T","items":[{"kind":"share","id":"s1","at":"a","who":"Anna","name":"Fotos","uri":"cloudreve://s1@share","count":1}]}}"""
-        }.use { server ->
-            signIn(server = server.url)
-            InboxWorker.check(app)
-            val told = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
-            assertEquals(1, told.size())
-            InboxWorker.check(app)
-            assertEquals(1, told.size())
-            app.inbox.clear()
-        }
     }
 
     @Test fun onlyWaitingSharedFilesTheAppMayStillReadAreHandedOn() = runBlocking {

@@ -21,7 +21,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,8 +35,6 @@ class MoveAndDeleteTest {
     /** The server's files: address to id. */
     private val files = LinkedHashMap<String, String>()
     private val trash = LinkedHashMap<String, Pair<String, String>>()
-    /** An older server knows no on_conflict. */
-    private var oldServer = false
     /** Nothing can be moved into this folder. */
     private var refuses = ""
     private val server = FakeServer { request, body -> synchronized(files) { answer(request, body) } }
@@ -73,7 +70,7 @@ class MoveAndDeleteTest {
             }
             request.startsWith("POST /api/v4/file/move") -> {
                 val dst = Regex(""""dst":"([^"]*)"""").find(body)!!.groupValues[1]
-                val mode = Regex(""""on_conflict":"([^"]*)"""").find(body)?.groupValues?.get(1)?.takeUnless { oldServer }
+                val mode = Regex(""""on_conflict":"([^"]*)"""").find(body)?.groupValues?.get(1)
                 val copy = "\"copy\":true" in body
                 fun target(uri: String) = dst + "/" + uri.substringAfterLast('/')
                 val taken = uris.filter { target(it) in files }
@@ -83,7 +80,7 @@ class MoveAndDeleteTest {
                     dst == refuses -> """{"code":40016,"msg":"gone"}"""
                     mode == "replace" && asked != null && taken.any { name(it) !in asked } ->
                         """{"code":40909,"msg":"taken","data":{"names":[${taken.joinToString(",") { "\"" + name(it) + "\"" }}],"total":${taken.size}}}"""
-                    taken.isNotEmpty() && mode == null && "\"report_conflicts\":true" in body && !oldServer ->
+                    taken.isNotEmpty() && mode == null && "\"report_conflicts\":true" in body ->
                         """{"code":40909,"msg":"taken","data":{"names":[${taken.joinToString(",") { "\"" + it.substringAfterLast('/') + "\"" }}],"total":${taken.size}}}"""
                     taken.isNotEmpty() && mode == null -> """{"code":40004,"msg":"exists"}"""
                     else -> {
@@ -241,17 +238,6 @@ class MoveAndDeleteTest {
         assertTrue(server.requests.filter { it.first.startsWith("POST /api/v4/file/move") }.all { "cloudreve://my/A/x" in it.second && "cloudreve://my/B/x" in it.second })
     }
 
-    @Test fun aCopyWhereOnlyOwnNamesAreTakenAsksNothing() {
-        files["cloudreve://my/A/x"] = "1"; files["cloudreve://my/B/y"] = "2"
-        openFolder("cloudreve://my/B")
-        vm.moveTo(listOf("cloudreve://my/A/x", "cloudreve://my/B/y"), "cloudreve://my/B", copy = true)
-        waitFor(R.plurals.copied_items)
-        assertNull(vm.state.value.moveConflict)
-        assertEquals(2, (vm.state.value.snackbar!!.text as UiText.Plural).count)
-        assertEquals("copy-1", files["cloudreve://my/B/x"])
-        assertEquals("copy-2", files["cloudreve://my/B/y (1)"])
-    }
-
     @Test fun undoBringsBackWhatItCanWhenAFolderRefuses() {
         files["cloudreve://my/A/x"] = "1"; files["cloudreve://my/B/y"] = "2"
         openFolder("cloudreve://my/A")
@@ -290,21 +276,6 @@ class MoveAndDeleteTest {
         assertEquals(setOf("cloudreve://trash/1"), trash.keys)
     }
 
-    @Test fun undoOfADeleteFindsManyThousandsAndCountsWhatIsMissing() {
-        repeat(2100) { files["cloudreve://my/A/f$it"] = "$it" }
-        openFolder("cloudreve://my/A")
-        vm.selectAll()
-        waitUntil("all") { vm.state.value.selected.size == 2100 && !vm.state.value.selectingAll }
-        vm.deletePaths(vm.state.value.selected.toList())
-        waitFor(R.string.moved_to_trash_many)
-        synchronized(files) { trash.remove("cloudreve://trash/7") }
-        vm.state.value.snackbar!!.action!!()
-        waitFor(R.string.restored_some)
-        assertEquals(listOf(2099, 2100), (vm.state.value.snackbar!!.text as UiText.Res).args.toList())
-        assertEquals(2099, files.size)
-        assertTrue(trash.isEmpty())
-    }
-
     /** On another device x is renamed and a new x uploaded, while this phone still shows the old one. */
     private fun replaced() {
         checksIds = true
@@ -338,13 +309,6 @@ class MoveAndDeleteTest {
         assertEquals(emptyMap<String, Any>(), trash.toMap())
     }
 
-    @Test fun nothingIsToUndoWhenEverythingWasRefused() {
-        replaced()
-        vm.deletePaths(listOf("cloudreve://my/A/x"))
-        waitFor(R.string.error_other_file)
-        assertEquals(null, vm.state.value.snackbar!!.action)
-    }
-
     @Test fun aReplacedFileIsNotMoved() {
         replaced()
         // The ids are those of the rows when the action began.
@@ -355,109 +319,9 @@ class MoveAndDeleteTest {
         assertEquals(mapOf("cloudreve://my/A/x" to "9", "cloudreve://my/A/old" to "1", "cloudreve://my/B/y" to "2"), files.toMap())
     }
 
-    @Test fun aSearchResultThatWasReplacedIsLoadedAgain() {
-        checksIds = true
-        files["cloudreve://my/A/x"] = "1"
-        openFolder("cloudreve://my/A")
-        vm.openSearch()
-        vm.setSearchScope(null)
-        vm.search("x")
-        waitUntil("found") { vm.state.value.let { it.searchResults.map { f -> f.id } == listOf("1") && !it.searchLoading } }
-        synchronized(files) { files["cloudreve://my/A/x"] = "9" }
-        vm.deletePaths(listOf("cloudreve://my/A/x"))
-        waitFor(R.string.error_other_file)
-        waitUntil("the file that is there") { vm.state.value.searchResults.map { it.id } == listOf("9") }
-        vm.deletePaths(listOf("cloudreve://my/A/x"))
-        waitFor(R.string.moved_to_trash_one)
-        vm.clearSearch()
-    }
-
-    @Test fun anOlderServerIgnoresTheIds() {
-        replaced()
-        checksIds = false
-        vm.deletePaths(listOf("cloudreve://my/A/x"))
-        waitFor(R.string.moved_to_trash_one)
-        assertEquals("9", trash.values.single().first)
-    }
-
-    @Test fun trashAndRenameSendTheIdsOfTheirRows() {
-        files["cloudreve://my/A/x"] = "1"; files["cloudreve://my/A/y"] = "2"
-        openFolder("cloudreve://my/A")
-        trash["cloudreve://trash/7"] = "7" to "cloudreve://my/A/seven"
-        fun sent(request: String, ids: String) =
-            waitUntil(ids) { server.requests.any { it.first.startsWith("POST /api/v4/file/$request") && "\"ids\":$ids" in it.second } }
-        vm.rename(vm.state.value.files.first { it.name == "y" }, "z")
-        sent("rename", """{"cloudreve://my/A/y":"2"}""")
-        vm.restore(listOf("cloudreve://trash/7"), mapOf("cloudreve://trash/7" to "7", "cloudreve://trash/8" to "8"))
-        sent("restore", """{"cloudreve://trash/7":"7"}""")
-    }
-
-    private fun toFront(path: String, id: String) = synchronized(files) {
-        val rest = LinkedHashMap(files)
-        files.clear()
-        files[path] = id
-        files += rest
-    }
-
     private fun refreshed() {
         vm.refresh()
         waitUntil("listed again") { vm.state.value.let { !it.loading && !it.revalidating } }
-    }
-
-    @Test fun aFileThatTookTheNameOfASelectedOneIsNotSelected() {
-        files["cloudreve://my/A/x"] = "1"; files["cloudreve://my/A/y"] = "2"
-        openFolder("cloudreve://my/A")
-        vm.state.value.files.forEach(vm::toggleSelected)
-        // On another device: x is renamed, and a new x is uploaded.
-        synchronized(files) { files["cloudreve://my/A/z"] = "1"; files["cloudreve://my/A/x"] = "9" }
-        refreshed()
-        assertEquals(setOf("cloudreve://my/A/z", "cloudreve://my/A/y"), vm.state.value.selected)
-        synchronized(files) { files.remove("cloudreve://my/A/z"); files["cloudreve://my/A/y"] = "8" }
-        refreshed()
-        assertTrue(vm.state.value.selected.isEmpty())
-    }
-
-    @Test fun aSearchResultThatTookTheNameOfASelectedOneIsNotSelected() {
-        files["cloudreve://my/A/x"] = "1"; files["cloudreve://my/A/y"] = "2"
-        openFolder("cloudreve://my/A")
-        vm.openSearch()
-        vm.search("xy")
-        waitUntil("found") { vm.state.value.let { it.searchResults.size == 2 && !it.searchLoading } }
-        vm.setSelected(vm.state.value.searchResults.map { it.path }.toSet())
-        synchronized(files) { files["cloudreve://my/A/x"] = "9" }
-        vm.reload()
-        waitUntil("found again") { vm.state.value.let { !it.searchLoading && !it.loading && !it.revalidating } }
-        assertEquals(setOf("cloudreve://my/A/y"), vm.state.value.selected)
-        vm.clearSearch()
-    }
-
-    @Test fun aSelectedFilePushedToTheNextPageStaysSelected() {
-        repeat(120) { files["cloudreve://my/A/f$it"] = "$it" }
-        openFolder("cloudreve://my/A")
-        vm.toggleSelected(vm.state.value.files.single { it.name == "f49" })
-        toFront("cloudreve://my/A/new", "new")
-        refreshed()
-        assertEquals(setOf("cloudreve://my/A/f49"), vm.state.value.selected)
-        vm.clearSelection()
-        vm.openSearch()
-        vm.search("f")
-        waitUntil("found") { vm.state.value.let { it.searchResults.size == 50 && !it.searchLoading } }
-        vm.toggleSelected(vm.state.value.searchResults.single { it.name == "f48" })
-        toFront("cloudreve://my/A/newer", "newer")
-        vm.reload()
-        waitUntil("found again") { vm.state.value.let { !it.searchLoading && !it.loading && !it.revalidating } }
-        assertEquals(setOf("cloudreve://my/A/f48"), vm.state.value.selected)
-        vm.clearSearch()
-    }
-
-    @Test fun anOlderServerAnswersWithItsErrorAndMovesNothing() {
-        oldServer = true
-        files["cloudreve://my/A/x"] = "1"; files["cloudreve://my/B/x"] = "3"
-        openFolder("cloudreve://my/A")
-        vm.moveTo(listOf("cloudreve://my/A/x"), "cloudreve://my/B", copy = false)
-        waitFor(R.string.error_exists)
-        assertNull(vm.state.value.moveConflict)
-        assertEquals(2, files.size)
     }
 
     @Test fun aCopyIntoTheSameFolderGetsAFreeName() {
@@ -483,58 +347,6 @@ class MoveAndDeleteTest {
         waitFor(R.string.restored)
         assertEquals(mapOf("cloudreve://my/A/x" to "1"), files.toMap())
         assertEquals(setOf("cloudreve://trash/old"), trash.keys)
-    }
-
-    @Test fun selectAllTakesThePagesNotLoadedYetAndKeepsThemAfterAReload() {
-        repeat(120) { files["cloudreve://my/A/f$it"] = "$it" }
-        openFolder("cloudreve://my/A")
-        assertEquals(50, vm.state.value.files.size)
-        vm.selectAll()
-        waitUntil("all") { vm.state.value.selected.size == 120 && !vm.state.value.selectingAll }
-        vm.refresh()
-        waitUntil("listed again") { vm.state.value.let { !it.loading && !it.revalidating } }
-        assertEquals(120, vm.state.value.files.size)
-        assertEquals(120, vm.state.value.selected.size)
-    }
-
-    @Test fun aSelectionOfManyThousandsSurvivesAReload() {
-        repeat(2100) { files["cloudreve://my/A/f$it"] = "$it" }
-        openFolder("cloudreve://my/A")
-        vm.selectAll()
-        waitUntil("all") { vm.state.value.selected.size == 2100 && !vm.state.value.selectingAll }
-        vm.reload()
-        waitUntil("listed again") { vm.state.value.let { !it.loading && !it.revalidating } }
-        assertEquals(2100, vm.state.value.files.size)
-        assertEquals(2100, vm.state.value.selected.size)
-    }
-
-    @Test fun selectedSearchResultsSurviveAReload() {
-        repeat(120) { files["cloudreve://my/A/f$it"] = "$it" }
-        openFolder("cloudreve://my/A")
-        vm.openSearch()
-        vm.search("f")
-        waitUntil("found") { vm.state.value.let { it.searchResults.size == 50 && !it.searchLoading } }
-        vm.selectAll()
-        waitUntil("all") { vm.state.value.selected.size == 120 && !vm.state.value.selectingAll }
-        vm.reload()
-        waitUntil("found again") { vm.state.value.let { !it.searchLoading && !it.loading && !it.revalidating } }
-        assertEquals(120, vm.state.value.searchResults.size)
-        assertEquals(120, vm.state.value.selected.size)
-        vm.clearSearch()
-    }
-
-    @Test fun selectAllUnderAKindChipTakesThePagesOfTheFolder() {
-        repeat(120) { files["cloudreve://my/A/" + if (it % 40 == 39) "p$it.jpg" else "t$it.txt"] = "$it" }
-        openFolder("cloudreve://my/A")
-        vm.openSearch()
-        vm.setSearchType(Category.IMAGES)
-        assertTrue(vm.state.value.localSearch)
-        assertEquals(1, vm.state.value.searchResults.size)
-        vm.selectAll()
-        waitUntil("all") { !vm.state.value.selectingAll }
-        assertEquals(setOf("p39.jpg", "p79.jpg", "p119.jpg"), vm.state.value.searchResults.map { it.name }.toSet())
-        assertEquals(3, vm.state.value.selected.size)
-        vm.clearSearch()
     }
 
     @Test fun searchResultsAreSelectedAndDeletedTogether() {

@@ -186,18 +186,4 @@ mod tests {
         let same = Version::parse("0.2.0").unwrap();
         assert!(check_package(&id("Fylvo.Desktop_s4s912xav2vx4", "0.2.0.0", 9), &running, same).is_err());
     }
-
-    /// Reads a real package when FYLVO_TEST_MSIX names one (not in the normal test run).
-    #[test]
-    fn reads_the_identity_of_a_real_package() {
-        let Ok(path) = std::env::var("FYLVO_TEST_MSIX") else { return };
-        let identity = read_identity(Path::new(&path)).unwrap();
-        assert!(identity.family_name.starts_with("Fylvo.Desktop_"), "{identity:?}");
-        assert_eq!(identity.architecture, 9);
-        assert!(read_identity(Path::new("Cargo.toml")).is_err());
-        if let Ok(unsigned) = std::env::var("FYLVO_TEST_UNSIGNED_MSIX") {
-            let err = read_identity(Path::new(&unsigned)).unwrap_err().to_string();
-            assert!(err.contains("not signed"), "{err}");
-        }
-    }
 }

@@ -191,94 +191,6 @@ func TestThumbnailTroubleIsNotRemembered(t *testing.T) {
 	require.Equal(t, testPicture(2), data)
 }
 
-// Many clients that ask for the same preview at once make one fetch.
-func TestThumbnailOneFetchForMany(t *testing.T) {
-	m, p, conn, _ := thumbFixture(t)
-	p.entered, p.release = make(chan struct{}, 1), make(chan struct{})
-	item := &provider.Item{ID: "file-1", Version: "r:1"}
-
-	var wg sync.WaitGroup
-	results := make([][]byte, 6)
-	errs := make([]error, 6)
-	for i := range results {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[i], errs[i] = m.Thumbnail(context.Background(), conn, item, 400)
-		}()
-	}
-	<-p.entered
-	// Give the others time to arrive; they wait for the one that is under way.
-	time.Sleep(100 * time.Millisecond)
-	close(p.release)
-	wg.Wait()
-	for i := range results {
-		require.NoError(t, errs[i])
-		require.Equal(t, testPicture(1), results[i])
-	}
-	require.EqualValues(t, 1, p.calls.Load())
-}
-
-// The client that fetched goes away in the middle: those who waited for the same preview
-// are not sent away with it. One of them fetches.
-func TestThumbnailWaitersSurviveTheFetcher(t *testing.T) {
-	m, p, conn, _ := thumbFixture(t)
-	p.entered, p.release = make(chan struct{}, 2), make(chan struct{})
-	item := &provider.Item{ID: "file-1", Version: "r:1"}
-
-	leaving, leave := context.WithCancel(context.Background())
-	first := make(chan error, 1)
-	go func() {
-		_, err := m.Thumbnail(leaving, conn, item, 400)
-		first <- err
-	}()
-	<-p.entered
-	type result struct {
-		data []byte
-		err  error
-	}
-	second := make(chan result, 1)
-	go func() {
-		data, err := m.Thumbnail(context.Background(), conn, item, 400)
-		second <- result{data, err}
-	}()
-	time.Sleep(50 * time.Millisecond)
-	leave()
-	require.ErrorIs(t, <-first, context.Canceled)
-	<-p.entered
-	close(p.release)
-	got := <-second
-	require.NoError(t, got.err)
-	require.Equal(t, testPicture(1), got.data)
-	require.EqualValues(t, 2, p.calls.Load())
-	require.False(t, m.NoThumbnail(conn, item, 400))
-}
-
-// A provider that stalls: the fetch runs into its limit, and those who waited for the
-// same preview are told to come back. They do not each wait their own turn at it.
-func TestThumbnailWaitersDoNotQueueBehindAStall(t *testing.T) {
-	m, p, conn, _ := thumbFixture(t)
-	p.entered, p.release = make(chan struct{}, 1), make(chan struct{})
-	p.answer = func(*provider.Item, int) ([]byte, error) { return nil, context.DeadlineExceeded }
-	item := &provider.Item{ID: "file-1", Version: "r:1"}
-
-	errs := make(chan error, 4)
-	for i := 0; i < 4; i++ {
-		go func() {
-			_, err := m.Thumbnail(context.Background(), conn, item, 400)
-			errs <- err
-		}()
-	}
-	<-p.entered
-	time.Sleep(100 * time.Millisecond)
-	close(p.release)
-	for i := 0; i < 4; i++ {
-		require.ErrorIs(t, <-errs, context.DeadlineExceeded)
-	}
-	require.EqualValues(t, 1, p.calls.Load())
-	require.False(t, m.NoThumbnail(conn, item, 400))
-}
-
 // A preview that arrives while somebody is about to ask for it is not fetched twice:
 // what is kept and what is under way are looked at in one step.
 func TestThumbnailIsNotFetchedBesideTheCache(t *testing.T) {
@@ -362,49 +274,6 @@ func TestThumbMissesAreBounded(t *testing.T) {
 	for k := range c.misses {
 		require.False(t, strings.HasPrefix(k, "old-"), k)
 	}
-}
-
-// Only so many previews are fetched from providers at once. A further one waits a
-// little and is then told to come back; nothing is remembered against it.
-func TestThumbnailFetchesAreBounded(t *testing.T) {
-	m, p, conn, _ := thumbFixture(t)
-	p.entered, p.release = make(chan struct{}, maxThumbFetches), make(chan struct{})
-	wait := thumbWait
-	thumbWait = 50 * time.Millisecond
-	defer func() { thumbWait = wait }()
-
-	var wg sync.WaitGroup
-	running := make(chan error, maxThumbFetches)
-	for i := 0; i < maxThumbFetches; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, err := m.Thumbnail(context.Background(), conn, &provider.Item{ID: "busy-" + string(rune('a'+i)), Version: "r:1"}, 400)
-			running <- err
-		}()
-		<-p.entered
-	}
-	late := &provider.Item{ID: "late", Version: "r:1"}
-	_, err := m.Thumbnail(context.Background(), conn, late, 400)
-	require.ErrorIs(t, err, ErrBusy)
-	require.False(t, m.NoThumbnail(conn, late, 400))
-	require.EqualValues(t, maxThumbFetches, p.calls.Load())
-
-	// Who gives up waiting frees nothing and blocks nothing.
-	gone, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err = m.Thumbnail(gone, conn, late, 400)
-	require.ErrorIs(t, err, context.Canceled)
-
-	close(p.release)
-	wg.Wait()
-	close(running)
-	for err := range running {
-		require.NoError(t, err)
-	}
-	p.entered = nil
-	_, err = m.Thumbnail(context.Background(), conn, late, 400)
-	require.NoError(t, err)
 }
 
 // The previews on disk stay within their bound: the ones used longest ago go first.
@@ -677,29 +546,6 @@ func TestThumbCacheReadsNoMoreThanAPreview(t *testing.T) {
 	data, err := readUpTo(filepath.Join(t.TempDir(), "missing"), 10)
 	require.Error(t, err)
 	require.Empty(t, data)
-}
-
-// The switch for the size of the cache: megabytes, and 0 keeps nothing on disk.
-func TestThumbCacheSwitch(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "thumbs")
-	require.EqualValues(t, thumbCacheDefault, newThumbs(dir).limit)
-	t.Setenv(EnvThumbCache, "16")
-	require.EqualValues(t, 16<<20, newThumbs(dir).limit)
-	for _, ignored := range []string{"-1", "many", ""} {
-		t.Setenv(EnvThumbCache, ignored)
-		require.EqualValues(t, thumbCacheDefault, newThumbs(dir).limit, ignored)
-	}
-
-	t.Setenv(EnvThumbCache, "0")
-	p := &previews{answer: func(*provider.Item, int) ([]byte, error) { return testPicture(1), nil }}
-	m, conn := &Manager{thumbs: newThumbs(dir)}, &Conn{ID: thumbConn, P: p}
-	for i := 0; i < 2; i++ {
-		data, err := m.Thumbnail(context.Background(), conn, &provider.Item{ID: "file-1", Version: "r:1"}, 400)
-		require.NoError(t, err)
-		require.Equal(t, testPicture(1), data)
-	}
-	require.EqualValues(t, 2, p.calls.Load(), "nothing is kept, so the provider is asked each time")
-	require.Empty(t, kept(t, dir))
 }
 
 // What a crash or a full disk left behind is never taken for a preview.

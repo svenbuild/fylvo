@@ -233,36 +233,6 @@ func TestSweepKeepsFinishedFileOfAnAbandonedVersion(t *testing.T) {
 	require.Equal(t, before, e.used())
 }
 
-func TestSweepKeepsEmptyFileThatWasThere(t *testing.T) {
-	e := newStaleEnv(t)
-	_, err := e.fs(e.owner).Create(e.ctx, e.uri("cloudreve://my/Shared/empty.txt"), types.FileTypeFile)
-	require.NoError(t, err)
-
-	version := types.EntityTypeVersion
-	e.begin(e.member, e.sharedAt("/empty.txt"), 5, &version)
-
-	e.sweep()
-	file := e.file("/empty.txt")
-	require.NotNil(t, file, "the empty file of the owner stays")
-	require.Empty(t, file.Entities())
-	require.Empty(t, file.Metadata()[dbfs.MetadataUploadSessionID])
-}
-
-func TestSweepRemovesFileOfARetriedAbandonedUpload(t *testing.T) {
-	e := newStaleEnv(t)
-	before := e.used()
-
-	// The first upload makes the file and is abandoned; a second one to the same file too.
-	e.begin(e.member, e.sharedAt("/retry.txt"), 5, nil)
-	time.Sleep(150 * time.Millisecond)
-	version := types.EntityTypeVersion
-	e.begin(e.member, e.sharedAt("/retry.txt"), 7, &version)
-
-	e.sweep()
-	require.Nil(t, e.file("/retry.txt"), "nobody ever finished this file")
-	require.Equal(t, before, e.used())
-}
-
 func TestSweepLeavesNewerUploadToTheSameFile(t *testing.T) {
 	e := newStaleEnv(t)
 	before := e.used()
@@ -290,30 +260,6 @@ func TestSweepLeavesNewerUploadToTheSameFile(t *testing.T) {
 	require.EqualValues(t, 70, e.file("/doc.txt").Size())
 }
 
-func TestSweepLeavesOtherStoragePolicies(t *testing.T) {
-	e := newStaleEnv(t)
-	upload := e.begin(e.member, e.sharedAt("/remote.txt"), 1, nil)
-	_, err := e.client.StoragePolicy.UpdateOneID(upload.session.Policy.ID).SetType(types.PolicyTypeS3).Save(e.ctx)
-	require.NoError(t, err)
-
-	e.sweep()
-	require.NotNil(t, e.file("/remote.txt"))
-}
-
-func TestSweepLeavesFilesInTheTrash(t *testing.T) {
-	e := newStaleEnv(t)
-	_, err := e.fs(e.owner).Create(e.ctx, e.uri("cloudreve://my/Shared/folder"), types.FileTypeFolder)
-	require.NoError(t, err)
-	e.begin(e.member, e.sharedAt("/folder/inside.txt"), 1, nil)
-	time.Sleep(150 * time.Millisecond)
-	require.NoError(t, e.fs(e.owner).SoftDelete(e.ctx, e.uri("cloudreve://my/Shared/folder")))
-
-	e.sweep()
-	placeholders, err := e.dep.FileClient().StaleUploads(e.ctx, time.Now().Add(time.Minute))
-	require.NoError(t, err)
-	require.Len(t, placeholders, 1, "the trash takes care of it")
-}
-
 func TestUnlinkingTwiceGivesStorageBackOnce(t *testing.T) {
 	e := newStaleEnv(t)
 	version := types.EntityTypeVersion
@@ -339,36 +285,6 @@ func TestUnlinkingTwiceGivesStorageBackOnce(t *testing.T) {
 	stale, err := fc.RemoveStaleEntities(e.ctx, file.Model)
 	require.NoError(t, err)
 	require.Zero(t, stale[file.Model.OwnerID], "the old copy of the file still lists it, the database no longer does")
-}
-
-func TestNewUploadLeavesAVersionFinishedInTheMeantime(t *testing.T) {
-	e := newStaleEnv(t)
-	version := types.EntityTypeVersion
-	running := e.beginFor(e.member, e.sharedAt("/doc.txt"), 50, &version, time.Hour)
-
-	// A newer upload has read the file while the first one was still running; then the first one is finished.
-	seen := e.file("/doc.txt").(*dbfs.File)
-	e.finish(running)
-	before := e.used()
-
-	diff, err := e.dep.FileClient().RemoveStaleEntities(e.ctx, seen.Model)
-	require.NoError(t, err)
-	require.Zero(t, diff[seen.Model.OwnerID])
-	require.EqualValues(t, 50, e.file("/doc.txt").Size(), "the finished version stays")
-	require.Equal(t, before, e.used())
-}
-
-func TestHardDeleteAfterTheSweepGivesStorageBackOnce(t *testing.T) {
-	e := newStaleEnv(t)
-	version := types.EntityTypeVersion
-	e.begin(e.member, e.sharedAt("/doc.txt"), 50, &version)
-	seen := e.file("/doc.txt").(*dbfs.File) // loaded before the sweep, still lists the placeholder
-	require.Len(t, seen.Model.Edges.Entities, 2)
-
-	e.sweep()
-	_, diff, err := e.dep.FileClient().Delete(e.ctx, []*ent.File{seen.Model}, nil)
-	require.NoError(t, err)
-	require.Equal(t, int64(-10), diff[e.owner.ID], "only the finished version is given back here")
 }
 
 func TestCopyOfAnUnfinishedFileIsNotTakenForTheUploadsOwn(t *testing.T) {

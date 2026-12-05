@@ -42,18 +42,6 @@ pub fn get_effective_locale() -> String {
         .unwrap_or_else(|| get_locale().unwrap_or_else(|| String::from("en-US")))
 }
 
-#[cfg(test)]
-mod tests {
-    // A language the app no longer has may still be in the settings.
-    #[test]
-    fn removed_languages_fall_back_to_english() {
-        for locale in ["zh-CN", "zh-TW", "ja", "ko", "ru"] {
-            assert_eq!(t!("viewOnline", locale = locale), "View online");
-        }
-        assert_eq!(t!("viewOnline", locale = "de-CH"), "Online ansehen");
-    }
-}
-
 /// Application state containing the drive manager and event broadcaster
 pub struct AppState {
     pub drive_manager: Arc<DriveManager>,

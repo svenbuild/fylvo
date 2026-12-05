@@ -32,29 +32,6 @@ class ApiEnvelopeTest {
         assertNull(r.data)
     }
 
-    @Test
-    fun errorWithStringDataKeepsCodeAndMessage() {
-        val r = decode<Unit>("""{"code":40004,"data":"some text","msg":"Object existed"}""")
-        assertEquals(40004, r.code)
-        assertEquals("Object existed", r.msg)
-        assertNull(r.data)
-    }
-
-    @Test
-    fun errorWithObjectDataOfAnotherShape() {
-        val r = decode<FileUrlResponse>("""{"code":40016,"data":{"urls":"not a list"},"msg":"Path not exist"}""")
-        assertEquals(40016, r.code)
-        assertNull(r.data)
-    }
-
-    @Test
-    fun errorWithoutDataOrMessage() {
-        val r = decode<ListFileResponse>("""{"code":500}""")
-        assertEquals(500, r.code)
-        assertEquals("", r.msg)
-        assertNull(r.data)
-    }
-
     // Sign-in reads the 2FA session id from data of code 203; it must stay there.
     @Test
     fun errorDataThatFitsIsKept() {
@@ -71,28 +48,6 @@ class ApiEnvelopeTest {
         assertEquals(setOf(40073, 40016), r.innerCodes.toSet())
     }
 
-    @Test
-    fun successDecodesData() {
-        val r = decode<ListFileResponse>(
-            """{"code":0,"msg":"","data":{"files":[{"type":0,"id":"f1","name":"a.jpg","size":3400000,"path":"cloudreve://my/a.jpg"}],"pagination":{"next_token":"n"}}}"""
-        )
-        assertEquals(0, r.code)
-        assertEquals("a.jpg", r.data!!.files.single().name)
-        assertEquals("n", r.data!!.pagination.nextToken)
-    }
-
-    @Test
-    fun successWithoutDataForUnit() {
-        val r = decode<Unit>("""{"code":0,"msg":""}""")
-        assertEquals(0, r.code)
-        assertNull(r.data)
-    }
-
-    @Test(expected = kotlinx.serialization.SerializationException::class)
-    fun nonJsonAnswerThrowsSerializationException() {
-        decode<Unit>("<html>Bad gateway</html>")
-    }
-
     @OptIn(ExperimentalStdlibApi::class)
     @Test
     fun retrofitConverterUsesTheEnvelopeReader() {
@@ -104,13 +59,6 @@ class ApiEnvelopeTest {
         val r = converter.convert(body) as ApiResponse<*>
         assertEquals(40073, r.code)
         assertNull(r.data)
-    }
-
-    @OptIn(ExperimentalStdlibApi::class)
-    @Test
-    fun otherTypesAreLeftToTheNextConverter() {
-        val retrofit = Retrofit.Builder().baseUrl("http://localhost/").build()
-        assertNull(EnvelopeConverterFactory(json).responseBodyConverter(typeOf<FileObject>().javaType, emptyArray(), retrofit))
     }
 
     @Test

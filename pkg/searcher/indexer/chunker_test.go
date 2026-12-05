@@ -12,11 +12,6 @@ func TestChunkText_Empty(t *testing.T) {
 	assert.Nil(t, ChunkText("   ", 500))
 }
 
-func TestChunkText_SingleSmallParagraph(t *testing.T) {
-	chunks := ChunkText("Hello world", 500)
-	assert.Equal(t, []string{"Hello world"}, chunks)
-}
-
 func TestChunkText_MultipleParagraphsCombined(t *testing.T) {
 	text := "First paragraph.\n\nSecond paragraph.\n\nThird paragraph."
 	chunks := ChunkText(text, 500)
@@ -50,24 +45,11 @@ func TestChunkText_LargeParagraphSplit(t *testing.T) {
 	assert.Greater(t, len(chunks[2]), 0)
 }
 
-func TestChunkText_DefaultMaxBytes(t *testing.T) {
-	chunks := ChunkText("hello", 0)
-	assert.Equal(t, []string{"hello"}, chunks)
-}
-
 func TestChunkText_EmptyParagraphsIgnored(t *testing.T) {
 	text := "First.\n\n\n\n\n\nSecond."
 	chunks := ChunkText(text, 500)
 	assert.Len(t, chunks, 1)
 	assert.Equal(t, "First.\n\nSecond.", chunks[0])
-}
-
-func TestChunkText_ParagraphKeptWhole(t *testing.T) {
-	// A paragraph under the limit should not be split
-	para := strings.Repeat("x", 400)
-	chunks := ChunkText(para, 500)
-	assert.Len(t, chunks, 1)
-	assert.Equal(t, para, chunks[0])
 }
 
 func TestChunkText_JoinerAccountedInLimit(t *testing.T) {

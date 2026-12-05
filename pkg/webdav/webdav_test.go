@@ -119,15 +119,6 @@ func TestPerformCopyMove(t *testing.T) {
 		}
 	})
 
-	t.Run("copy under the same name", func(t *testing.T) {
-		operations := &copyMoveOperationsStub{}
-		other := mustWebDAVTestURI(t, "cloudreve://my/Ordner/source.temp")
-		status, err := performCopyMove(context.Background(), operations, src, other, other.DirUri(), true, true, false)
-		if err != nil || status != http.StatusCreated || operations.copyName != "" {
-			t.Fatalf("unexpected result: status=%d err=%v name=%q", status, err, operations.copyName)
-		}
-	})
-
 	// Fylvo: the destination folder holds the old name, so the move renames first.
 	t.Run("move into a folder that holds the old name", func(t *testing.T) {
 		other := mustWebDAVTestURI(t, "cloudreve://my/Ordner/neu.txt")

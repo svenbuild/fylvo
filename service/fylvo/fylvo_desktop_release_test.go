@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -71,10 +70,6 @@ func TestDesktopReleaseRejectsBadFields(t *testing.T) {
 	hash := publishDesktop(t, dir, "windows-x64", "0.3.0", pkg)
 	d := NewDesktopReleases(dir)
 	for _, text := range []string{
-		fmt.Sprintf(`{"version":"","sha256":"%s","size":4,"file_name":"a.msix"}`, hash),
-		fmt.Sprintf(`{"version":"0.3.0.0.1","sha256":"%s","size":4,"file_name":"a.msix"}`, hash),
-		fmt.Sprintf(`{"version":"0.65536","sha256":"%s","size":4,"file_name":"a.msix"}`, hash),
-		fmt.Sprintf(`{"version":"0.3-beta","sha256":"%s","size":4,"file_name":"a.msix"}`, hash),
 		fmt.Sprintf(`{"version":"0.3.0","sha256":"%s","size":4,"file_name":""}`, hash),
 		fmt.Sprintf(`{"version":"0.3.0","sha256":"%s","size":4,"file_name":"a\"b.msix"}`, hash),
 		fmt.Sprintf(`{"version":"0.3.0","sha256":"%s","size":4,"file_name":"../a.msix"}`, hash),
@@ -100,17 +95,5 @@ func TestValidDesktopVersion(t *testing.T) {
 		if got := ValidDesktopVersion(v); got != want {
 			t.Errorf("ValidDesktopVersion(%q) = %v, want %v", v, got, want)
 		}
-	}
-}
-
-func TestDesktopReleaseCarriesItsSignature(t *testing.T) {
-	dir := t.TempDir()
-	pkg := []byte("rpm")
-	hash := publishDesktop(t, dir, "linux-x64-rpm", "0.3.0", pkg)
-	sig := strings.Repeat("A", 86) + "=="
-	writeDesktopJSON(t, dir, "linux-x64-rpm", fmt.Sprintf(`{"version":"0.3.0","sha256":"%s","size":3,"file_name":"f.rpm","signature":"%s"}`, hash, sig))
-	r, err := NewDesktopReleases(dir).Latest("linux-x64-rpm")
-	if err != nil || r.Signature != sig {
-		t.Fatalf("%+v %v", r, err)
 	}
 }

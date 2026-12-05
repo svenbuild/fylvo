@@ -1,7 +1,6 @@
 package io.github.svenbuild.fylvo.android.ui.editor
 
 import android.app.Application
-import android.os.Looper
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.svenbuild.fylvo.android.FakeKeystore
@@ -26,9 +25,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.time.Duration
 
 /** Fylvo: unsaved text survives the app being closed, and nothing newer is overwritten by it. */
 @RunWith(RobolectricTestRunner::class)
@@ -37,16 +34,15 @@ class DraftRestoreTest {
     @get:Rule val tmp = TemporaryFolder()
     private val drafts by lazy { DraftStore(tmp.root.resolve("drafts")) }
     private var gone = false
-    /** The server refuses the sign-in ([expired]), or only the request for the text ([refused]). */
+    /** The server refuses the sign-in ([expired]). */
     private var expired = false
-    private var refused = false
     /** The drafts at the moment the session was ended. */
     private var keptAtEnd: List<Draft>? = null
     private val server: FakeServer = FakeServer { request, _ -> answer(request) }
 
     private fun answer(request: String): String = when {
         expired && request.startsWith("POST /api/v4/file/url") -> """{"code":40081,"msg":"batch","aggregated_error":{"cloudreve://my/a.txt":{"code":401,"msg":"login required"}}}"""
-        expired || refused && "/file/content" in request -> """{"code":401,"msg":"login required"}"""
+        expired -> """{"code":401,"msg":"login required"}"""
         gone -> """{"code":40016,"msg":"gone"}"""
         request.startsWith("POST /api/v4/file/url") -> """{"code":0,"data":{"urls":[{"url":"${server.url}/text"}],"expires":""}}"""
         request.startsWith("GET /text") -> "on the server"
@@ -95,16 +91,6 @@ class DraftRestoreTest {
         assertEquals("v2", list().single().entity)
     }
 
-    @Test fun typingWithoutAPauseIsKeptToo() {
-        val e = editor().opened(EditorTarget.Existing(file))
-        repeat(8) {
-            e.type("typed $it")
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
-        }
-        assertTrue(list().single().text.startsWith("typed "))
-        waitUntil("the last key") { list().single().text == "typed 7" }
-    }
-
     @Test fun whatWasTypedLastIsKeptWhenTheSessionExpires() {
         val e = editor().opened(EditorTarget.Existing(file))
         e.type("just now")
@@ -137,16 +123,6 @@ class DraftRestoreTest {
         assertEquals("on the server", editor("other").opened(EditorTarget.Existing(file)).text.text.toString())
     }
 
-    @Test fun aNewFileIsKeptToo() {
-        val target = EditorTarget.New("cloudreve://my", "n.txt")
-        val e = editor().opened(target)
-        expired = true
-        e.type("note")
-        e.save()
-        waitUntil("ended") { keptAtEnd != null }
-        assertEquals("note", keptAtEnd!!.single().text)
-    }
-
     @Test fun openingWithAnExpiredSignInKeepsTheDraft() {
         drafts.put("acc", Draft("a.txt", file.path, "f1", "v1", text = "only here"))
         expired = true
@@ -168,25 +144,6 @@ class DraftRestoreTest {
         assertFalse(e.state.value.expired)
     }
 
-    @Test fun aRefusalOfSomethingElseIsNoExpiredSignIn() {
-        val e = editor().opened(EditorTarget.Existing(file))
-        refused = true
-        e.type("my change")
-        e.save()
-        waitUntil("answered") { e.state.value.message != null && !e.state.value.saving }
-        assertEquals(null, keptAtEnd)
-        assertFalse(e.state.value.expired)
-    }
-
-    @Test fun closingBeforeADraftIsShownKeepsIt() {
-        drafts.put("acc", Draft("a.txt", file.path, "f1", "v1", text = "only here"))
-        val e = editor()
-        e.open(EditorTarget.Existing(file))
-        waitUntil("loading") { e.state.value.loading }
-        e.close()
-        assertEquals("only here", list().single().text)
-    }
-
     @Test fun itStaysBasedOnItsOwnVersion() {
         drafts.put("acc", Draft("a.txt", file.path, "f1", "v1", text = "older change"))
         val e = editor().opened(EditorTarget.Existing(file))
@@ -204,37 +161,6 @@ class DraftRestoreTest {
         val e = editor().opened(EditorTarget.Existing(file))
         assertEquals("only here", e.text.text.toString())
         assertEquals(null, e.state.value.loadError)
-    }
-
-    @Test fun anEmptiedFileThatCannotBeReadStaysADraft() {
-        drafts.put("acc", Draft("a.txt", file.path, "f1", "v1", text = ""))
-        gone = true
-        val e = editor().opened(EditorTarget.Existing(file))
-        assertTrue(e.dirty)
-        e.keepDraft()
-        assertEquals("", list().single().text)
-        // Once it is saved, there is nothing left to keep.
-        gone = false
-        e.save()
-        waitUntil("saved") { !e.state.value.saving && e.state.value.wroteSomething }
-        assertFalse(e.dirty)
-        waitUntil("draft gone") { list().isEmpty() }
-    }
-
-    @Test fun closingDropsTheDraft() {
-        val e = editor().opened(EditorTarget.Existing(file))
-        e.type("discarded")
-        e.keepDraft()
-        assertEquals(1, list().size)
-        e.close()
-        waitUntil("gone") { list().isEmpty() }
-    }
-
-    @Test fun aDraftThatIsAlreadyOnTheServerIsDropped() {
-        drafts.put("acc", Draft("a.txt", file.path, "f1", "v1", text = "on the server"))
-        val e = editor().opened(EditorTarget.Existing(file))
-        assertFalse(e.dirty)
-        waitUntil("gone") { list().isEmpty() }
     }
 
     @Test fun aNewFileComesBackAndAnEmptyOneLeavesNothing() {

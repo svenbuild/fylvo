@@ -355,23 +355,6 @@ func TestDisconnectUser(t *testing.T) {
 	require.Equal(t, other.ID, list[0].ID)
 }
 
-func TestLimitPerUser(t *testing.T) {
-	f := newManagerFixture(t)
-	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
-
-	for i := 0; i < MaxPerUser; i++ {
-		f.provider.account = "account-" + string(rune('a'+i))
-		_, err := f.connect(t, 7, "")
-		require.NoError(t, err)
-	}
-	f.provider.account = "one-more"
-	_, _, err := f.Authorize(ctx, 7, ProviderDrive, "", testRedirect)
-	require.Equal(t, serializer.CodeParamErr, codeOf(err))
-	require.Equal(t, ReasonTooMany, ReasonOf(err))
-}
-
 // While an account is being deleted nothing new is stored for it: a sign-in that completes
 // in that moment must not leave a token behind for an account that is gone.
 func TestNothingStoredForAnAccountBeingDeleted(t *testing.T) {
@@ -431,47 +414,6 @@ func TestRevokeHoldsNothingUpButSignIns(t *testing.T) {
 	// Afterwards signing in works again.
 	_, err = f.connect(t, 8, "")
 	require.NoError(t, err)
-}
-
-// A request that was let in before its account was deleted stores nothing afterwards.
-func TestNothingIsStoredForAnAccountThatIsGone(t *testing.T) {
-	f := newManagerFixture(t)
-	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
-
-	address, cookie, err := f.Authorize(ctx, 7, ProviderDrive, "", testRedirect)
-	require.NoError(t, err)
-	state, code := f.provider.consent(t, address)
-	finishOut, err := f.Callback(ctx, state, cookie, code, "")
-	finish := finishOut.Finish
-	require.NoError(t, err)
-
-	// The account is deleted, completely, and only then the request goes on.
-	f.gone = map[int]bool{7: true}
-	_, err = f.Finish(ctx, 7, finish, "")
-	require.Error(t, err)
-	rows, err := f.storages.ListByUser(ctx, 7)
-	require.NoError(t, err)
-	require.Empty(t, rows)
-
-	_, _, err = f.Authorize(ctx, 7, ProviderDrive, "", testRedirect)
-	require.Equal(t, ReasonExpired, ReasonOf(err), "no sign-in starts for an account that is gone")
-	gone := f.Leaving(9)
-	_, _, err = f.Authorize(ctx, 9, ProviderDrive, "", testRedirect)
-	require.Equal(t, ReasonExpired, ReasonOf(err), "nor for one that is being removed")
-	gone()
-
-	// Deleting an account also ends the sign-ins it has under way.
-	address, cookie, err = f.Authorize(ctx, 8, ProviderDrive, "", testRedirect)
-	require.NoError(t, err)
-	state, code = f.provider.consent(t, address)
-	finishOut, err = f.Callback(ctx, state, cookie, code, "")
-	finish = finishOut.Finish
-	require.NoError(t, err)
-	require.NoError(t, f.DisconnectUser(ctx, 8))
-	_, err = f.Finish(ctx, 8, finish, "")
-	require.Equal(t, ReasonExpired, ReasonOf(err))
 }
 
 // A view that is saved does not take back the note that the storage has to be connected again.

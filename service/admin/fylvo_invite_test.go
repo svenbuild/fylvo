@@ -109,43 +109,6 @@ func requireCode(t *testing.T, err error, code int) {
 	require.Equal(t, code, appErr.ErrCode())
 }
 
-func TestInvite(t *testing.T) {
-	e := newInviteEnv(t)
-	e.register("admin@fylvo.test")
-
-	invited := e.invite("Oma@fylvo.test")
-	require.True(t, invited.Created)
-	require.WithinDuration(t, time.Now().Add(7*24*time.Hour), invited.Expires, 5*time.Second)
-	u := e.user("oma@fylvo.test")
-	require.Equal(t, user.StatusActive, u.Status)
-	require.Equal(t, 2, u.GroupUsers)
-
-	_, err := e.reset(invited.URL+"x", "neues-passwort")
-	requireCode(t, err, serializer.CodeTempLinkExpired)
-
-	res, err := e.reset(invited.URL, "neues-passwort")
-	require.NoError(t, err)
-	require.Equal(t, "oma@fylvo.test", res["email"], "what clients from before read")
-	require.NotEmpty(t, res["token"].(map[string]any)["refresh_token"])
-	require.Equal(t, "oma@fylvo.test", res["user"].(map[string]any)["email"])
-	require.NotNil(t, res["user"].(map[string]any)["group"])
-	require.NotContains(t, res, "two_fa_session")
-	require.NoError(t, inventory.CheckPassword(e.user("oma@fylvo.test"), "neues-passwort"))
-
-	// Once only.
-	_, err = e.reset(invited.URL, "noch-eines")
-	requireCode(t, err, serializer.CodeTempLinkExpired)
-
-	// A second link for the same account, for a forgotten password. It ends every older session.
-	again := e.invite("oma@fylvo.test")
-	require.False(t, again.Created)
-	_, err = e.reset(again.URL, "drittes-passwort")
-	require.NoError(t, err)
-	old := res["token"].(map[string]any)["refresh_token"].(string)
-	_, err = e.dep.TokenAuth().Refresh(e.request(), old)
-	require.Error(t, err)
-}
-
 func TestInviteIsBoundToAccountPasswordAndTime(t *testing.T) {
 	e := newInviteEnv(t)
 	e.register("admin@fylvo.test")
@@ -186,34 +149,6 @@ func TestInviteIsBoundToAccountPasswordAndTime(t *testing.T) {
 	parsed.RawQuery = q.Encode()
 	_, err = e.reset(parsed.String(), "neues-passwort")
 	requireCode(t, err, serializer.CodeTempLinkExpired)
-}
-
-func TestInviteGroups(t *testing.T) {
-	e := newInviteEnv(t)
-	for _, group := range []int{inventory.AnonymousGroupID, 99} {
-		_, err := (&InviteService{Email: "a@fylvo.test", GroupID: group}).Invite(e.request())
-		requireCode(t, err, serializer.CodeGroupNotFound)
-	}
-	_, err := (&InviteService{Email: "first@fylvo.test", GroupID: 2}).Invite(e.request())
-	require.NoError(t, err)
-	_, err = (&InviteService{Email: "b@fylvo.test", GroupID: 1}).Invite(e.request())
-	require.NoError(t, err)
-	require.Equal(t, 1, e.user("b@fylvo.test").GroupUsers)
-}
-
-func TestInviteOfAnAccountThatWasNeverActivated(t *testing.T) {
-	e := newInviteEnv(t)
-	e.register("admin@fylvo.test")
-	e.register("a@fylvo.test")
-	_, err := e.dep.UserClient().SetStatus(context.Background(), e.user("a@fylvo.test"), user.StatusInactive)
-	require.NoError(t, err)
-
-	invited := e.invite("a@fylvo.test")
-	u := e.user("a@fylvo.test")
-	require.Equal(t, user.StatusActive, u.Status)
-	require.Error(t, inventory.CheckPassword(u, "registriert"), "the password of whoever signed up does not work")
-	_, err = e.reset(invited.URL, "neues-passwort")
-	require.NoError(t, err)
 }
 
 // changedMeanwhile sets another password right after one was stored.

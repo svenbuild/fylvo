@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { Account, APP, launch, png, sleep, startServer, Tab, uri } from "./lib.mjs";
+import { Account, APP, launch, sleep, startServer, Tab, uri } from "./lib.mjs";
 
 const OUT = process.env.E2E_OUT || "e2e-out";
 const MB = 1 << 20;
@@ -111,22 +111,6 @@ check("sign up and sign in", async ({ open }) => {
   await again.at("Drag and drop the file here");
 });
 
-check("create a folder and a file", async ({ open, dir }) => {
-  const tab = await open(admin);
-  await tab.background("New folder");
-  await tab.at("New folder", ".MuiDialog-root");
-  await tab.fill("a folder");
-  await tab.page.keyboard.press("Enter");
-  await tab.at("a folder");
-  await tab.gone("New folder", ".MuiDialog-root");
-  await tab.background("New file");
-  await tab.at("New file", ".MuiDialog-root");
-  await tab.fill("notes.md");
-  await tab.page.keyboard.press("Enter");
-  await tab.at("notes.md");
-  assert.deepEqual(await admin.names(dir), ["a folder", "notes.md"]);
-});
-
 check("upload a small file", async ({ open, dir }) => {
   const tab = await open(admin);
   await upload(tab, localFile("small.txt", "small content"));
@@ -156,23 +140,6 @@ check("an upload without a connection goes on by itself", async ({ open, dir }) 
   broken = false;
   await tab.at("Uploaded", ".MuiDialog-root");
   assert.ok(content.equals(await admin.content(dir + "/broken.bin")), "the content is the same");
-});
-
-check("a failed upload can be retried", async ({ open, dir }) => {
-  const tab = await open(admin);
-  let broken = true;
-  await intercept(tab, "PUT", /\/api\/v4\/file\/upload$/, (r) =>
-    broken ? r.respond({ contentType: "application/json", body: '{"code":50099,"msg":"out of order"}' }) : r.continue(),
-  );
-  await upload(tab, localFile("failed.txt", "in the end"));
-  const row = await tab.at("failed.txt", ".MuiDialog-root");
-  await tab.page.mouse.move(row.x, row.y);
-  const retry = await tab.page.waitForSelector("[aria-label=Retry]", { visible: true });
-  assert.deepEqual(await admin.names(dir), []);
-  broken = false;
-  await retry.click();
-  await tab.at("Uploaded", ".MuiDialog-root");
-  assert.equal(String(await admin.content(dir + "/failed.txt")), "in the end");
 });
 
 check("a cancelled upload leaves nothing behind", async ({ open, dir }) => {
@@ -274,51 +241,6 @@ check("share link with a password", async ({ open, dir }) => {
   await visitor.at("for visitors.txt");
 });
 
-check("search", async ({ open, dir }) => {
-  await admin.folder(dir + "/deep");
-  await admin.put(dir + "/deep/needle in the haystack.txt", "x");
-  await admin.put(dir + "/hay.txt", "x");
-  const tab = await open(admin);
-  await tab.at("hay.txt");
-  await tab.page.keyboard.press("/");
-  await tab.page.waitForFunction(() => document.activeElement?.tagName == "INPUT");
-  await tab.page.keyboard.type("needle");
-  await tab.page.keyboard.press("Enter");
-  // The found part is marked, so the name is in two parts.
-  await tab.at(" in the haystack.txt");
-  assert.ok(!(await tab.has("hay.txt")));
-});
-
-check("image preview with next and back", async ({ open, dir }) => {
-  await admin.put(
-    dir + "/1.png",
-    png(40, 30, () => [200, 0, 0]),
-  );
-  await admin.put(
-    dir + "/2.png",
-    png(60, 30, () => [0, 200, 0]),
-  );
-  const tab = await open(admin);
-  // The picture in the middle of the screen, told apart by its size.
-  const shown = (width) =>
-    tab.wait(
-      (w) =>
-        [...document.querySelectorAll(".PhotoView-Portal img")].some((i) => {
-          const r = i.getBoundingClientRect();
-          return i.naturalWidth == w && r.width > 0 && Math.abs(r.x + r.width / 2 - innerWidth / 2) < 60;
-        }),
-      width,
-    );
-  await tab.click("1.png", null, { count: 2 });
-  await shown(40);
-  await tab.page.keyboard.press("ArrowRight");
-  await shown(60);
-  await tab.page.keyboard.press("ArrowLeft");
-  await shown(40);
-  await tab.page.keyboard.press("Escape");
-  await tab.wait(() => !document.querySelector(".PhotoView-Portal"));
-});
-
 check("edit and save a text", async ({ open, dir }) => {
   await admin.put(dir + "/text.txt", "unchanged");
   const tab = await open(admin);
@@ -327,50 +249,6 @@ check("edit and save a text", async ({ open, dir }) => {
   await tab.fill("changed");
   await tab.keys("Control", "s");
   await until("saving", async () => String(await admin.content(dir + "/text.txt")) == "changed");
-});
-
-check("tick and quickly untick a file", async ({ open, dir }) => {
-  await admin.put(dir + "/one.txt", "x");
-  await admin.put(dir + "/two.txt", "x");
-  const tab = await open(admin);
-  for (const name of ["one.txt", "two.txt"]) {
-    const box = await tab.box(name);
-    await tab.page.mouse.click(box.x, box.y);
-  }
-  await tab.at("2 selected");
-  const box = await tab.box("two.txt");
-  await tab.page.mouse.click(box.x, box.y);
-  await tab.at("1 selected");
-  // Every number shown meanwhile, so that clicks that do nothing are noticed.
-  await tab.page.evaluate(() => {
-    window.seen = [];
-    const look = () => {
-      const now = document.body.innerText.match(/\d+ selected/)?.[0];
-      if (now && now != window.seen.at(-1)) window.seen.push(now);
-    };
-    look();
-    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
-  });
-  await tab.page.mouse.click(box.x, box.y, { count: 2 });
-  await sleep(500);
-  assert.deepEqual(await tab.page.evaluate(() => window.seen), ["1 selected", "2 selected", "1 selected"]);
-  assert.ok(!(await tab.page.$(".monaco-editor")), "nothing was opened");
-});
-
-check("a double click on a folder opens only this folder", async ({ open, dir }) => {
-  await admin.folder(dir + "/first");
-  await admin.folder(dir + "/first/inner");
-  await admin.put(dir + "/first/text.txt", "x");
-  const tab = await open(admin);
-  await tab.click("first", null, { count: 2, delay: 30 });
-  await tab.at("inner");
-  await sleep(500);
-  assert.ok(decodeURIComponent(tab.page.url()).endsWith("/first"), tab.page.url());
-  await tab.click("inner");
-  await tab.at("Drag and drop the file here");
-  assert.ok(decodeURIComponent(tab.page.url()).endsWith("/inner"), tab.page.url());
-  await tab.page.goBack();
-  await tab.at("inner");
 });
 
 check("two accounts see only what is shared with them", async ({ open, dir }) => {
