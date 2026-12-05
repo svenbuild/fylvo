@@ -49,7 +49,6 @@ import {
   CreateViewerSessionService,
   DeleteFileService,
   DeleteUploadSessionService,
-  DirectLink,
   FileResponse,
   FileThumbResponse,
   FileUpdateService,
@@ -1075,31 +1074,6 @@ export function sendDeleteDavAccount(id: string): ThunkResponse {
         },
       ),
     );
-  };
-}
-
-export function getFileDirectLinks(req: MultipleUriService): ThunkResponse<DirectLink[]> {
-  return async (dispatch, _getState) => {
-    return await dispatch(
-      send(
-        "/file/source",
-        {
-          data: req,
-          method: "PUT",
-        },
-        {
-          ...defaultOpts,
-          skipBatchError: req.uris.length == 1,
-          acceptBatchPartialSuccess: true,
-        },
-      ),
-    );
-  };
-}
-
-export function sendDeleteDirectLink(id: string): ThunkResponse {
-  return async (dispatch, _getState) => {
-    return await dispatch(send(`/file/source/${id}`, { method: "DELETE" }, { ...defaultOpts }));
   };
 }
 

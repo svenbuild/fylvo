@@ -3,7 +3,6 @@ import dayjs from "dayjs";
 import i18next from "i18next";
 import { enqueueSnackbar } from "notistack";
 import {
-  getFileDirectLinks,
   getFileEntityUrl,
   getFileInfo,
   getFileList,
@@ -16,7 +15,6 @@ import {
 } from "../../api/api.ts";
 import {
   ConflictDetail,
-  DirectLink,
   FileResponse,
   FileThumbResponse,
   FileType,
@@ -63,7 +61,6 @@ import {
 } from "../fileManagerSlice.ts";
 import {
   CreateNewDialogType,
-  setDirectLinkDialog,
   setExtractArchiveDialog,
   setRemoteDownloadDialog,
   setShareLinkDialog,
@@ -1214,17 +1211,6 @@ export function newRemoteDownload(index: number, file?: FileResponse): AppThunk 
   };
 }
 
-export function batchGetDirectLinks(index: number, files: FileResponse[]): AppThunk {
-  return async (dispatch, _getState) => {
-    dispatch(closeContextMenu({ index, value: undefined }));
-    const res = await longRunningTaskWithSnackbar(
-      dispatch(startBatchGetDirectLinks(files)),
-      "modals.generatingSourceLinks",
-    );
-    dispatch(setDirectLinkDialog({ open: true, res }));
-  };
-}
-
 export function resetThumbnails(files: FileResponse[]): AppThunk {
   return async (dispatch, getState) => {
     const thumbConfigLoaded = getState().siteConfig.thumb.loaded;
@@ -1313,47 +1299,5 @@ export function refreshSingleFileSymbolicLinks(file: FileResponse): AppThunk<Pro
       );
     }
     return latestFile;
-  };
-}
-
-function startBatchGetDirectLinks(files: FileResponse[]): AppThunk<Promise<DirectLink[]>> {
-  return async (dispatch, _getState): Promise<DirectLink[]> => {
-    const allFiles: FileResponse[] = [];
-    const currentUser = SessionManager.currentUserGroup();
-    const batchLimit = currentUser?.direct_link_batch_size ?? 0;
-    await dispatch(
-      walk(files, async (children, _relativePath) => {
-        const childFiles = children.filter((f) => f.type == FileType.file);
-        allFiles.push(...childFiles);
-        if (allFiles.length > batchLimit) {
-          enqueueSnackbar({
-            message: i18next.t("modals.sourceBatchSizeExceeded", {
-              limit: batchLimit,
-            }),
-            preventDuplicate: true,
-            variant: "warning",
-            action: DefaultCloseAction,
-          });
-          throw new Error("AbortError");
-        }
-      }),
-    );
-
-    // Check if there are any files to generate direct links for
-    if (allFiles.length === 0) {
-      enqueueSnackbar({
-        message: i18next.t("modals.noFileCanGenerateSourceLink"),
-        preventDuplicate: true,
-        variant: "warning",
-        action: DefaultCloseAction,
-      });
-      throw new Error("AbortError");
-    }
-
-    return await dispatch(
-      getFileDirectLinks({
-        uris: allFiles.map((f) => getFileLinkedUri(f)),
-      }),
-    );
   };
 }

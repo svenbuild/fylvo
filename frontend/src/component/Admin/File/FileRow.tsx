@@ -16,7 +16,6 @@ import FileTypeIcon from "../../FileManager/Explorer/FileTypeIcon";
 import UploadingTag from "../../FileManager/Explorer/UploadingTag";
 import { EncryptionStatus, EncryptionStatusText } from "../../FileManager/Sidebar/BasicInfo";
 import Delete from "../../Icons/Delete";
-import LinkIcon from "../../Icons/LinkOutlined";
 import Open from "../../Icons/Open";
 import Share from "../../Icons/Share";
 
@@ -207,13 +206,6 @@ const FileRow = ({
           <NoWrapTypography variant="inherit">{file?.name}</NoWrapTypography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
             {uploading && <UploadingTag disabled />}
-            {file?.edges?.direct_links?.length && (
-              <Tooltip title={t("file.haveDirectLinks")}>
-                <Box sx={{ display: "flex", alignItems: "center" }}>
-                  <LinkIcon fontSize="small" sx={{ color: "text.secondary" }} />
-                </Box>
-              </Tooltip>
-            )}
             {file?.edges?.shares?.length && (
               <Tooltip title={t("file.haveShares")}>
                 <Box sx={{ display: "flex", alignItems: "center" }}>

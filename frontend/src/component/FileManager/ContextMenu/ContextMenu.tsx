@@ -12,7 +12,6 @@ import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
 import { downloadFiles, downloadInFormat } from "../../../redux/thunks/download.ts";
 import {
   applyIconColor,
-  batchGetDirectLinks,
   createNew,
   deleteFile,
   dialogBasedMoveCopy,
@@ -152,8 +151,7 @@ const ContextMenu = ({ fmIndex = 0 }: ContextMenuProps) => {
     displayOpt.showCreateFile ||
     displayOpt.showShare ||
     displayOpt.showRename ||
-    displayOpt.showCopy ||
-    displayOpt.showDirectLink;
+    displayOpt.showCopy;
   let part3 =
     displayOpt.showFavorite ||
     displayOpt.showTags ||
@@ -339,14 +337,6 @@ const ContextMenu = ({ fmIndex = 0 }: ContextMenuProps) => {
             <CopyOutlined fontSize="small" />
           </ListItemIcon>
           <ListItemText>{t("application:fileManager.copy")}</ListItemText>
-        </SquareMenuItem>
-      )}
-      {displayOpt.showDirectLink && (
-        <SquareMenuItem onClick={() => dispatch(batchGetDirectLinks(fmIndex, targets))}>
-          <ListItemIcon>
-            <LinkOutlined fontSize="small" />
-          </ListItemIcon>
-          <ListItemText>{t("application:fileManager.getSourceLink")}</ListItemText>
         </SquareMenuItem>
       )}
     </>

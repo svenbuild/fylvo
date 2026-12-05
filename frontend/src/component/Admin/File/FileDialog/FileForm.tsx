@@ -13,7 +13,6 @@ import FileBadge from "../../../FileManager/FileBadge";
 import SettingForm from "../../../Pages/Setting/SettingForm";
 import UserDialog from "../../User/UserDialog/UserDialog";
 import { FileDialogContext } from "./FileDialog";
-import FileDirectLinks from "./FileDirectLinks";
 import FileEntity from "./FileEntity";
 import FileMetadata from "./FileMetadata";
 
@@ -145,9 +144,6 @@ const FileForm = () => {
           </SettingForm>
           <SettingForm title={t("file.blobs")} noContainer lgWidth={6}>
             <FileEntity />
-          </SettingForm>
-          <SettingForm title={t("file.directLinks")} noContainer lgWidth={12}>
-            <FileDirectLinks />
           </SettingForm>
         </Grid>
       </Box>

@@ -15,8 +15,6 @@ export interface FileFilterPopoverProps extends PopoverProps {
   setName: (name: string) => void;
   hasShareLink: boolean;
   setHasShareLink: (hasShareLink: boolean) => void;
-  hasDirectLink: boolean;
-  setHasDirectLink: (hasDirectLink: boolean) => void;
   isUploading: boolean;
   setIsUploading: (isUploading: boolean) => void;
   clearFilters: () => void;
@@ -37,8 +35,6 @@ const FileFilterPopover = ({
   setName,
   hasShareLink,
   setHasShareLink,
-  hasDirectLink,
-  setHasDirectLink,
   isUploading,
   setIsUploading,
   clearFilters,
@@ -53,7 +49,6 @@ const FileFilterPopover = ({
   const [localOwner, setLocalOwner] = useState(owner);
   const [localName, setLocalName] = useState(name);
   const [localHasShareLink, setLocalHasShareLink] = useState(hasShareLink);
-  const [localHasDirectLink, setLocalHasDirectLink] = useState(hasDirectLink);
   const [localIsUploading, setLocalIsUploading] = useState(isUploading);
 
   // Initialize local state when popup opens
@@ -63,7 +58,6 @@ const FileFilterPopover = ({
       setLocalOwner(owner);
       setLocalName(name);
       setLocalHasShareLink(hasShareLink);
-      setLocalHasDirectLink(hasDirectLink);
       setLocalIsUploading(isUploading);
     }
   }, [open]);
@@ -74,7 +68,6 @@ const FileFilterPopover = ({
     setOwner(localOwner);
     setName(localName);
     setHasShareLink(localHasShareLink);
-    setHasDirectLink(localHasDirectLink);
     setIsUploading(localIsUploading);
     onClose?.({}, "backdropClick");
   };
@@ -85,7 +78,6 @@ const FileFilterPopover = ({
     setLocalOwner("");
     setLocalName("");
     setLocalHasShareLink(false);
-    setLocalHasDirectLink(false);
     setLocalIsUploading(false);
     clearFilters();
     onClose?.({}, "backdropClick");
@@ -147,17 +139,6 @@ const FileFilterPopover = ({
                 />
               }
               label={t("file.shareLinkExisted")}
-            />
-            <SmallFormControlLabel
-              control={
-                <StyledCheckbox
-                  disableRipple
-                  size="small"
-                  checked={localHasDirectLink}
-                  onChange={(e) => setLocalHasDirectLink(e.target.checked)}
-                />
-              }
-              label={t("file.directLinkExisted")}
             />
             <SmallFormControlLabel
               control={
