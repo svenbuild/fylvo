@@ -9,7 +9,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
-	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
@@ -41,7 +40,7 @@ func (c *interleavingFileClient) GetChildFile(ctx context.Context, root *ent.Fil
 func (e *sharedFolderEnv) asInterleaved(u *ent.User, target string, between func()) fs.FileSystem {
 	fc := &interleavingFileClient{FileClient: e.fileClient, target: target, between: between}
 	return NewDatabaseFS(e.reload(u), fc, e.shareClient, e.logger, e.locks, e.settings, e.policies,
-		e.hasher, e.userClient, e.kv, e.kv, inventory.NewDirectLinkClient(e.client, conf.SQLiteDB, e.hasher), nil, e.events)
+		e.hasher, e.userClient, e.kv, e.kv, nil, e.events)
 }
 
 // version returns the hashed id of the current version of a file, as clients see it.

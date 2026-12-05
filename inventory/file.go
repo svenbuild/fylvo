@@ -35,7 +35,6 @@ type (
 	LoadFilePublicMetadata  struct{}
 	LoadFileShare           struct{}
 	LoadFileUser            struct{}
-	LoadFileDirectLink      struct{}
 	LoadEntityUser          struct{}
 	LoadEntityStoragePolicy struct{}
 	LoadEntityFile          struct{}
@@ -59,7 +58,6 @@ type (
 		StoragePolicyID int
 		HasMetadata     string
 		Shared          bool
-		HasDirectLink   bool
 	}
 
 	MetadataFilter struct {
@@ -226,8 +224,6 @@ type FileClient interface {
 	StaleUploads(ctx context.Context, startedBefore time.Time) ([]*ent.Entity, error)
 	// RemoveMetadataIfValue removes a metadata entry only while it has the given value (Fylvo).
 	RemoveMetadataIfValue(ctx context.Context, file *ent.File, name, value string) error
-	// CreateDirectLink creates a direct link for a file
-	CreateDirectLink(ctx context.Context, fileID int, name string, speed int, reuse bool) (*ent.DirectLink, error)
 	// CountIndexableFiles counts files suitable for FTS indexing (non-empty name, has parent, is file type).
 	CountIndexableFiles(ctx context.Context) (int, error)
 	// ListIndexableFiles lists files suitable for FTS indexing, returning up to limit files
@@ -312,14 +308,6 @@ func (f *fileClient) Update(ctx context.Context, file *ent.File) (*ent.File, err
 			SetValue(metadata.Value).
 			SetIsPublic(metadata.IsPublic).
 			Save(ctx)
-	}
-
-	// process direct link diff, delete direct link not in file.Edges.DirectLinks
-	_, err = f.client.DirectLink.Delete().Where(directlink.FileID(file.ID), directlink.IDNotIn(lo.Map(file.Edges.DirectLinks, func(item *ent.DirectLink, index int) int {
-		return item.ID
-	})...)).Exec(ctx)
-	if err != nil {
-		return nil, err
 	}
 
 	// Fylvo: a changed name must not be another spelling of a name in the folder. Other
@@ -412,26 +400,6 @@ func (f *fileClient) CountEntityByStoragePolicyID(ctx context.Context, storagePo
 	}
 
 	return v[0].Count, v[0].Sum, nil
-}
-
-func (f *fileClient) CreateDirectLink(ctx context.Context, file int, name string, speed int, reuse bool) (*ent.DirectLink, error) {
-	if reuse {
-		// Find existed
-		existed, err := f.client.DirectLink.
-			Query().
-			Where(directlink.FileID(file), directlink.Name(name), directlink.Speed(speed)).First(ctx)
-		if err == nil {
-			return existed, nil
-		}
-	}
-
-	return f.client.DirectLink.
-		Create().
-		SetFileID(file).
-		SetName(name).
-		SetSpeed(speed).
-		SetDownloads(0).
-		Save(ctx)
 }
 
 func (f *fileClient) GetByHashID(ctx context.Context, hashID string) (*ent.File, error) {
@@ -636,6 +604,7 @@ func (f *fileClient) Delete(ctx context.Context, files []*ent.File, options *typ
 			return nil, nil, fmt.Errorf("failed to delete metadata of files %v: %w", group, err)
 		}
 
+		// Fylvo: direct links are gone, but databases of older versions may still have some.
 		if _, err := f.client.DirectLink.Delete().Where(directlink.FileIDIn(chunks[i]...)).Exec(hardDeleteCtx); err != nil {
 			return nil, nil, fmt.Errorf("failed to delete direct links of files %v: %w", group, err)
 		}
@@ -1283,10 +1252,6 @@ func (f *fileClient) FlattenListFiles(ctx context.Context, args *FlattenListFile
 
 	if args.Shared {
 		query = query.Where(file.HasSharesWith(share.DeletedAtIsNil()))
-	}
-
-	if args.HasDirectLink {
-		query = query.Where(file.HasDirectLinksWith(directlink.DeletedAtIsNil()))
 	}
 
 	query.Order(getFileOrderOption(&ListFileParameters{

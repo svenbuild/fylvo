@@ -342,9 +342,6 @@ func withFileEagerLoading(ctx context.Context, q *ent.FileQuery) *ent.FileQuery 
 			withUserEagerLoading(ctx, query)
 		})
 	}
-	if v, ok := ctx.Value(LoadFileDirectLink{}).(bool); ok && v {
-		q.WithDirectLinks()
-	}
 
 	return q
 }

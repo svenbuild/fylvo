@@ -26,23 +26,7 @@ import (
 // a sign-in that is no good still gets the page, and an answer that only says "this is
 // loaded ahead" stays empty.
 func TestConnectedPagesNeedNoSession(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	logger := logging.NewConsoleLogger(logging.LevelError)
-	kv := cache.NewMemoStore("", logger)
-	client := connectedtest.Database(t, logger, kv)
-	hasher, err := hashid.New("fylvo-test")
-	require.NoError(t, err)
-	dep := dependency.NewDependency(
-		dependency.WithLogger(logger),
-		dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini")),
-		dependency.WithDbClient(client),
-		dependency.WithKV(kv),
-		dependency.WithHashIDEncoder(hasher),
-	)
-	ctx := context.WithValue(context.Background(), dependency.DepCtx{}, dep)
-	require.NoError(t, dep.SettingClient().Set(ctx, map[string]string{"siteURL": "https://cloud.example.com"}))
-	require.NoError(t, kv.Delete(setting.KvSettingPrefix, "siteURL"))
-	engine := InitRouter(dep)
+	engine := newTestEngine(t)
 
 	request := func(method, target string, headers map[string]string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, target, nil)
@@ -111,4 +95,25 @@ func TestConnectedPagesNeedNoSession(t *testing.T) {
 	require.Equal(t, http.StatusFound, rec.Code)
 	require.True(t, strings.HasPrefix(rec.Header().Get("Location"), "https://cloud.example.com/settings?"), rec.Header().Get("Location"))
 	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+}
+
+// newTestEngine is the router of a server with an empty database.
+func newTestEngine(t *testing.T) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	logger := logging.NewConsoleLogger(logging.LevelError)
+	kv := cache.NewMemoStore("", logger)
+	client := connectedtest.Database(t, logger, kv)
+	hasher, err := hashid.New("fylvo-test")
+	require.NoError(t, err)
+	dep := dependency.NewDependency(
+		dependency.WithLogger(logger),
+		dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini")),
+		dependency.WithDbClient(client),
+		dependency.WithKV(kv),
+		dependency.WithHashIDEncoder(hasher),
+	)
+	ctx := context.WithValue(context.Background(), dependency.DepCtx{}, dep)
+	require.NoError(t, dep.SettingClient().Set(ctx, map[string]string{"siteURL": "https://cloud.example.com"}))
+	require.NoError(t, kv.Delete(setting.KvSettingPrefix, "siteURL"))
+	return InitRouter(dep)
 }

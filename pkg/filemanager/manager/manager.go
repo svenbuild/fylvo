@@ -145,17 +145,17 @@ type (
 )
 
 type manager struct {
-	user         *ent.User
-	l            logging.Logger
-	fs           fs.FileSystem
-	settings     setting.Provider
-	kv           cache.Driver
-	config       conf.ConfigProvider
+	user     *ent.User
+	l        logging.Logger
+	fs       fs.FileSystem
+	settings setting.Provider
+	kv       cache.Driver
+	config   conf.ConfigProvider
 	// keepForWorker: a queued task uses this manager, it is not put back for reuse (Fylvo).
 	keepForWorker bool
-	auth         auth.Auth
-	hasher       hashid.Encoder
-	policyClient inventory.StoragePolicyClient
+	auth          auth.Auth
+	hasher        hashid.Encoder
+	policyClient  inventory.StoragePolicyClient
 
 	dep dependency.Dep
 }
@@ -168,7 +168,7 @@ func NewFileManager(dep dependency.Dep, u *ent.User) FileManager {
 		settings: dep.SettingProvider(),
 		fs: dbfs.NewDatabaseFS(u, dep.FileClient(), dep.ShareClient(), dep.Logger(), dep.LockSystem(),
 			dep.SettingProvider(), dep.StoragePolicyClient(), dep.HashIDEncoder(), dep.UserClient(), dep.KV(), dep.NavigatorStateKV(),
-			dep.DirectLinkClient(), dep.EncryptorFactory(context.TODO()), dep.EventHub()),
+			dep.EncryptorFactory(context.TODO()), dep.EventHub()),
 		kv:           dep.KV(),
 		config:       config,
 		auth:         dep.GeneralAuth(),

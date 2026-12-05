@@ -45,7 +45,7 @@ type (
 func NewDatabaseFS(u *ent.User, fileClient inventory.FileClient, shareClient inventory.ShareClient,
 	l logging.Logger, ls lock.LockSystem, settingClient setting.Provider,
 	storagePolicyClient inventory.StoragePolicyClient, hasher hashid.Encoder, userClient inventory.UserClient,
-	cache, stateKv cache.Driver, directLinkClient inventory.DirectLinkClient, encryptorFactory encrypt.CryptorFactory, eventHub eventhub.EventHub) fs.FileSystem {
+	cache, stateKv cache.Driver, encryptorFactory encrypt.CryptorFactory, eventHub eventhub.EventHub) fs.FileSystem {
 	return &DBFS{
 		user:                u,
 		navigators:          make(map[string]Navigator),
@@ -59,7 +59,6 @@ func NewDatabaseFS(u *ent.User, fileClient inventory.FileClient, shareClient inv
 		userClient:          userClient,
 		cache:               cache,
 		stateKv:             stateKv,
-		directLinkClient:    directLinkClient,
 		encryptorFactory:    encryptorFactory,
 		eventHub:            eventHub,
 	}
@@ -72,7 +71,6 @@ type DBFS struct {
 	userClient          inventory.UserClient
 	storagePolicyClient inventory.StoragePolicyClient
 	shareClient         inventory.ShareClient
-	directLinkClient    inventory.DirectLinkClient
 	l                   logging.Logger
 	ls                  lock.LockSystem
 	settingClient       setting.Provider
@@ -390,10 +388,6 @@ func (f *DBFS) Get(ctx context.Context, path *fs.URI, opts ...fs.Option) (fs.Fil
 		ctx = context.WithValue(ctx, inventory.LoadFileEntity{}, true)
 	}
 
-	if o.extendedInfo {
-		ctx = context.WithValue(ctx, inventory.LoadFileDirectLink{}, true)
-	}
-
 	if o.loadFileShareIfOwned {
 		ctx = context.WithValue(ctx, inventory.LoadFileShare{}, true)
 	}
@@ -416,10 +410,6 @@ func (f *DBFS) Get(ctx context.Context, path *fs.URI, opts ...fs.Option) (fs.Fil
 		extendedInfo := &fs.FileExtendedInfo{
 			StorageUsed:           target.SizeUsed(),
 			EntityStoragePolicies: make(map[int]*ent.StoragePolicy),
-		}
-
-		if f.user.ID == target.OwnerID() {
-			extendedInfo.DirectLinks = target.Model.Edges.DirectLinks
 		}
 
 		policyID := target.PolicyID()

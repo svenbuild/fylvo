@@ -11,7 +11,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cluster/routes"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
@@ -43,12 +42,11 @@ type ListFolderService struct {
 }
 
 const (
-	fileNameCondition       = "file_name"
-	fileUserCondition       = "file_user"
-	filePolicyCondition     = "file_policy"
-	fileMetadataCondition   = "file_metadata"
-	fileSharedCondition     = "file_shared"
-	fileDirectLinkCondition = "file_direct_link"
+	fileNameCondition     = "file_name"
+	fileUserCondition     = "file_user"
+	filePolicyCondition   = "file_policy"
+	fileMetadataCondition = "file_metadata"
+	fileSharedCondition   = "file_shared"
 )
 
 func (service *AdminListService) Files(c *gin.Context) (*ListFileResponse, error) {
@@ -60,15 +58,13 @@ func (service *AdminListService) Files(c *gin.Context) (*ListFileResponse, error
 	ctx = context.WithValue(ctx, inventory.LoadFileMetadata{}, true)
 	ctx = context.WithValue(ctx, inventory.LoadFileShare{}, true)
 	ctx = context.WithValue(ctx, inventory.LoadFileUser{}, true)
-	ctx = context.WithValue(ctx, inventory.LoadFileDirectLink{}, true)
 
 	var (
-		err        error
-		userID     int
-		policyID   int
-		metadata   string
-		shared     bool
-		directLink bool
+		err      error
+		userID   int
+		policyID int
+		metadata string
+		shared   bool
 	)
 
 	if service.Conditions[fileUserCondition] != "" {
@@ -93,10 +89,6 @@ func (service *AdminListService) Files(c *gin.Context) (*ListFileResponse, error
 		shared = true
 	}
 
-	if service.Conditions[fileDirectLinkCondition] != "" && setting.IsTrueValue(service.Conditions[fileDirectLinkCondition]) {
-		directLink = true
-	}
-
 	res, err := fileClient.FlattenListFiles(ctx, &inventory.FlattenListFileParameters{
 		PaginationArgs: &inventory.PaginationArgs{
 			Page:     service.Page - 1,
@@ -109,7 +101,6 @@ func (service *AdminListService) Files(c *gin.Context) (*ListFileResponse, error
 		Name:            service.Conditions[fileNameCondition],
 		HasMetadata:     metadata,
 		Shared:          shared,
-		HasDirectLink:   directLink,
 	})
 
 	if err != nil {
@@ -146,7 +137,6 @@ func (service *SingleFileService) Get(c *gin.Context) (*GetFileResponse, error) 
 	ctx = context.WithValue(ctx, inventory.LoadFileUser{}, true)
 	ctx = context.WithValue(ctx, inventory.LoadEntityUser{}, true)
 	ctx = context.WithValue(ctx, inventory.LoadEntityStoragePolicy{}, true)
-	ctx = context.WithValue(ctx, inventory.LoadFileDirectLink{}, true)
 
 	file, err := fileClient.GetByID(ctx, service.ID)
 	if err != nil {
@@ -157,17 +147,10 @@ func (service *SingleFileService) Get(c *gin.Context) (*GetFileResponse, error) 
 		return nil, serializer.NewError(serializer.CodeDBError, "Failed to get file", err)
 	}
 
-	directLinkMap := make(map[int]string)
-	siteURL := dep.SettingProvider().SiteURL(c)
-	for _, directLink := range file.Edges.DirectLinks {
-		directLinkMap[directLink.ID] = routes.MasterDirectLink(siteURL, hashid.EncodeSourceLinkID(hasher, directLink.ID), directLink.Name).String()
-	}
-
 	return &GetFileResponse{
-		File:          file,
-		UserHashID:    hashid.EncodeUserID(hasher, file.OwnerID),
-		FileHashID:    hashid.EncodeFileID(hasher, file.ID),
-		DirectLinkMap: directLinkMap,
+		File:       file,
+		UserHashID: hashid.EncodeUserID(hasher, file.OwnerID),
+		FileHashID: hashid.EncodeFileID(hasher, file.ID),
 	}, nil
 }
 
