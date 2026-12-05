@@ -36,13 +36,6 @@ func WithLogger(l logging.Logger) Option {
 	})
 }
 
-// WithProFlag Set if current instance is a pro version.
-func WithProFlag(c bool) Option {
-	return optionFunc(func(o *dependency) {
-		o.isPro = c
-	})
-}
-
 // WithDbClient Set the default ent client.
 func WithDbClient(c *ent.Client) Option {
 	return optionFunc(func(o *dependency) {

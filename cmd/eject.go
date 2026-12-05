@@ -1,11 +1,11 @@
 package cmd
 
 import (
-	"github.com/cloudreve/Cloudreve/v4/application/constants"
+	"os"
+
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/application/statics"
 	"github.com/spf13/cobra"
-	"os"
 )
 
 func init() {
@@ -18,7 +18,6 @@ var ejectCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		dep := dependency.NewDependency(
 			dependency.WithConfigPath(confPath),
-			dependency.WithProFlag(constants.IsPro == "true"),
 		)
 		logger := dep.Logger()
 

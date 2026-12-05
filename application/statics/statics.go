@@ -7,10 +7,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"github.com/cloudreve/Cloudreve/v4/application/constants"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
-	"github.com/cloudreve/Cloudreve/v4/pkg/util"
-	"github.com/gin-contrib/static"
 	"io"
 	"io/fs"
 	"net/http"
@@ -20,6 +16,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cloudreve/Cloudreve/v4/application/constants"
+	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
+	"github.com/cloudreve/Cloudreve/v4/pkg/util"
+	"github.com/gin-contrib/static"
 )
 
 const StaticFolder = "statics"
@@ -51,7 +52,7 @@ func (b *GinFS) Exists(prefix string, filepath string) bool {
 }
 
 // NewServerStaticFS initializes the static resource files
-func NewServerStaticFS(l logging.Logger, statics fs.FS, isPro bool) (static.ServeFileSystem, error) {
+func NewServerStaticFS(l logging.Logger, statics fs.FS) (static.ServeFileSystem, error) {
 	var staticFS static.ServeFileSystem
 	if util.Exists(util.DataPath(StaticFolder)) {
 		l.Info("Folder with %q already exists, it will be used to serve static files.", util.DataPath(StaticFolder))
@@ -88,12 +89,7 @@ func NewServerStaticFS(l logging.Logger, statics fs.FS, isPro bool) (static.Serv
 		return staticFS, nil
 	}
 
-	staticName := "fylvo-web" // Fylvo: the name in frontend/package.json
-	if isPro {
-		staticName += "-pro"
-	}
-
-	if v.Name != staticName {
+	if v.Name != "fylvo-web" { // Fylvo: the name in frontend/package.json
 		l.Error("Static resource version mismatch, please delete \"statics\" folder and rebuild it.")
 	}
 

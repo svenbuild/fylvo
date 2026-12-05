@@ -10,11 +10,6 @@ var BackendVersion = "4.14.0"
 // the embedded web app and the apps compare against it.
 var FylvoVersion = "dev"
 
-// IsPro tells whether this is the Pro version
-var IsPro = "false"
-
-var IsProBool = IsPro == "true"
-
 // LastVersionWithRemoved is the last release with what this one refuses to start with: the
 // storage drivers, nodes and the Cloudreve 3 migration that were removed after it.
 const LastVersionWithRemoved = "1.2.0"
