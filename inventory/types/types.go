@@ -77,11 +77,9 @@ type (
 		CompressSize          int64                  `json:"compress_size,omitempty"` // compressible size
 		DecompressSize        int64                  `json:"decompress_size,omitempty"`
 		RemoteDownloadOptions map[string]interface{} `json:"remote_download_options,omitempty"` // offline download group settings
-		SourceBatchSize       int                    `json:"source_batch,omitempty"`
 		Aria2BatchSize        int                    `json:"aria2_batch,omitempty"`
 		MaxWalkedFiles        int                    `json:"max_walked_files,omitempty"`
 		TrashRetention        int                    `json:"trash_retention,omitempty"`
-		RedirectedSource      bool                   `json:"redirected_source,omitempty"`
 	}
 
 	// PolicySetting non-public storage policy properties
@@ -305,13 +303,13 @@ const (
 	GroupPermission_CommunityPlaceholder1
 	GroupPermissionRemoteDownload
 	GroupPermission_CommunityPlaceholder2
-	GroupPermissionRedirectedSource // not used
+	_ // Fylvo: was the direct links (removed), the bit stays taken for older databases
 	GroupPermissionAdvanceDelete
 	GroupPermission_CommunityPlaceholder3
 	GroupPermission_CommunityPlaceholder4
 	GroupPermissionSetExplicitUser_placeholder
 	GroupPermissionIgnoreFileOwnership // not used
-	GroupPermissionUniqueRedirectDirectLink
+	_                                  // Fylvo: was the direct links (removed), the bit stays taken for older databases
 )
 
 // GroupPermissionConnectedStorage Fylvo: members may connect storages at other providers.

@@ -473,8 +473,6 @@ func TestConnectedIsKeptFromTheDatabaseFileSystem(t *testing.T) {
 	// while parsing, before it does anything.
 	require.Error(t, (&PinFileService{Uri: file, Name: "x"}).PinFile(e.as(e.alex)))
 	require.Empty(t, e.reload(e.alex.ID).Settings.Pined)
-	_, err = (&GetDirectLinkService{Uris: []string{file}}).Get(e.as(e.alex))
-	require.Error(t, err)
 	require.Error(t, (&DeleteFileService{Uris: []string{file}}).Delete(e.as(e.alex)))
 	_, err = (&RenameFileService{Uri: file, NewName: "x.txt"}).Rename(e.as(e.alex))
 	require.Error(t, err)

@@ -96,8 +96,6 @@ const (
 	CodeInvalidContentLength = 40013
 	// CodePhoneRequired no phone number bound
 	CodePhoneRequired = 40010
-	// CodeBatchSourceSize exceeds the batch limit for direct links
-	CodeBatchSourceSize = 40014
 	// CodeBatchAria2Size exceeds the maximum number of Aria2 tasks
 	CodeBatchAria2Size = 40015
 	// CodeParentNotExist parent folder does not exist

@@ -102,49 +102,6 @@ func ExtractArchive(c *gin.Context) {
 	}
 }
 
-// AnonymousPermLink permanent direct link of a relayed file
-func AnonymousPermLink(download bool) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		name := c.Param("name")
-		if err := explorer.RedirectDirectLink(c, name, download); err != nil {
-			c.JSON(404, serializer.Err(c, err))
-			c.Abort()
-			return
-		}
-	}
-}
-
-// GetSource gets the external link of a file
-func GetSource(c *gin.Context) {
-	service := ParametersFromContext[*explorer.GetDirectLinkService](c, explorer.GetDirectLinkParamCtx{})
-	res, err := service.Get(c)
-	if err != nil && len(res) == 0 {
-		c.JSON(200, serializer.Err(c, err))
-		c.Abort()
-		return
-	}
-
-	if err != nil {
-		// Not fully completed
-		errResp := serializer.Err(c, err)
-		errResp.Data = res
-		c.JSON(200, errResp)
-		return
-	}
-
-	c.JSON(200, serializer.Response{Data: res})
-}
-
-func DeleteDirectLink(c *gin.Context) {
-	err := explorer.DeleteDirectLink(c)
-	if err != nil {
-		c.JSON(200, serializer.Err(c, err))
-		return
-	}
-
-	c.JSON(200, serializer.Response{})
-}
-
 // Thumb gets the file thumbnail
 func Thumb(c *gin.Context) {
 	service := ParametersFromContext[*explorer.FileThumbService](c, explorer.FileThumbParameterCtx{})

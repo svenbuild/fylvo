@@ -87,8 +87,6 @@ type Dep interface {
 	NodeClient() inventory.NodeClient
 	// DavAccountClient Creates a new inventory.DavAccountClient instance for access DB dav account store.
 	DavAccountClient() inventory.DavAccountClient
-	// DirectLinkClient Creates a new inventory.DirectLinkClient instance for access DB direct link store.
-	DirectLinkClient() inventory.DirectLinkClient
 	// OAuthClientClient Creates a new inventory.OAuthClientClient instance for access DB OAuth client store.
 	OAuthClientClient() inventory.OAuthClientClient
 	// HashIDEncoder Get a singleton hashid.Encoder instance for encoding/decoding hashids.
@@ -164,7 +162,6 @@ type dependency struct {
 	taskClient            inventory.TaskClient
 	nodeClient            inventory.NodeClient
 	davAccountClient      inventory.DavAccountClient
-	directLinkClient      inventory.DirectLinkClient
 	fsEventClient         inventory.FsEventClient
 	oAuthClient           inventory.OAuthClientClient
 	emailClient           email.Driver
@@ -754,14 +751,6 @@ func (d *dependency) DavAccountClient() inventory.DavAccountClient {
 	}
 
 	return inventory.NewDavAccountClient(d.DBClient(), d.ConfigProvider().Database().Type, d.HashIDEncoder())
-}
-
-func (d *dependency) DirectLinkClient() inventory.DirectLinkClient {
-	if d.directLinkClient != nil {
-		return d.directLinkClient
-	}
-
-	return inventory.NewDirectLinkClient(d.DBClient(), d.ConfigProvider().Database().Type, d.HashIDEncoder())
 }
 
 func (d *dependency) HashIDEncoder() hashid.Encoder {

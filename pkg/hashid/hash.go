@@ -16,7 +16,7 @@ const (
 	FolderID        // Folder ID
 	TagID           // Tag ID
 	PolicyID        // Storage policy ID
-	SourceLinkID
+	_               // Fylvo: was the direct links (removed), the number stays taken
 	GroupID
 	EntityID
 	AuditLogID
@@ -140,12 +140,6 @@ func EncodeShareID(encoder Encoder, id int) string {
 // EncodeDavAccountID encode dav account id to hash id
 func EncodeDavAccountID(encoder Encoder, id int) string {
 	res, _ := encoder.Encode([]int{id, DavAccountID})
-	return res
-}
-
-// EncodeSourceLinkID encode source link id to hash id
-func EncodeSourceLinkID(encoder Encoder, id int) string {
-	res, _ := encoder.Encode([]int{id, SourceLinkID})
 	return res
 }
 

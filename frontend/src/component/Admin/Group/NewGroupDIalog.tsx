@@ -35,9 +35,7 @@ const defaultGroup: GroupEnt = {
     decompress_size: 1024 << 20, // 1MB
     max_walked_files: 1000000,
     trash_retention: 7 * 24 * 3600,
-    source_batch: 10,
     aria2_batch: 1,
-    redirected_source: true,
   },
   edges: {
     storage_policies: { id: 1 } as StoragePolicy,

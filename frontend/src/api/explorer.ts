@@ -53,14 +53,6 @@ export interface ExtendedInfo {
   shares?: Share[];
   entities?: Entity[];
   view?: ExplorerView;
-  direct_links?: DirectLink[];
-}
-
-export interface DirectLink {
-  id: string;
-  created_at: string;
-  url: string;
-  downloaded: number;
 }
 
 export interface Entity {
@@ -559,11 +551,6 @@ export interface UploadCredential {
 export interface DeleteUploadSessionService {
   id: string;
   uri: string;
-}
-
-export interface DirectLink {
-  file_url: string;
-  link: string;
 }
 
 export interface PatchViewSyncService {

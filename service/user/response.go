@@ -91,11 +91,10 @@ type User struct {
 }
 
 type Group struct {
-	ID                  string              `json:"id"`
-	Name                string              `json:"name"`
-	Permission          *boolset.BooleanSet `json:"permission,omitempty"`
-	DirectLinkBatchSize int                 `json:"direct_link_batch_size,omitempty"`
-	TrashRetention      int                 `json:"trash_retention,omitempty"`
+	ID             string              `json:"id"`
+	Name           string              `json:"name"`
+	Permission     *boolset.BooleanSet `json:"permission,omitempty"`
+	TrashRetention int                 `json:"trash_retention,omitempty"`
 }
 
 // WebAuthnCredentials external authenticator credentials
@@ -158,11 +157,10 @@ func BuildGroup(group *ent.Group, idEncoder hashid.Encoder) *Group {
 		return nil
 	}
 	return &Group{
-		ID:                  hashid.EncodeGroupID(idEncoder, group.ID),
-		Name:                group.Name,
-		Permission:          group.Permissions,
-		DirectLinkBatchSize: group.Settings.SourceBatchSize,
-		TrashRetention:      group.Settings.TrashRetention,
+		ID:             hashid.EncodeGroupID(idEncoder, group.ID),
+		Name:           group.Name,
+		Permission:     group.Permissions,
+		TrashRetention: group.Settings.TrashRetention,
 	}
 }
 

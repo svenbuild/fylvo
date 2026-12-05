@@ -40,8 +40,6 @@ pub struct Group {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permission: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub direct_link_batch_size: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub trash_retention: Option<i32>,
 }
 
@@ -296,11 +294,9 @@ pub mod group_permission {
     pub const SHARE_FREE: i32 = 8;
     pub const REMOTE_DOWNLOAD: i32 = 9;
     pub const RELOCATE: i32 = 10;
-    pub const REDIRECTED_SOURCE: i32 = 11;
     pub const ADVANCE_DELETE: i32 = 12;
     pub const SELECT_NODE: i32 = 13;
     pub const SET_ANONYMOUS_PERMISSION: i32 = 14;
     pub const SET_EXPLICIT_USER_PERMISSION: i32 = 15;
     pub const IGNORE_FILE_PERMISSION: i32 = 16;
-    pub const UNIQUE_DIRECT_LINK: i32 = 17;
 }

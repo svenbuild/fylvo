@@ -51,11 +51,9 @@ export interface GroupSetting {
   compress_size?: number;
   decompress_size?: number;
   remote_download_options?: Record<string, any>;
-  source_batch?: number;
   aria2_batch?: number;
   max_walked_files?: number;
   trash_retention?: number;
-  redirected_source?: boolean;
 }
 
 export interface AdminListGroupResponse {
@@ -352,19 +350,11 @@ export interface File extends CommonMixin {
     storage_policies?: StoragePolicy;
     metadata?: Metadata[];
     entities?: Entity[];
-    direct_links?: DirectLink[];
     shares?: Share[];
   };
 
   user_hash_id?: string;
   file_hash_id?: string;
-  direct_link_map?: Record<number, string>;
-}
-
-export interface DirectLink extends CommonMixin {
-  name?: string;
-  downloads?: number;
-  speed?: number;
 }
 
 export interface Entity extends CommonMixin {

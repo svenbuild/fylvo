@@ -155,7 +155,6 @@ func migrateAdminGroup(l logging.Logger, client *ent.Client, ctx context.Context
 		types.GroupPermissionArchiveTask:         true,
 		types.GroupPermissionShareDownload:       true,
 		types.GroupPermissionRemoteDownload:      true,
-		types.GroupPermissionRedirectedSource:    true,
 		types.GroupPermissionAdvanceDelete:       true,
 		types.GroupPermissionIgnoreFileOwnership: true,
 		// TODO: review default permission
@@ -166,11 +165,9 @@ func migrateAdminGroup(l logging.Logger, client *ent.Client, ctx context.Context
 		SetMaxStorage(1 * constants.TB). // 1 TB default storage
 		SetPermissions(permissions).
 		SetSettings(&types.GroupSetting{
-			SourceBatchSize:  1000,
-			Aria2BatchSize:   50,
-			MaxWalkedFiles:   DefaultMaxWalkedFiles,
-			TrashRetention:   7 * 24 * 3600,
-			RedirectedSource: true,
+			Aria2BatchSize: 50,
+			MaxWalkedFiles: DefaultMaxWalkedFiles,
+			TrashRetention: 7 * 24 * 3600,
 		}).
 		Save(ctx); err != nil {
 		return fmt.Errorf("failed to create default admin group: %w", err)
@@ -188,10 +185,9 @@ func migrateUserGroup(l logging.Logger, client *ent.Client, ctx context.Context)
 	l.Info("Insert default user group...")
 	permissions := &boolset.BooleanSet{}
 	boolset.Sets(map[types.GroupPermission]bool{
-		types.GroupPermissionShare:            true,
-		types.GroupPermissionShareDownload:    true,
-		types.GroupPermissionRedirectedSource: true,
-		types.GroupPermissionWebDAV:           true, // Fylvo: both users mount Fylvo as a drive
+		types.GroupPermissionShare:         true,
+		types.GroupPermissionShareDownload: true,
+		types.GroupPermissionWebDAV:        true, // Fylvo: both users mount Fylvo as a drive
 		// Fylvo: folders download as a ZIP of the server, the browser of a phone may not manage it.
 		types.GroupPermissionArchiveDownload: true,
 	}, permissions)
@@ -201,11 +197,9 @@ func migrateUserGroup(l logging.Logger, client *ent.Client, ctx context.Context)
 		SetMaxStorage(100 * constants.GB). // Fylvo: enough for a folder of photos
 		SetPermissions(permissions).
 		SetSettings(&types.GroupSetting{
-			SourceBatchSize:  10,
-			Aria2BatchSize:   1,
-			MaxWalkedFiles:   DefaultMaxWalkedFiles,
-			TrashRetention:   7 * 24 * 3600,
-			RedirectedSource: true,
+			Aria2BatchSize: 1,
+			MaxWalkedFiles: DefaultMaxWalkedFiles,
+			TrashRetention: 7 * 24 * 3600,
 		}).
 		Save(ctx); err != nil {
 		return fmt.Errorf("failed to create default user group: %w", err)
@@ -230,8 +224,7 @@ func migrateAnonymousGroup(l logging.Logger, client *ent.Client, ctx context.Con
 		SetName("Anonymous").
 		SetPermissions(permissions).
 		SetSettings(&types.GroupSetting{
-			MaxWalkedFiles:   DefaultMaxWalkedFiles,
-			RedirectedSource: true,
+			MaxWalkedFiles: DefaultMaxWalkedFiles,
 		}).
 		Save(ctx); err != nil {
 		return fmt.Errorf("failed to create default anonymous group: %w", err)
