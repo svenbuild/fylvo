@@ -2,8 +2,15 @@ package types
 
 import (
 	"encoding/json"
+	"regexp"
 	"time"
 )
+
+// Fylvo: German and English only. An account may still have a language that was removed.
+var removedLanguage = regexp.MustCompile(`(?i)^(ar|es|fr|it|ja|ko|pl|pt|ru|zh)\b`)
+
+// RemovedLanguage reports whether the language is one Fylvo no longer has. It counts as English.
+func RemovedLanguage(language string) bool { return removedLanguage.MatchString(language) }
 
 // UserSetting other user settings
 type (
