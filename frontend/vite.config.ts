@@ -4,7 +4,6 @@ import { resolve } from "path";
 import { promisify } from "util";
 import { brotliCompress, constants } from "zlib";
 import { defineConfig } from "vite";
-// import mkcert from "vite-plugin-mkcert";
 import { VitePWA } from "vite-plugin-pwa";
 import { viteStaticCopy } from "vite-plugin-static-copy";
 
@@ -142,9 +141,6 @@ export default defineConfig({
         );
       },
     },
-    // mkcert({
-    //   hosts: ["devv5.cloudreve.org"],
-    // }),
   ],
   resolve: {
     // Fylvo: timeago-react brings its own older timeago.js. With two copies, the languages that
