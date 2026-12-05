@@ -293,6 +293,14 @@ func (s *Server) AddOther(parentID, name, mimeType string) string {
 	return s.add(parentID, name, mimeType).id
 }
 
+// Touch sets the time the entry was last changed, as an edit of a document at the
+// provider does.
+func (s *Server) Touch(id string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.must(id).modTime = at
+}
+
 // SetContent stores new content as a new revision, with a new checksum and time. The
 // earlier revisions stay downloadable.
 func (s *Server) SetContent(id string, content []byte) {

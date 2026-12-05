@@ -846,7 +846,7 @@
       "too_large": "Too large for the target",
       "no_name": "No free name at the target",
       "failed": "Failed",
-      "not_reached": "Not everything below was copied (a folder could not be read whole)",
+      "not_reached": "Not everything in it was copied (it could not be read whole, or has names that cannot be used here)",
       "stopped": "Stopped"
     },
     "treeView": "Tree view",

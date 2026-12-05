@@ -899,7 +899,7 @@
       "too_large": "Zu gross für das Ziel",
       "no_name": "Kein freier Name am Ziel",
       "failed": "Fehlgeschlagen",
-      "not_reached": "Nicht alles darunter wurde kopiert (ein Ordner war nicht ganz lesbar)",
+      "not_reached": "Nicht alles darin wurde kopiert (nicht ganz lesbar, oder mit Namen, die hier nicht möglich sind)",
       "stopped": "Gestoppt"
     },
     "notifyStoragePolicyChange": "Benachrichtigen, wenn ich in Verzeichnisse mit unterschiedlichen Speicherrichtlinien wechsle",

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/task"
@@ -174,7 +175,7 @@ func TestConnectedCopyFromFylvo(t *testing.T) {
 	require.Equal(t, task.StatusCompleted, status)
 	require.Equal(t, 0, state.Copied)
 	require.Equal(t, 3, state.Skipped)
-	require.Equal(t, []string{"same /Docs/a.txt", "same /Docs/sub/b.txt", "same /loose.txt"}, trimMy(notes(state)))
+	require.Empty(t, state.Notes, "what is there already is counted, not named")
 	require.Len(t, e.driveTree(""), 6)
 
 	// A file of the same name with other content: both are kept.
@@ -223,7 +224,7 @@ func TestConnectedCopyToFylvo(t *testing.T) {
 	e.sim.AddFile(docs, "a.txt", []byte("aaa"))
 	work := e.sim.AddFolder(docs, "Work")
 	e.sim.AddFile(work, "deep.txt", []byte("deep"))
-	e.sim.AddNative(docs, "Budget", "gsheet")
+	budget := e.sim.AddNative(docs, "Budget", "gsheet")
 	e.sim.AddOther(docs, "Feedback", "application/vnd.google-apps.form")
 	e.sim.AddShortcut(docs, "to work", work)
 	e.sim.AddFile(docs, "twice.txt", []byte("one"))
@@ -245,11 +246,20 @@ func TestConnectedCopyToFylvo(t *testing.T) {
 	require.Equal(t, []string{"duplicate /Docs/twice.txt", "link /Docs/to%20work", "no_export /Docs/Feedback.gform"}, notes(state))
 	require.Equal(t, 2, state.Skipped, "the link is a folder and not counted as a file; the name twice is one row")
 
-	// Again: what is there is passed over, the exported document too when its export
-	// has the same length.
+	// Again: what is there is passed over, the exported document too, as it has not
+	// changed at the provider since it was copied.
 	_, state = e.runCopy(e.alex, []string{e.root + "/Docs"}, "cloudreve://my/In", nil)
-	require.Equal(t, 4, countReason(state, workflows.CopyNoteSame))
 	require.Equal(t, 0, state.Copied)
+	require.Equal(t, 6, state.Skipped)
+	require.Zero(t, countReason(state, workflows.CopyNoteSame))
+	require.Equal(t, 3, state.Missed)
+
+	// Changed at the provider: copied beside the one before, as a file with other content.
+	e.sim.Touch(budget, time.Now().Add(time.Hour))
+	e.m.Tree().Forget(e.id)
+	_, state = e.runCopy(e.alex, []string{e.root + "/Docs"}, "cloudreve://my/In", nil)
+	require.Equal(t, 1, state.Copied)
+	require.Contains(t, e.fylvoTree(e.alex, "In"), "Docs/Budget (2).xlsx")
 }
 
 func countReason(state *workflows.ConnectedCopyState, reason string) int {

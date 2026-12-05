@@ -129,7 +129,8 @@ type (
 		// those beyond copyMaxNotes.
 		Notes     []CopyNote `json:"notes,omitempty"`
 		NotesLeft int        `json:"notes_left,omitempty"`
-		// Missed counts the notes of entries that are not at the target: all but "same".
+		// Missed counts the notes: entries that are not at the target. A file that is
+		// there already is counted in Skipped, not named.
 		Missed int `json:"missed,omitempty"`
 		// Stopped tells why the task ended before its end: CopyNoteStopped, CopyNoteFull.
 		Stopped string `json:"stopped,omitempty"`
@@ -222,11 +223,13 @@ func (m *ConnectedCopyTask) connectionEnded() {
 }
 
 func (m *ConnectedCopyTask) note(path, reason string) {
+	if reason == CopyNoteSame {
+		// Counted, not named: the report names what is not at the target.
+		return
+	}
 	m.Lock()
 	defer m.Unlock()
-	if reason != CopyNoteSame {
-		m.state.Missed++
-	}
+	m.state.Missed++
 	if len(m.state.Notes) < copyMaxNotes {
 		m.state.Notes = append(m.state.Notes, CopyNote{Path: path, Reason: reason})
 	} else {
@@ -691,21 +694,13 @@ func (w *copyWalk) entry(ctx context.Context, it *copyItem, parent string, depth
 // copyFile copies one file into the folder parent of the target. It answers a reason
 // when it passed the file over. The target is looked at before the source is opened.
 func (m *ConnectedCopyTask) copyFile(ctx context.Context, sides *copySides, dst copyTarget, parent string, it *copyItem, written map[string]bool) (string, error) {
-	size, sum := it.size, it.sum
-	var (
-		spooled *copySpool
-		err     error
-	)
-	if it.export != "" {
-		// A document of the provider: its length is known only once it is exported.
-		if spooled, err = sides.export(ctx, it); err != nil {
-			return "", err
+	size := it.size
+	var spooled *copySpool
+	defer func() {
+		if spooled != nil {
+			spooled.drop()
 		}
-		defer spooled.drop()
-		size = spooled.size
-		// Its length is part of the work from now on.
-		atomic.AddInt64(&m.progress[ProgressTypeCopySize].Total, size)
-	}
+	}()
 	sizeProgress := m.progress[ProgressTypeCopySize]
 
 	for n := 1; n <= copyMaxNumbers; n++ {
@@ -716,13 +711,21 @@ func (m *ConnectedCopyTask) copyFile(ctx context.Context, sides *copySides, dst 
 			return "", err
 		}
 		if there != nil {
-			if !written[key] && !there.dir && there.size == size && !(sum.value != "" && there.sum.value != "" &&
-				sum.kind == there.sum.kind && sum.value != there.sum.value) {
+			if !written[key] && !there.dir && it.sameAs(there) {
 				// This source is that file: no other source of this run is.
 				written[key] = true
 				return CopyNoteSame, nil
 			}
 			continue
+		}
+		if it.export != "" && spooled == nil {
+			// A document of the provider: its length is known only once it is exported.
+			if spooled, err = sides.export(ctx, it); err != nil {
+				return "", err
+			}
+			size = spooled.size
+			// Its length is part of the work from now on.
+			atomic.AddInt64(&sizeProgress.Total, size)
 		}
 		var (
 			body      io.Reader
@@ -756,6 +759,18 @@ func (m *ConnectedCopyTask) copyFile(ctx context.Context, sides *copySides, dst 
 		return "", err
 	}
 	return CopyNoteNoName, nil
+}
+
+// sameAs tells whether the file there is this one, copied before: of the same size, with
+// no checksum that says otherwise. An exported document has no size before its export,
+// and an export need not have the same length twice: it is the one there when it has not
+// changed at the provider since that file was written.
+func (it *copyItem) sameAs(there *copyThere) bool {
+	if it.export != "" {
+		return !it.mod.IsZero() && !there.mod.Before(it.mod)
+	}
+	return there.size == it.size && !(it.sum.value != "" && there.sum.value != "" &&
+		it.sum.kind == there.sum.kind && it.sum.value != there.sum.value)
 }
 
 // copyReason is the reason in the report for an error.
@@ -859,8 +874,10 @@ type (
 		key, name, show string
 		dir             bool
 		size            int64
-		// sum is the checksum the source told when it was listed, "" if none.
+		// sum is the checksum the source told when it was listed, "" if none; mod the time
+		// it was last changed at a provider.
 		sum copySum
+		mod time.Time
 		// skip is set for an entry that is reported and not copied.
 		skip string
 
@@ -1122,7 +1139,7 @@ func (s *copySides) children(ctx context.Context, it *copyItem, note func(string
 // connectedItem is an entry of a connected storage, as it is copied.
 func connectedItem(cc *copyConn, r *connected.Row) *copyItem {
 	it := &copyItem{name: connected.CopyName(r.Name), show: connectedShow(cc.c.ID, r.Path), dir: r.IsDir, size: r.Size,
-		sum: copySum{kind: cc.c.Provider, value: r.Hash}, conn: cc, row: r}
+		sum: copySum{kind: cc.c.Provider, value: r.Hash}, mod: r.ModTime, conn: cc, row: r}
 	switch {
 	case r.Unsupported != "":
 		it.skip = CopyNoteDuplicate
@@ -1248,6 +1265,7 @@ type (
 		dir  bool
 		size int64
 		sum  copySum
+		mod  time.Time
 	}
 )
 
@@ -1341,7 +1359,7 @@ func (t *fylvoTarget) look(ctx context.Context, parent, name string) (*copyThere
 		}
 		return nil, err
 	}
-	return &copyThere{dir: f.Type() == types.FileTypeFolder, size: f.Size()}, nil
+	return &copyThere{dir: f.Type() == types.FileTypeFolder, size: f.Size(), mod: f.UpdatedAt()}, nil
 }
 
 func (t *fylvoTarget) write(ctx context.Context, parent, name string, size int64, body io.Reader) error {
@@ -1409,7 +1427,7 @@ func (t *connectedTarget) look(ctx context.Context, parent, name string) (*copyT
 	if row.Link != nil || row.Native != "" {
 		return &copyThere{size: -2}, nil
 	}
-	return &copyThere{dir: row.IsDir, size: row.Size, sum: copySum{kind: t.cc.c.Provider, value: row.Hash}}, nil
+	return &copyThere{dir: row.IsDir, size: row.Size, sum: copySum{kind: t.cc.c.Provider, value: row.Hash}, mod: row.ModTime}, nil
 }
 
 func (t *connectedTarget) write(ctx context.Context, parent, name string, size int64, body io.Reader) error {
