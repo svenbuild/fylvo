@@ -80,18 +80,6 @@ pub struct ExtendedInfo {
     pub permissions: Option<PermissionSettingReq>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<ExplorerView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub direct_links: Option<Vec<DirectLink>>,
-}
-
-/// Direct link
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct DirectLink {
-    pub id: String,
-    pub created_at: String,
-    pub url: String,
-    #[serde(default)]
-    pub downloaded: i32,
 }
 
 /// Entity
