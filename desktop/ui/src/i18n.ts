@@ -3,7 +3,7 @@ import { initReactI18next } from "react-i18next";
 import Backend from "i18next-http-backend";
 import LanguageDetector from "i18next-browser-languagedetector";
 
-const supportedLngs = ['en-US', 'de', 'fr', 'es', 'pl', 'it', 'pt-BR'];
+const supportedLngs = ['en-US', 'de'];
 
 // Fylvo: Windows reports regional languages such as "de-CH" or "en-GB". Use the supported
 // language with the same base ("de", "en-US"), and English if there is none.
@@ -53,26 +53,6 @@ export const languages = [
   {
     code: "de",
     displayName: "Deutsch",
-  },
-  {
-    code: "fr",
-    displayName: "Français",
-  },
-  {
-    code: "es",
-    displayName: "Español",
-  },
-  {
-    code: "pl",
-    displayName: "Polski",
-  },
-  {
-    code: "it",
-    displayName: "Italiano",
-  },
-  {
-    code: "pt-BR",
-    displayName: "Português",
   },
 ];
 
