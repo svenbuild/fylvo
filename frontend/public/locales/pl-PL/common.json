@@ -53,7 +53,6 @@
     "40011": "Sesja przesyłania nie istnieje lub wygasła.",
     "40012": "Nieprawidłowy indeks fragmentu. ({{message}})",
     "40013": "Nieprawidłowa długość zawartości. ({{message}})",
-    "40014": "Przekroczono limit liczby plików przy uzyskiwaniu linków bezpośrednich.",
     "40015": "Przekroczono limit rozmiaru partii aria2.",
     "40016": "Nie znaleziono ścieżki.",
     "40017": "To konto zostało zablokowane.",

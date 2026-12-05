@@ -53,7 +53,6 @@
     "40011": "Sessione di caricamento inesistente o scaduta.",
     "40012": "Indice del chunk non valido. ({{message}})",
     "40013": "Lunghezza del contenuto non valida. ({{message}})",
-    "40014": "È stato superato il limite per la creazione di link diretti in blocco.",
     "40015": "È stato superato il limite di attività aria2 contemporanee.",
     "40016": "Percorso non trovato.",
     "40017": "Questo account è stato bloccato.",

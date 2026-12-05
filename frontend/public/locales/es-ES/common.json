@@ -53,7 +53,6 @@
     "40011": "La sesión de subida no existe o ha expirado.",
     "40012": "Índice de fragmento inválido. ({{message}})",
     "40013": "Longitud de contenido inválida. ({{message}})",
-    "40014": "Se excedió el límite de lote para obtener enlaces directos.",
     "40015": "Se excedió el límite de lote de aria2.",
     "40016": "Ruta no encontrada.",
     "40017": "Esta cuenta ha sido bloqueada.",

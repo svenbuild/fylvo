@@ -53,7 +53,6 @@
     "40011": "Sessão de envio não existe ou expirou.",
     "40012": "Índice de parte inválido. ({{message}})",
     "40013": "Comprimento de conteúdo inválido. ({{message}})",
-    "40014": "Excede limite de tamanho de lote para obter link direto.",
     "40015": "Excede limite de tamanho de lote do aria2.",
     "40016": "Caminho não encontrado.",
     "40017": "Esta conta foi bloqueada.",
