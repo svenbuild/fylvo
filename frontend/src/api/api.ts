@@ -239,22 +239,6 @@ export function sendPasswordChange(req: PasswordChangeRequest): ThunkResponse<Lo
   };
 }
 
-export function getUserMe(): ThunkResponse<User> {
-  return async (dispatch, _getState) => {
-    return await dispatch(
-      send(
-        "/user/me",
-        {
-          method: "GET",
-        },
-        {
-          ...defaultOpts,
-        },
-      ),
-    );
-  };
-}
-
 export function sendRefreshToken(req: RefreshTokenRequest): ThunkResponse<Token> {
   return async (dispatch, _getState) => {
     return await dispatch(
@@ -1589,7 +1573,9 @@ export function sendClearBlobUrlCache(): ThunkResponse<void> {
 // Fylvo: the search without other services.
 export function getLocalSearchStatus(): ThunkResponse<LocalSearchStatus> {
   return async (dispatch, _getState) => {
-    return await dispatch(send(`/admin/tool/localSearch`, { method: "GET" }, { ...defaultOpts, bypassSnackbar: () => true }));
+    return await dispatch(
+      send(`/admin/tool/localSearch`, { method: "GET" }, { ...defaultOpts, bypassSnackbar: () => true }),
+    );
   };
 }
 
@@ -2146,20 +2132,6 @@ export function deleteOAuthClient(id: number): ThunkResponse<void> {
       send(
         `/admin/oauthClient/${id}`,
         { method: "DELETE" },
-        {
-          ...defaultOpts,
-        },
-      ),
-    );
-  };
-}
-
-export function batchDeleteOAuthClients(args: BatchIDService): ThunkResponse<void> {
-  return async (dispatch, _getState) => {
-    return await dispatch(
-      send(
-        `/admin/oauthClient/batch/delete`,
-        { method: "POST", data: args },
         {
           ...defaultOpts,
         },

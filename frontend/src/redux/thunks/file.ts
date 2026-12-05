@@ -97,14 +97,8 @@ export {
   emptyTrash,
   dialogBasedMoveCopy,
 } from "./fileMove.ts";
-export {
-  submitRenameFile,
-  inlineRenameSubmit,
-  renameFile,
-  validateFileNamePure,
-  validateFileName,
-} from "./fileRename.ts";
-export { isMac, isMacbook } from "../../util/platform.ts";
+export { submitRenameFile, inlineRenameSubmit, renameFile, validateFileName } from "./fileRename.ts";
+export { isMacbook } from "../../util/platform.ts";
 
 const contextMenuCloseAnimationDelay = 250;
 
