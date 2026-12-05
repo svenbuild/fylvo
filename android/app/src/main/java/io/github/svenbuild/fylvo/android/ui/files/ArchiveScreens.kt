@@ -300,8 +300,10 @@ private fun TaskRow(task: TaskItem, onOpenFolder: (String) -> Unit, movedIn: Con
     Column(
         Modifier.fillMaxWidth().clickable(enabled = open != null) { open?.let(onOpenFolder) }.padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
+        // A storage moved in whole is named by its name, not by its address.
+        val movedInName = copyReport(task)?.let { (it["name"] as? JsonPrimitive)?.content }?.takeIf { it.isNotEmpty() }
         Text(
-            what + ": " + sources.joinToString(", ") { CrUri.fileName(it) }.ifEmpty { "…" },
+            what + ": " + (movedInName ?: sources.joinToString(", ") { CrUri.fileName(it) }.ifEmpty { "…" }),
             style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
         Text(
@@ -323,7 +325,8 @@ private fun TaskRow(task: TaskItem, onOpenFolder: (String) -> Unit, movedIn: Con
             )
         }
         movedIn?.let { s ->
-            Text(stringResource(R.string.move_in_done), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+            val missed = (copyReport(task)?.get("missed") as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+            Text(stringResource(if (missed > 0) R.string.move_in_partly else R.string.move_in_done), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
             TextButton(onClick = { onDisconnect(s) }, contentPadding = PaddingValues(0.dp)) {
                 Text(stringResource(R.string.move_in_disconnect), color = MaterialTheme.colorScheme.error)
             }

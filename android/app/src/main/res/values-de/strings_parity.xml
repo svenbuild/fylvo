@@ -355,6 +355,7 @@
     <string name="move_in_start">Starten</string>
     <string name="move_in_started">Das Kopieren läuft auf dem Server. Konto › Aufgaben zeigt, wie weit es ist.</string>
     <string name="move_in_done">Alles ist jetzt in Fylvo. Wenn du den Speicher nicht mehr brauchst, kannst du ihn trennen.</string>
+    <string name="move_in_partly">Nicht alles konnte kopiert werden. Beim Anbieter wird nichts gelöscht: Wenn du den Speicher nicht mehr brauchst, kannst du ihn trotzdem trennen.</string>
     <string name="move_in_disconnect">Speicher trennen</string>
     <string name="task_connected_copy">Kopieren</string>
     <string name="copy_counts">%1$d kopiert, %2$d übersprungen, %3$d fehlgeschlagen</string>

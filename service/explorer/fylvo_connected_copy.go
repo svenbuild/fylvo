@@ -118,8 +118,12 @@ func (s *ConnectedMoveInService) CreateConnectedMoveIn(c *gin.Context) (*TaskRes
 		return nil, err
 	}
 	name := req.conn.Name
+	storages, err := req.m.List(c, req.user.ID)
 	req.done()
-	t, err := workflows.NewConnectedMoveInTask(c, s.Storage, name, sharedWithMeName(req.user))
+	if err != nil {
+		return nil, err
+	}
+	t, err := workflows.NewConnectedMoveInTask(c, s.Storage, moveInFolder(storages, s.Storage, name), sharedWithMeName(req.user))
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to create task", err)
 	}
@@ -127,6 +131,24 @@ func (s *ConnectedMoveInService) CreateConnectedMoveIn(c *gin.Context) (*TaskRes
 		return nil, serializer.NewError(serializer.CodeCreateTaskError, "Failed to queue task", err)
 	}
 	return BuildTaskResponse(t, dep.HashIDEncoder()), nil
+}
+
+// moveInFolder is the folder of the account's files the storage id of that name is moved
+// into: its name, with the account at the provider when another storage has the same
+// name, so that the two never share a folder.
+func moveInFolder(storages []*connected.Storage, id, name string) string {
+	account, twice := "", false
+	for _, st := range storages {
+		if st.ID == id {
+			account = st.Account
+		} else if connected.Fold(st.Name) == connected.Fold(name) {
+			twice = true
+		}
+	}
+	if twice && account != "" {
+		return name + " (" + account + ")"
+	}
+	return name
 }
 
 // sharedWithMeName is the folder for what others shared with the account, in the

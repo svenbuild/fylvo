@@ -909,6 +909,7 @@
     "connectedCopyMore": "… und {{num}} weitere.",
     "connectedMoveInConfirm": "Alles aus \"{{name}}\" wird in den Ordner \"{{name}}\" in Ihren Dateien kopiert. Bei {{provider}} wird nichts geändert oder gelöscht. Später noch einmal gestartet, kopiert es nur, was neu ist.",
     "connectedMoveInDone": "Alles ist jetzt in Fylvo. Wenn Sie den Speicher nicht mehr brauchen, können Sie ihn trennen.",
+    "connectedMoveInPartly": "Nicht alles konnte kopiert werden. Beim Anbieter wird nichts gelöscht: Wenn Sie den Speicher nicht mehr brauchen, können Sie ihn trotzdem trennen.",
     "connectedMoveInDisconnect": "Speicher trennen",
     "connectedCopyReason": {
       "same": "Gleicher Name und gleiche Grösse schon vorhanden, nicht kopiert",

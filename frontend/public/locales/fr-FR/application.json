@@ -929,6 +929,7 @@
     "connectedCopyMore": "… et {{num}} de plus.",
     "connectedMoveInConfirm": "Everything in \"{{name}}\" is copied into the folder \"{{name}}\" in your files. Nothing at {{provider}} is changed or deleted. Started again later, it copies only what is new.",
     "connectedMoveInDone": "Everything is in Fylvo now. If you no longer need the storage, you can disconnect it.",
+    "connectedMoveInPartly": "Not everything could be copied. Nothing at the provider is deleted: if you no longer need the storage, you can still disconnect it.",
     "connectedMoveInDisconnect": "Disconnect storage",
     "connectedCopyReason": {
       "same": "Un fichier de même nom et de même taille existe déjà, non copié",

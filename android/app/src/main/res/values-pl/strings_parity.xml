@@ -369,6 +369,7 @@
     <string name="move_in_start">Start</string>
     <string name="move_in_started">The copy runs on the server. Account › Tasks shows how far it is.</string>
     <string name="move_in_done">Everything is in Fylvo now. If you no longer need the storage, you can disconnect it.</string>
+    <string name="move_in_partly">Not everything could be copied. Nothing at the provider is deleted: if you no longer need the storage, you can still disconnect it.</string>
     <string name="move_in_disconnect">Disconnect storage</string>
     <string name="task_connected_copy">Copy</string>
     <string name="copy_counts">%1$d copied, %2$d passed over, %3$d failed</string>

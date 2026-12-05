@@ -66,14 +66,15 @@ const ConnectedCopyReport = ({ task }: { task: TaskResponse }) => {
       )}
       {movedIn && (
         <Alert
-          severity="success"
+          // Something was not copied: the offer stays, but nothing says everything is there.
+          severity={report?.missed ? "warning" : "success"}
           action={
             <Button color="inherit" size="small" disabled={disconnecting} onClick={disconnect}>
               {t("setting.connectedMoveInDisconnect")}
             </Button>
           }
         >
-          {t("setting.connectedMoveInDone")}
+          {t(report?.missed ? "setting.connectedMoveInPartly" : "setting.connectedMoveInDone")}
         </Alert>
       )}
       {report?.stopped && (
