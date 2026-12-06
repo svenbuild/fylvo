@@ -73,6 +73,9 @@ func InitializeDBClient(l logging.Logger,
 	if err := upgradeThemes(l, client, ctx); err != nil {
 		return nil, err
 	}
+	if err := removeMailLanguages(l, client, kv, ctx); err != nil {
+		return nil, err
+	}
 
 	//createMockData(client, ctx)
 	return client, nil
