@@ -298,7 +298,7 @@ export default function DrivesSection() {
         return t("settings.driveStatus.credentialExpired");
       case "unavailable":
         return t("settings.driveStatus.unavailable");
-        default:
+      default:
         return drive.status;
     }
   };
@@ -491,7 +491,7 @@ export default function DrivesSection() {
                         {t("settings.driveStatus.unavailableHint")}
                       </Typography>
                     )}
-                    {drive.status === "unavailable" && drive.start_error && (
+                    {drive.mode === "drive" && drive.status === "unavailable" && drive.start_error && (
                       <Typography variant="caption" color="error" component="p">
                         {drive.start_error}
                       </Typography>

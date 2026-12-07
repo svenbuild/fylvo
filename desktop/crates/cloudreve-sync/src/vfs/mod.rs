@@ -198,8 +198,7 @@ fn mount_error(e: std::io::Error, mount_point: &Path) -> anyhow::Error {
     let sandboxed = std::fs::read_to_string("/proc/self/status")
         .is_ok_and(|status| status.lines().any(|line| line.split_whitespace().eq(["NoNewPrivs:", "1"])));
     if sandboxed {
-        tracing::warn!(target: "vfs", error = %e, "Mount refused in a sandbox with no_new_privs");
-        return anyhow::anyhow!("{}", t!("vfsMountSandboxed"));
+        return anyhow::anyhow!("{} ({e})", t!("vfsMountSandboxed"));
     }
     anyhow::Error::new(e).context(format!("mount the drive at {}", mount_point.display()))
 }

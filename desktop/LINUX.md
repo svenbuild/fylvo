@@ -31,21 +31,25 @@ updates fail), make it executable (`chmod +x`, or in the file manager's properti
 Ubuntu needs `sudo apt install libfuse2` once for AppImages.
 
 **NixOS:** use the flake of this repository. It is built against its own pinned nixpkgs and each
-release is in the binary cache `fylvo.cachix.org`, so nothing is compiled, also not when the
-system's nixpkgs changes. For your user only (answer `y` to the cache questions):
+release for x86_64 is in the binary cache `fylvo.cachix.org`, so nothing is compiled, also not
+when the system's nixpkgs changes. Allow the cache once in `configuration.nix`:
+```nix
+nix.settings.substituters = [ "https://fylvo.cachix.org" ];
+nix.settings.trusted-public-keys = [ "fylvo.cachix.org-1:CACHIX_PUBLIC_KEY" ];
+```
+Then either for your user only:
 ```
 nix profile add github:svenbuild/fylvo/v1.3.3#fylvo-desktop
 ```
-Or in the `flake.nix` of the system:
+or in the `flake.nix` of the system:
 ```nix
 inputs.fylvo.url = "github:svenbuild/fylvo/v1.3.3";
 # In the configuration (no `inputs.fylvo.inputs.nixpkgs.follows`: the cache has the build
 # against the flake's own nixpkgs only, anything else is compiled):
 environment.systemPackages = [ inputs.fylvo.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-nix.settings.substituters = [ "https://fylvo.cachix.org" ];
-nix.settings.trusted-public-keys = [ "fylvo.cachix.org-1:CACHIX_PUBLIC_KEY" ];
 ```
-A newer release tag updates it; the app does not update itself. Without flakes,
+The app does not update itself: a newer release tag updates it (for the profile,
+`nix profile remove fylvo-desktop` and add it again with the new tag). Without flakes,
 `pkgs.callPackage "<this repository>/desktop/nix/package.nix" { }` builds it on your computer.
 
 The AppImage is not made for NixOS. `appimage-run`, also when it runs AppImages by itself

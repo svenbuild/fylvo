@@ -38,15 +38,16 @@ pub fn launcher() -> PathBuf {
 /// modules the system names are built for its own, newer GLib. Called first, before any thread.
 pub fn prepare_appimage_environment() {
     // Also when started from the unpacked image; not with an APPDIR inherited from another one.
-    let Some(app_dir) = std::env::var_os("APPDIR")
-        .filter(|dir| std::env::current_exe().is_ok_and(|exe| exe.starts_with(dir)))
-    else {
+    let Some(app_dir) = std::env::var_os("APPDIR").map(PathBuf::from).filter(|dir| {
+        dir.is_absolute() && std::env::current_exe().is_ok_and(|exe| exe.starts_with(dir))
+    }) else {
         return;
     };
     // The AppImage loads its own GIO modules (GIO_MODULE_DIR of its start script).
     std::env::remove_var("GIO_EXTRA_MODULES");
-    if std::env::var_os("XKB_CONFIG_ROOT").is_none() && !Path::new("/usr/share/X11/xkb").exists() {
-        std::env::set_var("XKB_CONFIG_ROOT", Path::new(&app_dir).join("usr/share/X11/xkb"));
+    let xkb = app_dir.join("usr/share/X11/xkb");
+    if std::env::var_os("XKB_CONFIG_ROOT").is_none() && !Path::new("/usr/share/X11/xkb").exists() && xkb.is_dir() {
+        std::env::set_var("XKB_CONFIG_ROOT", xkb);
     }
 }
 
@@ -106,12 +107,13 @@ fn desktop_file_works(name: &str, dirs: &[PathBuf]) -> bool {
 }
 
 fn program_exists(program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let runnable = |path: &Path| path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
     if program.contains('/') {
-        return Path::new(program).is_file();
+        return runnable(Path::new(program));
     }
     !program.is_empty()
-        && std::env::var_os("PATH")
-            .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+        && std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| runnable(&dir.join(program))))
 }
 
 fn home() -> Option<PathBuf> {
@@ -299,7 +301,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let apps = dir.path().join("applications");
         let program = dir.path().join("my app");
-        write_file(&program, "#!/bin/sh\n", false).unwrap();
+        let not_runnable = dir.path().join("not runnable");
+        write_file(&not_runnable, "", false).unwrap();
+        write_file(&apps.join("not-runnable.desktop"), &entry(&exec_quoted(&not_runnable).unwrap()), false).unwrap();
+        std::fs::copy("/bin/sh", &program).unwrap();
         let entry = |exec: &str| format!("[Desktop Entry]\nType=Application\nExec={exec} %u\n");
         write_file(&apps.join("good.desktop"), &entry(&exec_quoted(&program).unwrap()), false).unwrap();
         write_file(&apps.join("by-name.desktop"), &entry("sh"), false).unwrap();
@@ -308,6 +313,7 @@ mod tests {
         assert!(desktop_file_works("good.desktop", &dirs));
         assert!(desktop_file_works("by-name.desktop", &dirs));
         assert!(!desktop_file_works("gone.desktop", &dirs));
+        assert!(!desktop_file_works("not-runnable.desktop", &dirs));
         assert!(!desktop_file_works("missing.desktop", &dirs));
         assert!(!desktop_file_works("", &dirs));
     }

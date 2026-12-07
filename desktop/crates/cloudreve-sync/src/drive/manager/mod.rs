@@ -147,7 +147,7 @@ impl DriveManager {
                 }
                 Err(e) => {
                     tracing::warn!(target: "drive", drive_id = %config.id, error = ?e, "Drive unavailable");
-                    self.start_errors.lock().await.insert(config.id.clone(), e.root_cause().to_string());
+                    self.start_errors.lock().await.insert(config.id.clone(), format!("{e:#}"));
                     if at_start {
                         crate::utils::toast::send_warning_toast(
                             &t!("driveLoadFailed"),

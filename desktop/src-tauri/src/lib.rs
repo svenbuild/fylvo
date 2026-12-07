@@ -386,7 +386,7 @@ pub fn run() {
                     tracing::warn!(target: "main", error = %e, "Failed to register fylvo:// links");
                 }
             } else {
-                linux::repair_link_handler();
+                std::thread::spawn(linux::repair_link_handler);
             }
 
             // Spawn async setup task - this runs in the background
