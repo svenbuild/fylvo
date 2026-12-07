@@ -12,7 +12,7 @@ design: [docs/linux-drive-plan.md](docs/linux-drive-plan.md) (drive) and
 | `Fylvo Desktop_<version>_amd64.AppImage` | any Linux (a single file) | silent, the app replaces itself |
 | `Fylvo Desktop-<version>-1.x86_64.rpm` | Fedora, openSUSE | the app installs it, the system asks for the admin password |
 | `Fylvo Desktop_<version>_amd64.deb` | Ubuntu, Debian, Mint | as rpm |
-| the flake of this repository | NixOS | with the system or `nix profile upgrade` |
+| the flake of this repository | NixOS | a newer release tag (see "Install") |
 
 On Fedora, the `.rpm` is the best choice (shows up in the app menu, `fylvo://` links work right away).
 

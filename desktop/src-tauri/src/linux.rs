@@ -96,7 +96,10 @@ fn desktop_file_works(name: &str, dirs: &[PathBuf]) -> bool {
         return false;
     }
     let text = dirs.iter().find_map(|dir| std::fs::read_to_string(dir.join(name)).ok());
-    let Some(exec) = text.as_deref().and_then(|text| text.lines().find_map(|line| line.strip_prefix("Exec="))) else {
+    let Some(exec) = text.as_deref().and_then(|text| text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "Exec").then(|| value.trim())
+    })) else {
         return false;
     };
     let program = match exec.strip_prefix('"') {
@@ -301,13 +304,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let apps = dir.path().join("applications");
         let program = dir.path().join("my app");
+        let entry = |exec: &str| format!("[Desktop Entry]\nType=Application\nExec={exec} %u\n");
         let not_runnable = dir.path().join("not runnable");
         write_file(&not_runnable, "", false).unwrap();
         write_file(&apps.join("not-runnable.desktop"), &entry(&exec_quoted(&not_runnable).unwrap()), false).unwrap();
         std::fs::copy("/bin/sh", &program).unwrap();
-        let entry = |exec: &str| format!("[Desktop Entry]\nType=Application\nExec={exec} %u\n");
         write_file(&apps.join("good.desktop"), &entry(&exec_quoted(&program).unwrap()), false).unwrap();
-        write_file(&apps.join("by-name.desktop"), &entry("sh"), false).unwrap();
+        write_file(&apps.join("by-name.desktop"), "[Desktop Entry]\nExec = sh %u\n", false).unwrap();
         write_file(&apps.join("gone.desktop"), &entry("\"/nowhere/Fylvo.AppImage\""), false).unwrap();
         let dirs = [dir.path().join("elsewhere"), apps];
         assert!(desktop_file_works("good.desktop", &dirs));
