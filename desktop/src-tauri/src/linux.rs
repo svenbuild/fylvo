@@ -46,7 +46,9 @@ pub fn prepare_appimage_environment() {
     // The AppImage loads its own GIO modules (GIO_MODULE_DIR of its start script).
     std::env::remove_var("GIO_EXTRA_MODULES");
     let xkb = app_dir.join("usr/share/X11/xkb");
-    if std::env::var_os("XKB_CONFIG_ROOT").is_none() && !Path::new("/usr/share/X11/xkb").exists() && xkb.is_dir() {
+    // A path left from the image before an update is gone.
+    let has_xkb = std::env::var_os("XKB_CONFIG_ROOT").is_some_and(|root| Path::new(&root).is_dir());
+    if !has_xkb && !Path::new("/usr/share/X11/xkb").exists() && xkb.is_dir() {
         std::env::set_var("XKB_CONFIG_ROOT", xkb);
     }
 }
@@ -59,22 +61,27 @@ const LINK_MIME_TYPE: &str = "x-scheme-handler/fylvo";
 /// a removed install (a deleted AppImage, an older package) opens nothing; then the package's
 /// own desktop file becomes the default again. For the package; the AppImage registers itself.
 pub fn repair_link_handler() {
-    let current = std::process::Command::new("xdg-mime")
-        .args(["query", "default", LINK_MIME_TYPE])
-        .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-        .unwrap_or_default();
+    let current = link_handler();
     let dirs = application_dirs();
     if desktop_file_works(&current, &dirs) || !desktop_file_works(PACKAGE_DESKTOP_FILE, &dirs) {
         return;
     }
     tracing::info!(target: "main", old = %current, "Setting the handler of fylvo:// links again");
-    let status = std::process::Command::new("xdg-mime")
+    let _ = std::process::Command::new("xdg-mime")
         .args(["default", PACKAGE_DESKTOP_FILE, LINK_MIME_TYPE])
         .status();
-    if !status.as_ref().is_ok_and(|s| s.success()) {
-        tracing::warn!(target: "main", ?status, "Failed to set the handler of fylvo:// links");
+    // A mimeapps.list managed by Home Manager cannot be written.
+    if link_handler() != PACKAGE_DESKTOP_FILE {
+        tracing::warn!(target: "main", "Failed to set the handler of fylvo:// links");
     }
+}
+
+fn link_handler() -> String {
+    std::process::Command::new("xdg-mime")
+        .args(["query", "default", LINK_MIME_TYPE])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_default()
 }
 
 /// The folders desktop files are installed in, the user's first.

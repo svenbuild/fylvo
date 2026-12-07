@@ -32,8 +32,9 @@ Ubuntu needs `sudo apt install libfuse2` once for AppImages.
 
 **NixOS:** use the flake of this repository. It is built against its own pinned nixpkgs and each
 release for x86_64 is in the binary cache `fylvo.cachix.org`, so nothing is compiled, also not
-when the system's nixpkgs changes. Allow the cache once in `configuration.nix`:
+when the system's nixpkgs changes. Allow flakes and the cache once in `configuration.nix`:
 ```nix
+nix.settings.experimental-features = [ "nix-command" "flakes" ];
 nix.settings.substituters = [ "https://fylvo.cachix.org" ];
 nix.settings.trusted-public-keys = [ "fylvo.cachix.org-1:CACHIX_PUBLIC_KEY" ];
 ```

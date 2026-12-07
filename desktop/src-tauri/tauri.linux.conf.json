@@ -7,7 +7,7 @@
       "cwd": "../ui"
     },
     "beforeBundleCommand": {
-      "script": "rm -rf target/xkb && if [ -d /usr/share/X11/xkb ]; then cp -rL /usr/share/X11/xkb target/xkb; fi",
+      "script": "rm -rf target/xkb && if [ -d /usr/share/X11/xkb ]; then mkdir -p target && cp -rL /usr/share/X11/xkb target/xkb; fi",
       "cwd": ".."
     }
   },
