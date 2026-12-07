@@ -330,6 +330,9 @@ fn refresh_screen_dpi() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    linux::prepare_appimage_environment();
+
     // Initialize config manager first so i18n can read language setting
     if let Err(e) = ConfigManager::init() {
         eprintln!("Failed to initialize config manager: {}", e);
@@ -382,6 +385,8 @@ pub fn run() {
                 if let Err(e) = app.deep_link().register("fylvo") {
                     tracing::warn!(target: "main", error = %e, "Failed to register fylvo:// links");
                 }
+            } else {
+                linux::repair_link_handler();
             }
 
             // Spawn async setup task - this runs in the background

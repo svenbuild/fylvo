@@ -33,6 +33,87 @@ pub fn launcher() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("fylvo-desktop"))
 }
 
+/// An AppImage brings its own GLib and xkbcommon, built on Ubuntu. Where `/usr/share` is missing
+/// (NixOS) xkbcommon finds no keyboard data there and GTK crashes at the start, and the GIO
+/// modules the system names are built for its own, newer GLib. Called first, before any thread.
+pub fn prepare_appimage_environment() {
+    // Also when started from the unpacked image; not with an APPDIR inherited from another one.
+    let Some(app_dir) = std::env::var_os("APPDIR")
+        .filter(|dir| std::env::current_exe().is_ok_and(|exe| exe.starts_with(dir)))
+    else {
+        return;
+    };
+    // The AppImage loads its own GIO modules (GIO_MODULE_DIR of its start script).
+    std::env::remove_var("GIO_EXTRA_MODULES");
+    if std::env::var_os("XKB_CONFIG_ROOT").is_none() && !Path::new("/usr/share/X11/xkb").exists() {
+        std::env::set_var("XKB_CONFIG_ROOT", Path::new(&app_dir).join("usr/share/X11/xkb"));
+    }
+}
+
+/// The desktop file of the Nix package (that of the deb bundle), which handles `fylvo://` links.
+const PACKAGE_DESKTOP_FILE: &str = "Fylvo Desktop.desktop";
+const LINK_MIME_TYPE: &str = "x-scheme-handler/fylvo";
+
+/// The browser hands the sign-in back with a `fylvo://` link to the default handler. One left by
+/// a removed install (a deleted AppImage, an older package) opens nothing; then the package's
+/// own desktop file becomes the default again. For the package; the AppImage registers itself.
+pub fn repair_link_handler() {
+    let current = std::process::Command::new("xdg-mime")
+        .args(["query", "default", LINK_MIME_TYPE])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_default();
+    let dirs = application_dirs();
+    if desktop_file_works(&current, &dirs) || !desktop_file_works(PACKAGE_DESKTOP_FILE, &dirs) {
+        return;
+    }
+    tracing::info!(target: "main", old = %current, "Setting the handler of fylvo:// links again");
+    let status = std::process::Command::new("xdg-mime")
+        .args(["default", PACKAGE_DESKTOP_FILE, LINK_MIME_TYPE])
+        .status();
+    if !status.as_ref().is_ok_and(|s| s.success()) {
+        tracing::warn!(target: "main", ?status, "Failed to set the handler of fylvo:// links");
+    }
+}
+
+/// The folders desktop files are installed in, the user's first.
+fn application_dirs() -> Vec<PathBuf> {
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(home()?.join(".local/share")));
+    let data_dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    data_home
+        .into_iter()
+        .chain(data_dirs.split(':').filter(|dir| !dir.is_empty()).map(PathBuf::from))
+        .map(|dir| dir.join("applications"))
+        .collect()
+}
+
+/// Whether the desktop file `name` is in one of `dirs` and the program it starts is there.
+fn desktop_file_works(name: &str, dirs: &[PathBuf]) -> bool {
+    if name.is_empty() || name.contains('/') {
+        return false;
+    }
+    let text = dirs.iter().find_map(|dir| std::fs::read_to_string(dir.join(name)).ok());
+    let Some(exec) = text.as_deref().and_then(|text| text.lines().find_map(|line| line.strip_prefix("Exec="))) else {
+        return false;
+    };
+    let program = match exec.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next().unwrap_or_default(),
+        None => exec.split_whitespace().next().unwrap_or_default(),
+    };
+    program_exists(program)
+}
+
+fn program_exists(program: &str) -> bool {
+    if program.contains('/') {
+        return Path::new(program).is_file();
+    }
+    !program.is_empty()
+        && std::env::var_os("PATH")
+            .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
@@ -212,6 +293,24 @@ pub fn file_command(argv: &[String]) -> Option<(&'static str, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_handler_whose_program_is_gone_does_not_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps = dir.path().join("applications");
+        let program = dir.path().join("my app");
+        write_file(&program, "#!/bin/sh\n", false).unwrap();
+        let entry = |exec: &str| format!("[Desktop Entry]\nType=Application\nExec={exec} %u\n");
+        write_file(&apps.join("good.desktop"), &entry(&exec_quoted(&program).unwrap()), false).unwrap();
+        write_file(&apps.join("by-name.desktop"), &entry("sh"), false).unwrap();
+        write_file(&apps.join("gone.desktop"), &entry("\"/nowhere/Fylvo.AppImage\""), false).unwrap();
+        let dirs = [dir.path().join("elsewhere"), apps];
+        assert!(desktop_file_works("good.desktop", &dirs));
+        assert!(desktop_file_works("by-name.desktop", &dirs));
+        assert!(!desktop_file_works("gone.desktop", &dirs));
+        assert!(!desktop_file_works("missing.desktop", &dirs));
+        assert!(!desktop_file_works("", &dirs));
+    }
 
     #[test]
     fn paths_are_quoted_for_desktop_files_and_shell() {

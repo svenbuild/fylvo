@@ -12,7 +12,7 @@ design: [docs/linux-drive-plan.md](docs/linux-drive-plan.md) (drive) and
 | `Fylvo Desktop_<version>_amd64.AppImage` | any Linux (a single file) | silent, the app replaces itself |
 | `Fylvo Desktop-<version>-1.x86_64.rpm` | Fedora, openSUSE | the app installs it, the system asks for the admin password |
 | `Fylvo Desktop_<version>_amd64.deb` | Ubuntu, Debian, Mint | as rpm |
-| `desktop/nix/package.nix` | NixOS | with the system (`nixos-rebuild`) |
+| the flake of this repository | NixOS | with the system or `nix profile upgrade` |
 
 On Fedora, the `.rpm` is the best choice (shows up in the app menu, `fylvo://` links work right away).
 
@@ -30,17 +30,28 @@ sudo apt install "./Fylvo Desktop_0.3.0_amd64.deb"
 updates fail), make it executable (`chmod +x`, or in the file manager's properties) and start it.
 Ubuntu needs `sudo apt install libfuse2` once for AppImages.
 
-**NixOS:** use the package in `nix/package.nix`, not the AppImage. `appimage-run` starts
-AppImages in a sandbox that cannot mount the drive (no setuid `fusermount3`) and where links may
-not open in the browser. In `configuration.nix`:
-```nix
-environment.systemPackages = [
-  (pkgs.callPackage "${pkgs.fetchFromGitHub {
-    owner = "svenbuild"; repo = "fylvo"; rev = "<commit>"; hash = "<hash>";
-  }}/desktop/nix/package.nix" { })
-];
+**NixOS:** use the flake of this repository. It is built against its own pinned nixpkgs and each
+release is in the binary cache `fylvo.cachix.org`, so nothing is compiled, also not when the
+system's nixpkgs changes. For your user only (answer `y` to the cache questions):
 ```
-Nix updates it (a new `rev`), the app does not update itself.
+nix profile add github:svenbuild/fylvo/v1.3.3#fylvo-desktop
+```
+Or in the `flake.nix` of the system:
+```nix
+inputs.fylvo.url = "github:svenbuild/fylvo/v1.3.3";
+# In the configuration (no `inputs.fylvo.inputs.nixpkgs.follows`: the cache has the build
+# against the flake's own nixpkgs only, anything else is compiled):
+environment.systemPackages = [ inputs.fylvo.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+nix.settings.substituters = [ "https://fylvo.cachix.org" ];
+nix.settings.trusted-public-keys = [ "fylvo.cachix.org-1:CACHIX_PUBLIC_KEY" ];
+```
+A newer release tag updates it; the app does not update itself. Without flakes,
+`pkgs.callPackage "<this repository>/desktop/nix/package.nix" { }` builds it on your computer.
+
+The AppImage is not made for NixOS. `appimage-run`, also when it runs AppImages by itself
+(`programs.appimage.binfmt`), starts them in a sandbox that may not mount the drive: the app then
+says "Linux does not let Fylvo mount the drive". Without that and with `programs.nix-ld` the
+AppImage starts and mounts, but the package above fits NixOS better.
 
 Then start Fylvo Desktop. The first time it opens "Add drive" by itself: enter the Fylvo address
 and sign in in the browser. Everything else is filled in: click **Finish**.

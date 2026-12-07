@@ -96,6 +96,8 @@ pub struct DriveInfo {
     pub user_id: String,
     /// Current drive status
     pub status: DriveInfoStatus,
+    /// Fylvo: why the drive could not be started, when it is unavailable.
+    pub start_error: Option<String>,
     /// Capacity summary (None if not available)
     pub capacity: Option<CapacitySummary>,
     /// Fylvo: the user may only read this drive.

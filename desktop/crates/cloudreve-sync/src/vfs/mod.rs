@@ -192,6 +192,18 @@ pub(crate) fn make_room(needed: u64) -> Result<(), Errno> {
     Ok(())
 }
 
+/// A sandbox with `no_new_privs` (appimage-run on NixOS) keeps the setuid `fusermount3` from
+/// mounting; that is said instead of "Operation not permitted".
+fn mount_error(e: std::io::Error, mount_point: &Path) -> anyhow::Error {
+    let sandboxed = std::fs::read_to_string("/proc/self/status")
+        .is_ok_and(|status| status.lines().any(|line| line.split_whitespace().eq(["NoNewPrivs:", "1"])));
+    if sandboxed {
+        tracing::warn!(target: "vfs", error = %e, "Mount refused in a sandbox with no_new_privs");
+        return anyhow::anyhow!("{}", t!("vfsMountSandboxed"));
+    }
+    anyhow::Error::new(e).context(format!("mount the drive at {}", mount_point.display()))
+}
+
 impl VirtualDrive {
     /// Mount drive `id` at `mount_point`. `remote_base` is the server folder (a `cloudreve://`
     /// URI).
@@ -243,7 +255,7 @@ impl VirtualDrive {
         let session = tokio::task::spawn_blocking(move || fuser::Session::new(fs, &mount_point_owned, &config))
             .await
             .context("mount the drive")?
-            .with_context(|| format!("mount the drive at {}", mount_point.display()))?;
+            .map_err(|e| mount_error(e, mount_point))?;
         start_invalidation_thread(&drive, session.notifier());
         let session = session.spawn().context("start the drive")?;
         let guard = match start_unmount_helper(mount_point) {

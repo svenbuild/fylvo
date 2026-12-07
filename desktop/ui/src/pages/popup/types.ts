@@ -5,6 +5,7 @@ export interface DriveConfig {
   sync_path: string;
   icon_path?: string;
   status: "active" | "event_push_lost" | "credential_expired" | "unavailable";
+  mode: "sync" | "drive";
   held_deletions: unknown[];
   vfs?: { online: boolean; changes_waiting: number; changes_failed: number };
 }

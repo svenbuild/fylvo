@@ -45,6 +45,14 @@ bash -euc '
 It stops at the first failed check and starts from an empty folder each time, so a retry never
 packs older files. The listing at the end must show `0/0` as owner on every line.
 
+When the desktop app changed, put the Nix package into the binary cache too (needs the Cachix
+token of `fylvo`, `cachix authtoken <token>` once), after the commit is pushed:
+
+```bash
+nix build github:svenbuild/fylvo/<commit>#fylvo-desktop
+cachix push fylvo ./result
+```
+
 Make the draft release with them, before the tag: the image is built from the bundle in it.
 
 ```bash
