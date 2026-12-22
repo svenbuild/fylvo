@@ -68,6 +68,9 @@ async function startServer(program, dir) {
   if (await ping()) throw new Error(`Something else listens on port ${port}`);
   const copy = path.join(dir, path.basename(program));
   if (!fs.existsSync(copy)) fs.copyFileSync(program, copy);
+  // The copied data can be from a run with another port.
+  const config = path.join(dir, "data", "conf.ini");
+  fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(/^Listen *=.*$/m, `Listen = 127.0.0.1:${port}`));
   const log = fs.openSync(path.join(dir, "server.log"), "a");
   const start = performance.now();
   const child = spawn(copy, {

@@ -35,7 +35,7 @@ async function collect() {
   trashNames.clear();
   const ask = async (method, p, body) => {
     const answer = await api(method, p, body, true);
-    log.push([`${method} ${p} ${JSON.stringify(body ?? "").slice(0, 200)}`, answer]);
+    log.push([method, p, body, answer]);
     return answer.data;
   };
   // All pages of a list.
@@ -184,7 +184,10 @@ async function collect() {
   await pages("cloudreve://trash");
   await ask("GET", "/file?" + query({ uri: `cloudreve://${me()}x@my/Large`, page_size: 10 }));
   // The names in the trash are known only now.
-  return log.map(([request, answer]) => [plain(request), JSON.stringify(plain(answer))]);
+  return log.map(([method, p, body, answer]) => [
+    `${method} ${p} ${JSON.stringify(plain(body) ?? "")}`,
+    JSON.stringify(plain(answer)),
+  ]);
 }
 
 const { old: before, new: after } = await answersOf(collect);
@@ -196,10 +199,10 @@ before.forEach(([request, answer], i) => {
   let at = 0;
   while (answer[at] === other?.[at] && at < answer.length) at++;
   console.log(
-    `${i}: ${request}\n  old: ...${answer.slice(Math.max(0, at - 120), at + 160)}\n  new: ...${other?.slice(
+    `${i}: ${request.slice(0, 300)}\n  old: ...${answer.slice(
       Math.max(0, at - 120),
       at + 160,
-    )}`,
+    )}\n  new: ...${other?.slice(Math.max(0, at - 120), at + 160)}`,
   );
 });
 const errors = before.filter(([, answer]) => !answer.startsWith('{"code":0')).length;
