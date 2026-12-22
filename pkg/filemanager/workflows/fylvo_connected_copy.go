@@ -62,7 +62,7 @@ const (
 	// copyStageTime is how long one stage copies before the task gives its worker back.
 	copyStageTime = 5 * time.Minute
 	// copyWaitForSlot is how long a task waits before it tries again for a place.
-	copyWaitForSlot = 3 * time.Second
+	copyWaitForSlot = 5 * time.Second
 
 	ProgressTypeCopyCount = "copy_count"
 	ProgressTypeCopySize  = "copy_size"

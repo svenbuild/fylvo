@@ -599,6 +599,13 @@ func (m *UploadSentinelCheckTask) Do(ctx context.Context) (task.Status, error) {
 		return task.StatusCompleted, nil
 	}
 
+	// Fylvo: a complete upload has no session any more. The status above does not tell after a
+	// restart: the queue set it to "processing" just before this, and the file would be deleted.
+	if entity.UploadSessionID() == nil {
+		l.Info("Upload sentinel check task [%d] is not needed, the upload is complete.", m.ID())
+		return task.StatusCompleted, nil
+	}
+
 	_, d, err := fm.getEntityPolicyDriver(ctx, entity, nil)
 	if err != nil {
 		l.Debug("Failed to get storage driver for entity [%d]: %s", state.Session.EntityID, err)

@@ -23,7 +23,7 @@ const (
 	firstPageAtMost = 1 << 20
 	// firstPageOfAtMost is the most pages a PDF may have, firstPageTime the most time to cut it.
 	firstPageOfAtMost = 5000
-	firstPageTime     = 10 * time.Second
+	firstPageTime     = 30 * time.Second
 )
 
 // firstPageOnly writes a copy of the document src to dst that ends after the first page (Fylvo).
