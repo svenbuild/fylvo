@@ -72,8 +72,9 @@ cd frontend && node scripts/compare.mjs ../../fylvo-old/release/fylvo-linux-amd6
 thousands of files.
 
 `scripts/bench` does the same for an account with 100 000 files, on generated data: `server.mjs` measures
-the answers of an old and a new server program, `web.mjs` the web app in headless Chromium, and
-`same.mjs` sends both the same requests and compares every answer.
+the answers of an old and a new server program, `web.mjs` the web app in headless Chromium,
+`same.mjs` sends both the same requests and compares every answer, and `update.mjs` updates a server and goes
+back to the older one on the same data.
 
 ```bash
 go build -o seed ./scripts/bench/seed
