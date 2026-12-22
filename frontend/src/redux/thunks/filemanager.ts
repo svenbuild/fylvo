@@ -796,12 +796,14 @@ function loadAllPages(index: number): AppThunk<Promise<void>> {
     const path = getState().fileManager[index].path;
     // The list itself may load the same page as it scrolls: that one counts, so wait for it a while.
     for (let waits = 0; waits < 50; ) {
-      const list = getState().fileManager[index].list;
+      const { list, layout } = getState().fileManager[index];
       const token = list?.pagination.next_token;
       if (!token) {
         return;
       }
-      await dispatch(navigateReconcile(index, { next_page: true, page_size: list.props.max_page_size }));
+      // The gallery draws every photo it gets, thousands at once would hold up the page.
+      const page_size = layout == Layouts.gallery ? undefined : list.props.max_page_size;
+      await dispatch(navigateReconcile(index, { next_page: true, page_size }));
       const now = getState().fileManager[index];
       if (now.path != path || now.showError) {
         return;
