@@ -2,6 +2,7 @@
 // app of an old and a new checkout in turn.
 //
 // Usage: node scripts/file-state.bench.mjs --old <frontend folder> [--files 10000] [--rounds 10]
+import fs from "node:fs";
 import { file, fileState } from "./fileState.mjs";
 
 const args = process.argv.slice(2);
@@ -64,15 +65,16 @@ for (let round = 0; round <= rounds; round++) {
   if (!round) Object.keys(results).forEach((step) => delete results[step]);
 }
 const quantile = (v, q) => +[...v].sort((a, b) => a - b)[Math.ceil(q * v.length) - 1].toFixed(1);
-console.table(
-  Object.entries(results).map(([step, by]) => ({
-    step,
-    ...Object.fromEntries(
-      Object.entries(by).flatMap(([w, v]) => [
-        [w + " ms", quantile(v, 0.5)],
-        [w + " p95", quantile(v, 0.95)],
-      ]),
-    ),
-    ...(by.old && { "less %": +(100 - (100 * quantile(by.new, 0.5)) / quantile(by.old, 0.5)).toFixed(1) }),
-  })),
-);
+const table = Object.entries(results).map(([step, by]) => ({
+  step,
+  ...Object.fromEntries(
+    Object.entries(by).flatMap(([w, v]) => [
+      [w + " ms", quantile(v, 0.5)],
+      [w + " p95", quantile(v, 0.95)],
+    ]),
+  ),
+  ...(by.old && { "less %": +(100 - (100 * quantile(by.new, 0.5)) / quantile(by.old, 0.5)).toFixed(1) }),
+}));
+console.table(table);
+if (opt("out"))
+  fs.writeFileSync(opt("out"), JSON.stringify({ files: count, rounds, table, samples: results }, null, 1));
