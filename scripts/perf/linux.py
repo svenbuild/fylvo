@@ -40,7 +40,7 @@ class Server:
         self.program = os.path.join(self.dir, "fylvo")
         shutil.copyfile(program, self.program)
         os.chmod(self.program, 0o755)
-        self.token = None
+        self.token, self.made = None, set()
         self.start()
 
     def start(self):
@@ -192,20 +192,41 @@ def cases(files):
                                    [("Authorization", "Bearer " + server.token)], part), 200)
         return big
 
+    def work(server, kind, names, to):
+        """Starts a task and waits until it counts as done."""
+        task = server.api("POST", "/workflow/" + kind, {"src": [uri(n) for n in names], "dst": uri(to)})["id"]
+        while True:
+            tasks = server.api("GET", "/workflow?page_size=10&category=general")["tasks"]
+            status = next(t["status"] for t in tasks if t["id"] == task)
+            if status == "completed":
+                return
+            if status in ("error", "canceled"):
+                raise RuntimeError(f"{kind}: {status}")
+            time.sleep(0.01)
+
     def pack(names):
-        """Has the server make a ZIP of files in the cloud, and waits for it."""
+        """Has the server make a ZIP of files in the cloud."""
         def act(server, _):
             name = f"made-{time.time_ns()}.zip"
-            task = server.api("POST", "/workflow/archive", {"src": [uri(n) for n in names], "dst": uri(name)})["id"]
-            while True:
-                tasks = server.api("GET", "/workflow?page_size=10&category=general")["tasks"]
-                status = next(t["status"] for t in tasks if t["id"] == task)
-                if status == "completed":
-                    return server.api("GET", f"/file/info?uri={urllib.parse.quote(uri(name), safe='')}")["size"]
-                if status in ("error", "canceled"):
-                    raise RuntimeError(f"ZIP: {status}")
-                time.sleep(0.01)
+            work(server, "archive", names, name)
+            return server.api("GET", f"/file/info?uri={urllib.parse.quote(uri(name), safe='')}")["size"]
         return act
+
+    def packed(names):
+        """A ZIP of the files, made once, and a new folder for what is in it."""
+        def before(server):
+            name = "-".join(names).replace("/", "") + ".zip"
+            if name not in server.made:
+                work(server, "archive", names, name)
+                server.made.add(name)
+            to = f"out-{time.time_ns()}"
+            server.api("POST", "/file/create", {"uri": uri(to), "type": "folder"})
+            return name, to
+        return before
+
+    def unpack(server, arg):
+        work(server, "extract", [arg[0]], arg[1])
+        return 0
 
     return {
         "download": (lambda s: address(s, "big.bin"), lambda s, a: expect(s.exchange("GET", a), 200, big)),
@@ -223,6 +244,8 @@ def cases(files):
         "make-zip-small": (None, pack(["small"])),
         "make-zip-packed": (None, pack(["video.mp4", "small"])),
         "make-zip-text": (None, pack(["log.txt", "table.csv"])),
+        "unpack-small": (packed(["small"]), unpack),
+        "unpack-big": (packed(["video.mp4", "log.txt"]), unpack),
         "upload": (chunked, upload),
         "dav-put": (None, lambda s, _: expect(s.exchange("PUT", "/dav/put.bin", s.dav, files["big.bin"]), 201) and big or big),
     }
