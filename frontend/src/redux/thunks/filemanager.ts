@@ -46,6 +46,7 @@ import {
   setSortOption,
   SingleManager,
 } from "../fileManagerSlice.ts";
+import { completeAnswer } from "../largeState.ts";
 import {
   closeAdvanceSearch,
   closeImageViewer,
@@ -263,13 +264,7 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
           abort?.signal,
         ),
       );
-      if (opt?.page_size && list) {
-        // The view keeps its own page size.
-        listRes.pagination.page_size = list.pagination.page_size;
-        if (listRes.view) {
-          listRes.view.page_size = fileManager[index].pageSize;
-        }
-      }
+      completeAnswer(listRes, fileManager[index].pageSize, opt?.page_size ? list?.pagination.page_size : undefined);
 
       // DB sorting has limit on string comparison, so we need to
       // sort by localCompare, if all files in current page is loaded, and sortBy is name.

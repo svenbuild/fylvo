@@ -29,6 +29,27 @@ test("a page is added behind the others, with its own details", () => {
   assert.equal(run(m.appendListResponse({ index: 0, value: page(0) })).list.files.length, 3);
 });
 
+test("the last page of a search whose folders are gone ends the list", () => {
+  // The server answers with null then.
+  const last = { files: [], pagination: null };
+  m.completeAnswer(last, 100, 50);
+  const fm = run(...list(page(0), last));
+  assert.equal(fm.list.files.length, 3);
+  assert.equal(fm.list.pagination.next_token, undefined);
+  // A larger page leaves the page size of the list and of its view as they are.
+  const large = { files: [], pagination: { page: 0, page_size: 2000, next_token: "t" }, view: { page_size: 2000 } };
+  m.completeAnswer(large, 100, 50);
+  assert.deepEqual(large, {
+    files: [],
+    pagination: { page: 0, page_size: 50, next_token: "t" },
+    view: { page_size: 100 },
+  });
+  // Any other answer stays as it is.
+  const normal = { files: [], pagination: { page: 0, page_size: 70 }, view: { page_size: 70 } };
+  m.completeAnswer(normal, 100);
+  assert.deepEqual(normal, { files: [], pagination: { page: 0, page_size: 70 }, view: { page_size: 70 } });
+});
+
 test("the tree keeps what it knows of a folder and names each folder in it once", () => {
   const [a, b, closed] = [file(0), file(50), file(100, { closed: true })];
   const fm = run(

@@ -1,6 +1,6 @@
-// Bundles the state of the file view (src/redux/fileManagerSlice.ts of the given web app, and the thumbnails
-// it knows in thumbCache.ts) for Node, with
-// what it imports of the rest of the app replaced, for the test and the measurement next to it.
+// Bundles the state of the file view (src/redux/fileManagerSlice.ts of the given web app, with largeState.ts
+// and thumbCache.ts) for Node, with what it imports of the rest of the app replaced, for the test and the
+// measurement next to it.
 import { build } from "esbuild";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,7 +17,7 @@ export async function fileState(web = path.join(here, "..")) {
   };
   const { outputFiles } = await build({
     stdin: {
-      contents: ["fileManagerSlice.ts", "thumbCache.ts"]
+      contents: ["fileManagerSlice.ts", "largeState.ts", "thumbCache.ts"]
         .filter((name) => fs.existsSync(path.join(web, "src/redux", name)))
         .map((name) => `export * from "./${name}";`)
         .concat('export { default } from "./fileManagerSlice.ts";')

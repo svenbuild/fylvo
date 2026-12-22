@@ -1,4 +1,5 @@
 import { freeze } from "@reduxjs/toolkit";
+import { ListResponse } from "../api/explorer.ts";
 
 // Fylvo: changes to the large parts of the state. A folder can have 20 000 files, and Immer looks at
 // every entry of a list or map again after each change to it. These are made without it: a new list or
@@ -7,6 +8,19 @@ import { freeze } from "@reduxjs/toolkit";
 export function appended<T>(list: readonly T[], more: readonly T[]): T[] {
   more.forEach((item) => freeze(item, true));
   return Object.freeze(list.concat(more)) as T[];
+}
+
+// Makes an answer fit for the list. A search whose folders are gone since the last page has no pagination.
+// shownSize: the answer is a larger page than the list asks for, which keeps this page size of its own.
+export function completeAnswer(answer: ListResponse, pageSize: number, shownSize?: number) {
+  answer.pagination ??= { page: 0, page_size: pageSize };
+  if (shownSize === undefined) {
+    return;
+  }
+  answer.pagination.page_size = shownSize;
+  if (answer.view) {
+    answer.view.page_size = pageSize;
+  }
 }
 
 export function withEntries<T>(map: { [key: string]: T }, entries: Map<string, T>): { [key: string]: T } {
