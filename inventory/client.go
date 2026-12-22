@@ -40,6 +40,9 @@ func InitializeDBClient(l logging.Logger,
 		l.Info("Database schema is up to date.")
 	}
 
+	if err := ensureIndexes(l, client, ctx); err != nil {
+		return nil, err
+	}
 	if err := ensureOAuthClientFylvoDesktop(l, client, ctx); err != nil {
 		return nil, err
 	}
