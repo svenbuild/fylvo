@@ -123,42 +123,47 @@ func TestCuttingAPDFIsLimited(t *testing.T) {
 	}
 }
 
-// A file of 2 KB that says it has two pages and names them over and over, 10 to the power of 8 times.
+// Files that say they have two pages: one names a page 100,000 times, which keeps qpdf busy for
+// minutes, the other 10 to the power of 8 times.
 func TestCraftedPDFIsLeftAlone(t *testing.T) {
 	for _, program := range []string{"pdfinfo", "qpdf"} {
 		if _, err := exec.LookPath(program); err != nil {
 			t.Skip(err)
 		}
 	}
-	const levels = 8
-	var pdf strings.Builder
-	var at []int
-	object := func(content string) {
-		at = append(at, pdf.Len())
-		fmt.Fprintf(&pdf, "%d 0 obj\n%s\nendobj\n", len(at), content)
-	}
-	pdf.WriteString("%PDF-1.4\n")
-	object("<</Type/Catalog/Pages 2 0 R>>")
-	for level := range levels {
-		object("<</Type/Pages/Count 2/MediaBox[0 0 595 842]/Kids[" + strings.Repeat(fmt.Sprintf("%d 0 R ", level+3), 10) + "]>>")
-	}
-	object(fmt.Sprintf("<</Type/Page/Parent %d 0 R>>", levels+1))
-	xref := pdf.Len()
-	fmt.Fprintf(&pdf, "xref\n0 %d\n0000000000 65535 f \n", len(at)+1)
-	for _, offset := range at {
-		fmt.Fprintf(&pdf, "%010d 00000 n \n", offset)
-	}
-	fmt.Fprintf(&pdf, "trailer\n<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", len(at)+1, xref)
+	for name, tree := range map[string]struct{ levels, kids int }{"flat": {1, 100_000}, "deep": {8, 10}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var pdf strings.Builder
+			var at []int
+			object := func(content string) {
+				at = append(at, pdf.Len())
+				fmt.Fprintf(&pdf, "%d 0 obj\n%s\nendobj\n", len(at), content)
+			}
+			pdf.WriteString("%PDF-1.4\n")
+			object("<</Type/Catalog/Pages 2 0 R>>")
+			for level := range tree.levels {
+				object("<</Type/Pages/Count 2/MediaBox[0 0 595 842]/Kids[" + strings.Repeat(fmt.Sprintf("%d 0 R ", level+3), tree.kids) + "]>>")
+			}
+			object(fmt.Sprintf("<</Type/Page/Parent %d 0 R/Resources<<>>>>", tree.levels+1))
+			xref := pdf.Len()
+			fmt.Fprintf(&pdf, "xref\n0 %d\n0000000000 65535 f \n", len(at)+1)
+			for _, offset := range at {
+				fmt.Fprintf(&pdf, "%010d 00000 n \n", offset)
+			}
+			fmt.Fprintf(&pdf, "trailer\n<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", len(at)+1, xref)
 
-	dir := t.TempDir()
-	src := filepath.Join(dir, "crafted.pdf")
-	require.NoError(t, os.WriteFile(src, []byte(pdf.String()), 0o600))
-	info, err := exec.Command("pdfinfo", "-box", "-f", "1", "-l", "5000", src).CombinedOutput()
-	t.Logf("%d bytes, reaches qpdf: %v, pdfinfo: %v\n%s", pdf.Len(), severalPagesOfOneSize(info), err, info)
-	start := time.Now()
-	require.False(t, firstPageOnly(context.Background(), src, "pdf", filepath.Join(dir, "first.pdf")))
-	t.Logf("left alone after %s", time.Since(start))
-	require.Less(t, time.Since(start), 2*firstPageTime)
+			dir := t.TempDir()
+			src := filepath.Join(dir, "crafted.pdf")
+			require.NoError(t, os.WriteFile(src, []byte(pdf.String()), 0o600))
+			info, _ := exec.Command("pdfinfo", "-box", "-f", "1", "-l", "5000", src).Output()
+			require.True(t, severalPagesOfOneSize(info), "qpdf is not asked at all")
+			start := time.Now()
+			require.False(t, firstPageOnly(context.Background(), src, "pdf", filepath.Join(dir, "first.pdf")))
+			t.Logf("left alone after %s", time.Since(start))
+			require.Less(t, time.Since(start), 2*firstPageTime)
+		})
+	}
 }
 
 // The picture of the first page alone is the one of the whole document, for every PDF and text in
