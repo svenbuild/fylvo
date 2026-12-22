@@ -7,6 +7,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/entity"
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
+	"github.com/cloudreve/Cloudreve/v4/ent/predicate"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/samber/lo"
 )
@@ -77,7 +78,7 @@ func (f *fileClient) CountBelow(ctx context.Context, folder *ent.File, limit int
 			group, size := []int{}, 0
 			for _, parent := range append(lo.Keys(entries), 0) {
 				if size > 0 && (parent == 0 || size+entries[parent] > belowStep) {
-					stored, err := f.storedInFolders(ctx, group)
+					stored, err := storedOf(ctx, f.client, file.FileChildrenIn(group...))
 					if err != nil {
 						return res, false, err
 					}
@@ -103,10 +104,9 @@ func (f *fileClient) CountBelow(ctx context.Context, folder *ent.File, limit int
 	return res, true, nil
 }
 
-// storedInFolders returns what the files directly in the folders take, a version once for each file it
-// belongs to.
-func (f *fileClient) storedInFolders(ctx context.Context, folders []int) (int64, error) {
-	stored, err := f.client.File.Query().Where(file.FileChildrenIn(folders...)).
+// storedOf returns what the files take, a version once for each file it belongs to.
+func storedOf(ctx context.Context, client *ent.Client, which ...predicate.File) (int64, error) {
+	stored, err := client.File.Query().Where(which...).
 		Aggregate(func(s *sql.Selector) string {
 			link, e := sql.Table(file.EntitiesTable), sql.Table(entity.Table)
 			s.Join(link).On(s.C(file.FieldID), link.C(file.EntitiesPrimaryKey[0])).

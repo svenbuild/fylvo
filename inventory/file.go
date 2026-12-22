@@ -1271,7 +1271,13 @@ func (f *fileClient) GetByIDs(ctx context.Context, ids []int, page int) ([]*ent.
 }
 
 func (f *fileClient) FlattenListFiles(ctx context.Context, args *FlattenListFileParameters) (*ListFileResult, error) {
-	query := f.client.File.Query().Where(file.Type(int(types.FileTypeFile)), file.IsSymbolic(false))
+	isFile := file.Type(int(types.FileTypeFile))
+	if f.sqlite {
+		// Fylvo: the plus keeps SQLite from going through the files in the order of an index that has the
+		// type, but not the order that is asked for: that reads the rows all over the database file.
+		isFile = func(s *sql.Selector) { s.Where(sql.ExprP("+type = ?", int(types.FileTypeFile))) }
+	}
+	query := f.client.File.Query().Where(isFile, file.IsSymbolic(false))
 
 	if args.UserID > 0 {
 		query = query.Where(file.OwnerID(args.UserID))

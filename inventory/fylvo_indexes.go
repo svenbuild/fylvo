@@ -26,11 +26,20 @@ var fylvoIndexes = []struct{ name, on string }{
 	{"fylvo_direct_links_file", "direct_links (file_id)"},
 	// Tags, few among all metadata. Only taken by a query that has IsTag as well.
 	{"fylvo_metadata_tags", "metadata (name, file_id) WHERE " + isTag},
+	// "Shared with me", the few shortcuts among all files.
+	{"fylvo_files_shortcuts", "files (owner_id, type) WHERE is_symbolic"},
+	// Sign-ins and changes of the password of an account, among all that happened to its files. Only
+	// taken by a query that has aboutAccount as well.
+	{"fylvo_activities_account", "activities (owner_id, type) WHERE " + aboutAccount},
 }
 
 const (
 	tagPrefix = "tag:"
 	isTag     = "name LIKE '" + tagPrefix + "%'"
+
+	// firstAccountType is the lowest type of the entries about an account itself, see pkg/activity.
+	firstAccountType = 30
+	aboutAccount     = "type >= 30"
 )
 
 // IsTag matches the tags among the metadata.
