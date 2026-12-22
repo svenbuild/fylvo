@@ -21,9 +21,11 @@ const (
 	firstPageBytes = 64 << 10
 	// firstPageAtMost is where a text with very long lines is left as it is.
 	firstPageAtMost = 1 << 20
-	// firstPageOfAtMost is the most pages a PDF may have, firstPageTime the most time to cut it.
+	// firstPageOfAtMost is the most pages a PDF may have. firstPageTime and firstPageMemory, in KB,
+	// are the most it may take to cut it.
 	firstPageOfAtMost = 5000
-	firstPageTime     = 30 * time.Second
+	firstPageTime     = 10 * time.Second
+	firstPageMemory   = 512 << 10
 )
 
 // firstPageOnly writes a copy of the document src to dst that ends after the first page (Fylvo).
@@ -45,16 +47,22 @@ func firstPageOnly(ctx context.Context, src, ext, dst string) bool {
 }
 
 func firstPageOfPDF(ctx context.Context, src, dst string) bool {
-	// The time of qpdf grows with the square of the pages. The whole task has 5 minutes, and what
-	// does not work out here must leave them to LibreOffice.
+	// The time of qpdf grows with the square of the pages, and a file of 2 KB can keep it busy for
+	// good. The whole task has 5 minutes, and what does not work out here leaves them to LibreOffice.
 	ctx, cancel := context.WithTimeout(ctx, firstPageTime)
 	defer cancel()
-	info, err := exec.CommandContext(ctx, "pdfinfo", "-box", "-f", "1", "-l", strconv.Itoa(firstPageOfAtMost), src).Output()
+	info, err := withinMemory(ctx, "pdfinfo", "-box", "-f", "1", "-l", strconv.Itoa(firstPageOfAtMost), src).Output()
 	if err != nil || !severalPagesOfOneSize(info) {
 		return false
 	}
 	// Any warning, about a damaged file too, ends with another code than 0.
-	return exec.CommandContext(ctx, "qpdf", "--stream-data=preserve", src, "--pages", ".", "1", "--", dst).Run() == nil
+	return withinMemory(ctx, "qpdf", "--stream-data=preserve", src, "--pages", ".", "1", "--", dst).Run() == nil
+}
+
+// withinMemory is a command that fails when it needs more than firstPageMemory.
+func withinMemory(ctx context.Context, name string, args ...string) *exec.Cmd {
+	limit := "ulimit -v " + strconv.Itoa(firstPageMemory) + ` && exec "$@"`
+	return exec.CommandContext(ctx, "sh", append([]string{"-c", limit, "sh", name}, args...)...)
 }
 
 // pdfPageLine is a line of pdfinfo about one page: "Page    2 size: 595 x 842 pts (A4)".

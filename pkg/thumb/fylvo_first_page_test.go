@@ -3,6 +3,7 @@ package thumb
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,6 +95,70 @@ func TestBeginningOfText(t *testing.T) {
 	require.False(t, firstPageOnly(context.Background(), filepath.Join(dir, "missing.txt"), "txt", dst))
 	require.False(t, firstPageOnly(context.Background(), filepath.Join(dir, "missing.pdf"), "pdf", dst))
 	require.NoFileExists(t, dst)
+}
+
+// What cannot be cut soon, with little memory, is left to LibreOffice, whatever the programs do.
+func TestCuttingAPDFIsLimited(t *testing.T) {
+	dir := t.TempDir()
+	program := func(name, does string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+does+"\n"), 0o700))
+	}
+	info, limit := filepath.Join(dir, "info"), filepath.Join(dir, "limit")
+	require.NoError(t, os.WriteFile(info, []byte(pdfinfoTwoPages), 0o600))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	src, dst := filepath.Join(dir, "a.pdf"), filepath.Join(dir, "b.pdf")
+
+	program("pdfinfo", "cat '"+info+"'")
+	program("qpdf", "ulimit -v > '"+limit+"'")
+	require.True(t, firstPageOnly(context.Background(), src, "pdf", dst))
+	got, err := os.ReadFile(limit)
+	require.NoError(t, err)
+	require.Equal(t, "524288\n", string(got))
+
+	for _, slow := range []string{"qpdf", "pdfinfo"} {
+		program(slow, "exec sleep 60")
+		start := time.Now()
+		require.False(t, firstPageOnly(context.Background(), src, "pdf", dst))
+		require.Less(t, time.Since(start), 2*firstPageTime, slow)
+	}
+}
+
+// A file of 2 KB that says it has two pages and names them over and over, 10 to the power of 8 times.
+func TestCraftedPDFIsLeftAlone(t *testing.T) {
+	for _, program := range []string{"pdfinfo", "qpdf"} {
+		if _, err := exec.LookPath(program); err != nil {
+			t.Skip(err)
+		}
+	}
+	const levels = 8
+	var pdf strings.Builder
+	var at []int
+	object := func(content string) {
+		at = append(at, pdf.Len())
+		fmt.Fprintf(&pdf, "%d 0 obj\n%s\nendobj\n", len(at), content)
+	}
+	pdf.WriteString("%PDF-1.4\n")
+	object("<</Type/Catalog/Pages 2 0 R>>")
+	for level := range levels {
+		object("<</Type/Pages/Count 2/MediaBox[0 0 595 842]/Kids[" + strings.Repeat(fmt.Sprintf("%d 0 R ", level+3), 10) + "]>>")
+	}
+	object(fmt.Sprintf("<</Type/Page/Parent %d 0 R>>", levels+1))
+	xref := pdf.Len()
+	fmt.Fprintf(&pdf, "xref\n0 %d\n0000000000 65535 f \n", len(at)+1)
+	for _, offset := range at {
+		fmt.Fprintf(&pdf, "%010d 00000 n \n", offset)
+	}
+	fmt.Fprintf(&pdf, "trailer\n<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", len(at)+1, xref)
+
+	dir := t.TempDir()
+	src := filepath.Join(dir, "crafted.pdf")
+	require.NoError(t, os.WriteFile(src, []byte(pdf.String()), 0o600))
+	info, err := exec.Command("pdfinfo", "-box", "-f", "1", "-l", "5000", src).CombinedOutput()
+	t.Logf("%d bytes, reaches qpdf: %v, pdfinfo: %v\n%s", pdf.Len(), severalPagesOfOneSize(info), err, info)
+	start := time.Now()
+	require.False(t, firstPageOnly(context.Background(), src, "pdf", filepath.Join(dir, "first.pdf")))
+	t.Logf("left alone after %s", time.Since(start))
+	require.Less(t, time.Since(start), 2*firstPageTime)
 }
 
 // The picture of the first page alone is the one of the whole document, for every PDF and text in
