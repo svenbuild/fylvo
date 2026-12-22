@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -19,6 +21,9 @@ const (
 	firstPageBytes = 64 << 10
 	// firstPageAtMost is where a text with very long lines is left as it is.
 	firstPageAtMost = 1 << 20
+	// firstPageOfAtMost is the most pages a PDF may have, firstPageTime the most time to cut it.
+	firstPageOfAtMost = 5000
+	firstPageTime     = 10 * time.Second
 )
 
 // firstPageOnly writes a copy of the document src to dst that ends after the first page (Fylvo).
@@ -40,7 +45,11 @@ func firstPageOnly(ctx context.Context, src, ext, dst string) bool {
 }
 
 func firstPageOfPDF(ctx context.Context, src, dst string) bool {
-	info, err := exec.CommandContext(ctx, "pdfinfo", "-box", "-f", "1", "-l", "1000000", src).Output()
+	// The time of qpdf grows with the square of the pages. The whole task has 5 minutes, and what
+	// does not work out here must leave them to LibreOffice.
+	ctx, cancel := context.WithTimeout(ctx, firstPageTime)
+	defer cancel()
+	info, err := exec.CommandContext(ctx, "pdfinfo", "-box", "-f", "1", "-l", strconv.Itoa(firstPageOfAtMost), src).Output()
 	if err != nil || !severalPagesOfOneSize(info) {
 		return false
 	}
@@ -51,9 +60,20 @@ func firstPageOfPDF(ctx context.Context, src, dst string) bool {
 // pdfPageLine is a line of pdfinfo about one page: "Page    2 size: 595 x 842 pts (A4)".
 var pdfPageLine = regexp.MustCompile(`(?m)^Page +(\d+) +(\w+): *(.*)$`)
 
-// severalPagesOfOneSize tells if a PDF has more than one page and all are of one size. With several
+// pdfPages is the line with the number of pages.
+var pdfPages = regexp.MustCompile(`(?m)^Pages: +(\d+)\s*$`)
+
+// severalPagesOfOneSize tells if a PDF has more than one page and all are of one size, as far as
+// pdfinfo was asked: with more pages than that it is false. With several
 // sizes LibreOffice may give the first page the size of another one.
 func severalPagesOfOneSize(info []byte) bool {
+	pages := pdfPages.FindSubmatch(info)
+	if pages == nil {
+		return false
+	}
+	if n, err := strconv.Atoi(string(pages[1])); err != nil || n > firstPageOfAtMost {
+		return false
+	}
 	first := map[string]string{}
 	several := false
 	for _, line := range pdfPageLine.FindAllSubmatch(info, -1) {

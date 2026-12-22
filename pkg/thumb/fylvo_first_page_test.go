@@ -34,6 +34,8 @@ func TestSeveralPagesOfOneSize(t *testing.T) {
 		"another box":   strings.Replace(pdfinfoTwoPages, "Page    2 MediaBox:     0.00", "Page    2 MediaBox:     -9.00", 1),
 		"box only here": pdfinfoTwoPages + "Page    2 CropBox:     0.00     0.00   10.00   10.00\n",
 		"nothing":       "",
+		"no number":     strings.Replace(pdfinfoTwoPages, "Pages:           2", "", 1),
+		"too many":      strings.Replace(pdfinfoTwoPages, "Pages:           2", "Pages:           5001", 1),
 	} {
 		require.False(t, severalPagesOfOneSize([]byte(info)), name)
 	}
