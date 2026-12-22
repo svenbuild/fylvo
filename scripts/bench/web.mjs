@@ -33,6 +33,7 @@ async function open(s) {
       buffered: true,
     });
   }, JSON.stringify(session));
+  await s.page.evaluateOnNewDocument(`window.scrolled = ${scrolled}; window.shown = ${shown};`);
   await s.page.goto(`${url}/home?path=${encodeURIComponent(uri("Camera"))}`);
   await s.page.waitForSelector("[data-rect-id]", { timeout: 60000 });
   await s.page.waitForNetworkIdle({ idleTime: 500, timeout: 60000 });
@@ -44,6 +45,24 @@ const press = async (page, ...keys) => {
   for (const key of keys.reverse()) await page.keyboard.up(key);
 };
 
+// How far down the photos are scrolled.
+const scrolled = () => {
+  for (let e = document.querySelector("[data-rect-id]"); e; e = e.parentElement)
+    if (/auto|scroll/.test(getComputedStyle(e).overflowY)) return e.scrollTop;
+};
+// The photos in view, how many of them are loaded, and how many photos the page has.
+const shown = () => {
+  const inView = [...document.querySelectorAll("[data-rect-id]")].filter((e) => {
+    const r = e.getBoundingClientRect();
+    return r.top < innerHeight && r.bottom > 0 && r.width > 60;
+  });
+  const loaded = inView.filter((e) => [...e.querySelectorAll("img")].some((i) => i.complete && i.naturalWidth));
+  return {
+    photos: inView.length,
+    loaded: loaded.length,
+    drawn: document.querySelectorAll("[data-rect-id]").length,
+  };
+};
 const card = (i) => `[data-rect-id="${i}"]`;
 const middle = async (page, selector) => {
   const { x, y, width, height } = await (await page.waitForSelector(selector, { visible: true })).boundingBox();
@@ -57,6 +76,7 @@ const watched = (key, action) => async (i, s) => {
   try {
     await action(s);
   } catch (e) {
+    e.message += " " + JSON.stringify(await s.page.evaluate(() => ({ at: scrolled(), ...shown() })));
     if (opt("shots")) await s.page.screenshot({ path: `${opt("shots")}/${key}.png` });
     throw e;
   }
@@ -78,7 +98,6 @@ await compare(
       await press(page, "Control", "a");
       await page.waitForFunction(selected, { timeout: 170000, polling: 50 }, photos);
     }),
-    // One turn of the mouse wheel every 50 ms.
     ...rows(
       `tag 100 of ${photos} loaded photos`,
       "tag",
@@ -118,28 +137,41 @@ await compare(
         await page.waitForFunction(selected, { timeout: 30000, polling: 50 }, 100);
       },
     ),
+    // One turn of the mouse wheel every 50 ms.
     ...rows(
       `scroll past 1 000 photos with ${photos} loaded`,
       "scroll",
       async ({ page }) => {
         await page.mouse.move(900, 500);
+        const before = await page.evaluate(() => scrolled());
         for (let i = 0; i < 100; i++) {
           await page.mouse.wheel({ deltaY: 300 });
           await sleep(50);
         }
+        // Both versions must end at the same place and show the same photos.
+        await page.waitForFunction((to) => scrolled() >= to, { timeout: 60000, polling: 50 }, before + 30000 - 1);
         await page.waitForFunction(
           () => {
-            const shown = [...document.querySelectorAll("[data-rect-id] img")].filter((img) => {
-              const r = img.getBoundingClientRect();
-              return r.top < innerHeight && r.bottom > 0 && r.width > 60;
-            });
-            return shown.length > 10 && shown.every((img) => img.complete && img.naturalWidth);
+            const { photos, loaded } = shown();
+            return photos > 10 && loaded == photos;
           },
           { timeout: 60000, polling: 50 },
         );
+        console.log(
+          JSON.stringify({
+            from: before,
+            to: await page.evaluate(() => scrolled()),
+            ...(await page.evaluate(() => shown())),
+          }),
+        );
       },
       async ({ page }) => {
-        await press(page, "Escape");
+        // A menu that is still open takes the turns of the wheel.
+        const covered = () => !document.elementFromPoint(900, 500).closest("[data-virtuoso-scroller], [data-rect-id]");
+        for (let i = 0; i < 50 && (await page.evaluate(covered)); i++) {
+          await page.keyboard.press("Escape");
+          await sleep(100);
+        }
         await page.waitForNetworkIdle({ idleTime: 500, timeout: 60000 });
       },
     ),
