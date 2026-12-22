@@ -146,8 +146,9 @@ func (f *DBFS) Create(ctx context.Context, path *fs.URI, fileType types.FileType
 				return nil, serializer.NewError(serializer.CodeDBError, "Failed to commit folder creation", err)
 			}
 
-			ancestor = newFile(ancestor, newFolder)
-			f.emitFileCreated(ctx, ancestor)
+			created := newFile(ancestor, newFolder)
+			ancestor = created
+			inventory.AfterCommit(ctx, func() { f.emitFileCreated(ctx, created) }) // Fylvo: see createFile
 			activity.Record(ctx, f.activityEntry(activity.FileCreate, ancestor, path))
 		} else {
 			// valide file name
