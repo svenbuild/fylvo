@@ -132,6 +132,9 @@ func (f *DBFS) List(ctx context.Context, path *fs.URI, opts ...fs.Option) (fs.Fi
 
 	view := navigator.GetView(ctx, parent)
 	if view != nil {
+		// Fylvo: what was asked for goes into the answer, not into the defaults all accounts share.
+		own := *view
+		view = &own
 		pageSize = view.PageSize
 		orderDirection = view.OrderDirection
 		orderBy = view.Order
