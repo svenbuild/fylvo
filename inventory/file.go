@@ -233,6 +233,13 @@ type FileClient interface {
 	SearchableFiles(ctx context.Context, after, to, limit int) (res []SearchableFile, last int, err error)
 	// SearchableFilesByID lists those of the files of an owner that this search may show (Fylvo).
 	SearchableFilesByID(ctx context.Context, ownerID int, ids []int) ([]SearchableFile, error)
+	// ListChildIDs returns the ids of all entries in the folders with an id above after, sorted (Fylvo).
+	ListChildIDs(ctx context.Context, folders []*ent.File, after int) ([]int, error)
+	// CountBelow adds up what is below a folder. ok is false when there are more than limit entries (Fylvo).
+	CountBelow(ctx context.Context, folder *ent.File, limit int) (res Below, ok bool, err error)
+	// GetSortedByIDs returns the files with the given ids that are there, sorted by id. At most as many
+	// ids as a query takes parameters (Fylvo).
+	GetSortedByIDs(ctx context.Context, ids []int) ([]*ent.File, error)
 	// CountByTimeRange counts files created in a given time range
 	CountByTimeRange(ctx context.Context, start, end *time.Time) (int, error)
 	// CountEntityByTimeRange counts entities created in a given time range

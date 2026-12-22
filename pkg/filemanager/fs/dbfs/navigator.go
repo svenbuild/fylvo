@@ -407,42 +407,66 @@ func (b *baseNavigator) walk(ctx context.Context, levelFiles []*File, limit, dep
 			return file.Model.ID, file
 		})
 		folders = nil
-		// Fylvo: the children of at most maxParentsPerQuery folders per query, and the page token
-		// must survive the inner loop. It was reset in each round, so a level with more entries
-		// than one page (about 32'700 on SQLite) read its first page again and again: entries came
-		// twice, and a walk without limit (deleting for good) did not end.
+		// Fylvo: the children of at most maxParentsPerQuery folders per query.
 		for _, chunk := range folderChunks(parents) {
-			token := ""
-			for walked < limit {
-				res, err := b.fileClient.GetChildFiles(ctx,
-					&inventory.ListFileParameters{
-						PaginationArgs: &inventory.PaginationArgs{
-							UseCursorPagination: true,
-							PageToken:           token,
-							PageSize:            min(limit-walked, walkPageSize),
-						},
-						MixedType: true,
+			pass := func(models []*ent.File) error {
+				found, err := emit(lo.Map(models, func(model *ent.File, index int) *File {
+					return newWalkedFile(parents[model.FileChildren], model)
+				}), level)
+				folders = append(folders, found...)
+				return err
+			}
+
+			if walked >= limit {
+				break
+			}
+			res, err := b.fileClient.GetChildFiles(ctx,
+				&inventory.ListFileParameters{
+					PaginationArgs: &inventory.PaginationArgs{
+						UseCursorPagination: true,
+						PageSize:            min(limit-walked, walkPageSize),
 					},
-					owner.ID,
-					chunk...)
+					MixedType: true,
+				},
+				owner.ID,
+				chunk...)
+			if err != nil {
+				return serializer.NewError(serializer.CodeDBError, "Failed to list children", err)
+			}
+			if err := pass(res.Files); err != nil {
+				return err
+			}
+			if res.NextPageToken == "" {
+				continue
+			}
+
+			// The rest by ID. To find a page in the order of the IDs, the database reads and sorts all
+			// children of these folders, so asking it for each page read 100'000 children 100 times.
+			inChunk := lo.SliceToMap(chunk, func(folder *ent.File) (int, bool) { return folder.ID, true })
+			last := res.Files[len(res.Files)-1].ID
+			for walked < limit {
+				rest, err := b.fileClient.ListChildIDs(ctx, chunk, last)
 				if err != nil {
 					return serializer.NewError(serializer.CodeDBError, "Failed to list children", err)
 				}
-
-				found, err := emit(lo.Map(res.Files, func(model *ent.File, index int) *File {
-					return newWalkedFile(parents[model.FileChildren], model)
-				}), level)
-				if err != nil {
-					return err
-				}
-				folders = append(folders, found...)
-
-				// All files listed
-				if res.NextPageToken == "" {
+				// Asked again at the end: a ZIP takes a while, and what was added meanwhile is in it.
+				if len(rest) == 0 {
 					break
 				}
-
-				token = res.NextPageToken
+				for len(rest) > 0 && walked < limit {
+					ids := rest[:min(len(rest), walkPageSize, limit-walked)]
+					rest, last = rest[len(ids):], ids[len(ids)-1]
+					models, err := b.fileClient.GetSortedByIDs(ctx, ids)
+					if err != nil {
+						return serializer.NewError(serializer.CodeDBError, "Failed to list children", err)
+					}
+					// What was moved elsewhere meanwhile is not in these folders any more.
+					if err := pass(lo.Filter(models, func(model *ent.File, _ int) bool {
+						return inChunk[model.FileChildren]
+					})); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}
