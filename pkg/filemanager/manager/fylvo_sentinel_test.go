@@ -12,6 +12,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/queue"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
+	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,7 +33,8 @@ func TestSentinelLeavesCompleteUploads(t *testing.T) {
 		created, err := newUploadSentinelCheckTask(ctx, u.session)
 		require.NoError(t, err)
 		stored, err := e.client.Task.Create().SetType(queue.UploadSentinelCheckTaskType).SetStatus(task.StatusSuspending).
-			SetPublicState(&types.TaskPublicState{}).SetPrivateState(created.State()).SetUserID(e.owner.ID).Save(ctx)
+			SetPublicState(&types.TaskPublicState{}).SetPrivateState(created.State()).SetUserID(e.owner.ID).
+			SetCorrelationID(uuid.Must(uuid.NewV4())).Save(ctx)
 		require.NoError(t, err)
 		if complete {
 			e.finish(u)
