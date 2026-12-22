@@ -47,6 +47,10 @@ func TestCaseTwinsFindsWhatACompleteLookFinds(t *testing.T) {
 		}
 		names[b.String()] = true
 	}
+	// Another spelling behind a zero byte, where SQLite stops to compare.
+	for _, name := range []string{"a\x00b", "a\x00B", "A\x00ä", "a\x00Ä", "a\x00c"} {
+		names[name] = true
+	}
 	// Long names, with many places where another spelling can start.
 	long := strings.Repeat("Mississippi ", 20)
 	for _, name := range []string{long, strings.ToUpper(long), strings.Replace(long, "s", "ſ", 7), long + "x", strings.Repeat("Ää", 120), strings.Repeat("ää", 120)} {
