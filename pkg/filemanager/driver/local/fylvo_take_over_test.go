@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
@@ -46,7 +47,17 @@ func TestPutOfTemporaryFile(t *testing.T) {
 			require.NoError(t, os.Rename(src, src+".old"))
 			require.NoError(t, os.WriteFile(src, []byte("another"), 0o600))
 		}},
-		"open to everybody": {true, func(t *testing.T, _ *fs.UploadRequest, src, _ string) { require.NoError(t, os.Chmod(src, 0o666)) }},
+		"open to everybody":  {true, func(t *testing.T, _ *fs.UploadRequest, src, _ string) { require.NoError(t, os.Chmod(src, 0o666)) }},
+		"for the owner only": {false, func(t *testing.T, _ *fs.UploadRequest, src, _ string) { require.NoError(t, os.Chmod(src, 0o600)) }},
+		"has another name": {false, func(t *testing.T, _ *fs.UploadRequest, src, _ string) {
+			require.NoError(t, os.Link(src, src+".library"))
+		}},
+		"folder gives its group": {false, func(t *testing.T, _ *fs.UploadRequest, _, dst string) {
+			require.NoError(t, os.Chmod(filepath.Dir(dst), 0o700|os.ModeSetgid))
+		}},
+		"old": {true, func(t *testing.T, _ *fs.UploadRequest, src, _ string) {
+			require.NoError(t, os.Chtimes(src, time.Unix(1e9, 0), time.Unix(1e9, 0)))
+		}},
 		"outside of the data folder": {false, func(t *testing.T, r *fs.UploadRequest, _, _ string) {
 			r.Props.SavePath = filepath.Join(t.TempDir(), "a.zip")
 		}},
@@ -82,6 +93,7 @@ func TestPutOfTemporaryFile(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, after.Mode().IsRegular())
 			require.Zero(t, after.Mode().Perm()&^Perm, "more rights than a copy has")
+			require.WithinDuration(t, time.Now(), after.ModTime(), time.Minute)
 			require.Equal(t, c.taken && runtime.GOOS != "windows", os.SameFile(before, after))
 			require.NoError(t, os.RemoveAll(filepath.Dir(src)))
 			got, err := os.ReadFile(dst)
