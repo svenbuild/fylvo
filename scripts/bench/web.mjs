@@ -3,6 +3,7 @@
 // Data, rounds and arguments as in server.mjs.
 //
 // Usage: node scripts/bench/web.mjs --old <program> --new <program> --seed <program> --chrome <chrome-headless-shell>
+//        [--shots <folder>]: keeps a picture of the page when a step fails
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { api, compare, opt, uri, url, user } from "./lib.mjs";
@@ -53,7 +54,12 @@ const middle = async (page, selector) => {
 const watched = (key, action) => async (i, s) => {
   await s.page.evaluate(() => (window.tasks.length = 0));
   const start = performance.now();
-  await action(s);
+  try {
+    await action(s);
+  } catch (e) {
+    if (opt("shots")) await s.page.screenshot({ path: `${opt("shots")}/${key}.png` });
+    throw e;
+  }
   const ms = performance.now() - start;
   await sleep(200);
   const tasks = await s.page.evaluate(() => window.tasks);
@@ -78,10 +84,10 @@ await compare(
       "tag",
       async ({ page }) => {
         await page.mouse.click(...(await middle(page, card(99))), { button: "right" });
-        const menu = await page.waitForSelector("::-p-text(Tags)", { visible: true });
+        const menu = await page.waitForSelector(".MuiMenu-root ::-p-text(Tags)", { visible: true });
         await menu.hover();
         await (
-          await page.waitForSelector(".MuiPopover-root ::-p-text(bench), .MuiMenu-root ::-p-text(bench)", {
+          await page.waitForSelector(".MuiMenu-root ::-p-text(bench)", {
             visible: true,
           })
         ).click();
@@ -145,6 +151,8 @@ await compare(
         headless: "shell",
         args: ["--no-first-run", "--disable-background-networking"],
       });
+      // The addresses of the thumbnails begin with it.
+      await api("PATCH", "/admin/settings", { settings: { siteURL: url } });
       await open(s);
     },
     end: (s) => s.browser?.close(),
