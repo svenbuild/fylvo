@@ -143,6 +143,10 @@ func (handler *Driver) Put(ctx context.Context, file *fs.UploadRequest) error {
 		return err
 	}
 
+	if file.Temporary && takeOver(file, dst) {
+		return nil
+	}
+
 	openMode := os.O_CREATE | os.O_RDWR
 	// if file.Mode&fs.ModeOverwrite == fs.ModeOverwrite && file.Offset == 0 {
 	// 	openMode |= os.O_TRUNC

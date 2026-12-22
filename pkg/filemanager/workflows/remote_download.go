@@ -401,6 +401,8 @@ func (m *RemoteDownloadTask) masterTransfer(ctx context.Context, dep dependency.
 				atomic.AddInt64(&uploadProgress.Current, diff)
 			},
 			File: fileStream,
+			// Fylvo: while it is still seeded, the downloader uses the file too.
+			Temporary: m.state.Status.State == downloader.StatusCompleted,
 		}
 
 		_, err = fm.Update(ctx, fileData, fs.WithNoEntityType())

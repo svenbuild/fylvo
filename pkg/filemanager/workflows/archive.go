@@ -276,8 +276,9 @@ func (m *CreateArchiveTask) uploadArchive(ctx context.Context, dep dependency.De
 			atomic.StoreInt64(&m.progress[ProgressTypeUpload].Current, current)
 			atomic.StoreInt64(&m.progress[ProgressTypeUpload].Total, total)
 		},
-		File:   file,
-		Seeker: file,
+		File:      file,
+		Seeker:    file,
+		Temporary: true,
 	}
 
 	_, err = fm.Update(ctx, fileData)
