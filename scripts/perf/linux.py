@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Measures two server programs against each other on Linux: files down, files up, WebDAV, ZIP.
+
+Both run at once on 127.0.0.1, each with a data folder of its own that holds the same generated files
+(fixed seed). Every round asks the old and the new one in turn, in alternating order. Shown are the
+median and the 95th percentile of the time and of the CPU time of the server, and what does not depend
+on the computer: bytes sent and system calls (strace, in a run of its own).
+
+Usage: scripts/perf/linux.py <old program> <new program> [--runs 10] [--only name,name] [--mib 512] [--json file]
+"""
+import argparse
+import base64
+import collections
+import glob
+import json
+import os
+import random
+import re
+import shutil
+import signal
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+
+MIB = 1 << 20
+
+
+class Server:
+    def __init__(self, name, program, port, work, trace=None):
+        self.name, self.port, self.trace = name, port, trace
+        self.dir = os.path.join(work, name)
+        os.makedirs(os.path.join(self.dir, "data"))
+        with open(os.path.join(self.dir, "data", "conf.ini"), "w") as f:
+            f.write(f"[System]\nMode = master\nListen = 127.0.0.1:{port}\n")
+        self.program = os.path.join(self.dir, "fylvo")
+        shutil.copyfile(program, self.program)
+        os.chmod(self.program, 0o755)
+        self.token = None
+        self.start()
+
+    def start(self):
+        log = open(os.path.join(self.dir, "server.log"), "ab")
+        env = dict(os.environ, GOMAXPROCS="3")
+        command = ["strace", "-f", "-qq", "-s", "0", "-o", self.trace] if self.trace else []
+        self.process = subprocess.Popen(command + [self.program], cwd=self.dir, stdout=log, stderr=log, env=env)
+        end = time.time() + 90
+        while True:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/v4/site/ping", timeout=5) as r:
+                    if json.load(r).get("code") == 0:
+                        return
+            except (OSError, ValueError):
+                pass
+            if self.process.poll() is not None or time.time() > end:
+                sys.exit(f"{self.name}: the server did not start, see {self.dir}/server.log")
+            time.sleep(0.02)
+
+    def stop(self):
+        # strace itself ignores the signal, and ends with the server.
+        with open(f"/proc/{self.process.pid}/task/{self.process.pid}/children") as f:
+            child = f.read().split() if self.trace else []
+        os.kill(int(child[0]) if child else self.process.pid, signal.SIGTERM)
+        self.process.wait(30)
+
+    def cpu(self):
+        """CPU time of the server so far, in seconds."""
+        total = 0
+        for path in glob.glob(f"/proc/{self.process.pid}/task/*/schedstat"):
+            try:
+                with open(path) as f:
+                    total += int(f.read().split()[0])
+            except OSError:
+                pass
+        return total / 1e9
+
+    def api(self, method, path, body=None):
+        headers = {"Content-Type": "application/json"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        data = None if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/v4{path}", data, headers, method=method)
+        with urllib.request.urlopen(request, timeout=600) as r:
+            res = json.load(r)
+        if res["code"] != 0:
+            raise RuntimeError(f"{method} {path}: {res}")
+        return res.get("data")
+
+    def exchange(self, method, path, headers=(), body=None):
+        """One request over a plain socket. Returns the status, the headers and the bytes of the body as sent."""
+        s = socket.create_connection(("127.0.0.1", self.port))
+        head = f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nConnection: close\r\n"
+        head += "".join(f"{k}: {v}\r\n" for k, v in headers)
+        if body is not None:
+            head += f"Content-Length: {len(body)}\r\n"
+        s.sendall(head.encode() + b"\r\n")
+        if body is not None:
+            s.sendall(body)
+        buffer, got, first = bytearray(MIB), 0, b""
+        while b"\r\n\r\n" not in first:
+            part = s.recv(65536)
+            if not part:
+                break
+            first += part
+        head, _, rest = first.partition(b"\r\n\r\n")
+        got = len(rest)
+        while n := s.recv_into(buffer):
+            got += n
+        s.close()
+        lines = head.decode().split("\r\n")
+        return int(lines[0].split()[1]), dict(l.lower().split(": ", 1) for l in lines[1:] if ": " in l), got
+
+
+def uri(path=""):
+    return "cloudreve://my" + ("/" + urllib.parse.quote(path) if path else "")
+
+
+def text(rng, size):
+    """Text that packs about as well as a log file."""
+    words = ["".join(rng.choices("abcdefghijklmnopqrstuvwxyz", k=rng.randint(3, 10))) for _ in range(4000)]
+    line = lambda: f"{rng.randint(10**9, 2 * 10**9)} {' '.join(rng.choices(words, k=12))}\n"
+    block = "".join(line() for _ in range(20000)).encode()
+    return (block * (size // len(block) + 1))[:size]
+
+
+def prepare(server, files):
+    server.api("POST", "/user", {"email": "perf@example.com", "password": "password-of-perf", "language": "en-US"})
+    login = server.api("POST", "/session/token", {"email": "perf@example.com", "password": "password-of-perf"})
+    server.token = login["token"]["access_token"]
+    dav = server.api("PUT", "/devices/dav", {"uri": uri(), "name": "perf"})
+    server.dav = [("Authorization", "Basic " + base64.b64encode(f"perf@example.com:{dav['password']}".encode()).decode())]
+    server.api("POST", "/file/create", {"uri": uri("small"), "type": "folder"})
+    for name, content in files.items():
+        status, _, _ = server.exchange("PUT", "/dav/" + name, server.dav, content)
+        if status != 201:
+            raise RuntimeError(f"PUT {name}: {status}")
+
+
+def address(server, name):
+    url = server.api("POST", "/file/url", {"uris": [uri(name)], "download": True})["urls"][0]["url"]
+    return urllib.parse.urlsplit(url)._replace(scheme="", netloc="").geturl()
+
+
+def expect(answer, status, size=None):
+    if answer[0] != status or (size is not None and answer[2] != size):
+        raise RuntimeError(f"unexpected answer: {answer}")
+    return answer[2]
+
+
+def cases(files):
+    """What is measured: name, a function that prepares a round, a function that does it and returns bytes."""
+    big = len(files["big.bin"])
+    small = [n for n in files if n.startswith("small/")]
+    gzip = [("Accept-Encoding", "gzip")]
+    get = lambda name, headers=(): lambda s, _: s.exchange("GET", "/dav/" + name, s.dav + list(headers))[2]
+
+    def archive(server):
+        url = server.api("POST", "/file/url", {"uris": [uri("big.bin"), uri("small")], "download": True, "archive": True})
+        return urllib.parse.urlsplit(url["urls"][0]["url"])._replace(scheme="", netloc="").geturl()
+
+    def chunked(server):
+        me = uri(f"up-{time.time_ns()}.bin")
+        policy = server.api("GET", f"/file?uri={urllib.parse.quote(uri(), safe='')}&page_size=10")["storage_policy"]["id"]
+        return server.api("PUT", "/file/upload", {"uri": me, "size": big, "policy_id": policy})
+
+    def upload(server, session):
+        chunk = session["chunk_size"] or big
+        for i, start in enumerate(range(0, big, chunk)):
+            part = memoryview(files["big.bin"])[start:start + chunk]
+            expect(server.exchange("POST", f"/api/v4/file/upload/{session['session_id']}/{i}",
+                                   [("Authorization", "Bearer " + server.token)], part), 200)
+        return big
+
+    return {
+        "download": (lambda s: address(s, "big.bin"), lambda s, a: expect(s.exchange("GET", a), 200, big)),
+        "download-range": (lambda s: address(s, "big.bin"), lambda s, a: expect(
+            s.exchange("GET", a, [("Range", f"bytes=1000-{big - 1000}")]), 206, big - 1999)),
+        "dav-get": (None, get("big.bin")),
+        "dav-get-gzip-video": (None, get("video.mp4", gzip)),
+        "dav-get-gzip-text": (None, get("log.txt", gzip)),
+        "dav-get-small": (None, lambda s, _: sum(get(n)(s, _) for n in small)),
+        "zip": (archive, lambda s, a: expect(s.exchange("GET", a), 200)),
+        "upload": (chunked, upload),
+        "dav-put": (None, lambda s, _: expect(s.exchange("PUT", "/dav/put.bin", s.dav, files["big.bin"]), 201) and big or big),
+    }
+
+
+def syscalls(server, before, act):
+    """The system calls of a server that runs under strace, during one round, the most frequent first."""
+    arg = before(server) if before else None
+    time.sleep(1)
+    start = os.path.getsize(server.trace)
+    act(server, arg)
+    time.sleep(0.5)
+    counts = collections.Counter()
+    with open(server.trace) as f:
+        f.seek(start)
+        for line in f:
+            call = re.match(r"\d+ +(\w+)\(", line)
+            if call:
+                counts[call[1]] += 1
+    return dict(counts.most_common())
+
+
+def p95(values):
+    return sorted(values)[max(0, -(-95 * len(values) // 100) - 1)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("old")
+    parser.add_argument("new")
+    parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("--only", default="")
+    parser.add_argument("--mib", type=int, default=512)
+    parser.add_argument("--port", type=int, default=5431)
+    parser.add_argument("--json")
+    parser.add_argument("--no-strace", action="store_true")
+    args = parser.parse_args()
+
+    rng = random.Random(4711)
+    files = {
+        "big.bin": rng.randbytes(args.mib * MIB),
+        "video.mp4": rng.randbytes(64 * MIB),
+        "log.txt": text(rng, 64 * MIB),
+        **{f"small/{i:03}.bin": rng.randbytes(40_000 + 100 * i) for i in range(200)},
+    }
+    work = tempfile.mkdtemp(prefix="fylvo-perf-")
+    servers, result = [], {}
+    try:
+        for i, (name, program) in enumerate((("old", args.old), ("new", args.new))):
+            servers.append(Server(name, program, args.port + i, work))
+            prepare(servers[-1], files)
+        timed, traced = servers[:], {}
+        for i, (name, program) in enumerate((("old", args.old), ("new", args.new))):
+            if not args.no_strace:
+                servers.append(Server(name + "-traced", program, args.port + 2 + i, work, os.path.join(work, name + ".trace")))
+                prepare(servers[-1], files)
+                traced[name] = servers[-1]
+        time.sleep(3)
+        chosen = {n: c for n, c in cases(files).items() if not args.only or n in args.only.split(",")}
+        print(f"{'':20}{'':5}{'time ms':>10}{'p95':>9}{'CPU ms':>10}{'p95':>9}{'MB sent':>10}{'syscalls':>10}")
+        for case, (before, act) in chosen.items():
+            seen = {s.name: {"ms": [], "cpu_ms": [], "bytes": 0} for s in timed}
+            for run in range(-1, args.runs):  # the first one only warms up
+                for server in timed if run % 2 else timed[::-1]:
+                    arg = before(server) if before else None
+                    cpu, start = server.cpu(), time.perf_counter()
+                    size = act(server, arg)
+                    took = time.perf_counter() - start
+                    time.sleep(0.05)
+                    if run >= 0:
+                        seen[server.name]["ms"].append(took * 1000)
+                        seen[server.name]["cpu_ms"].append((server.cpu() - cpu) * 1000)
+                    seen[server.name]["bytes"] = size
+            for server in timed:
+                r = seen[server.name]
+                calls = r["syscalls"] = syscalls(traced[server.name], before, act) if traced else {}
+                print(f"{case:20}{server.name:5}{statistics.median(r['ms']):10.1f}{p95(r['ms']):9.1f}"
+                      f"{statistics.median(r['cpu_ms']):10.1f}{p95(r['cpu_ms']):9.1f}{r['bytes'] / 1e6:10.1f}"
+                      f"{sum(calls.values()):10}", flush=True)
+            result[case] = seen
+        if args.json:
+            with open(args.json, "w") as f:
+                json.dump(result, f, indent=1)
+    finally:
+        for server in servers:
+            server.stop()
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

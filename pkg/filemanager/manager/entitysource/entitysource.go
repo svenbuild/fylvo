@@ -10,6 +10,7 @@ import (
 	"net/http/httputil"
 	"net/textproto"
 	"net/url"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -464,8 +465,37 @@ func (f *entitySource) Serve(w http.ResponseWriter, r *http.Request, opts ...Ent
 	w.WriteHeader(code)
 
 	if r.Method != "HEAD" {
+		if len(ranges) < 2 && f.sendFile(w, sendSize) {
+			return
+		}
 		io.CopyN(w, sendContent, sendSize)
 	}
+}
+
+// sendFile lets the kernel copy a file of the local storage to the connection (Fylvo). It reports
+// false, with nothing sent, if the bytes have to pass through the server: they are decrypted or
+// slowed down here, or something between here and the connection wants to see them.
+func (f *entitySource) sendFile(w http.ResponseWriter, size int64) bool {
+	// The writer of gin hides that the one below it can do this.
+	g, ok := w.(interface {
+		Unwrap() http.ResponseWriter
+		WriteHeaderNow()
+	})
+	if !ok {
+		return false
+	}
+	conn, ok := g.Unwrap().(io.ReaderFrom)
+	if !ok || f.resetRequest() != nil {
+		return false
+	}
+	file, ok := f.rsc.(*os.File)
+	if !ok {
+		return false
+	}
+	g.WriteHeaderNow()
+	n, _ := conn.ReadFrom(io.LimitReader(file, size))
+	f.pos += n
+	return true
 }
 
 func (f *entitySource) Read(p []byte) (n int, err error) {
