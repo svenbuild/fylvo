@@ -111,3 +111,58 @@ func TestManyFilesGoToTheTrashAndComeBack(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 3, e.client.File.Query().Where(file.FileChildren(folders["/Many"]), file.Type(int(types.FileTypeFile))).CountX(e.ctx))
 }
+
+// Fylvo: a file that is replaced by another one right after the files of a batch were read is refused, the
+// rest is done.
+func TestABatchRefusesWhatChangedAfterItWasRead(t *testing.T) {
+	for name, change := range changes {
+		if name == "rename" {
+			continue // one by one
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newSharedFolderEnv(t)
+			e.upload(e.as(e.owner), expOther, 1)
+			ids := map[string]int{expDoc: e.id(expDoc), expOther: e.id(expOther)}
+			other := e.state(expOther)
+			now := ""
+			slow := e.asInterleaved(e.owner, "doc.txt", func() {
+				e.replace("renamed")
+				now = e.state(expDoc)
+			})
+			err := change(e.expecting(ids), slow, []*fs.URI{e.uri(expDoc), e.uri(expOther)})
+			require.NotEmpty(t, now)
+			require.Equal(t, []string{expDoc}, refused(t, err))
+			require.Equal(t, now, e.state(expDoc), "the other file is as it was")
+			e.requireDone(name, other)
+		})
+	}
+}
+
+// Fylvo: metadata of many files is set and removed at once, private or not.
+func TestMetadataOfManyFiles(t *testing.T) {
+	e := newSharedFolderEnv(t)
+	e.upload(e.as(e.owner), expOther, 1)
+	uris := []*fs.URI{e.uri(expDoc), e.uri(expOther), e.uri("cloudreve://my/Shared/sub")}
+	patch := func(metas ...fs.MetadataPatch) map[string]string {
+		require.NoError(t, e.as(e.owner).PatchMetadata(e.ctx, uris, metas...))
+		all := map[string]string{}
+		for _, item := range e.client.Metadata.Query().Where(metadata.NameHasPrefix("tag:")).AllX(e.ctx) {
+			all[fmt.Sprint(item.Name, " ", item.FileID)] = fmt.Sprint(item.Value, " ", item.IsPublic)
+		}
+		return all
+	}
+	want := func(values map[string]string) map[string]string {
+		all := map[string]string{}
+		for _, uri := range uris {
+			for name, value := range values {
+				all[fmt.Sprint(name, " ", e.id(uri.String()))] = value
+			}
+		}
+		return all
+	}
+	require.Equal(t, want(map[string]string{"tag:a": "1 true", "tag:b": "2 false"}),
+		patch(fs.MetadataPatch{Key: "tag:a", Value: "1"}, fs.MetadataPatch{Key: "tag:b", Value: "2", Private: true}))
+	require.Equal(t, want(map[string]string{"tag:b": "3 true", "tag:c": " true"}),
+		patch(fs.MetadataPatch{Key: "tag:a", Remove: true}, fs.MetadataPatch{Key: "tag:b", Value: "3"}, fs.MetadataPatch{Key: "tag:c"}))
+	require.Equal(t, want(map[string]string{"tag:b": "3 true"}), patch(fs.MetadataPatch{Key: "tag:c", Remove: true}))
+}

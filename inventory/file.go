@@ -211,8 +211,10 @@ type FileClient interface {
 	QueryMetadata(ctx context.Context, root *ent.File) error
 	// SoftDelete soft-deletes a file, also renaming it to a random name
 	SoftDelete(ctx context.Context, file *ent.File) error
-	// UpsertPublicMetadata is UpsertMetadata for several files, by their id, all of it public (Fylvo).
-	UpsertPublicMetadata(ctx context.Context, data map[int]map[string]string) error
+	// UpsertMetadataOfFiles is UpsertMetadata for several files, by their id (Fylvo).
+	UpsertMetadataOfFiles(ctx context.Context, data map[int]map[string]string, privateMask map[string]bool) error
+	// RemoveMetadataOfFiles is RemoveMetadata for several files, by their id (Fylvo).
+	RemoveMetadataOfFiles(ctx context.Context, files []int, names []string) error
 	// SetPrimaryEntity sets primary entity of a file
 	SetPrimaryEntity(ctx context.Context, file *ent.File, entity *ent.Entity) error
 	// UnlinkEntity unlinks an entity from a file

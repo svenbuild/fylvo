@@ -38,11 +38,13 @@ func (r readFiles) take(parent *ent.File, name string) *ent.File {
 
 // readTogether reads the files at the addresses with one query for each folder they are in. The context
 // is for getting these files one after the other right after it, and nothing else. What is not read here,
-// for whatever reason, is looked up then as always, and so are errors.
+// for whatever reason, is looked up then as always, and so are errors. Only own files and the trash: a
+// share has checks of its own, such as its password, that count how often they are made.
 func (f *DBFS) readTogether(ctx context.Context, paths []*fs.URI) context.Context {
 	folders := make(map[string][]*fs.URI)
 	for _, path := range paths {
-		if len(path.Elements()) > 0 {
+		own := path.FileSystem() == constants.FileSystemMy || path.FileSystem() == constants.FileSystemTrash
+		if own && len(path.Elements()) > 0 {
 			folder := f.navigatorId(path) + "\x00" + path.DirUri().String()
 			folders[folder] = append(folders[folder], path)
 		}

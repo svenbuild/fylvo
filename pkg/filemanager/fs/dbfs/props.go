@@ -58,6 +58,7 @@ func (f *DBFS) PatchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.Me
 	ae := serializer.NewAggregateError()
 	targets := make([]*File, 0, len(path))
 	addresses := make(map[*File]*fs.URI, len(path))
+	readCtx := f.readTogether(ctx, path)
 	for _, p := range path {
 		navigator, err := f.getNavigator(ctx, p, NavigatorCapabilityUpdateMetadata, NavigatorCapabilityLockFile)
 		if err != nil {
@@ -65,7 +66,7 @@ func (f *DBFS) PatchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.Me
 			continue
 		}
 
-		target, err := f.getExpectedFile(ctx, navigator, p)
+		target, err := f.getExpectedFile(readCtx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get target file: %w", err))
 			continue
@@ -121,17 +122,17 @@ func (f *DBFS) PatchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.Me
 		return serializer.NewError(serializer.CodeDBError, "Failed to start transaction", err)
 	}
 
-	for _, target := range targets {
-		if err := fc.UpsertMetadata(ctx, target.Model, metadataMap, privateMap); err != nil {
-			_ = inventory.Rollback(tx)
-			return fmt.Errorf("failed to upsert metadata: %w", err)
-		}
+	if err := fc.UpsertMetadataOfFiles(ctx, lo.SliceToMap(targets, func(target *File) (int, map[string]string) {
+		return target.ID(), metadataMap
+	}), privateMap); err != nil {
+		_ = inventory.Rollback(tx)
+		return fmt.Errorf("failed to upsert metadata: %w", err)
+	}
 
-		if len(deleted) > 0 {
-			if err := fc.RemoveMetadata(ctx, target.Model, deleted...); err != nil {
-				_ = inventory.Rollback(tx)
-				return fmt.Errorf("failed to remove metadata: %w", err)
-			}
+	if len(deleted) > 0 {
+		if err := fc.RemoveMetadataOfFiles(ctx, lo.Map(targets, func(target *File, _ int) int { return target.ID() }), deleted); err != nil {
+			_ = inventory.Rollback(tx)
+			return fmt.Errorf("failed to remove metadata: %w", err)
 		}
 	}
 

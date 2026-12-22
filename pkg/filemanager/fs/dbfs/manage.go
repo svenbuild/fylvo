@@ -390,7 +390,7 @@ func moveToTrash(ctx context.Context, fc inventory.FileClient, targets []*File) 
 	}
 
 	// Save restore uri into metadata
-	if err := fc.UpsertPublicMetadata(ctx, metadata); err != nil {
+	if err := fc.UpsertMetadataOfFiles(ctx, metadata, nil); err != nil {
 		return serializer.NewError(serializer.CodeDBError, "failed to update metadata", err)
 	}
 	return nil
