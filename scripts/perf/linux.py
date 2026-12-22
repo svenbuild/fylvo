@@ -16,6 +16,7 @@ import argparse
 import base64
 import collections
 import glob
+import io
 import json
 import os
 import random
@@ -30,6 +31,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 
 MIB = 1 << 20
 
@@ -240,11 +242,16 @@ def cases(files):
         return act
 
     def packed(names):
-        """A ZIP of the files, made once, and a new folder for what is in it."""
+        """The same ZIP of the files for both servers, uploaded once, and a new folder for what is in it."""
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in names:
+                archive.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), files[name], zipfile.ZIP_DEFLATED)
+
         def before(server):
-            name = "-".join(names).replace("/", "") + ".zip"
+            name = f"{names[0].replace('/', '-')}.zip"
             if name not in server.made:
-                work(server, "archive", names, name)
+                expect(server.exchange("PUT", "/dav/" + name, server.dav, out.getvalue()), 201)
                 server.made.add(name)
             to = f"out-{time.time_ns()}"
             server.api("POST", "/file/create", {"uri": uri(to), "type": "folder"})
@@ -273,7 +280,6 @@ def cases(files):
         # These need LibreOffice, so they run in the image, see above.
         "preview-pdf": preview("book.pdf"),
         "preview-text": preview("notes.txt"),
-        "preview-markdown": preview("notes.md"),
         "download": (lambda s: address(s, "big.bin"), lambda s, a: expect(s.exchange("GET", a), 200, big)),
         "download-range": (lambda s: address(s, "big.bin"), lambda s, a: expect(
             s.exchange("GET", a, [("Range", f"bytes=1000-{big - 1000}")]), 206, big - 1999)),
@@ -289,7 +295,7 @@ def cases(files):
         "make-zip-small": (None, pack(["small"])),
         "make-zip-packed": (None, pack(["video.mp4", "small"])),
         "make-zip-text": (None, pack(["log.txt", "table.csv"])),
-        "unpack-small": (packed(["small"]), unpack),
+        "unpack-small": (packed(small), unpack),
         "unpack-big": (packed(["video.mp4", "log.txt"]), unpack),
         "upload": (chunked, upload),
         "dav-put": (None, lambda s, _: expect(s.exchange("PUT", "/dav/put.bin", s.dav, files["big.bin"]), 201) and big or big),
@@ -341,7 +347,6 @@ def main():
         "table.csv": table(rng, 8 * MIB),
         "book.pdf": pdf(rng, args.pages),
         "notes.txt": text(rng, args.text_mib * MIB),
-        "notes.md": "".join(f"## Title {i}\n\nA paragraph with words {i * 7}\n\n" for i in range(5000)).encode(),
         **{f"small/{i:03}.bin": rng.randbytes(40_000 + 100 * i) for i in range(200)},
     }
     work = tempfile.mkdtemp(prefix="fylvo-perf-")

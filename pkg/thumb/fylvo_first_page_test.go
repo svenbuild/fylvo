@@ -41,11 +41,11 @@ func TestSeveralPagesOfOneSize(t *testing.T) {
 
 func TestBeginningOfText(t *testing.T) {
 	dir := t.TempDir()
-	src, dst := filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt")
+	src, dst := filepath.Join(dir, "a.TXT"), filepath.Join(dir, "b.txt")
 	cut := func(content string) (string, bool) {
 		require.NoError(t, os.WriteFile(src, []byte(content), 0o600))
 		_ = os.Remove(dst)
-		if !firstPageOnly(context.Background(), src, "TXT", dst) {
+		if !firstPageOnly(context.Background(), src, "txt", dst) {
 			require.NoFileExists(t, dst)
 			return "", false
 		}
@@ -54,33 +54,44 @@ func TestBeginningOfText(t *testing.T) {
 		return string(got), true
 	}
 
-	long := strings.Repeat("Gr\u00fc\u00dfe, a line of text\r\n", 20_000)
-	got, ok := cut(long)
-	require.True(t, ok)
-	require.True(t, strings.HasPrefix(long, got))
-	require.True(t, strings.HasSuffix(got, "\r\n"))
-	require.Greater(t, len(got), textForFirstPage/2)
-	require.LessOrEqual(t, len(got), textForFirstPage+1)
-
+	for name, line := range map[string]string{
+		"lines":           "Gr\u00fc\u00dfe, a line of text\r\n",
+		"long lines":      strings.Repeat("words ", 500) + "\n",
+		"padded lines":    "a" + strings.Repeat(" ", 1500) + "\n",
+		"no width at all": strings.Repeat("\u200b", 1500) + "\n",
+		"empty lines":     "\n",
+	} {
+		content := strings.Repeat(line, 100_000/len(line)*3+300)
+		got, ok := cut(content)
+		require.True(t, ok, name)
+		require.True(t, strings.HasPrefix(content, got), name)
+		require.True(t, strings.HasSuffix(got, line), name)
+		require.Less(t, len(got), len(content), name)
+		require.GreaterOrEqual(t, len(got), firstPageBytes, name)
+		require.GreaterOrEqual(t, strings.Count(got, "\n"), firstPageLines, name)
+	}
 	for name, content := range map[string]string{
 		"empty":           "",
-		"short":           "a\n",
-		"just all of it":  long[:textForFirstPage],
-		"one line":        strings.Repeat("a", 3*textForFirstPage),
-		"line far behind": "a\n" + strings.Repeat("a", 3*textForFirstPage) + "\n",
-		"UTF-16":          strings.Repeat("a\x00\n\x00", textForFirstPage),
+		"short":           strings.Repeat("a line\n", 1000),
+		"few lines":       strings.Repeat(strings.Repeat("a", 9000)+"\n", 99),
+		"one line":        strings.Repeat("a", 3*firstPageAtMost),
+		"line far behind": strings.Repeat("a\n", 99) + strings.Repeat("a", firstPageAtMost) + "\n",
+		"UTF-16":          strings.Repeat("a\x00\n\x00", firstPageBytes),
 	} {
 		_, ok := cut(content)
 		require.False(t, ok, name)
 	}
-	require.NoError(t, os.WriteFile(src, []byte(long), 0o600))
-	require.True(t, firstPageOnly(context.Background(), src, "md", dst))
-	require.NoError(t, os.WriteFile(src, []byte(long+"Gr\xfc\xdfe\n"), 0o600))
-	require.False(t, firstPageOnly(context.Background(), src, "md", dst), "not UTF-8 further on")
+
+	require.NoError(t, os.WriteFile(src, bytes.Repeat([]byte("a;b\n"), 100_000), 0o600))
 	require.True(t, firstPageOnly(context.Background(), src, "txt", dst))
-	require.False(t, firstPageOnly(context.Background(), src, "csv", dst), "the width of a column can depend on every line")
+	require.NoError(t, os.Remove(dst))
+	table := filepath.Join(dir, "table.csv")
+	require.NoError(t, os.Rename(src, table))
+	require.False(t, firstPageOnly(context.Background(), table, "txt", dst), "renamed, the storage has a table")
+	require.False(t, firstPageOnly(context.Background(), table, "csv", dst), "the width of a column can depend on every line")
 	require.False(t, firstPageOnly(context.Background(), filepath.Join(dir, "missing.txt"), "txt", dst))
 	require.False(t, firstPageOnly(context.Background(), filepath.Join(dir, "missing.pdf"), "pdf", dst))
+	require.NoFileExists(t, dst)
 }
 
 // The picture of the first page alone is the one of the whole document, for every PDF and text in

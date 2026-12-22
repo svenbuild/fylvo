@@ -144,7 +144,7 @@ jobs:
             docker run --rm --platform "linux/$arch" --entrypoint /fylvo/fylvo "$IMAGE:$VERSION" --help > /dev/null
             # The Craft editors (office in the browser) are in the image.
             docker run --rm --platform "linux/$arch" --entrypoint sh "$IMAGE:$VERSION" -c               'for a in wordcraft gridcraft deckcraft pdfcraft; do test -f "/fylvo/craft/$a/index.html" || exit 1; done'
-            docker run --rm -i --platform "linux/$arch" --entrypoint sh "$IMAGE:$VERSION" -c 'cd /fylvo/craft && sha256sum -c -s' < craft.sha256
+            docker run --rm -i --platform "linux/$arch" --entrypoint sh "$IMAGE:$VERSION" -c 'cd /fylvo/craft && sha256sum -c -s && [ "$(find . -type f | wc -l)" = '"$(wc -l < craft.sha256)"' ]' < craft.sha256
             # And the apps, the same files as were checked above.
             (cd .build/apps && find . -type f ! -name .gitkeep -exec sha256sum {} +) > apps.sha256
             [ ! -s apps.sha256 ] || docker run --rm -i --platform "linux/$arch" --entrypoint sh "$IMAGE:$VERSION" -c 'cd /fylvo/apps && sha256sum -c -s' < apps.sha256
