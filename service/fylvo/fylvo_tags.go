@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
@@ -12,6 +13,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/gin-gonic/gin"
+	"github.com/samber/lo"
 )
 
 const tagPrefix = "tag:"
@@ -29,14 +31,17 @@ func ListTags(c *gin.Context) ([]TagResponse, error) {
 	u := inventory.UserFromContext(c)
 
 	rows, err := dep.DBClient().Metadata.Query().
-		Where(metadata.NameHasPrefix(tagPrefix), metadata.IsPublic(true), metadata.HasFileWith(file.OwnerID(u.ID))).
+		Where(inventory.IsTag(), metadata.IsPublic(true), ofOwner(u.ID)).
 		Select(metadata.FieldName, metadata.FieldValue, metadata.FieldFileID).
 		All(c)
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeDBError, "Failed to list tags", err)
 	}
 
-	live := newLiveCheck(dep)
+	live, err := newLiveCheck(c, dep, lo.Map(rows, func(row *ent.Metadata, _ int) int { return row.FileID }))
+	if err != nil {
+		return nil, serializer.NewError(serializer.CodeDBError, "Failed to list tags", err)
+	}
 	type tally struct {
 		count  int
 		colors map[string]int
@@ -47,11 +52,7 @@ func ListTags(c *gin.Context) ([]TagResponse, error) {
 		if name == "" {
 			continue
 		}
-		ok, err := live.inLiveTree(c, row.FileID)
-		if err != nil {
-			return nil, serializer.NewError(serializer.CodeDBError, "Failed to list tags", err)
-		}
-		if !ok {
+		if !live.inLiveTree(row.FileID) {
 			continue
 		}
 		t, found := tags[name]
@@ -79,43 +80,49 @@ func ListTags(c *gin.Context) ([]TagResponse, error) {
 	return res, nil
 }
 
+// ofOwner matches the metadata of the files of an account, looked up for each entry: HasFileWith makes
+// SQLite read all files of the account first.
+func ofOwner(id int) func(*sql.Selector) {
+	return func(s *sql.Selector) {
+		f := sql.Table(file.Table)
+		s.Where(sql.Exists(sql.Select(f.C(file.FieldID)).From(f).
+			Where(sql.And(sql.ColumnsEQ(f.C(file.FieldID), s.C(metadata.FieldFileID)), sql.EQ(f.C(file.FieldOwnerID), id)))))
+	}
+}
+
 // liveCheck tells whether a file hangs below a normal root folder, that is, neither the file nor a
-// folder above it is in the trash. It remembers every folder it has read.
+// folder above it is in the trash. It reads the files and all folders above them at once, level by level.
 type liveCheck struct {
-	dep  dependency.Dep
-	live map[int]bool
+	files map[int]*ent.File
 }
 
-func newLiveCheck(dep dependency.Dep) *liveCheck {
-	return &liveCheck{dep: dep, live: make(map[int]bool)}
-}
-
-func (l *liveCheck) inLiveTree(ctx context.Context, id int) (bool, error) {
-	var path []int
-	result := false
-	for current := id; ; {
-		if known, ok := l.live[current]; ok {
-			result = known
-			break
-		}
-		path = append(path, current)
-		f, err := l.dep.DBClient().File.Query().Where(file.ID(current)).
-			Select(file.FieldName, file.FieldFileChildren).Only(ctx)
-		if err != nil {
-			if ent.IsNotFound(err) {
-				break
+func newLiveCheck(ctx context.Context, dep dependency.Dep, ids []int) (*liveCheck, error) {
+	l := &liveCheck{files: make(map[int]*ent.File)}
+	for level := lo.Uniq(ids); len(level) > 0; {
+		var parents []int
+		for _, chunk := range lo.Chunk(level, liveCheckStep) {
+			found, err := dep.DBClient().File.Query().Where(file.IDIn(chunk...)).
+				Select(file.FieldName, file.FieldFileChildren).All(ctx)
+			if err != nil {
+				return nil, err
 			}
-			return false, err
+			for _, f := range found {
+				l.files[f.ID] = f
+				parents = append(parents, f.FileChildren)
+			}
 		}
-		if f.FileChildren == 0 {
-			result = f.Name == inventory.RootFolderName
-			break
-		}
-		current = f.FileChildren
+		level = lo.Filter(lo.Uniq(parents), func(id int, _ int) bool { return id != 0 && l.files[id] == nil })
 	}
+	return l, nil
+}
 
-	for _, id := range path {
-		l.live[id] = result
+// liveCheckStep is how many files one statement reads.
+const liveCheckStep = 1000
+
+func (l *liveCheck) inLiveTree(id int) bool {
+	f := l.files[id]
+	for f != nil && f.FileChildren != 0 {
+		f = l.files[f.FileChildren]
 	}
-	return result, nil
+	return f != nil && f.Name == inventory.RootFolderName
 }
