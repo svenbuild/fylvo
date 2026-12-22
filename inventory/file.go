@@ -258,17 +258,20 @@ type FileClient interface {
 }
 
 func NewFileClient(client *ent.Client, dbType conf.DBType, hasher hashid.Encoder) FileClient {
-	return &fileClient{client: client, maxSQlParam: sqlParamLimit(dbType), hasher: hasher}
+	return &fileClient{client: client, maxSQlParam: sqlParamLimit(dbType), hasher: hasher,
+		sqlite: dbType == conf.SQLiteDB || dbType == conf.SQLite3DB || dbType == ""}
 }
 
 type fileClient struct {
 	maxSQlParam int
 	client      *ent.Client
 	hasher      hashid.Encoder
+	// Fylvo: the database is SQLite, see fylvoIndexes.
+	sqlite bool
 }
 
 func (c *fileClient) SetClient(newClient *ent.Client) TxOperator {
-	return &fileClient{client: newClient, maxSQlParam: c.maxSQlParam, hasher: c.hasher}
+	return &fileClient{client: newClient, maxSQlParam: c.maxSQlParam, hasher: c.hasher, sqlite: c.sqlite}
 }
 
 func (c *fileClient) GetClient() *ent.Client {
