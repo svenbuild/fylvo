@@ -271,10 +271,11 @@ export const fileManagerSlice = createSlice({
     },
     addSelected: (state, action: PayloadAction<FileManagerArgsBase<FileResponse[]>>) => {
       const fm = state[action.payload.index];
-      fm.selected = withEntries(
-        original(fm.selected) ?? {},
-        new Map(action.payload.value.map((file) => [file.path, file])),
-      );
+      const selected = original(fm.selected) ?? {};
+      if (action.payload.value.every((file) => selected[file.path] === file)) {
+        return;
+      }
+      fm.selected = withEntries(selected, new Map(action.payload.value.map((file) => [file.path, file])));
     },
     removeSelected: (state, action: PayloadAction<FileManagerArgsBase<string>>) => {
       const fm = state[action.payload.index];

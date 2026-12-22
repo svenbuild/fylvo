@@ -2,8 +2,10 @@
 // fresh copies of its data, the table of the results. Nothing here opens a window or listens beyond 127.0.0.1.
 //
 // Arguments of all of them: --old <program> [--new <program>] --seed <program of seed/main.go>
-//   [--files 100000] [--trash 200] [--rounds 10] [--only <regular expression>] [--port 5391] [--out <file>]
+//   [--files 100000] [--trash 200] [--rounds 10] [--samples <most of a step in a round>]
+//   [--minutes <no new round after>] [--only <regular expression>] [--port 5391] [--out <file>]
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +19,8 @@ const programs = [
 const files = +opt("files", 100000);
 export const trash = +opt("trash", 200);
 const rounds = +opt("rounds", 10);
+const samples = +opt("samples", Infinity);
+const minutes = +opt("minutes", Infinity);
 const only = new RegExp(opt("only", "."), "i");
 const port = +opt("port", 5391);
 export const url = `http://127.0.0.1:${port}`;
@@ -29,7 +33,9 @@ export const later = {
   email: "later@example.com",
   password: "password-of-bench",
 };
-const template = path.join(os.tmpdir(), `fylvo-bench-${files}-${trash}`);
+const hashOf = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex").slice(0, 12);
+// Made anew when the seed program changes.
+const template = path.join(os.tmpdir(), `fylvo-bench-${files}-${trash}-${hashOf(opt("seed"))}`);
 export const uri = (p = "") => "cloudreve://my" + (p && "/" + p.split("/").map(encodeURIComponent).join("/"));
 export const query = (o) => new URLSearchParams(o).toString();
 
@@ -138,8 +144,11 @@ const quantile = (v, q) => [...v].sort((a, b) => a - b)[Math.min(v.length - 1, M
 export async function compare(steps, { setup, end } = {}) {
   const results = {};
   const note = (step, which, ms) => ((results[step] ??= {})[which] ??= []).push(ms);
+  const failures = [];
   await prepare();
-  for (let round = 0; round < rounds; round++) {
+  const begin = performance.now();
+  let round = 0;
+  for (; round < rounds && performance.now() - begin < minutes * 60000; round++) {
     for (const [which, program] of round % 2 ? [...programs].reverse() : programs) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fylvo-bench-run-"));
       fs.cpSync(path.join(template, "data"), path.join(dir, "data"), {
@@ -154,14 +163,14 @@ export async function compare(steps, { setup, end } = {}) {
         for (const [name, times, action, before] of steps) {
           if (!only.test(name)) continue;
           try {
-            for (let i = 0; i < times; i++) {
+            for (let i = 0; i < Math.min(times, samples); i++) {
               await before?.(i, state);
               const start = performance.now();
               const own = await action(i, state);
               note(name, which, typeof own == "number" ? own : performance.now() - start);
             }
           } catch (e) {
-            console.error(`Round ${round}, ${which}, ${name}: ${e.message}`);
+            failures.push(`Round ${round}, ${which}, ${name}: ${e.message}`);
           }
         }
       } finally {
@@ -177,12 +186,29 @@ export async function compare(steps, { setup, end } = {}) {
     for (const [which, v] of Object.entries(by)) {
       row[which] = +quantile(v, 0.5).toFixed(1);
       row[which + " p95"] = +quantile(v, 0.95).toFixed(1);
-      row.n = v.length;
+      row[which + " n"] = v.length;
     }
     if (row.old && row.new) row["less %"] = +(100 - (100 * row.new) / row.old).toFixed(1);
     return row;
   });
   console.table(table);
+  console.log(`${round} rounds, ${failures.length} failures`);
+  failures.forEach((failure) => console.log(failure));
   if (opt("out"))
-    fs.writeFileSync(opt("out"), JSON.stringify({ files, trash, rounds, table, samples: results }, null, 1));
+    fs.writeFileSync(
+      opt("out"),
+      JSON.stringify(
+        {
+          files,
+          trash,
+          rounds: round,
+          programs: programs.map(([which, program]) => [which, path.basename(program), hashOf(program)]),
+          failures,
+          table,
+          samples: results,
+        },
+        null,
+        1,
+      ),
+    );
 }

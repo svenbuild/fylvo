@@ -152,6 +152,11 @@ func seed(dbFile, data string, files, trash int) error {
 			must(s.meta.Exec(now, now, name, value, id, true))
 		}
 	}
+	// Folders others share with the account.
+	for i := 0; i < 5; i++ {
+		id := s.folder(root, fmt.Sprintf("Shared %d", i))
+		must(tx.Exec("UPDATE files SET is_symbolic = true WHERE id = ?", id))
+	}
 	must(tx.Exec("UPDATE users SET storage = ? WHERE id = ?", s.storage, s.owner))
 	if err := tx.Commit(); err != nil {
 		return err

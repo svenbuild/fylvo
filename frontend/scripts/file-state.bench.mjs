@@ -41,7 +41,8 @@ function measure(which, m) {
       }
     }
   });
-  const tagged = (n) => Array.from({ length: n }, (_, i) => file(count - 1 - i, { metadata: { "tag:a": "" } }));
+  // Spread over the list: the further down a file is, the longer the old state looked for it.
+  const tagged = (n) => Array.from({ length: n }, (_, i) => file((i * count) / n, { metadata: { "tag:a": "" } }));
   for (const n of [100, 1000]) {
     send(m.setSelected({ index: 0, value: tagged(n) }));
     time(`${n} selected files get a tag`, () =>
