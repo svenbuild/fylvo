@@ -605,7 +605,10 @@ type (
 		ImportFrom *PhysicalObject `json:"-"`
 		// Fylvo: what a local storage writes through, if set.
 		WrapWriter func(io.Writer) io.Writer `json:"-"`
-		read       int64
+		// Fylvo: File is a file on disk that is complete and gets removed after the upload, so a
+		// local storage may take it over instead of a copy.
+		Temporary bool `json:"-"`
+		read      int64
 	}
 )
 
@@ -621,6 +624,14 @@ func (file *UploadRequest) Read(p []byte) (n int, err error) {
 	}
 
 	return 0, io.EOF
+}
+
+// Taken counts size bytes as read that did not go through Read (Fylvo).
+func (file *UploadRequest) Taken(size int64) {
+	file.read += size
+	if file.ProgressFunc != nil {
+		file.ProgressFunc(file.read, size, file.Props.Size)
+	}
 }
 
 func (file *UploadRequest) Close() error {

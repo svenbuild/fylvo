@@ -655,7 +655,9 @@ func (f *DBFS) createFile(ctx context.Context, parent *File, name string, fileTy
 
 	file.SetEntities([]*ent.Entity{entity})
 	newFile := newFile(parent, file)
-	f.emitFileCreated(ctx, newFile)
+	// Fylvo: an upload has its transaction still open here. A subscriber takes its lock first and the
+	// only connection of SQLite second, so telling it now could block both for good.
+	inventory.AfterCommit(ctx, func() { f.emitFileCreated(ctx, newFile) })
 	return newFile, nil
 }
 

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
-	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
@@ -164,8 +163,7 @@ func (m *CreateArchiveTask) Cleanup(ctx context.Context) error {
 	storeState(m.DBTask, m.state)
 
 	if m.state.TempPath != "" {
-		time.Sleep(time.Duration(1) * time.Second)
-		return os.RemoveAll(m.state.TempPath)
+		return removeTempFolder(m.state.TempPath)
 	}
 
 	return nil
@@ -278,8 +276,9 @@ func (m *CreateArchiveTask) uploadArchive(ctx context.Context, dep dependency.De
 			atomic.StoreInt64(&m.progress[ProgressTypeUpload].Current, current)
 			atomic.StoreInt64(&m.progress[ProgressTypeUpload].Total, total)
 		},
-		File:   file,
-		Seeker: file,
+		File:      file,
+		Seeker:    file,
+		Temporary: true,
 	}
 
 	_, err = fm.Update(ctx, fileData)

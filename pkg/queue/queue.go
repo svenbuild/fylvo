@@ -386,6 +386,16 @@ func (q *queue) schedule() {
 	}
 }
 
+// pause is how long a worker without a task waits: until the next one is due, at most the pull
+// interval (Fylvo).
+func (q *queue) pause() time.Duration {
+	if next := q.scheduler.Next(); next > 0 {
+		// A moment at least: it can have become due just now.
+		return min(max(time.Until(time.Unix(next, 0)), 10*time.Millisecond), q.taskPullInterval)
+	}
+	return q.taskPullInterval
+}
+
 // start to start all worker
 func (q *queue) start() {
 	tasks := make(chan Task, 1)
@@ -415,7 +425,7 @@ func (q *queue) start() {
 							}
 						case <-q.wake:
 							// a task was queued
-						case <-time.After(q.taskPullInterval):
+						case <-time.After(q.pause()):
 							// sleep to fetch new Task (also for a task waiting to be retried)
 						}
 					}
