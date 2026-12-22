@@ -17,17 +17,9 @@ import (
 )
 
 func (f *fileClient) searchQuery(q *ent.FileQuery, args *SearchFileParameters, parents []*ent.File, ownerId int) *ent.FileQuery {
+	// Fylvo: that the files are in the parents is in the query already, see childFileQuery.
 	if len(parents) == 1 && parents[0] == nil {
 		q = q.Where(file.OwnerID(ownerId))
-	} else {
-		q = q.Where(
-			file.HasParentWith(
-				file.IDIn(lo.Map(parents, func(item *ent.File, index int) int {
-					return item.ID
-				})...,
-				),
-			),
-		)
 	}
 
 	if len(args.Name) > 0 {
@@ -145,11 +137,9 @@ func (f *fileClient) childFileQuery(ownerID int, isSymbolic bool, root ...*ent.F
 		// Query children of multiple roots
 		rawQuery.
 			Where(
-				file.HasParentWith(
-					file.IDIn(lo.Map(root, func(item *ent.File, index int) int {
-						return item.ID
-					})...),
-				),
+				file.FileChildrenIn(lo.Map(root, func(item *ent.File, index int) int {
+					return item.ID
+				})...),
 			)
 	}
 
@@ -194,8 +184,8 @@ func (f *fileClient) cursorPagination(ctx context.Context, query *ent.FileQuery,
 			Where(file.TypeEQ(int(types.FileTypeFolder))),
 		query.Clone().
 			Where(file.TypeEQ(int(types.FileTypeFile))),
-		query.Clone().
-			Where(file.TypeIn(int(types.FileTypeFolder), int(types.FileTypeFile))),
+		// Fylvo: both types there are. Naming them made the database look into each folder twice.
+		query.Clone(),
 	}
 
 	var (

@@ -21,11 +21,11 @@ func TestQueriesTakeTheIndexes(t *testing.T) {
 	require.NoError(t, ensureIndexes(l, client, ctx)) // nothing to do on the next start
 
 	const names = "SELECT name FROM files WHERE file_children = 1 AND name COLLATE NOCASE "
-	const listed = "SELECT * FROM files WHERE file_children IN (SELECT id FROM files WHERE id IN (1, 2)) AND name >= '' AND name LIKE '%a%' AND type IN (1, 0) ORDER BY id"
+	const listed = "SELECT * FROM files WHERE file_children IN (1, 2) AND name >= '' AND name LIKE '%a%' ORDER BY id"
 	for query, want := range map[string][]string{
 		names + "= 'a' UNION ALL " + names + ">= 'b' AND name COLLATE NOCASE < 'c'": {
 			"fylvo_file_name_nocase (file_children=? AND name=?)", "fylvo_file_name_nocase (file_children=? AND name>? AND name<?)"},
-		listed: {"fylvo_file_type_name (file_children=? AND type=? AND name>?)"},
+		listed: {"file_file_children_name (file_children=? AND name>?)"},
 		"SELECT * FROM files WHERE file_children = 1 AND type = 1 ORDER BY name, id LIMIT 101":                                     {"fylvo_file_type_name (file_children=? AND type=?)"},
 		"SELECT * FROM files WHERE owner_id = 1 AND file_children IS NULL AND name = '' LIMIT 1":                                   {"file_file_children_name (file_children=? AND name=?)"},
 		"SELECT * FROM files WHERE owner_id = 1 AND file_children IS NULL AND name <> '' AND type = 0 ORDER BY created_at LIMIT 9": {"file_file_children_type_created_at (file_children=? AND type=?)"},
