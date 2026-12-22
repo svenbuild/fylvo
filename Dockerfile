@@ -8,22 +8,25 @@
 FROM --platform=$BUILDPLATFORM alpine:3.24 AS craft
 RUN apk add --no-cache curl gnupg unzip brotli gzip
 COPY scripts/craft /craft-scripts
+# Fetched and checked anew for every release (see "system"), also when they stay the same.
+ARG RELEASE
 RUN sh /craft-scripts/fetch.sh /craft
 
 # The programs from Alpine. RELEASE is another one for every release, so that each gets the newest
 # packages. The layers of the image are made of the result: one with the same content as in the last
 # release is taken from there (release.yml, cache-from), and nobody loads it again.
 FROM alpine:3.24 AS system
+COPY .build/parts.py /
 ARG RELEASE
 # Thumbnails and media info for images, videos, RAW photos and office files; aria2 for remote downloads.
-RUN apk add --no-cache tzdata vips-tools ffmpeg libreoffice aria2 supervisor font-noto font-noto-cjk libheif libraw-tools \
-    && mkdir -p /fylvo/data/temp/aria2 \
-    && chmod -R 766 /fylvo/data/temp/aria2
 # Installations from before the rename stored absolute paths /cloudreve/data/... in the database
 # (storage policy, files, thumbnails). The link keeps them working.
-RUN ln -s /fylvo /cloudreve
-COPY .build/parts.py /
-RUN python3 -B /parts.py && rm /parts.py
+RUN apk add --no-cache tzdata vips-tools ffmpeg libreoffice aria2 supervisor font-noto font-noto-cjk libheif libraw-tools \
+    && mkdir -p /fylvo/data/temp/aria2 \
+    && chmod -R 766 /fylvo/data/temp/aria2 \
+    && ln -s /fylvo /cloudreve \
+    && python3 -B /parts.py \
+    && rm /parts.py
 
 FROM system AS rest
 RUN rm -r /parts
