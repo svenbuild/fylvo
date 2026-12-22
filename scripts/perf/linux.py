@@ -7,6 +7,10 @@ median and the 95th percentile of the time and of the CPU time of the server, an
 on the computer: bytes sent and system calls (strace, in a run of its own).
 
 Usage: scripts/perf/linux.py <old program> <new program> [--runs 10] [--only name,name] [--mib 512] [--json file]
+
+The previews of documents need the programs of the image, so they are measured in it:
+docker run --rm --network none --cpus 2 -v "$PWD/scripts/perf:/perf:ro" -v <old program>:/old:ro -v <new program>:/new:ro \
+  --entrypoint python3 <image> /perf/linux.py /old /new --no-strace --mib 1 --only preview-pdf,preview-text
 """
 import argparse
 import base64
@@ -45,7 +49,8 @@ class Server:
 
     def start(self):
         log = open(os.path.join(self.dir, "server.log"), "ab")
-        env = dict(os.environ, GOMAXPROCS="3")
+        # Previews are made when somebody asks, not ahead of time.
+        env = dict(os.environ, GOMAXPROCS="3", CR_SETTING_DEFAULT_thumb_pregen_enabled="0")
         command = ["strace", "-f", "-qq", "-s", "0", "-o", self.trace] if self.trace else []
         self.process = subprocess.Popen(command + [self.program], cwd=self.dir, stdout=log, stderr=log, env=env)
         end = time.time() + 90
@@ -68,8 +73,10 @@ class Server:
         self.process.wait(30)
 
     def cpu(self):
-        """CPU time of the server so far, in seconds."""
-        total = 0
+        """CPU time of the server and of the programs it started so far, in seconds."""
+        with open(f"/proc/{self.process.pid}/stat") as f:
+            started = f.read().rpartition(") ")[2].split()[13:15]
+        total = sum(map(int, started)) * 1e9 / os.sysconf("SC_CLK_TCK")
         for path in glob.glob(f"/proc/{self.process.pid}/task/*/schedstat"):
             try:
                 with open(path) as f:
@@ -140,6 +147,26 @@ def table(rng, size):
         rows.append(f"{len(rows)},{rng.gauss(20, 5):.3f},{rng.choice(['ok', 'warn', 'error'])},"
                     f"2026-{rng.randint(1, 12):02}-{rng.randint(1, 28):02},{rng.randint(0, 10**6)}\n")
     return "".join(rows).encode()[:size]
+
+
+def pdf(rng, pages):
+    """A PDF of text pages, all of one size."""
+    objects = ["<</Type/Catalog/Pages 2 0 R>>",
+               f"<</Type/Pages/Count {pages}/Kids[{' '.join(f'{4 + 2 * i} 0 R' for i in range(pages))}]>>",
+               "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    for i in range(pages):
+        lines = "".join(f"0 -14 Td (Page {i + 1}, line {n}: {rng.randint(0, 10**9)} and some more words up to the end) Tj\n"
+                        for n in range(50))
+        content = f"BT /F1 11 Tf 50 790 Td\n{lines}ET"
+        objects.append(f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents {5 + 2 * i} 0 R/Resources<</Font<</F1 3 0 R>>>>>>")
+        objects.append(f"<</Length {len(content)}>>\nstream\n{content}\nendstream")
+    out, places = b"%PDF-1.4\n", []
+    for i, o in enumerate(objects):
+        places.append(len(out))
+        out += f"{i + 1} 0 obj\n{o}\nendobj\n".encode()
+    table = "".join(f"{p:010} 00000 n \n" for p in places)
+    return out + (f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n{table}trailer\n<</Size {len(objects) + 1}/Root 1 0 R>>\n"
+                  f"startxref\n{len(out)}\n%%EOF\n").encode()
 
 
 def prepare(server, files):
@@ -228,7 +255,24 @@ def cases(files):
         work(server, "extract", [arg[0]], arg[1])
         return 0
 
+    def preview(name):
+        """The preview of a file nobody has looked at yet."""
+        stem, _, ext = name.partition(".")
+
+        def before(server):
+            new = f"{stem}-{time.time_ns()}.{ext}"
+            expect(server.exchange("PUT", "/dav/" + new, server.dav, files[name]), 201)
+            return new
+
+        def act(server, new):
+            url = urllib.parse.urlsplit(server.api("GET", f"/file/thumb?uri={urllib.parse.quote(uri(new), safe='')}")["url"])
+            return expect(server.exchange("GET", f"{url.path}?{url.query}"), 200)
+        return before, act
+
     return {
+        # These need LibreOffice, so they run in the image, see above.
+        "preview-pdf": preview("book.pdf"),
+        "preview-text": preview("notes.txt"),
         "download": (lambda s: address(s, "big.bin"), lambda s, a: expect(s.exchange("GET", a), 200, big)),
         "download-range": (lambda s: address(s, "big.bin"), lambda s, a: expect(
             s.exchange("GET", a, [("Range", f"bytes=1000-{big - 1000}")]), 206, big - 1999)),
@@ -279,6 +323,8 @@ def main():
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--only", default="")
     parser.add_argument("--mib", type=int, default=512)
+    parser.add_argument("--pages", type=int, default=100, help="of the PDF for its preview")
+    parser.add_argument("--text-mib", type=int, default=1, help="of the text for its preview")
     parser.add_argument("--port", type=int, default=5431)
     parser.add_argument("--json")
     parser.add_argument("--no-strace", action="store_true")
@@ -292,6 +338,8 @@ def main():
         "clip.mp4": rng.randbytes(3 * MIB),
         "part.txt": text(rng, 6 * MIB),
         "table.csv": table(rng, 8 * MIB),
+        "book.pdf": pdf(rng, args.pages),
+        "notes.txt": text(rng, args.text_mib * MIB),
         **{f"small/{i:03}.bin": rng.randbytes(40_000 + 100 * i) for i in range(200)},
     }
     work = tempfile.mkdtemp(prefix="fylvo-perf-")
@@ -307,7 +355,8 @@ def main():
                 prepare(servers[-1], files)
                 traced[name] = servers[-1]
         time.sleep(3)
-        chosen = {n: c for n, c in cases(files).items() if not args.only or n in args.only.split(",")}
+        chosen = {n: c for n, c in cases(files).items()
+                  if n in args.only.split(",") or not args.only and not n.startswith("preview-")}
         print(f"{'':20}{'':5}{'time ms':>10}{'p95':>9}{'CPU ms':>10}{'p95':>9}{'MB sent':>10}{'syscalls':>10}")
         for case, (before, act) in chosen.items():
             seen = {s.name: {"ms": [], "cpu_ms": [], "bytes": 0} for s in timed}

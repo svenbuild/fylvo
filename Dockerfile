@@ -21,7 +21,7 @@ ARG RELEASE
 # Thumbnails and media info for images, videos, RAW photos and office files; aria2 for remote downloads.
 # Installations from before the rename stored absolute paths /cloudreve/data/... in the database
 # (storage policy, files, thumbnails). The link keeps them working.
-RUN apk add --no-cache tzdata vips-tools ffmpeg libreoffice aria2 supervisor font-noto font-noto-cjk libheif libraw-tools \
+RUN apk add --no-cache tzdata vips-tools ffmpeg libreoffice qpdf poppler-utils aria2 supervisor font-noto font-noto-cjk libheif libraw-tools \
     && mkdir -p /fylvo/data/temp/aria2 \
     && chmod -R 766 /fylvo/data/temp/aria2 \
     && ln -s /fylvo /cloudreve \

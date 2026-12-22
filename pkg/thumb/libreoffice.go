@@ -68,6 +68,20 @@ func (l *LibreOfficeGenerator) Generate(ctx context.Context, es entitysource.Ent
 		tempInputFile.Close()
 	}
 
+	// Fylvo: of a long document only what the picture shows.
+	firstPagePath := filepath.Join(
+		util.DataPath(l.settings.TempPath(ctx)),
+		thumbTempFolder,
+		fmt.Sprintf("soffice_%s.%s", uuid.Must(uuid.NewV4()).String(), ext),
+	)
+	if err := util.CreatNestedFolder(filepath.Dir(firstPagePath)); err != nil {
+		return nil, fmt.Errorf("failed to create temp folder: %w", err)
+	}
+	defer os.Remove(firstPagePath)
+	if firstPageOnly(ctx, tempInputPath, ext, firstPagePath) {
+		tempInputPath = firstPagePath
+	}
+
 	// Convert the document to an image
 	cmd := exec.CommandContext(ctx, l.settings.LibreOfficePath(ctx), "--headless",
 		"--nologo", "--nofirststartwizard", "--invisible", "--norestore", "--convert-to",
