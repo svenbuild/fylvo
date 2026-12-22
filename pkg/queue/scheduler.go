@@ -2,6 +2,7 @@ package queue
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,8 @@ type (
 		Queue(task Task) error
 		// Request get a new Task from the queue
 		Request() (Task, error)
+		// Next returns when the first of the waiting tasks is due, in Unix seconds, and 0 without any
+		Next() int64
 		// Shutdown stop all worker
 		Shutdown() error
 	}
@@ -66,16 +69,31 @@ func (s *fifoScheduler) Request() (Task, error) {
 		s.Unlock()
 		return nil, ErrNoTaskInQueue
 	}
-	if s.taskQueue[s.taskQueue.Len()-1].ResumeTime() > time.Now().Unix() {
-		s.Unlock()
-		return nil, ErrNoTaskInQueue
+	// Fylvo: the last one that is due. One that waits does not hold up those before it.
+	now := time.Now().Unix()
+	for i := len(s.taskQueue) - 1; i >= len(s.taskQueue)-s.count; i-- {
+		if t := s.taskQueue[i]; t.ResumeTime() <= now {
+			s.taskQueue = slices.Delete(s.taskQueue, i, i+1)
+			s.count--
+			s.Unlock()
+			return t, nil
+		}
 	}
-
-	data := s.taskQueue.Pop()
-	s.count--
 	s.Unlock()
+	return nil, ErrNoTaskInQueue
+}
 
-	return data.(Task), nil
+// Next returns when the first of the waiting tasks is due, in Unix seconds, and 0 without any (Fylvo).
+func (s *fifoScheduler) Next() int64 {
+	s.Lock()
+	defer s.Unlock()
+	next := int64(0)
+	for _, t := range s.taskQueue[len(s.taskQueue)-s.count:] {
+		if at := t.ResumeTime(); next == 0 || at < next {
+			next = at
+		}
+	}
+	return next
 }
 
 // Shutdown the worker

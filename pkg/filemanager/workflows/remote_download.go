@@ -241,7 +241,9 @@ func buildSSRFOptions(ctx context.Context, dep dependency.Dep, node *types.NodeS
 }
 
 func (m *RemoteDownloadTask) monitor(ctx context.Context, dep dependency.Dep) (task.Status, error) {
-	resumeAfter := time.Duration(m.node.Settings(ctx).Interval) * time.Second
+	// Fylvo: without an interval in the settings, once a second. Asked without a pause, each time
+	// with two writes to the database, everybody else had to wait for the database.
+	resumeAfter := time.Duration(max(m.node.Settings(ctx).Interval, 1)) * time.Second
 
 	// Update task status
 	status, err := m.d.Info(ctx, m.state.Handle)
@@ -258,7 +260,8 @@ func (m *RemoteDownloadTask) monitor(ctx context.Context, dep dependency.Dep) (t
 		}
 
 		m.l.Warning("failed to get task info: %s, will retry.", err)
-		m.ResumeAfter(resumeAfter)
+		// Fylvo: the tries end the download and delete what is there. A restart of the downloader must fit in.
+		m.ResumeAfter(max(resumeAfter, 20*time.Second))
 		return task.StatusSuspending, nil
 	}
 
@@ -401,6 +404,8 @@ func (m *RemoteDownloadTask) masterTransfer(ctx context.Context, dep dependency.
 				atomic.AddInt64(&uploadProgress.Current, diff)
 			},
 			File: fileStream,
+			// Fylvo: while it is still seeded, the downloader uses the file too.
+			Temporary: m.state.Status.State == downloader.StatusCompleted,
 		}
 
 		_, err = fm.Update(ctx, fileData, fs.WithNoEntityType())

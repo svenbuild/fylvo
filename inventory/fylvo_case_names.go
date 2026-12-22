@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"entgo.io/ent/dialect/sql"
 	"github.com/cloudreve/Cloudreve/v4/ent"
@@ -66,23 +68,107 @@ func caseTwinPattern(name string) string {
 	return b.String()
 }
 
+// foldClasses are the characters that FoldName takes for the same, by their upper case, for each
+// upper case with more than one of them.
+var foldClasses = sync.OnceValue(func() map[rune][]rune {
+	classes := make(map[rune][]rune)
+	for r := rune(0); r <= 0xFFFF; r++ {
+		if upper := unicode.ToUpper(r); upper != r {
+			if classes[upper] == nil {
+				classes[upper] = []rune{upper}
+			}
+			classes[upper] = append(classes[upper], r)
+		}
+	}
+	return classes
+})
+
+// twinRange is a part of the names of a folder as NOCASE sorts them: from <= name < to.
+type twinRange struct{ from, to string }
+
+// caseTwinRanges returns where the twins of name are in an index that ignores the case of ASCII
+// letters (NOCASE), besides the names that are equal in it. Such a twin has, at some place, a
+// character that this index tells apart from the one of name: `Ä` for `ä`, `ı` for `i`. Up to the
+// first of them it is equal, so for each place and character it is one range. ok is false for a name
+// that is not valid text, whose broken bytes FoldName takes for one character, and for one with a zero
+// byte, where NOCASE stops to compare.
+func caseTwinRanges(name string) (ranges []twinRange, ok bool) {
+	for i, r := range name {
+		if r == utf8.RuneError || r == 0 {
+			return nil, false
+		}
+		if r > 0xFFFF {
+			continue
+		}
+		for _, other := range foldClasses()[unicode.ToUpper(r)] {
+			// For the index `I` is the same as `i`: one range has both.
+			if other == r || r < utf8.RuneSelf && other < utf8.RuneSelf || 'A' <= other && other <= 'Z' {
+				continue
+			}
+			ranges = append(ranges, twinRange{name[:i] + string(other), name[:i] + string(other+1)})
+		}
+	}
+	return ranges, true
+}
+
+// caseTwinMaxRanges bounds the parts of the query for one name (SQLite takes 500).
+const caseTwinMaxRanges = 200
+
 // CaseTwins returns the names of the entries of the folder parent that differ from name only
 // in upper and lower case.
 func (f *fileClient) CaseTwins(ctx context.Context, parent int, name string) ([]string, error) {
-	candidates, err := f.client.File.Query().
-		Where(file.FileChildren(parent), file.NameNEQ(name), func(s *sql.Selector) {
+	candidates, err := f.caseTwinCandidates(ctx, parent, name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to look for names in other case: %w", err)
+	}
+
+	folded := FoldName(name)
+	return lo.Filter(candidates, func(candidate string, _ int) bool { return candidate != name && FoldName(candidate) == folded }), nil
+}
+
+// caseTwinCandidates returns, among others, every name of the folder that folds to the same as name.
+func (f *fileClient) caseTwinCandidates(ctx context.Context, parent int, name string) ([]string, error) {
+	if ranges, ok := caseTwinRanges(name); ok && f.sqlite && len(ranges) <= caseTwinMaxRanges {
+		return f.caseTwinsByIndex(ctx, parent, name, ranges)
+	}
+
+	return f.client.File.Query().
+		Where(file.FileChildren(parent), func(s *sql.Selector) {
 			s.Where(sql.P(func(b *sql.Builder) {
 				b.Ident(s.C(file.FieldName)).WriteString(" LIKE ").Arg(caseTwinPattern(name)).WriteString(` ESCAPE '\'`)
 			}))
 		}).
 		Select(file.FieldName).
 		Strings(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to look for names in other case: %w", err)
-	}
+}
 
-	folded := FoldName(name)
-	return lo.Filter(candidates, func(candidate string, _ int) bool { return FoldName(candidate) == folded }), nil
+// caseTwinsByIndex looks the names up in the index of ensureIndexes. LIKE reads all names of the folder,
+// also for a pattern without wildcards. One query for each part: SQLite does not take the index for
+// parts that are joined with OR.
+func (f *fileClient) caseTwinsByIndex(ctx context.Context, parent int, name string, ranges []twinRange) ([]string, error) {
+	const names = "SELECT name FROM files WHERE file_children = ? AND name COLLATE NOCASE "
+	query := strings.Builder{}
+	query.WriteString(names + "= ?")
+	args := []any{parent, name}
+	for _, r := range ranges {
+		query.WriteString(" UNION ALL " + names + ">= ? AND name COLLATE NOCASE < ?")
+		args = append(args, parent, r.from, r.to)
+	}
+	rows, err := f.client.QueryContext(ctx, query.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var found []string
+	for rows.Next() {
+		var other string
+		if err := rows.Scan(&other); err != nil {
+			return nil, err
+		}
+		found = append(found, other)
+	}
+	return found, rows.Err()
 }
 
 // ensureNoCaseTwins checks the files with the given ids as they are now, after a write: none

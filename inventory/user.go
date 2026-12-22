@@ -335,33 +335,10 @@ func (c *userClient) ReleaseStorage(ctx context.Context, uid int, size int64) er
 }
 
 func (c *userClient) CalculateStorage(ctx context.Context, uid int) (int64, error) {
-	var sum int64
-	batchSize := 30000
-	offset := 0
-
-	for {
-		allFiles, err := c.client.File.Query().
-			Where(file.HasOwnerWith(user.ID(uid))).
-			Where(file.Type(int(types.FileTypeFile))).
-			WithEntities().
-			Offset(offset).
-			Limit(batchSize).
-			All(ctx)
-		if err != nil {
-			return 0, fmt.Errorf("failed to list user files: %w", err)
-		}
-
-		if len(allFiles) == 0 {
-			break
-		}
-
-		for _, file := range allFiles {
-			for _, entity := range file.Edges.Entities {
-				sum += entity.Size
-			}
-		}
-
-		offset += batchSize
+	// Fylvo: added up in the database instead of loading all files with their versions.
+	sum, err := storedOf(ctx, c.client, file.OwnerID(uid), file.Type(int(types.FileTypeFile)))
+	if err != nil {
+		return 0, fmt.Errorf("failed to add up user files: %w", err)
 	}
 
 	if _, err := c.client.User.UpdateOneID(uid).SetStorage(sum).Save(ctx); err != nil {

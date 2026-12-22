@@ -11,7 +11,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent/entity"
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
 	"github.com/cloudreve/Cloudreve/v4/ent/metadata"
-	"github.com/cloudreve/Cloudreve/v4/ent/predicate"
 	"github.com/cloudreve/Cloudreve/v4/ent/schema"
 	"github.com/cloudreve/Cloudreve/v4/ent/share"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
@@ -212,6 +211,10 @@ type FileClient interface {
 	QueryMetadata(ctx context.Context, root *ent.File) error
 	// SoftDelete soft-deletes a file, also renaming it to a random name
 	SoftDelete(ctx context.Context, file *ent.File) error
+	// UpsertMetadataOfFiles is UpsertMetadata for several files, by their id (Fylvo).
+	UpsertMetadataOfFiles(ctx context.Context, data map[int]map[string]string, privateMask map[string]bool) error
+	// RemoveMetadataOfFiles is RemoveMetadata for several files, by their id (Fylvo).
+	RemoveMetadataOfFiles(ctx context.Context, files []int, names []string) error
 	// SetPrimaryEntity sets primary entity of a file
 	SetPrimaryEntity(ctx context.Context, file *ent.File, entity *ent.Entity) error
 	// UnlinkEntity unlinks an entity from a file
@@ -233,6 +236,15 @@ type FileClient interface {
 	SearchableFiles(ctx context.Context, after, to, limit int) (res []SearchableFile, last int, err error)
 	// SearchableFilesByID lists those of the files of an owner that this search may show (Fylvo).
 	SearchableFilesByID(ctx context.Context, ownerID int, ids []int) ([]SearchableFile, error)
+	// GetChildFilesByName is GetChildFile for several names. Those that are not there are left out (Fylvo).
+	GetChildFilesByName(ctx context.Context, root *ent.File, ownerID int, names []string) ([]*ent.File, error)
+	// ListChildIDs returns the ids of all entries in the folders with an id above after, sorted (Fylvo).
+	ListChildIDs(ctx context.Context, folders []*ent.File, after int) ([]int, error)
+	// CountBelow adds up what is below a folder. ok is false when there are more than limit entries (Fylvo).
+	CountBelow(ctx context.Context, folder *ent.File, limit int) (res Below, ok bool, err error)
+	// GetSortedByIDs returns the files with the given ids that are there, sorted by id. At most as many
+	// ids as a query takes parameters (Fylvo).
+	GetSortedByIDs(ctx context.Context, ids []int) ([]*ent.File, error)
 	// CountByTimeRange counts files created in a given time range
 	CountByTimeRange(ctx context.Context, start, end *time.Time) (int, error)
 	// CountEntityByTimeRange counts entities created in a given time range
@@ -258,17 +270,20 @@ type FileClient interface {
 }
 
 func NewFileClient(client *ent.Client, dbType conf.DBType, hasher hashid.Encoder) FileClient {
-	return &fileClient{client: client, maxSQlParam: sqlParamLimit(dbType), hasher: hasher}
+	return &fileClient{client: client, maxSQlParam: sqlParamLimit(dbType), hasher: hasher,
+		sqlite: dbType == conf.SQLiteDB || dbType == conf.SQLite3DB || dbType == ""}
 }
 
 type fileClient struct {
 	maxSQlParam int
 	client      *ent.Client
 	hasher      hashid.Encoder
+	// Fylvo: the database is SQLite, see fylvoIndexes.
+	sqlite bool
 }
 
 func (c *fileClient) SetClient(newClient *ent.Client) TxOperator {
-	return &fileClient{client: newClient, maxSQlParam: c.maxSQlParam, hasher: c.hasher}
+	return &fileClient{client: newClient, maxSQlParam: c.maxSQlParam, hasher: c.hasher, sqlite: c.sqlite}
 }
 
 func (c *fileClient) GetClient() *ent.Client {
@@ -411,20 +426,23 @@ func (f *fileClient) GetByHashID(ctx context.Context, hashID string) (*ent.File,
 	return withFileEagerLoading(ctx, f.client.File.Query().Where(file.ID(id))).First(ctx)
 }
 
-func (f *fileClient) SoftDelete(ctx context.Context, file *ent.File) error {
+func (f *fileClient) SoftDelete(ctx context.Context, target *ent.File) error {
 	newName := uuid.Must(uuid.NewV4())
 	// Rename file to random UUID and make it stale. Fylvo: in the trash the date tells when the
 	// file was deleted; its own date is kept in its metadata until it is restored.
-	_, err := f.client.File.UpdateOne(file).
+	n, err := f.client.File.Update().Where(file.ID(target.ID)).
 		SetName(newName.String()).
 		ClearParent().
 		SetUpdatedAt(time.Now()).
 		Save(ctx)
+	if err == nil && n == 0 {
+		err = fmt.Errorf("the file is gone")
+	}
 	if err != nil {
-		return fmt.Errorf("failed to soft delete file %d: %w", file.ID, err)
+		return fmt.Errorf("failed to soft delete file %d: %w", target.ID, err)
 	}
 
-	return err
+	return nil
 }
 
 func (f *fileClient) RemoveEntitiesByID(ctx context.Context, ids ...int) (map[int]int64, error) {
@@ -622,15 +640,19 @@ func (f *fileClient) Copy(ctx context.Context, args *CopyParameter) (map[int][]*
 	files := args.Files
 	dstMap := args.DstMap
 	pageSize := capPageSize(f.maxSQlParam, intsets.MaxInt, 10)
-	// 1. Copy files and metadata
-	copyFileStm := lo.Map(files, func(file *ent.File, index int) *ent.FileCreate {
-
+	sizeDiff := int64(0)
+	// Fylvo: how many of the copies have an entity.
+	references := make(map[int]int)
+	// 1. Copy files with their entities
+	copyFileStm := make([]*ent.FileCreate, 0, len(files))
+	for _, file := range files {
+		dst := dstMap[file.FileChildren][0]
 		stm := f.client.File.Create().
 			SetName(file.Name).
-			SetOwnerID(dstMap[file.FileChildren][0].OwnerID).
+			SetOwnerID(dst.OwnerID).
 			SetSize(file.Size).
 			SetType(file.Type).
-			SetParent(dstMap[file.FileChildren][0]).
+			SetParent(dst).
 			SetIsSymbolic(file.IsSymbolic).
 			// Fylvo: a copy has the same content, so it keeps the date of its source.
 			SetUpdatedAt(file.UpdatedAt)
@@ -641,68 +663,71 @@ func (f *fileClient) Copy(ctx context.Context, args *CopyParameter) (map[int][]*
 			stm.SetPrimaryEntity(file.PrimaryEntity)
 		}
 
-		if file.Props != nil && dstMap[file.FileChildren][0].OwnerID == file.OwnerID {
+		if file.Props != nil && dst.OwnerID == file.OwnerID {
 			stm.SetProps(file.Props)
 		}
 
-		return stm
-	})
-
-	metadataStm := []*ent.MetadataCreate{}
-	entityStm := []*ent.EntityUpdate{}
-	newDstMap := make(map[int][]*ent.File, len(files))
-	newIDs := make([]int, 0, len(files))
-	sizeDiff := int64(0)
-	for index, stm := range copyFileStm {
-		newFile, err := stm.Save(ctx)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to copy file: %w", err)
-		}
-		newIDs = append(newIDs, newFile.ID)
-
-		fileMetadata, err := files[index].Edges.MetadataOrErr()
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to get metadata of file: %w", err)
-		}
-
-		metadataStm = append(metadataStm, lo.FilterMap(fileMetadata, func(metadata *ent.Metadata, index int) (*ent.MetadataCreate, bool) {
-			if lo.Contains(args.ExcludedMetadataKeys, metadata.Name) {
-				return nil, false
-			}
-			return f.client.Metadata.Create().
-				SetName(metadata.Name).
-				SetValue(metadata.Value).
-				SetFile(newFile).
-				SetIsPublic(metadata.IsPublic), true
-		})...)
-
-		fileEntities, err := files[index].Edges.EntitiesOrErr()
+		fileEntities, err := file.Edges.EntitiesOrErr()
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to get entities of file: %w", err)
 		}
-		source := files[index]
-		ids := lo.FilterMap(fileEntities, func(entity *ent.Entity, _ int) (int, bool) {
+		for _, entity := range fileEntities {
 			// Skip entities that are still uploading
 			if entity.UploadSessionID != nil {
-				return 0, false
+				continue
 			}
 			// Fylvo: a copy for another owner takes the current version only. Older versions
 			// and thumbnails stay with the owner, who alone manages them.
-			if dstMap[source.FileChildren][0].OwnerID != source.OwnerID && entity.ID != source.PrimaryEntity {
-				return 0, false
+			if dst.OwnerID != file.OwnerID && entity.ID != file.PrimaryEntity {
+				continue
 			}
 			sizeDiff += entity.Size
-			return entity.ID, true
-		})
+			references[entity.ID]++
+			stm.AddEntityIDs(entity.ID)
+		}
+		copyFileStm = append(copyFileStm, stm)
+	}
 
-		entityBatch, _ := f.batchInConditionEntityID(intsets.MaxInt, 10, 1, ids)
-		entityStm = append(entityStm, lo.Map(entityBatch, func(batch predicate.Entity, index int) *ent.EntityUpdate {
-			return f.client.Entity.Update().Where(batch).AddReferenceCount(1).AddFile(newFile)
-		})...)
+	metadataStm := []*ent.MetadataCreate{}
+	newDstMap := make(map[int][]*ent.File, len(files))
+	newIDs := make([]int, 0, len(files))
+	// Fylvo: many files with one statement. One by one, a folder of 10'000 files took seconds.
+	for start, end := 0, 0; start < len(files); start = end {
+		links := 0
+		for end = start; end < len(files); end++ {
+			links += len(files[end].Edges.Entities)
+			if end > start && (!f.sqlite || end-start == copyStep || links > pageSize/2) {
+				break
+			}
+		}
+		sources := files[start:end]
+		newFiles, err := f.client.File.CreateBulk(copyFileStm[start:end]...).Save(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to copy file: %w", err)
+		}
+		for i, newFile := range newFiles {
+			newIDs = append(newIDs, newFile.ID)
 
-		newAncestorChain := append(newDstMap[files[index].ID], newFile)
-		newAncestorChain[0], newAncestorChain[len(newAncestorChain)-1] = newAncestorChain[len(newAncestorChain)-1], newAncestorChain[0]
-		newDstMap[files[index].ID] = newAncestorChain
+			fileMetadata, err := sources[i].Edges.MetadataOrErr()
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to get metadata of file: %w", err)
+			}
+
+			metadataStm = append(metadataStm, lo.FilterMap(fileMetadata, func(metadata *ent.Metadata, index int) (*ent.MetadataCreate, bool) {
+				if lo.Contains(args.ExcludedMetadataKeys, metadata.Name) {
+					return nil, false
+				}
+				return f.client.Metadata.Create().
+					SetName(metadata.Name).
+					SetValue(metadata.Value).
+					SetFile(newFile).
+					SetIsPublic(metadata.IsPublic), true
+			})...)
+
+			newAncestorChain := append(newDstMap[sources[i].ID], newFile)
+			newAncestorChain[0], newAncestorChain[len(newAncestorChain)-1] = newAncestorChain[len(newAncestorChain)-1], newAncestorChain[0]
+			newDstMap[sources[i].ID] = newAncestorChain
+		}
 	}
 	// Fylvo: names in other case, checked once for all copies (see ensureNoCaseTwins).
 	if err := f.ensureNoCaseTwins(ctx, newIDs...); err != nil {
@@ -717,15 +742,22 @@ func (f *fileClient) Copy(ctx context.Context, args *CopyParameter) (map[int][]*
 		}
 	}
 
-	// 3. Copy entity relations
-	for _, stm := range entityStm {
-		if err := stm.Exec(ctx); err != nil {
-			return nil, nil, fmt.Errorf("failed to copy entity: %w", err)
+	// 3. Count the references to the entities, those with as many new ones together
+	for count, ids := range lo.GroupBy(lo.Keys(references), func(id int) int { return references[id] }) {
+		groups, _ := f.batchInConditionEntityID(intsets.MaxInt, 10, 1, ids)
+		for _, group := range groups {
+			if err := f.client.Entity.Update().Where(group).AddReferenceCount(count).Exec(ctx); err != nil {
+				return nil, nil, fmt.Errorf("failed to copy entity: %w", err)
+			}
 		}
 	}
 
 	return newDstMap, map[int]int64{dstMap[files[0].FileChildren][0].OwnerID: sizeDiff}, nil
 }
+
+// copyStep is how many files one statement creates (Fylvo). Fewer when they have many versions: each takes
+// two parameters. Only with SQLite: MySQL does not tell the ids of several new rows.
+const copyStep = 500
 
 func (f *fileClient) UpdateModifiedAt(ctx context.Context, file *ent.File, modifiedAt time.Time) error {
 	return f.client.File.UpdateOne(file).SetUpdatedAt(modifiedAt).Exec(ctx)
@@ -739,20 +771,25 @@ func (f *fileClient) UpsertMetadata(ctx context.Context, file *ent.File, data ma
 		}
 	}
 
-	if err := f.client.Metadata.
-		CreateBulk(lo.MapToSlice(data, func(key string, value string) *ent.MetadataCreate {
-			isPrivate := false
-			if privateMask != nil {
-				_, isPrivate = privateMask[key]
-			}
+	return f.upsertMetadata(ctx, lo.MapToSlice(data, func(key string, value string) *ent.MetadataCreate {
+		isPrivate := false
+		if privateMask != nil {
+			_, isPrivate = privateMask[key]
+		}
 
-			return f.client.Metadata.Create().
-				SetName(key).
-				SetValue(value).
-				SetFile(file).
-				SetIsPublic(!isPrivate).
-				SetNillableDeletedAt(nil)
-		})...).
+		return f.client.Metadata.Create().
+			SetName(key).
+			SetValue(value).
+			SetFile(file).
+			SetIsPublic(!isPrivate).
+			SetNillableDeletedAt(nil)
+	}))
+}
+
+// upsertMetadata stores metadata, over what is there with the same name (Fylvo: also of several files).
+func (f *fileClient) upsertMetadata(ctx context.Context, rows []*ent.MetadataCreate) error {
+	if err := f.client.Metadata.
+		CreateBulk(rows...).
 		OnConflictColumns(metadata.FieldFileID, metadata.FieldName).
 		UpdateNewValues().
 		Exec(ctx); err != nil {
@@ -1114,7 +1151,9 @@ func (f *fileClient) GetChildFiles(ctx context.Context, args *ListFileParameters
 func (f *fileClient) Root(ctx context.Context, user *ent.User) (*ent.File, error) {
 	return f.client.User.
 		QueryFiles(user).
-		Where(file.Not(file.HasParent())).
+		// Fylvo: IS NULL finds it by the index on parent and name. Not(HasParent()) means the same, but
+		// is NOT (... IS NOT NULL), for which SQLite reads the files one after the other.
+		Where(file.FileChildrenIsNil()).
 		Where(file.Name(RootFolderName)).
 		First(ctx)
 }
@@ -1232,7 +1271,13 @@ func (f *fileClient) GetByIDs(ctx context.Context, ids []int, page int) ([]*ent.
 }
 
 func (f *fileClient) FlattenListFiles(ctx context.Context, args *FlattenListFileParameters) (*ListFileResult, error) {
-	query := f.client.File.Query().Where(file.Type(int(types.FileTypeFile)), file.IsSymbolic(false))
+	isFile := file.Type(int(types.FileTypeFile))
+	if f.sqlite {
+		// Fylvo: the plus keeps SQLite from going through the files in the order of an index that has the
+		// type, but not the order that is asked for: that reads the rows all over the database file.
+		isFile = func(s *sql.Selector) { s.Where(sql.ExprP("+type = ?", int(types.FileTypeFile))) }
+	}
+	query := f.client.File.Query().Where(isFile, file.IsSymbolic(false))
 
 	if args.UserID > 0 {
 		query = query.Where(file.OwnerID(args.UserID))

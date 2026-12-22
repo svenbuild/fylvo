@@ -55,6 +55,9 @@ func InitializeDBClient(l logging.Logger,
 	if err := ensureConnectedStorages(l, client, ctx); err != nil {
 		return nil, err
 	}
+	if err := ensureIndexes(l, client, ctx); err != nil {
+		return nil, err
+	}
 	if err := raiseWalkLimit(l, client, ctx); err != nil {
 		return nil, err
 	}

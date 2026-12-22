@@ -55,6 +55,8 @@ func (h *httpCaller) Close() (err error) {
 	h.once.Do(func() {
 		h.cancel()
 		h.wg.Wait()
+		// Fylvo: nobody else uses its connection, which would stay open.
+		h.c.CloseIdleConnections()
 	})
 	return
 }

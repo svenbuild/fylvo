@@ -132,6 +132,9 @@ func (f *DBFS) List(ctx context.Context, path *fs.URI, opts ...fs.Option) (fs.Fi
 
 	view := navigator.GetView(ctx, parent)
 	if view != nil {
+		// Fylvo: what was asked for goes into the answer, not into the defaults all accounts share.
+		own := *view
+		view = &own
 		pageSize = view.PageSize
 		orderDirection = view.OrderDirection
 		orderBy = view.Order
@@ -460,28 +463,16 @@ func (f *DBFS) Get(ctx context.Context, path *fs.URI, opts ...fs.Option) (fs.Fil
 			}
 			limit := max(f.user.Edges.Group.Settings.MaxWalkedFiles, 1)
 
-			// disable load metadata to speed up
-			ctxWalk := context.WithValue(ctx, inventory.LoadFilePublicMetadata{}, false)
-			if err := navigator.Walk(ctxWalk, []*File{target}, limit, intsets.MaxInt, func(files []*File, l int) error {
-				for _, file := range files {
-					if file.ID() == target.ID() {
-						continue
-					}
-					if file.Type() == types.FileTypeFile {
-						newSummary.Files++
-					} else {
-						newSummary.Folders++
-					}
-
-					newSummary.Size += file.SizeUsed()
-				}
-				return nil
-			}); err != nil {
-				if !errors.Is(err, ErrFileCountLimitedReached) {
-					return nil, fmt.Errorf("failed to walk: %w", err)
-				}
-
-				newSummary.Completed = false
+			// Fylvo: added up in the database. With as many entries as the walk below would pass or
+			// more, that one tells what it got to.
+			below, counted, err := f.fileClient.CountBelow(ctx, target.Model, limit-2)
+			if err != nil {
+				return nil, fmt.Errorf("failed to count folder: %w", err)
+			}
+			if counted {
+				newSummary.Files, newSummary.Folders, newSummary.Size = below.Files, below.Folders, below.Size
+			} else if err := f.summarizeByWalk(ctx, navigator, target, limit, newSummary); err != nil {
+				return nil, err
 			}
 
 			// cache the summary
@@ -496,6 +487,35 @@ func (f *DBFS) Get(ctx context.Context, path *fs.URI, opts ...fs.Option) (fs.Fil
 	}
 
 	return target, nil
+}
+
+// summarizeByWalk counts what a walk below target passes, at most limit entries.
+func (f *DBFS) summarizeByWalk(ctx context.Context, navigator Navigator, target *File, limit int, summary *fs.FolderSummary) error {
+	// disable load metadata to speed up
+	ctx = context.WithValue(ctx, inventory.LoadFilePublicMetadata{}, false)
+	err := navigator.Walk(ctx, []*File{target}, limit, intsets.MaxInt, func(files []*File, l int) error {
+		for _, file := range files {
+			if file.ID() == target.ID() {
+				continue
+			}
+			if file.Type() == types.FileTypeFile {
+				summary.Files++
+			} else {
+				summary.Folders++
+			}
+
+			summary.Size += file.SizeUsed()
+		}
+		return nil
+	})
+	if errors.Is(err, ErrFileCountLimitedReached) {
+		summary.Completed = false
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to walk: %w", err)
+	}
+	return nil
 }
 
 func (f *DBFS) CheckCapability(ctx context.Context, uri *fs.URI, opts ...fs.Option) error {
@@ -635,7 +655,9 @@ func (f *DBFS) createFile(ctx context.Context, parent *File, name string, fileTy
 
 	file.SetEntities([]*ent.Entity{entity})
 	newFile := newFile(parent, file)
-	f.emitFileCreated(ctx, newFile)
+	// Fylvo: an upload has its transaction still open here. A subscriber takes its lock first and the
+	// only connection of SQLite second, so telling it now could block both for good.
+	inventory.AfterCommit(ctx, func() { f.emitFileCreated(ctx, newFile) })
 	return newFile, nil
 }
 

@@ -93,7 +93,7 @@ func (service *ArchiveService) DownloadArchived(c *gin.Context) error {
 	// Fylvo: the speed limit of the group, as for single files.
 	var writer io.Writer = c.Writer
 	if limit := int64(requester.Edges.Group.SpeedLimit); limit > 0 {
-		writer = ratelimit.Writer(writer, ratelimit.NewBucketWithRate(float64(limit), limit))
+		writer = smallWrites{ratelimit.Writer(writer, ratelimit.NewBucketWithRate(float64(limit), limit))}
 	}
 
 	if _, err := fm.CreateArchive(c, archiveSession.Uris, writer, fs.WithArchiveDownload()); err != nil {
@@ -109,6 +109,21 @@ func (service *ArchiveService) DownloadArchived(c *gin.Context) error {
 	}
 
 	return nil
+}
+
+// smallWrites passes on at most 64 KB at once, so that a low speed limit makes many short pauses
+// and no long ones, in which a proxy may give up (Fylvo).
+type smallWrites struct{ io.Writer }
+
+func (w smallWrites) Write(p []byte) (written int, err error) {
+	for len(p) > 0 && err == nil {
+		var n int
+		piece := p[:min(len(p), 64<<10)]
+		n, err = w.Writer.Write(piece)
+		written += n
+		p = p[len(piece):]
+	}
+	return written, err
 }
 
 type (

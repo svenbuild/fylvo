@@ -146,8 +146,9 @@ func (f *DBFS) Create(ctx context.Context, path *fs.URI, fileType types.FileType
 				return nil, serializer.NewError(serializer.CodeDBError, "Failed to commit folder creation", err)
 			}
 
-			ancestor = newFile(ancestor, newFolder)
-			f.emitFileCreated(ctx, ancestor)
+			created := newFile(ancestor, newFolder)
+			ancestor = created
+			inventory.AfterCommit(ctx, func() { f.emitFileCreated(ctx, created) }) // Fylvo: see createFile
 			activity.Record(ctx, f.activityEntry(activity.FileCreate, ancestor, path))
 		} else {
 			// valide file name
@@ -290,6 +291,7 @@ func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 	ae := serializer.NewAggregateError()
 	targets := make([]*File, 0, len(path))
 	addresses := make(map[*File]*fs.URI, len(path))
+	readCtx := f.readTogether(ctx, path)
 	for _, p := range path {
 		// Get navigator
 		navigator, err := f.getNavigator(ctx, p, NavigatorCapabilitySoftDelete)
@@ -299,7 +301,7 @@ func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 		}
 
 		// Get target file
-		target, err := f.getExpectedFile(ctx, navigator, p)
+		target, err := f.getExpectedFile(readCtx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get target file: %w", err))
 			continue
@@ -367,27 +369,30 @@ func (f *DBFS) SoftDelete(ctx context.Context, path ...*fs.URI) error {
 
 // moveToTrash moves the targets to the trash of their owner, in the transaction of fc.
 func moveToTrash(ctx context.Context, fc inventory.FileClient, targets []*File) error {
-	for _, target := range targets {
-		modifiedAt, err := keptModifiedAt(ctx, fc, target.Model)
-		if err != nil {
-			return serializer.NewError(serializer.CodeDBError, "failed to read file date", err)
-		}
+	modifiedAt, err := keptModifiedAt(ctx, fc, targets)
+	if err != nil {
+		return serializer.NewError(serializer.CodeDBError, "failed to read file date", err)
+	}
 
+	metadata := make(map[int]map[string]string, len(targets))
+	for _, target := range targets {
 		// Perform soft-delete
 		if err := fc.SoftDelete(ctx, target.Model); err != nil {
 			return serializer.NewError(serializer.CodeDBError, "failed to soft-delete file", err)
 		}
 
-		// Save restore uri into metadata
-		if err := fc.UpsertMetadata(ctx, target.Model, map[string]string{
+		metadata[target.ID()] = map[string]string{
 			MetadataRestoreUri: target.Uri(true).String(),
 			MetadataExpectedCollectTime: strconv.FormatInt(
 				time.Now().Add(time.Duration(target.Owner().Edges.Group.Settings.TrashRetention)*time.Second).Unix(),
 				10),
-			MetadataRestoreModifiedAt: modifiedAt,
-		}, nil); err != nil {
-			return serializer.NewError(serializer.CodeDBError, "failed to update metadata", err)
+			MetadataRestoreModifiedAt: modifiedAt[target.ID()],
 		}
+	}
+
+	// Save restore uri into metadata
+	if err := fc.UpsertMetadataOfFiles(ctx, metadata, nil); err != nil {
+		return serializer.NewError(serializer.CodeDBError, "failed to update metadata", err)
 	}
 	return nil
 }
@@ -412,6 +417,7 @@ func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([
 	// Fylvo: for the real name of files in the trash, see activityEntry.
 	ctx = context.WithValue(ctx, inventory.LoadFileMetadata{}, true)
 
+	readCtx := f.readTogether(ctx, path)
 	for _, p := range path {
 		// Get navigator
 		navigator, err := f.getNavigator(ctx, p, NavigatorCapabilityDeleteFile, NavigatorCapabilityLockFile)
@@ -421,7 +427,7 @@ func (f *DBFS) Delete(ctx context.Context, path []*fs.URI, opts ...fs.Option) ([
 		}
 
 		// Get target file
-		target, err := f.getExpectedFile(ctx, navigator, p)
+		target, err := f.getExpectedFile(readCtx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get target file: %w", err))
 			continue
@@ -583,6 +589,7 @@ func (f *DBFS) Restore(ctx context.Context, path ...*fs.URI) error {
 	targets := make([]*File, 0, len(path))
 	ctx = context.WithValue(ctx, inventory.LoadFilePublicMetadata{}, true)
 
+	readCtx := f.readTogether(ctx, path)
 	for _, p := range path {
 		// Get navigator
 		navigator, err := f.getNavigator(ctx, p, NavigatorCapabilityRestore)
@@ -592,7 +599,7 @@ func (f *DBFS) Restore(ctx context.Context, path ...*fs.URI) error {
 		}
 
 		// Get target file
-		target, err := f.getExpectedFile(ctx, navigator, p)
+		target, err := f.getExpectedFile(readCtx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get file: %w", err))
 			continue
@@ -605,26 +612,55 @@ func (f *DBFS) Restore(ctx context.Context, path ...*fs.URI) error {
 		return ae.Aggregate()
 	}
 
-	allTrashUriStr := lo.FilterMap(targets, func(t *File, key int) ([]*fs.URI, bool) {
-		if restoreUri, ok := t.Metadata()[MetadataRestoreUri]; ok {
-			srcUrl, err := fs.NewUriFromString(restoreUri)
-			if err != nil {
-				ae.Add(t.Uri(false).String(), fs.ErrNotSupportedAction.WithError(fmt.Errorf("invalid restore uri: %w", err)))
-				return nil, false
-			}
-
-			return []*fs.URI{t.Uri(false), srcUrl.DirUri()}, true
+	// Fylvo: the files of one original folder go back together. A folder is moved on its own, and what
+	// comes after it is not moved before it: it can be the place where they go.
+	type group struct {
+		files []*fs.URI
+		dst   *fs.URI
+	}
+	groups := make([]*group, 0)
+	open := make(map[string]*group)
+	for _, t := range targets {
+		restoreUri, ok := t.Metadata()[MetadataRestoreUri]
+		if !ok {
+			ae.Add(t.Uri(false).String(), fs.ErrNotSupportedAction.WithError(fmt.Errorf("cannot restore file without required metadata mark")))
+			continue
+		}
+		srcUrl, err := fs.NewUriFromString(restoreUri)
+		if err != nil {
+			ae.Add(t.Uri(false).String(), fs.ErrNotSupportedAction.WithError(fmt.Errorf("invalid restore uri: %w", err)))
+			continue
 		}
 
-		ae.Add(t.Uri(false).String(), fs.ErrNotSupportedAction.WithError(fmt.Errorf("cannot restore file without required metadata mark")))
-		return nil, false
-	})
+		dst := srcUrl.DirUri()
+		if t.Type() == types.FileTypeFolder {
+			groups = append(groups, &group{[]*fs.URI{t.Uri(false)}, dst})
+			clear(open)
+			continue
+		}
+		g := open[dst.String()]
+		if g == nil {
+			g = &group{dst: dst}
+			open[dst.String()] = g
+			groups = append(groups, g)
+		}
+		g.files = append(g.files, t.Uri(false))
+	}
 
-	// Copy each file to its original location
-	for _, uris := range allTrashUriStr {
-		if _, err := f.MoveOrCopy(ctx, []*fs.URI{uris[0]}, uris[1], false); err != nil {
-			if !ae.Merge(err) {
-				ae.Add(uris[0].String(), err)
+	// Move the files to their original location. When a group fails as a whole, nothing of it was moved:
+	// then one by one, so that a name that is taken only holds up its file.
+	for _, g := range groups {
+		_, err := f.MoveOrCopy(ctx, g.files, g.dst, false)
+		if err == nil || ae.Merge(err) {
+			continue
+		}
+		if len(g.files) == 1 {
+			ae.Add(g.files[0].String(), err)
+			continue
+		}
+		for _, file := range g.files {
+			if _, err := f.MoveOrCopy(ctx, []*fs.URI{file}, g.dst, false); err != nil && !ae.Merge(err) {
+				ae.Add(file.String(), err)
 			}
 		}
 	}
@@ -670,6 +706,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 	ctx = context.WithValue(ctx, inventory.LoadFileEntity{}, true)
 	ctx = context.WithValue(ctx, inventory.LoadFileMetadata{}, true)
 
+	readCtx := f.readTogether(ctx, path)
 	for _, p := range path {
 		// Get navigator
 		navigator, err := f.getNavigator(ctx, p, NavigatorCapabilityLockFile)
@@ -685,7 +722,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 		}
 
 		// Get target file
-		target, err := f.getExpectedFile(ctx, navigator, p)
+		target, err := f.getExpectedFile(readCtx, navigator, p)
 		if err != nil {
 			ae.Add(p.String(), fmt.Errorf("failed to get file: %w", err))
 			continue

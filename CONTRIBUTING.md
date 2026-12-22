@@ -71,6 +71,17 @@ cd frontend && node scripts/compare.mjs ../../fylvo-old/release/fylvo-linux-amd6
 `frontend/scripts/perf.mjs` measures one server: sizes of the first load, scrolling and memory with
 thousands of files.
 
+`scripts/bench` does the same for an account with 100 000 files, on generated data: `server.mjs` measures
+the answers of an old and a new server program, `web.mjs` the web app in headless Chromium,
+`same.mjs` sends both the same requests and compares every answer, and `update.mjs` updates a server and goes
+back to the older one on the same data.
+
+```bash
+go build -o seed ./scripts/bench/seed
+node scripts/bench/server.mjs --old <old program> --new <new program> --seed ./seed --only search
+node scripts/bench/same.mjs --old <old program> --new <new program> --seed ./seed --files 20000
+```
+
 ## Security scan
 
 Once a week the CI looks for known security problems in the dependencies. The result is in the

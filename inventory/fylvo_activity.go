@@ -3,10 +3,11 @@ package inventory
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
-	entsqlschema "entgo.io/ent/dialect/sql/schema"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/activity"
 	entmigrate "github.com/cloudreve/Cloudreve/v4/ent/migrate"
@@ -112,19 +113,50 @@ func (c *activityClient) List(ctx context.Context, args *ListActivityArgs) (*Lis
 	if args.UserID > 0 {
 		where = append(where, activity.UserID(args.UserID))
 	}
-	if args.Account > 0 {
-		where = append(where, activity.Or(activity.UserID(args.Account), activity.OwnerID(args.Account)))
-	}
+	newestFirst := activity.ByID(sql.OrderDesc())
 	if len(args.Types) > 0 {
 		where = append(where, activity.TypeIn(args.Types...))
+		if args.OwnerID > 0 && slices.Min(args.Types) >= firstAccountType {
+			// Says nothing new, for the index of these types. SQLite only takes it when the entries cannot
+			// come in the right order from the index of the owner, which has all that happened to the files.
+			where = append(where, func(s *sql.Selector) { s.Where(sql.ExprP(aboutAccount)) })
+			newestFirst = func(s *sql.Selector) {
+				if s.Dialect() == dialect.SQLite {
+					s.OrderExpr(sql.Raw("+" + s.C(activity.FieldID) + " DESC"))
+				} else {
+					s.OrderBy(sql.Desc(s.C(activity.FieldID)))
+				}
+			}
+		}
 	}
 	if args.Before > 0 {
 		where = append(where, activity.IDLT(args.Before))
 	}
 
+	if args.Account > 0 {
+		// The newest by the account and the newest about it. Asked for both at once, the database reads all
+		// entries of the account to sort them. An entry that comes in between the two is left for later, so
+		// that none is passed over.
+		last, err := c.client.Activity.Query().Order(activity.ByID(sql.OrderDesc())).FirstID(ctx)
+		if err != nil && !ent.IsNotFound(err) {
+			return nil, fmt.Errorf("failed to list activity: %w", err)
+		}
+		where = append(where, activity.IDLTE(last))
+		var ids []int
+		for _, side := range []predicate.Activity{activity.UserID(args.Account), activity.OwnerID(args.Account)} {
+			found, err := c.client.Activity.Query().Where(side).Where(where...).
+				Order(activity.ByID(sql.OrderDesc())).Limit(pageSize + 1).IDs(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("failed to list activity: %w", err)
+			}
+			ids = append(ids, found...)
+		}
+		where = []predicate.Activity{activity.IDIn(ids...)}
+	}
+
 	entries, err := c.client.Activity.Query().
 		Where(where...).
-		Order(activity.ByID(sql.OrderDesc())).
+		Order(newestFirst).
 		Limit(pageSize + 1).
 		All(ctx)
 	if err != nil {
@@ -173,7 +205,7 @@ func (c *activityClient) DeleteBefore(ctx context.Context, t time.Time, limit in
 // It runs on every start, because the schema migration only runs when the database version
 // changes and Fylvo keeps the version of Cloudreve. Only this one table is touched.
 func ensureActivityLog(l logging.Logger, client *ent.Client, ctx context.Context) error {
-	if err := entmigrate.Create(ctx, client.Schema, []*entsqlschema.Table{entmigrate.ActivitiesTable}); err != nil {
+	if err := ensureTable(ctx, client, entmigrate.ActivitiesTable); err != nil {
 		return fmt.Errorf("failed to create activity table: %w", err)
 	}
 

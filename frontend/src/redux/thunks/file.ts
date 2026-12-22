@@ -53,12 +53,11 @@ import {
   ContextMenuTypes,
   fileUpdated,
   removeSelected,
-  removeThumbCache,
   setContextMenu,
   setFileList,
   setSelected,
-  setThumbCache,
 } from "../fileManagerSlice.ts";
+import { forgetThumbs, knownThumb, rememberThumb } from "../thumbCache.ts";
 import {
   CreateNewDialogType,
   setExtractArchiveDialog,
@@ -195,8 +194,8 @@ const connectedThumbLoads = new Map<string, Promise<string | null>>();
 // day), null when it has none, undefined when it must be asked for. A row that appears again (while
 // scrolling) shows it at once.
 export function cachedFileThumb(index: number, file: FileResponse): AppThunk<string | null | undefined> {
-  return (_dispatch, getState) => {
-    const cache = getState().fileManager[index].tree[file.path]?.thumb;
+  return () => {
+    const cache = knownThumb(index, file);
     if (cache && cache.entity == file.primary_entity) {
       if (!cache.expires || dayjs(cache.expires).isAfter(dayjs())) {
         return cache.failed ? null : cache.src;
@@ -273,7 +272,7 @@ function loadThumb(index: number, file: FileResponse): AppThunk<Promise<string |
       if (outdated()) {
         return null;
       }
-      dispatch(setThumbCache({ index, value: [file.path, thumb, file.primary_entity] }));
+      rememberThumb(index, file.path, { src: thumb.url, expires: thumb.expires, entity: file.primary_entity });
       return thumb.url;
     } catch (e) {
       if (e === dropped || outdated()) {
@@ -294,17 +293,12 @@ function loadThumb(index: number, file: FileResponse): AppThunk<Promise<string |
       // that comes late must not bring back an older one). A connected storage that has no
       // preview for this version (40077) is not asked again for it.
       const none = connected && e instanceof AppError && e.code == ConnectedCode.NoPreview;
-      dispatch(
-        setThumbCache({
-          index,
-          value: [
-            file.path,
-            { url: "", expires: none ? "" : dayjs().add(1, "minute").toISOString() },
-            file.primary_entity,
-            true,
-          ],
-        }),
-      );
+      rememberThumb(index, file.path, {
+        src: "",
+        expires: none ? "" : dayjs().add(1, "minute").toISOString(),
+        entity: file.primary_entity,
+        failed: true,
+      });
       console.warn("Failed to load thumb", e);
       return null;
     }
@@ -1246,11 +1240,9 @@ export function resetThumbnails(files: FileResponse[]): AppThunk {
         ]),
       );
 
-      dispatch(
-        removeThumbCache({
-          index: FileManagerIndex.main,
-          value: targetFiles.map((file) => file.path),
-        }),
+      forgetThumbs(
+        FileManagerIndex.main,
+        targetFiles.map((file) => file.path),
       );
       // refresh file list
       dispatch(refreshFileList(FileManagerIndex.main));

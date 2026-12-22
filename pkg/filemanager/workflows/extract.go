@@ -459,8 +459,7 @@ func (m *ExtractArchiveTask) Cleanup(ctx context.Context) error {
 	storeState(m.DBTask, m.state)
 
 	if m.state.TempPath != "" {
-		time.Sleep(time.Duration(1) * time.Second)
-		return os.RemoveAll(m.state.TempPath)
+		return removeTempFolder(m.state.TempPath)
 	}
 
 	return nil
