@@ -14,3 +14,34 @@ export function withEntries<T>(map: { [key: string]: T }, entries: Map<string, T
   entries.forEach((value, key) => (next[key] = freeze(value, true)));
   return Object.freeze(next);
 }
+
+// Freezes a map that was made as a plain copy and changed.
+export function frozenMap<T>(map: { [key: string]: T }): { [key: string]: T } {
+  return freeze(map, true);
+}
+
+// Finds the first row with an address, in a list whose rows are changed meanwhile. For many lookups it
+// remembers where each address is, unless two rows have the same one.
+export function rowFinder(rows: readonly { path: string }[], lookups: number) {
+  let places: Map<string, number> | undefined;
+  if (lookups > 10) {
+    places = new Map(rows.map((row, i) => [row.path, i]));
+    if (places.size < rows.length) {
+      places = undefined;
+    }
+  }
+  return {
+    find: (path: string) => (places ? places.get(path) ?? -1 : rows.findIndex((row) => row.path == path)),
+    moved: (row: number, from: string, to: string) => {
+      if (!places || from == to) {
+        return;
+      }
+      if (places.has(to)) {
+        places = undefined;
+      } else {
+        places.delete(from);
+        places.set(to, row);
+      }
+    },
+  };
+}

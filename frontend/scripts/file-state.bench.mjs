@@ -41,13 +41,18 @@ function measure(which, m) {
       }
     }
   });
-  time("100 files get a tag", () => {
-    const value = Array.from({ length: 100 }, (_, i) => ({
-      oldPath: file(count - 1 - i).path,
-      file: file(count - 1 - i, { metadata: { "tag:a": "" } }),
-      includeMetadata: true,
-    }));
-    send(m.fileUpdated({ index: 0, value }));
+  const tagged = (n) => Array.from({ length: n }, (_, i) => file(count - 1 - i, { metadata: { "tag:a": "" } }));
+  for (const n of [100, 1000]) {
+    send(m.setSelected({ index: 0, value: tagged(n) }));
+    time(`${n} selected files get a tag`, () =>
+      send(
+        m.fileUpdated({ index: 0, value: tagged(n).map((f) => ({ oldPath: f.path, file: f, includeMetadata: true })) }),
+      ),
+    );
+  }
+  send(m.setSelected({ index: 0, value: pages.flatMap((page) => page.files) }));
+  time("10 files are taken out of a selection of all, one by one", () => {
+    for (let i = 0; i < 10; i++) send(m.removeSelected({ index: 0, value: file(i).path }));
   });
 }
 

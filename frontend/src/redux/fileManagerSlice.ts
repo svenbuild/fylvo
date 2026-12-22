@@ -6,7 +6,7 @@ import { ListViewColumnSetting } from "../component/FileManager/Explorer/ListVie
 import SessionManager, { UserSettings } from "../session";
 import { SearchParam } from "../util/uri.ts";
 import { folderEnterable } from "../api/connected.ts";
-import { appended, withEntries } from "./largeState.ts";
+import { appended, frozenMap, rowFinder, withEntries } from "./largeState.ts";
 
 export const ContextMenuTypes = {
   empty: "empty",
@@ -270,14 +270,17 @@ export const fileManagerSlice = createSlice({
       }
     },
     addSelected: (state, action: PayloadAction<FileManagerArgsBase<FileResponse[]>>) => {
-      const index = action.payload.index;
-      action.payload.value.forEach((file) => {
-        state[index].selected[file.path] = file;
-      });
+      const fm = state[action.payload.index];
+      fm.selected = withEntries(
+        original(fm.selected) ?? {},
+        new Map(action.payload.value.map((file) => [file.path, file])),
+      );
     },
     removeSelected: (state, action: PayloadAction<FileManagerArgsBase<string>>) => {
-      const index = action.payload.index;
-      delete state[index].selected[action.payload.value];
+      const fm = state[action.payload.index];
+      const selected = { ...original(fm.selected) };
+      delete selected[action.payload.value];
+      fm.selected = Object.freeze(selected);
     },
     clearSelected: (state, action: PayloadAction<FileManagerArgsBase<any>>) => {
       const index = action.payload.index;
@@ -389,18 +392,21 @@ export const fileManagerSlice = createSlice({
         >
       >,
     ) => {
+      const updates = action.payload.value;
       for (const fmIndex of [0, 1]) {
         const fm = state[fmIndex];
-        // Changed in a plain copy: in the draft of a long list each look would copy the rows it passes.
-        const rows = fm.list ? [...(original(fm.list.files) ?? [])] : [];
-        let changed = false;
-        action.payload.value.forEach((v) => {
-          const file = v.file;
-          const oldPath = v.oldPath;
+        // Changed in plain copies: thousands of files can change at once, and a draft of a large part of the
+        // state takes time for each entry that is looked at, and for all of them at the end.
+        const rows = [...((fm.list && original(fm.list.files)) ?? [])];
+        const { find, moved } = rowFinder(rows, updates.length);
+        const selected = { ...original(fm.selected) };
+        const targets = fm.contextMenuTargets && { ...original(fm.contextMenuTargets) };
+        const tree: { [key: string]: FmTreeItem | undefined } = { ...original(fm.tree) };
+        let [rowsChanged, selectedChanged, targetsChanged] = [false, false, false];
+
+        updates.forEach(({ file, oldPath, includeMetadata }) => {
           const pathChanged = oldPath != file.path;
-          let interestFields: {
-            [key: string]: any;
-          } = {
+          const interestFields: Partial<FileResponse> = {
             name: file.name,
             updated_at: file.updated_at,
             size: file.size,
@@ -409,61 +415,60 @@ export const fileManagerSlice = createSlice({
             path: file.path,
             shared: file.shared,
             primary_entity: file.primary_entity,
+            ...(includeMetadata && { metadata: file.metadata }),
           };
 
-          if (v.includeMetadata) {
-            interestFields = { ...interestFields, metadata: file.metadata };
-          }
-
-          const row = rows.findIndex((f) => f.path == oldPath);
+          const row = find(oldPath);
           if (row >= 0) {
             rows[row] = { ...rows[row], ...interestFields };
-            changed = true;
+            moved(row, oldPath, file.path);
+            rowsChanged = true;
           }
 
-          if (fm.selected[oldPath]) {
-            fm.selected[file.path] = {
-              ...fm.selected[oldPath],
-              ...interestFields,
-            };
-            fm.selected[file.path].path = file.path;
-            if (pathChanged) delete fm.selected[oldPath];
+          if (selected[oldPath]) {
+            selected[file.path] = { ...selected[oldPath], ...interestFields };
+            if (pathChanged) delete selected[oldPath];
+            selectedChanged = true;
           }
 
-          if (fm.contextMenuTargets?.[oldPath]) {
-            fm.contextMenuTargets[file.path] = {
-              ...fm.contextMenuTargets[oldPath],
-              ...interestFields,
-            };
-            fm.contextMenuTargets[file.path].path = file.path;
-            if (pathChanged) delete fm.contextMenuTargets[oldPath];
+          if (targets?.[oldPath]) {
+            targets[file.path] = { ...targets[oldPath], ...interestFields };
+            if (pathChanged) delete targets[oldPath];
+            targetsChanged = true;
           }
 
-          const treeCache = fm.tree[oldPath];
-          if (treeCache && treeCache.file) {
-            if (pathChanged) treeCache.children = [];
-            treeCache.file = {
-              ...treeCache.file,
-              ...interestFields,
-            };
-          }
-
-          fm.tree[file.path] = treeCache;
-          if (pathChanged) delete fm.tree[oldPath];
-
-          // change path from parent's child
+          const treeCache = tree[oldPath];
+          tree[file.path] = treeCache?.file
+            ? {
+                ...treeCache,
+                ...(pathChanged && { children: [] }),
+                file: { ...treeCache.file, ...interestFields },
+              }
+            : treeCache;
           if (pathChanged) {
+            delete tree[oldPath];
+            // change path from parent's child
             const parentPath = oldPath.substring(0, oldPath.lastIndexOf("/"));
-            if (parentPath && fm.tree[parentPath]) {
-              fm.tree[parentPath].children = state[fmIndex].tree[parentPath].children?.map((pa) =>
-                pa == oldPath ? file.path : pa,
-              );
+            const parent = parentPath ? tree[parentPath] : undefined;
+            if (parent) {
+              tree[parentPath] = {
+                ...parent,
+                children: parent.children?.map((pa) => (pa == oldPath ? file.path : pa)),
+              };
             }
           }
         });
-        if (fm.list && changed) {
+
+        if (fm.list && rowsChanged) {
           fm.list.files = appended([], rows);
         }
+        if (selectedChanged) {
+          fm.selected = frozenMap(selected);
+        }
+        if (targets && targetsChanged) {
+          fm.contextMenuTargets = frozenMap(targets);
+        }
+        fm.tree = frozenMap(tree) as { [key: string]: FmTreeItem };
       }
     },
   },
