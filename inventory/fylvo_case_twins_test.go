@@ -37,7 +37,7 @@ func TestCaseTwinsFindsWhatACompleteLookFinds(t *testing.T) {
 	// an unassigned end of the plane, one above it, and broken bytes.
 	parts := []string{"i", "I", "ı", "İ", "s", "S", "ſ", "ß", "ẞ", "k", "K", "\u212a", "ä", "Ä", "a\u0308", "ǆ", "ǅ", "Ǆ", "σ", "ς", "Σ",
 		"µ", "μ", "Μ", "a", "A", "z", "Z", "{", "[", "@", "_", "%", "\\", " ", ".", "1", "\U00010428", "\U00010400", "😀",
-		"\uffff", "\ufffd", "\xff", "\xfe", "\ue000", "\ud7ff", "\u00ff", "Ÿ"}
+		"\uffff", "\ufffd", "\x00", "\xff", "\xfe", "\ue000", "\ud7ff", "\u00ff", "Ÿ"}
 	random := rand.New(rand.NewSource(1))
 	names := map[string]bool{}
 	for len(names) < 3000 {

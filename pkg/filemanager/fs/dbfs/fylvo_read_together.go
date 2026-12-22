@@ -5,6 +5,7 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/ent"
+	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/samber/lo"
 )
@@ -41,6 +42,9 @@ func (r readFiles) take(parent *ent.File, name string) *ent.File {
 // for whatever reason, is looked up then as always, and so are errors. Only own files and the trash: a
 // share has checks of its own, such as its password, that count how often they are made.
 func (f *DBFS) readTogether(ctx context.Context, paths []*fs.URI) context.Context {
+	if inventory.IsAnonymousUser(f.user) {
+		return ctx // has no files, and is refused for each address
+	}
 	folders := make(map[string][]*fs.URI)
 	for _, path := range paths {
 		own := path.FileSystem() == constants.FileSystemMy || path.FileSystem() == constants.FileSystemTrash
@@ -79,7 +83,11 @@ func (f *DBFS) readTogether(ctx context.Context, paths []*fs.URI) context.Contex
 				break
 			}
 			for _, model := range models {
-				read[readKey{model.FileChildren, model.Name}] = model
+				key := readKey{model.FileChildren, model.Name}
+				if _, twice := read[key]; twice {
+					model = nil // possible in the trash of old data: which one is meant is decided as always
+				}
+				read[key] = model
 			}
 		}
 	}

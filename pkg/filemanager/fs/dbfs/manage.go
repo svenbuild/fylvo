@@ -611,35 +611,54 @@ func (f *DBFS) Restore(ctx context.Context, path ...*fs.URI) error {
 		return ae.Aggregate()
 	}
 
-	allTrashUriStr := lo.FilterMap(targets, func(t *File, key int) ([]*fs.URI, bool) {
-		if restoreUri, ok := t.Metadata()[MetadataRestoreUri]; ok {
-			srcUrl, err := fs.NewUriFromString(restoreUri)
-			if err != nil {
-				ae.Add(t.Uri(false).String(), fs.ErrNotSupportedAction.WithError(fmt.Errorf("invalid restore uri: %w", err)))
-				return nil, false
-			}
-
-			return []*fs.URI{t.Uri(false), srcUrl.DirUri()}, true
+	// Fylvo: the files of one original folder go back together. A folder is moved on its own, and what
+	// comes after it is not moved before it: it can be the place where they go.
+	type group struct {
+		files []*fs.URI
+		dst   *fs.URI
+	}
+	groups := make([]*group, 0)
+	open := make(map[string]*group)
+	for _, t := range targets {
+		restoreUri, ok := t.Metadata()[MetadataRestoreUri]
+		if !ok {
+			ae.Add(t.Uri(false).String(), fs.ErrNotSupportedAction.WithError(fmt.Errorf("cannot restore file without required metadata mark")))
+			continue
+		}
+		srcUrl, err := fs.NewUriFromString(restoreUri)
+		if err != nil {
+			ae.Add(t.Uri(false).String(), fs.ErrNotSupportedAction.WithError(fmt.Errorf("invalid restore uri: %w", err)))
+			continue
 		}
 
-		ae.Add(t.Uri(false).String(), fs.ErrNotSupportedAction.WithError(fmt.Errorf("cannot restore file without required metadata mark")))
-		return nil, false
-	})
+		dst := srcUrl.DirUri()
+		if t.Type() == types.FileTypeFolder {
+			groups = append(groups, &group{[]*fs.URI{t.Uri(false)}, dst})
+			clear(open)
+			continue
+		}
+		g := open[dst.String()]
+		if g == nil {
+			g = &group{dst: dst}
+			open[dst.String()] = g
+			groups = append(groups, g)
+		}
+		g.files = append(g.files, t.Uri(false))
+	}
 
-	// Move each file to its original location. Fylvo: those of one folder together. When that fails as
-	// a whole, nothing was moved: then one by one, so that a name that is taken only holds up its file.
-	for _, group := range lo.PartitionBy(allTrashUriStr, func(uris []*fs.URI) string { return uris[1].String() }) {
-		files := lo.Map(group, func(uris []*fs.URI, _ int) *fs.URI { return uris[0] })
-		_, err := f.MoveOrCopy(ctx, files, group[0][1], false)
+	// Move the files to their original location. When a group fails as a whole, nothing of it was moved:
+	// then one by one, so that a name that is taken only holds up its file.
+	for _, g := range groups {
+		_, err := f.MoveOrCopy(ctx, g.files, g.dst, false)
 		if err == nil || ae.Merge(err) {
 			continue
 		}
-		if len(files) == 1 {
-			ae.Add(files[0].String(), err)
+		if len(g.files) == 1 {
+			ae.Add(g.files[0].String(), err)
 			continue
 		}
-		for _, file := range files {
-			if _, err := f.MoveOrCopy(ctx, []*fs.URI{file}, group[0][1], false); err != nil && !ae.Merge(err) {
+		for _, file := range g.files {
+			if _, err := f.MoveOrCopy(ctx, []*fs.URI{file}, g.dst, false); err != nil && !ae.Merge(err) {
 				ae.Add(file.String(), err)
 			}
 		}

@@ -166,3 +166,40 @@ func TestMetadataOfManyFiles(t *testing.T) {
 		patch(fs.MetadataPatch{Key: "tag:a", Remove: true}, fs.MetadataPatch{Key: "tag:b", Value: "3"}, fs.MetadataPatch{Key: "tag:c"}))
 	require.Equal(t, want(map[string]string{"tag:b": "3 true"}), patch(fs.MetadataPatch{Key: "tag:c", Remove: true}))
 }
+
+// Fylvo: a restored folder is there for the files after it, and not yet for those before it.
+func TestRestoreKeepsTheOrderAroundFolders(t *testing.T) {
+	e := newSharedFolderEnv(t)
+	owner := e.as(e.owner)
+	at := func(names ...string) *fs.URI { return e.uri("cloudreve://my").Join(names...) }
+	e.mkdir(owner, at("A").String())
+	ids := map[string]int{}
+	for _, names := range [][]string{{"p"}, {"A", "x"}, {"A", "y"}, {"A", "z"}, {"q"}} {
+		e.upload(owner, at(names...).String(), 1)
+		ids[names[len(names)-1]] = e.id(at(names...).String())
+	}
+	ids["A"] = e.id(at("A").String())
+	for _, names := range [][]string{{"p"}, {"A", "x"}, {"A", "y"}, {"A", "z"}, {"q"}, {"A"}} {
+		require.NoError(t, e.as(e.owner).SoftDelete(e.ctx, at(names...)))
+	}
+	trash := func(name string) *fs.URI { return newTrashUri(e.client.File.GetX(e.ctx, ids[name]).Name) }
+	x := trash("x")
+	err := e.as(e.owner).Restore(e.ctx, trash("p"), x, trash("A"), trash("y"), trash("q"), trash("z"))
+	require.Equal(t, []string{x.String()}, refused(t, err))
+	for name, id := range ids {
+		require.Equal(t, name == "x", e.client.File.GetX(e.ctx, id).FileChildren == 0, name)
+	}
+}
+
+// Fylvo: two entries of the trash with one name (left over when a folder was removed) are looked up as always.
+func TestABatchDoesNotChooseBetweenTwoOfOneName(t *testing.T) {
+	e := newSharedFolderEnv(t)
+	add := func(name string) int {
+		return e.client.File.Create().SetName(name).SetOwnerID(e.owner.ID).SetType(int(types.FileTypeFile)).SaveX(e.ctx).ID
+	}
+	first, second, other := add("a.txt"), add("a.txt"), add("b.txt")
+	_, _, err := e.as(e.owner).Delete(e.ctx, []*fs.URI{newTrashUri("a.txt"), newTrashUri("b.txt")})
+	require.NoError(t, err)
+	require.False(t, e.client.File.Query().Where(file.IDIn(first, other)).ExistX(e.ctx))
+	require.True(t, e.client.File.Query().Where(file.ID(second)).ExistX(e.ctx))
+}

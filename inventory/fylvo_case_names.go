@@ -90,10 +90,11 @@ type twinRange struct{ from, to string }
 // letters (NOCASE), besides the names that are equal in it. Such a twin has, at some place, a
 // character that this index tells apart from the one of name: `Ä` for `ä`, `ı` for `i`. Up to the
 // first of them it is equal, so for each place and character it is one range. ok is false for a name
-// that is not valid text, whose broken bytes FoldName takes for one character.
+// that is not valid text, whose broken bytes FoldName takes for one character, and for one with a zero
+// byte, where NOCASE stops to compare.
 func caseTwinRanges(name string) (ranges []twinRange, ok bool) {
 	for i, r := range name {
-		if r == utf8.RuneError {
+		if r == utf8.RuneError || r == 0 {
 			return nil, false
 		}
 		if r > 0xFFFF {

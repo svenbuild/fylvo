@@ -692,9 +692,16 @@ func (f *fileClient) Copy(ctx context.Context, args *CopyParameter) (map[int][]*
 	newDstMap := make(map[int][]*ent.File, len(files))
 	newIDs := make([]int, 0, len(files))
 	// Fylvo: many files with one statement. One by one, a folder of 10'000 files took seconds.
-	for start := 0; start < len(files); start += copyStep {
-		sources := files[start:min(start+copyStep, len(files))]
-		newFiles, err := f.client.File.CreateBulk(copyFileStm[start : start+len(sources)]...).Save(ctx)
+	for start, end := 0, 0; start < len(files); start = end {
+		links := 0
+		for end = start; end < len(files); end++ {
+			links += len(files[end].Edges.Entities)
+			if end > start && (!f.sqlite || end-start == copyStep || links > pageSize/2) {
+				break
+			}
+		}
+		sources := files[start:end]
+		newFiles, err := f.client.File.CreateBulk(copyFileStm[start:end]...).Save(ctx)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to copy file: %w", err)
 		}
@@ -748,7 +755,8 @@ func (f *fileClient) Copy(ctx context.Context, args *CopyParameter) (map[int][]*
 	return newDstMap, map[int]int64{dstMap[files[0].FileChildren][0].OwnerID: sizeDiff}, nil
 }
 
-// copyStep is how many files one statement creates (Fylvo).
+// copyStep is how many files one statement creates (Fylvo). Fewer when they have many versions: each takes
+// two parameters. Only with SQLite: MySQL does not tell the ids of several new rows.
 const copyStep = 500
 
 func (f *fileClient) UpdateModifiedAt(ctx context.Context, file *ent.File, modifiedAt time.Time) error {
