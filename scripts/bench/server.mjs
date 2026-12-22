@@ -20,7 +20,7 @@ const stored = async () =>
 const cleanedUp = async (expected) => {
   while ((await stored()) > expected) await new Promise((r) => setTimeout(r, 20));
 };
-const firstOf = async (folder, n) => (await list(uri(folder))).files.slice(0, n).map((f) => f.path);
+const firstOf = async (folder, n) => (await list(uri(folder), { page_size: n })).files.map((f) => f.path);
 
 // [name, how often per round, action(i, state), before(i, state)]: only the action is timed.
 const steps = [
@@ -143,26 +143,31 @@ const steps = [
       }),
   ],
   [
-    "move 100 files among 20 000 entries",
-    2,
-    (i, s) => api("POST", "/file/move", { uris: s.files, dst: uri("Large") }),
-    async (i, s) => (s.files = await firstOf("Photos/2022-0" + (i + 1), 100)),
-  ],
-  [
-    "copy a folder with 312 photos",
-    2,
-    (i) =>
-      api("POST", "/file/move", {
-        uris: [uri("Photos/2023-0" + (i + 1))],
-        dst: uri("Large"),
-        copy: true,
-      }),
-  ],
-  [
-    "put 100 files into the trash",
-    2,
+    "put 1 000 files into the trash",
+    1,
     (i, s) => api("DELETE", "/file", { uris: s.files }),
-    async (i, s) => (s.files = await firstOf("Photos/2022-0" + (i + 3), 100)),
+    async (i, s) => (s.files = await firstOf("Camera", 1000)),
+  ],
+  [
+    "restore 1 000 files from the trash",
+    1,
+    (i, s) => api("POST", "/file/restore", { uris: s.files }),
+    async (i, s) => {
+      const { files } = await list("cloudreve://trash", { page_size: 2000 });
+      s.files = files.filter((f) => f.metadata["sys:restore_uri"].includes("/Camera/")).map((f) => f.path);
+      if (s.files.length != 1000) throw new Error(`${s.files.length} files in the trash`);
+    },
+  ],
+  [
+    "move 1 000 files among 20 000 entries",
+    1,
+    (i, s) => api("POST", "/file/move", { uris: s.files, dst: uri("Large") }),
+    async (i, s) => (s.files = await firstOf("Camera", 1000)),
+  ],
+  [
+    "copy a folder with 9 000 photos",
+    1,
+    () => api("POST", "/file/move", { uris: [uri("Camera")], dst: uri("Large"), copy: true }),
   ],
   [
     "delete 100 files for good, answer",
