@@ -1114,7 +1114,9 @@ func (f *fileClient) GetChildFiles(ctx context.Context, args *ListFileParameters
 func (f *fileClient) Root(ctx context.Context, user *ent.User) (*ent.File, error) {
 	return f.client.User.
 		QueryFiles(user).
-		Where(file.Not(file.HasParent())).
+		// Fylvo: IS NULL finds it by the index on parent and name. Not(HasParent()) means the same, but
+		// is NOT (... IS NOT NULL), for which SQLite reads the files one after the other.
+		Where(file.FileChildrenIsNil()).
 		Where(file.Name(RootFolderName)).
 		First(ctx)
 }

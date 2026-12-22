@@ -31,6 +31,9 @@ func (f *fileClient) searchQuery(q *ent.FileQuery, args *SearchFileParameters, p
 	}
 
 	if len(args.Name) > 0 {
+		// Fylvo: true for every name, but SQLite then takes an index that has the names, and compares
+		// them there. With another index it reads the row of each file only to compare its name.
+		q = q.Where(file.NameGTE(""))
 		namePredicates := lo.Map(args.Name, func(item string, index int) predicate.File {
 			// If start and ends with quotes, treat as exact match
 			if strings.HasPrefix(item, "\"") && strings.HasSuffix(item, "\"") {
@@ -75,6 +78,9 @@ func (f *fileClient) searchQuery(q *ent.FileQuery, args *SearchFileParameters, p
 			}
 
 			nameEq := metadata.And(metadata.IsPublic(true), metadata.NameEQ(item.Key))
+			if strings.HasPrefix(item.Key, tagPrefix) {
+				nameEq = metadata.And(nameEq, IsTag()) // Fylvo: says nothing new, for the index of the tags
+			}
 			if item.Value == "" {
 				return nameEq
 			} else {
@@ -129,7 +135,7 @@ func (f *fileClient) childFileQuery(ownerID int, isSymbolic bool, root ...*ent.F
 		if isSymbolic {
 			predicates = append(predicates, file.And(file.IsSymbolic(true), file.FileChildrenNotNil()))
 		} else {
-			predicates = append(predicates, file.Not(file.HasParent()))
+			predicates = append(predicates, file.FileChildrenIsNil()) // Fylvo: by the index, see Root
 		}
 
 		rawQuery = f.client.File.Query().Where(
