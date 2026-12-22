@@ -1,16 +1,20 @@
 package middleware
 
 import (
+	"bytes"
 	stdgzip "compress/gzip"
+	"fmt"
 	"io"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
+	kgzip "github.com/klauspost/compress/gzip"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,6 +34,10 @@ func TestGzipAnswersAsBefore(t *testing.T) {
 		"nothing":      func(c *gin.Context) {},
 		"no content":   func(c *gin.Context) { c.Status(204) },
 		"not modified": func(c *gin.Context) { c.Header("Etag", `"x"`); c.Writer.WriteHeader(304) },
+		"header now":   func(c *gin.Context) { c.Status(201); c.Writer.WriteHeaderNow() },
+		"flush first":  func(c *gin.Context) { c.Status(207); c.Writer.Flush(); _, _ = c.Writer.WriteString(text) },
+		"flushed 404":  func(c *gin.Context) { c.Status(404); c.Writer.Flush() },
+		"empty write":  func(c *gin.Context) { _, _ = c.Writer.Write(nil) },
 		"empty 201":    func(c *gin.Context) { c.Status(201) },
 		"redirect":     func(c *gin.Context) { c.Redirect(302, "/other") },
 		"error":        func(c *gin.Context) { c.Header("Etag", `"x"`); c.String(404, text) },
@@ -112,4 +120,48 @@ func TestGzipAnswersAsBefore(t *testing.T) {
 		}
 	}
 	require.NotZero(t, packed)
+}
+
+// Packed at least as small as before where it matters, and nothing gets lost with either packer.
+func TestGzipSizes(t *testing.T) {
+	noise := make([]byte, 1<<20)
+	rand.New(rand.NewSource(1)).Read(noise)
+	table, r := strings.Builder{}, rand.New(rand.NewSource(2))
+	for i := range 40_000 {
+		fmt.Fprintf(&table, "%d,%.3f,%s,2026-%02d-%02d\n", i, r.NormFloat64()*5+20, []string{"ok", "warn", "error"}[r.Intn(3)], r.Intn(12)+1, r.Intn(28)+1)
+	}
+	source, err := os.ReadFile("fylvo_craft.go")
+	require.NoError(t, err)
+
+	pack := func(w io.WriteCloser, out *bytes.Buffer, data []byte) int {
+		_, err := w.Write(data)
+		require.NoError(t, err)
+		require.NoError(t, w.Close())
+		reader, err := stdgzip.NewReader(bytes.NewReader(out.Bytes()))
+		require.NoError(t, err)
+		unpacked, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		require.True(t, bytes.Equal(data, unpacked))
+		return out.Len()
+	}
+	for name, c := range map[string]struct {
+		data    []byte
+		packers *gzipPackers
+	}{
+		"packed already":             {noise, gzipQuick},
+		"table":                      {[]byte(table.String()), gzipWell},
+		"source":                     {source, gzipWell},
+		"short":                      {noise[:100], gzipWell},
+		"text before what is packed": {append([]byte(table.String())[:64<<10], noise...), gzipWell},
+	} {
+		packers := packersFor(c.data[:min(len(c.data), 32<<10)])
+		require.Same(t, c.packers, packers, name)
+		var before, now bytes.Buffer
+		old, err := stdgzip.NewWriterLevel(&before, stdgzip.DefaultCompression)
+		require.NoError(t, err)
+		packer, err := kgzip.NewWriterLevel(&now, packers.level)
+		require.NoError(t, err)
+		sizeBefore, sizeNow := pack(old, &before, c.data), pack(packer, &now, c.data)
+		require.LessOrEqual(t, float64(sizeNow), 1.02*float64(sizeBefore), "%s: %d, was %d", name, sizeNow, sizeBefore)
+	}
 }

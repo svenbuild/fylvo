@@ -90,9 +90,13 @@ class Server:
             raise RuntimeError(f"{method} {path}: {res}")
         return res.get("data")
 
-    def exchange(self, method, path, headers=(), body=None):
-        """One request over a plain socket. Returns the status, the headers and the bytes of the body as sent."""
-        s = socket.create_connection(("127.0.0.1", self.port))
+    def exchange(self, method, path, headers=(), body=None, rate=None):
+        """One request over a plain socket. Returns the status, the headers and the bytes of the body as sent.
+        With a rate the answer is taken no faster than that many bytes per second."""
+        s = socket.socket()
+        if rate:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32768)
+        s.connect(("127.0.0.1", self.port))
         head = f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nConnection: close\r\n"
         head += "".join(f"{k}: {v}\r\n" for k, v in headers)
         if body is not None:
@@ -100,7 +104,7 @@ class Server:
         s.sendall(head.encode() + b"\r\n")
         if body is not None:
             s.sendall(body)
-        buffer, got, first = bytearray(MIB), 0, b""
+        buffer, got, first, start = bytearray(16384 if rate else MIB), 0, b"", time.perf_counter()
         while b"\r\n\r\n" not in first:
             part = s.recv(65536)
             if not part:
@@ -110,9 +114,11 @@ class Server:
         got = len(rest)
         while n := s.recv_into(buffer):
             got += n
+            if rate and (early := start + got / rate - time.perf_counter()) > 0:
+                time.sleep(early)
         s.close()
         lines = head.decode().split("\r\n")
-        return int(lines[0].split()[1]), dict(l.lower().split(": ", 1) for l in lines[1:] if ": " in l), got
+        return int(lines[0].split()[1]), {l.split(": ", 1)[0].lower(): l.split(": ", 1)[1] for l in lines[1:] if ": " in l}, got
 
 
 def uri(path=""):
@@ -125,6 +131,15 @@ def text(rng, size):
     line = lambda: f"{rng.randint(10**9, 2 * 10**9)} {' '.join(rng.choices(words, k=12))}\n"
     block = "".join(line() for _ in range(20000)).encode()
     return (block * (size // len(block) + 1))[:size]
+
+
+def table(rng, size):
+    """A CSV file with numbers and dates."""
+    rows = []
+    while len(rows) * 30 < size:
+        rows.append(f"{len(rows)},{rng.gauss(20, 5):.3f},{rng.choice(['ok', 'warn', 'error'])},"
+                    f"2026-{rng.randint(1, 12):02}-{rng.randint(1, 28):02},{rng.randint(0, 10**6)}\n")
+    return "".join(rows).encode()[:size]
 
 
 def prepare(server, files):
@@ -156,7 +171,9 @@ def cases(files):
     big = len(files["big.bin"])
     small = [n for n in files if n.startswith("small/")]
     gzip = [("Accept-Encoding", "gzip")]
-    get = lambda name, headers=(): lambda s, _: s.exchange("GET", "/dav/" + name, s.dav + list(headers))[2]
+    get = lambda name, headers=(), rate=None: lambda s, _: expect(
+        s.exchange("GET", "/dav/" + name, s.dav + list(headers), rate=rate), 200)
+    slow = 20_000_000 / 8
 
     def archive(server):
         url = server.api("POST", "/file/url", {"uris": [uri("big.bin"), uri("small")], "download": True, "archive": True})
@@ -182,6 +199,10 @@ def cases(files):
         "dav-get": (None, get("big.bin")),
         "dav-get-gzip-video": (None, get("video.mp4", gzip)),
         "dav-get-gzip-text": (None, get("log.txt", gzip)),
+        "dav-get-gzip-csv": (None, get("table.csv", gzip)),
+        "20mbit-gzip-video": (None, get("clip.mp4", gzip, slow)),
+        "20mbit-gzip-text": (None, get("part.txt", gzip, slow)),
+        "20mbit-gzip-csv": (None, get("table.csv", gzip, slow)),
         "dav-get-small": (None, lambda s, _: sum(get(n)(s, _) for n in small)),
         "zip": (archive, lambda s, a: expect(s.exchange("GET", a), 200)),
         "upload": (chunked, upload),
@@ -227,6 +248,9 @@ def main():
         "big.bin": rng.randbytes(args.mib * MIB),
         "video.mp4": rng.randbytes(64 * MIB),
         "log.txt": text(rng, 64 * MIB),
+        "clip.mp4": rng.randbytes(3 * MIB),
+        "part.txt": text(rng, 6 * MIB),
+        "table.csv": table(rng, 8 * MIB),
         **{f"small/{i:03}.bin": rng.randbytes(40_000 + 100 * i) for i in range(200)},
     }
     work = tempfile.mkdtemp(prefix="fylvo-perf-")
