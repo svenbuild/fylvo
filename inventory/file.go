@@ -11,7 +11,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent/entity"
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
 	"github.com/cloudreve/Cloudreve/v4/ent/metadata"
-	"github.com/cloudreve/Cloudreve/v4/ent/predicate"
 	"github.com/cloudreve/Cloudreve/v4/ent/schema"
 	"github.com/cloudreve/Cloudreve/v4/ent/share"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
@@ -632,15 +631,19 @@ func (f *fileClient) Copy(ctx context.Context, args *CopyParameter) (map[int][]*
 	files := args.Files
 	dstMap := args.DstMap
 	pageSize := capPageSize(f.maxSQlParam, intsets.MaxInt, 10)
-	// 1. Copy files and metadata
-	copyFileStm := lo.Map(files, func(file *ent.File, index int) *ent.FileCreate {
-
+	sizeDiff := int64(0)
+	// Fylvo: how many of the copies have an entity.
+	references := make(map[int]int)
+	// 1. Copy files with their entities
+	copyFileStm := make([]*ent.FileCreate, 0, len(files))
+	for _, file := range files {
+		dst := dstMap[file.FileChildren][0]
 		stm := f.client.File.Create().
 			SetName(file.Name).
-			SetOwnerID(dstMap[file.FileChildren][0].OwnerID).
+			SetOwnerID(dst.OwnerID).
 			SetSize(file.Size).
 			SetType(file.Type).
-			SetParent(dstMap[file.FileChildren][0]).
+			SetParent(dst).
 			SetIsSymbolic(file.IsSymbolic).
 			// Fylvo: a copy has the same content, so it keeps the date of its source.
 			SetUpdatedAt(file.UpdatedAt)
@@ -651,68 +654,64 @@ func (f *fileClient) Copy(ctx context.Context, args *CopyParameter) (map[int][]*
 			stm.SetPrimaryEntity(file.PrimaryEntity)
 		}
 
-		if file.Props != nil && dstMap[file.FileChildren][0].OwnerID == file.OwnerID {
+		if file.Props != nil && dst.OwnerID == file.OwnerID {
 			stm.SetProps(file.Props)
 		}
 
-		return stm
-	})
-
-	metadataStm := []*ent.MetadataCreate{}
-	entityStm := []*ent.EntityUpdate{}
-	newDstMap := make(map[int][]*ent.File, len(files))
-	newIDs := make([]int, 0, len(files))
-	sizeDiff := int64(0)
-	for index, stm := range copyFileStm {
-		newFile, err := stm.Save(ctx)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to copy file: %w", err)
-		}
-		newIDs = append(newIDs, newFile.ID)
-
-		fileMetadata, err := files[index].Edges.MetadataOrErr()
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to get metadata of file: %w", err)
-		}
-
-		metadataStm = append(metadataStm, lo.FilterMap(fileMetadata, func(metadata *ent.Metadata, index int) (*ent.MetadataCreate, bool) {
-			if lo.Contains(args.ExcludedMetadataKeys, metadata.Name) {
-				return nil, false
-			}
-			return f.client.Metadata.Create().
-				SetName(metadata.Name).
-				SetValue(metadata.Value).
-				SetFile(newFile).
-				SetIsPublic(metadata.IsPublic), true
-		})...)
-
-		fileEntities, err := files[index].Edges.EntitiesOrErr()
+		fileEntities, err := file.Edges.EntitiesOrErr()
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to get entities of file: %w", err)
 		}
-		source := files[index]
-		ids := lo.FilterMap(fileEntities, func(entity *ent.Entity, _ int) (int, bool) {
+		for _, entity := range fileEntities {
 			// Skip entities that are still uploading
 			if entity.UploadSessionID != nil {
-				return 0, false
+				continue
 			}
 			// Fylvo: a copy for another owner takes the current version only. Older versions
 			// and thumbnails stay with the owner, who alone manages them.
-			if dstMap[source.FileChildren][0].OwnerID != source.OwnerID && entity.ID != source.PrimaryEntity {
-				return 0, false
+			if dst.OwnerID != file.OwnerID && entity.ID != file.PrimaryEntity {
+				continue
 			}
 			sizeDiff += entity.Size
-			return entity.ID, true
-		})
+			references[entity.ID]++
+			stm.AddEntityIDs(entity.ID)
+		}
+		copyFileStm = append(copyFileStm, stm)
+	}
 
-		entityBatch, _ := f.batchInConditionEntityID(intsets.MaxInt, 10, 1, ids)
-		entityStm = append(entityStm, lo.Map(entityBatch, func(batch predicate.Entity, index int) *ent.EntityUpdate {
-			return f.client.Entity.Update().Where(batch).AddReferenceCount(1).AddFile(newFile)
-		})...)
+	metadataStm := []*ent.MetadataCreate{}
+	newDstMap := make(map[int][]*ent.File, len(files))
+	newIDs := make([]int, 0, len(files))
+	// Fylvo: many files with one statement. One by one, a folder of 10'000 files took seconds.
+	for start := 0; start < len(files); start += copyStep {
+		sources := files[start:min(start+copyStep, len(files))]
+		newFiles, err := f.client.File.CreateBulk(copyFileStm[start : start+len(sources)]...).Save(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to copy file: %w", err)
+		}
+		for i, newFile := range newFiles {
+			newIDs = append(newIDs, newFile.ID)
 
-		newAncestorChain := append(newDstMap[files[index].ID], newFile)
-		newAncestorChain[0], newAncestorChain[len(newAncestorChain)-1] = newAncestorChain[len(newAncestorChain)-1], newAncestorChain[0]
-		newDstMap[files[index].ID] = newAncestorChain
+			fileMetadata, err := sources[i].Edges.MetadataOrErr()
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to get metadata of file: %w", err)
+			}
+
+			metadataStm = append(metadataStm, lo.FilterMap(fileMetadata, func(metadata *ent.Metadata, index int) (*ent.MetadataCreate, bool) {
+				if lo.Contains(args.ExcludedMetadataKeys, metadata.Name) {
+					return nil, false
+				}
+				return f.client.Metadata.Create().
+					SetName(metadata.Name).
+					SetValue(metadata.Value).
+					SetFile(newFile).
+					SetIsPublic(metadata.IsPublic), true
+			})...)
+
+			newAncestorChain := append(newDstMap[sources[i].ID], newFile)
+			newAncestorChain[0], newAncestorChain[len(newAncestorChain)-1] = newAncestorChain[len(newAncestorChain)-1], newAncestorChain[0]
+			newDstMap[sources[i].ID] = newAncestorChain
+		}
 	}
 	// Fylvo: names in other case, checked once for all copies (see ensureNoCaseTwins).
 	if err := f.ensureNoCaseTwins(ctx, newIDs...); err != nil {
@@ -727,15 +726,21 @@ func (f *fileClient) Copy(ctx context.Context, args *CopyParameter) (map[int][]*
 		}
 	}
 
-	// 3. Copy entity relations
-	for _, stm := range entityStm {
-		if err := stm.Exec(ctx); err != nil {
-			return nil, nil, fmt.Errorf("failed to copy entity: %w", err)
+	// 3. Count the references to the entities, those with as many new ones together
+	for count, ids := range lo.GroupBy(lo.Keys(references), func(id int) int { return references[id] }) {
+		groups, _ := f.batchInConditionEntityID(intsets.MaxInt, 10, 1, ids)
+		for _, group := range groups {
+			if err := f.client.Entity.Update().Where(group).AddReferenceCount(count).Exec(ctx); err != nil {
+				return nil, nil, fmt.Errorf("failed to copy entity: %w", err)
+			}
 		}
 	}
 
 	return newDstMap, map[int]int64{dstMap[files[0].FileChildren][0].OwnerID: sizeDiff}, nil
 }
+
+// copyStep is how many files one statement creates (Fylvo).
+const copyStep = 500
 
 func (f *fileClient) UpdateModifiedAt(ctx context.Context, file *ent.File, modifiedAt time.Time) error {
 	return f.client.File.UpdateOne(file).SetUpdatedAt(modifiedAt).Exec(ctx)
