@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"entgo.io/ent/dialect/sql"
-	entsqlschema "entgo.io/ent/dialect/sql/schema"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/activity"
 	entmigrate "github.com/cloudreve/Cloudreve/v4/ent/migrate"
@@ -173,7 +172,7 @@ func (c *activityClient) DeleteBefore(ctx context.Context, t time.Time, limit in
 // It runs on every start, because the schema migration only runs when the database version
 // changes and Fylvo keeps the version of Cloudreve. Only this one table is touched.
 func ensureActivityLog(l logging.Logger, client *ent.Client, ctx context.Context) error {
-	if err := entmigrate.Create(ctx, client.Schema, []*entsqlschema.Table{entmigrate.ActivitiesTable}); err != nil {
+	if err := ensureTable(ctx, client, entmigrate.ActivitiesTable); err != nil {
 		return fmt.Errorf("failed to create activity table: %w", err)
 	}
 

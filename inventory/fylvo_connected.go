@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	entsqlschema "entgo.io/ent/dialect/sql/schema"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/connectedstorage"
 	"github.com/cloudreve/Cloudreve/v4/ent/group"
@@ -244,7 +243,7 @@ func (c *connectedStorageClient) PublicIDs(ctx context.Context) ([]string, error
 // once, lets the existing groups use them. It runs on every start, like ensureActivityLog.
 // Only this one table and the permission bit are touched.
 func ensureConnectedStorages(l logging.Logger, client *ent.Client, ctx context.Context) error {
-	if err := entmigrate.Create(ctx, client.Schema, []*entsqlschema.Table{entmigrate.ConnectedStoragesTable}); err != nil {
+	if err := ensureTable(ctx, client, entmigrate.ConnectedStoragesTable); err != nil {
 		return fmt.Errorf("failed to create the table of connected storages: %w", err)
 	}
 
