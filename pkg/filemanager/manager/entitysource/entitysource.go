@@ -525,6 +525,8 @@ func (f *entitySource) ReadAt(p []byte, off int64) (n int, err error) {
 	if err != nil {
 		return 0, err
 	}
+	// Fylvo: a file or a connection was left open for every read.
+	defer rsc.Close()
 	return io.ReadFull(rsc, p)
 }
 
