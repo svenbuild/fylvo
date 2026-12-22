@@ -123,8 +123,8 @@ func TestCuttingAPDFIsLimited(t *testing.T) {
 	}
 }
 
-// Files that say they have two pages: one names a page 100,000 times, which keeps qpdf busy for
-// minutes, the other 10 to the power of 8 times.
+// Files that say they have two pages: one names a page 100,000 times, the other 10 to the power of
+// 8 times. qpdf 12 gives up on both within a second; what a program that hangs costs is tested above.
 func TestCraftedPDFIsLeftAlone(t *testing.T) {
 	for _, program := range []string{"pdfinfo", "qpdf"} {
 		if _, err := exec.LookPath(program); err != nil {
