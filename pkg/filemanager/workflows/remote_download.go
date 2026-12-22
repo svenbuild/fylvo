@@ -260,7 +260,8 @@ func (m *RemoteDownloadTask) monitor(ctx context.Context, dep dependency.Dep) (t
 		}
 
 		m.l.Warning("failed to get task info: %s, will retry.", err)
-		m.ResumeAfter(resumeAfter)
+		// Fylvo: the tries end the download and delete what is there. A restart of the downloader must fit in.
+		m.ResumeAfter(max(resumeAfter, 20*time.Second))
 		return task.StatusSuspending, nil
 	}
 
