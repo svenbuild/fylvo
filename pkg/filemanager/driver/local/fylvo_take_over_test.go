@@ -92,7 +92,14 @@ func TestPutOfTemporaryFile(t *testing.T) {
 			after, err := os.Lstat(dst)
 			require.NoError(t, err)
 			require.True(t, after.Mode().IsRegular())
-			require.Zero(t, after.Mode().Perm()&^Perm, "more rights than a copy has")
+			if c.taken {
+				copied, err := os.OpenFile(filepath.Join(dir, "copied"), os.O_CREATE|os.O_RDWR, Perm)
+				require.NoError(t, err)
+				want, err := copied.Stat()
+				require.NoError(t, err)
+				require.NoError(t, copied.Close())
+				require.Equal(t, want.Mode(), after.Mode(), "not the rights of a copy")
+			}
 			require.WithinDuration(t, time.Now(), after.ModTime(), time.Minute)
 			require.Equal(t, c.taken && runtime.GOOS != "windows", os.SameFile(before, after))
 			require.NoError(t, os.RemoveAll(filepath.Dir(src)))

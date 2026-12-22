@@ -45,9 +45,9 @@ func takeOver(file *fs.UploadRequest, dst string) bool {
 	if !ok || owner.Nlink != 1 || int(owner.Uid) != os.Geteuid() || int(owner.Gid) != os.Getegid() {
 		return false
 	}
-	// Nobody may do more with it than with a copy, and it is as new as one.
+	// The rights of a copy, and as new as one.
 	now := time.Now()
-	if src.Chmod(info.Mode().Perm()&Perm) != nil || os.Chtimes(src.Name(), now, now) != nil || os.Link(src.Name(), dst) != nil {
+	if src.Chmod(info.Mode().Perm()&Perm|0o100) != nil || os.Chtimes(src.Name(), now, now) != nil || os.Link(src.Name(), dst) != nil {
 		return false
 	}
 	// The path can lead to something else than the open file.
