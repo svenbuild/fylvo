@@ -273,6 +273,7 @@ def cases(files):
         # These need LibreOffice, so they run in the image, see above.
         "preview-pdf": preview("book.pdf"),
         "preview-text": preview("notes.txt"),
+        "preview-markdown": preview("notes.md"),
         "download": (lambda s: address(s, "big.bin"), lambda s, a: expect(s.exchange("GET", a), 200, big)),
         "download-range": (lambda s: address(s, "big.bin"), lambda s, a: expect(
             s.exchange("GET", a, [("Range", f"bytes=1000-{big - 1000}")]), 206, big - 1999)),
@@ -340,6 +341,7 @@ def main():
         "table.csv": table(rng, 8 * MIB),
         "book.pdf": pdf(rng, args.pages),
         "notes.txt": text(rng, args.text_mib * MIB),
+        "notes.md": "".join(f"## Title {i}\n\nA paragraph with words {i * 7}\n\n" for i in range(5000)).encode(),
         **{f"small/{i:03}.bin": rng.randbytes(40_000 + 100 * i) for i in range(200)},
     }
     work = tempfile.mkdtemp(prefix="fylvo-perf-")

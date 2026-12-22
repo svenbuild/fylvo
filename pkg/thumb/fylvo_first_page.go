@@ -1,6 +1,7 @@
 package thumb
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // textForFirstPage is enough of a text for its first page, which LibreOffice fills with at most
@@ -16,14 +18,17 @@ const textForFirstPage = 64 << 10
 
 // firstPageOnly writes a copy of the document src to dst that ends after the first page (Fylvo).
 // The picture is one of the first page, but LibreOffice reads everything for it: a PDF of 300
-// pages takes 18 s, a text of 5 MB more than a minute. It reports false, and the whole document is
-// to be used, for every other type and wherever the picture could become another one.
+// pages takes 10 s, a text of 5 MB takes 49 s. It reports false, and the whole document is to be
+// used, for every other type and wherever the picture could become another one.
 func firstPageOnly(ctx context.Context, src, ext, dst string) bool {
 	switch strings.ToLower(ext) {
 	case "pdf":
 		return firstPageOfPDF(ctx, src, dst)
 	case "txt":
 		return beginningOfText(src, dst)
+	case "md":
+		// LibreOffice looks for the encoding in all of it, not at the start as for a .txt.
+		return validUTF8(src) && beginningOfText(src, dst)
 	}
 	return false
 }
@@ -56,6 +61,21 @@ func severalPagesOfOneSize(info []byte) bool {
 		}
 	}
 	return several
+}
+
+func validUTF8(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	for in := bufio.NewReaderSize(file, 64<<10); ; {
+		if r, size, err := in.ReadRune(); err != nil {
+			return err == io.EOF
+		} else if r == utf8.RuneError && size == 1 {
+			return false
+		}
+	}
 }
 
 func beginningOfText(src, dst string) bool {

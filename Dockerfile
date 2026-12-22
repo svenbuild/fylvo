@@ -2,7 +2,8 @@
 # release/fylvo-linux-amd64 and release/fylvo-linux-arm64.
 # The apps of the release, which the server offers as updates, are optional: .build/apps is empty
 # or filled by scripts/unpack-app-updates.sh.
-# Raise the Alpine version on purpose and test the image after it.
+# Raise the Alpine version on purpose and test the image after it, also with TestFirstPageLooksTheSame
+# (pkg/thumb) for a new LibreOffice.
 
 # The Craft editors (office in the browser), fetched and checked against scripts/craft/craft.lock.
 FROM --platform=$BUILDPLATFORM alpine:3.24 AS craft

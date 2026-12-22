@@ -73,6 +73,11 @@ func TestBeginningOfText(t *testing.T) {
 		_, ok := cut(content)
 		require.False(t, ok, name)
 	}
+	require.NoError(t, os.WriteFile(src, []byte(long), 0o600))
+	require.True(t, firstPageOnly(context.Background(), src, "md", dst))
+	require.NoError(t, os.WriteFile(src, []byte(long+"Gr\xfc\xdfe\n"), 0o600))
+	require.False(t, firstPageOnly(context.Background(), src, "md", dst), "not UTF-8 further on")
+	require.True(t, firstPageOnly(context.Background(), src, "txt", dst))
 	require.False(t, firstPageOnly(context.Background(), src, "csv", dst), "the width of a column can depend on every line")
 	require.False(t, firstPageOnly(context.Background(), filepath.Join(dir, "missing.txt"), "txt", dst))
 	require.False(t, firstPageOnly(context.Background(), filepath.Join(dir, "missing.pdf"), "pdf", dst))
@@ -102,13 +107,17 @@ func TestFirstPageLooksTheSame(t *testing.T) {
 				t.Skip("used as a whole")
 			}
 			prepared := time.Since(start)
-			picture := func(document, name string) ([]byte, time.Duration) {
-				start := time.Now()
+			office := func(args ...string) {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 				defer cancel()
-				_ = exec.CommandContext(ctx, "soffice", "-env:UserInstallation=file://"+filepath.Join(dir, "profile"), "--headless",
-					"--nologo", "--nofirststartwizard", "--invisible", "--norestore", "--convert-to", "png", "--outdir",
-					filepath.Join(dir, name), document).Run()
+				_ = exec.CommandContext(ctx, "soffice", append([]string{"-env:UserInstallation=file://" + filepath.Join(dir, "profile"),
+					"--headless", "--nologo", "--nofirststartwizard", "--invisible", "--norestore"}, args...)...).Run()
+			}
+			// The very first start makes the profile, and now and then nothing else.
+			office("--terminate_after_init")
+			picture := func(document, name string) ([]byte, time.Duration) {
+				start := time.Now()
+				office("--convert-to", "png", "--outdir", filepath.Join(dir, name), document)
 				res, _ := os.ReadFile(filepath.Join(dir, name, strings.TrimSuffix(filepath.Base(document), filepath.Ext(document))+".png"))
 				return res, time.Since(start)
 			}
@@ -118,6 +127,7 @@ func TestFirstPageLooksTheSame(t *testing.T) {
 			if len(whole) == 0 {
 				t.Skip("no picture of the whole document")
 			}
+			require.NotEmpty(t, first, "no picture of the first page")
 			require.True(t, bytes.Equal(whole, first), "another picture")
 		})
 	}
