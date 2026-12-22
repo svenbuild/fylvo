@@ -3,7 +3,7 @@
 // Shows median and 95th percentile per step in milliseconds. Needs an idle computer.
 //
 // Usage: node scripts/bench/server.mjs --old <program> --new <program> --seed <program> (more in lib.mjs)
-import { api, compare, later, query, signIn, trash, uri } from "./lib.mjs";
+import { api, compare, later, me, query, signIn, trash, uri } from "./lib.mjs";
 
 const list = (address, more = {}) => api("GET", "/file?" + query({ uri: address, page_size: 100, ...more }));
 
@@ -100,6 +100,14 @@ const steps = [
     () => api("GET", "/file/info?" + query({ uri: uri("Documents"), folder_summary: true })),
   ],
   ["history of a folder", 3, () => api("GET", "/file/activity?" + query({ uri: uri("Large") }))],
+  ["shared with me", 3, () => list("cloudreve://shared_with_me")],
+  ["own sign-ins", 3, () => api("GET", "/user/setting/activity")],
+  ["admin: log of one account", 3, () => api("GET", "/admin/activity?" + query({ account: me() }))],
+  [
+    "admin: files of all accounts by size",
+    1,
+    () => api("POST", "/admin/file", { page: 1, page_size: 50, order_by: "size", order_direction: "desc" }),
+  ],
   ["tags of the side bar", 5, () => api("GET", "/fylvo/tags")],
   ["preferences", 5, () => api("GET", "/fylvo/prefs")],
   ["inbox", 5, () => api("GET", "/fylvo/inbox")],

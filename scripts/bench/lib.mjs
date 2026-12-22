@@ -34,6 +34,9 @@ export const uri = (p = "") => "cloudreve://my" + (p && "/" + p.split("/").map(e
 export const query = (o) => new URLSearchParams(o).toString();
 
 let token;
+let id;
+// The account that is signed in.
+export const me = () => id;
 export async function api(method, p, body) {
   const res = await fetch(url + "/api/v4" + p, {
     method,
@@ -85,7 +88,9 @@ async function startServer(program, dir) {
 
 export const signIn = async (account = user) => {
   token = undefined;
-  token = (await api("POST", "/session/token", account)).token.access_token;
+  const login = await api("POST", "/session/token", account);
+  token = login.token.access_token;
+  id = login.user.id;
 };
 
 // The data folder every run starts from.

@@ -91,7 +91,7 @@ func seed(dbFile, data string, files, trash int) error {
 	s.entity = must(tx.Prepare("INSERT INTO entities (id, created_at, updated_at, type, source, size, reference_count, storage_policy_entities, created_by, recycle_options) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)"))
 	s.link = must(tx.Prepare("INSERT INTO file_entities (file_id, entity_id) VALUES (?, ?)"))
 	s.meta = must(tx.Prepare("INSERT INTO metadata (created_at, updated_at, name, value, file_id, is_public) VALUES (?, ?, ?, ?, ?, ?)"))
-	s.activity = must(tx.Prepare("INSERT INTO activities (created_at, type, user_id, owner_id, file_id, parent_id, content) VALUES (?, 1, ?, ?, ?, ?, '{}')"))
+	s.activity = must(tx.Prepare("INSERT INTO activities (created_at, type, user_id, owner_id, file_id, parent_id, content) VALUES (?, ?, ?, ?, ?, ?, '{}')"))
 
 	var root any
 	if n := count("SELECT COUNT(*) FROM files WHERE file_children IS NULL AND name = '' AND owner_id = ?", s.owner); n == 0 {
@@ -169,7 +169,10 @@ func (s *seeder) insert(parent any, name string, fileType int, size int64, entit
 	s.nextFile++
 	at := start.Add(time.Duration(s.random.Int63n(int64(7 * 365 * 24 * time.Hour)))).Truncate(time.Millisecond)
 	must(s.file.Exec(id, at, at, fileType, name, s.owner, size, entity, parent, s.policy))
-	must(s.activity.Exec(at, s.owner, s.owner, id, parent))
+	must(s.activity.Exec(at, 1, s.owner, s.owner, id, parent))
+	if id%5000 == 0 {
+		must(s.activity.Exec(at, 30, s.owner, s.owner, nil, nil)) // a sign-in now and then
+	}
 	return id
 }
 
