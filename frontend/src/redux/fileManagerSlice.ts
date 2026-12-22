@@ -280,8 +280,10 @@ export const fileManagerSlice = createSlice({
     removeSelected: (state, action: PayloadAction<FileManagerArgsBase<string>>) => {
       const fm = state[action.payload.index];
       const selected = { ...original(fm.selected) };
-      delete selected[action.payload.value];
-      fm.selected = Object.freeze(selected);
+      if (action.payload.value in selected) {
+        delete selected[action.payload.value];
+        fm.selected = Object.freeze(selected);
+      }
     },
     clearSelected: (state, action: PayloadAction<FileManagerArgsBase<any>>) => {
       const index = action.payload.index;
