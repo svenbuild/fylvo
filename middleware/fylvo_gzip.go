@@ -9,32 +9,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-gonic/gin"
-	"github.com/klauspost/compress"
 	"github.com/klauspost/compress/gzip"
 )
 
-// gzipPackers holds the packers of one level.
-type gzipPackers struct {
-	level int
-	idle  sync.Pool
-}
-
-var (
-	// gzipWell packs as small as level 6 of the standard library does.
-	gzipWell = &gzipPackers{level: 8}
-	// gzipQuick passes on what does not get smaller, at gigabytes per second.
-	gzipQuick = &gzipPackers{level: 6}
-)
-
-// packersFor chooses by the first bytes of an answer: a video, a photo or an archive is packed
-// already. No name or type is asked, those can be wrong or missing.
-func packersFor(data []byte) *gzipPackers {
-	if len(data) >= 4<<10 && compress.Estimate(data) < 0.2 {
-		return gzipQuick
-	}
-	return gzipWell
-}
+// gzipPackers holds the packers that are free, by their level (util.PackLevel).
+var gzipPackers sync.Map
 
 // Gzip packs answers for clients that take gzip, except below the given paths. It decides and
 // answers like github.com/gin-contrib/gzip, but with a packer that does not wear itself out on
@@ -79,9 +60,9 @@ func gzipWanted(r *http.Request, excludedPaths []string) bool {
 
 type gzipWriter struct {
 	gin.ResponseWriter
-	// packer is nil until there is something to pack, then it is one of packers.
-	packer  *gzip.Writer
-	packers *gzipPackers
+	// packer is nil until there is something to pack, then it comes from idle.
+	packer *gzip.Writer
+	idle   *sync.Pool
 	// status is 0 until the handler sets one or writes.
 	status int
 	set    bool
@@ -92,12 +73,14 @@ func (w *gzipWriter) start(data []byte) {
 	if w.packer != nil {
 		return
 	}
-	w.packers = packersFor(data)
-	packer, ok := w.packers.idle.Get().(*gzip.Writer)
+	level := util.PackLevel(data)
+	idle, _ := gzipPackers.LoadOrStore(level, &sync.Pool{})
+	w.idle = idle.(*sync.Pool)
+	packer, ok := w.idle.Get().(*gzip.Writer)
 	if ok {
 		packer.Reset(w.ResponseWriter)
 	} else {
-		packer, _ = gzip.NewWriterLevel(w.ResponseWriter, w.packers.level)
+		packer, _ = gzip.NewWriterLevel(w.ResponseWriter, level)
 	}
 	// No time, as before. The packer would write a wrong one.
 	packer.ModTime = time.Unix(0, 0)
@@ -114,7 +97,7 @@ func (w *gzipWriter) finish() {
 	}
 	if w.packer != nil {
 		_ = w.packer.Close()
-		w.packers.idle.Put(w.packer)
+		w.idle.Put(w.packer)
 		w.packer = nil
 	}
 }

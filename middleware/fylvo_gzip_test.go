@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
 	kgzip "github.com/klauspost/compress/gzip"
@@ -145,21 +146,21 @@ func TestGzipSizes(t *testing.T) {
 		return out.Len()
 	}
 	for name, c := range map[string]struct {
-		data    []byte
-		packers *gzipPackers
+		data  []byte
+		level int
 	}{
-		"packed already":             {noise, gzipQuick},
-		"table":                      {[]byte(table.String()), gzipWell},
-		"source":                     {source, gzipWell},
-		"short":                      {noise[:100], gzipWell},
-		"text before what is packed": {append([]byte(table.String())[:64<<10], noise...), gzipWell},
+		"packed already":             {noise, 6},
+		"table":                      {[]byte(table.String()), 8},
+		"source":                     {source, 8},
+		"short":                      {noise[:100], 8},
+		"text before what is packed": {append([]byte(table.String())[:64<<10], noise...), 8},
 	} {
-		packers := packersFor(c.data[:min(len(c.data), 32<<10)])
-		require.Same(t, c.packers, packers, name)
+		level := util.PackLevel(c.data[:min(len(c.data), 32<<10)])
+		require.Equal(t, c.level, level, name)
 		var before, now bytes.Buffer
 		old, err := stdgzip.NewWriterLevel(&before, stdgzip.DefaultCompression)
 		require.NoError(t, err)
-		packer, err := kgzip.NewWriterLevel(&now, packers.level)
+		packer, err := kgzip.NewWriterLevel(&now, level)
 		require.NoError(t, err)
 		sizeBefore, sizeNow := pack(old, &before, c.data), pack(packer, &now, c.data)
 		require.LessOrEqual(t, float64(sizeNow), 1.02*float64(sizeBefore), "%s: %d, was %d", name, sizeNow, sizeBefore)

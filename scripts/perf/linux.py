@@ -192,6 +192,21 @@ def cases(files):
                                    [("Authorization", "Bearer " + server.token)], part), 200)
         return big
 
+    def pack(names):
+        """Has the server make a ZIP of files in the cloud, and waits for it."""
+        def act(server, _):
+            name = f"made-{time.time_ns()}.zip"
+            task = server.api("POST", "/workflow/archive", {"src": [uri(n) for n in names], "dst": uri(name)})["id"]
+            while True:
+                tasks = server.api("GET", "/workflow?page_size=10&category=general")["tasks"]
+                status = next(t["status"] for t in tasks if t["id"] == task)
+                if status == "completed":
+                    return server.api("GET", f"/file/info?uri={urllib.parse.quote(uri(name), safe='')}")["size"]
+                if status in ("error", "canceled"):
+                    raise RuntimeError(f"ZIP: {status}")
+                time.sleep(0.01)
+        return act
+
     return {
         "download": (lambda s: address(s, "big.bin"), lambda s, a: expect(s.exchange("GET", a), 200, big)),
         "download-range": (lambda s: address(s, "big.bin"), lambda s, a: expect(
@@ -205,6 +220,9 @@ def cases(files):
         "20mbit-gzip-csv": (None, get("table.csv", gzip, slow)),
         "dav-get-small": (None, lambda s, _: sum(get(n)(s, _) for n in small)),
         "zip": (archive, lambda s, a: expect(s.exchange("GET", a), 200)),
+        "make-zip-small": (None, pack(["small"])),
+        "make-zip-packed": (None, pack(["video.mp4", "small"])),
+        "make-zip-text": (None, pack(["log.txt", "table.csv"])),
         "upload": (chunked, upload),
         "dav-put": (None, lambda s, _: expect(s.exchange("PUT", "/dav/put.bin", s.dav, files["big.bin"]), 201) and big or big),
     }

@@ -24,6 +24,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager/entitysource"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
+	"github.com/klauspost/compress/flate"
 	"github.com/samber/lo"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
@@ -237,6 +238,8 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 	}
 
 	zipWriter := zip.NewWriter(writer)
+	packer := &zipPacker{idle: map[int]*flate.Writer{}}
+	zipWriter.RegisterCompressor(zip.Deflate, packer.open)
 	// Fylvo: a download that failed must not end like a complete ZIP.
 	if !o.ArchiveDownload {
 		defer zipWriter.Close()
@@ -261,7 +264,7 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 	for _, file := range files {
 		included = append(included, file)
 		if file.Type() == types.FileTypeFile {
-			if err := m.compressFileToArchive(ctx, "/", file, zipWriter, o.ArchiveCompression, o.DryRun, taken); err != nil {
+			if err := m.compressFileToArchive(ctx, "/", file, zipWriter, packer, o.ArchiveCompression, o.DryRun, taken); err != nil {
 				included = included[:len(included)-1]
 				if err := skip(file.DisplayName(), err); err != nil {
 					return failed, err
@@ -294,7 +297,7 @@ func (m *manager) CreateArchive(ctx context.Context, uris []*fs.URI, writer io.W
 					return nil
 				}
 				if err := m.compressFileToArchive(ctx, strings.TrimPrefix(f.Uri(false).Dir(),
-					file.Uri(false).Dir()), f, zipWriter, o.ArchiveCompression, o.DryRun, taken); err != nil {
+					file.Uri(false).Dir()), f, zipWriter, packer, o.ArchiveCompression, o.DryRun, taken); err != nil {
 					parent := strings.TrimPrefix(f.Uri(false).Dir(), file.Uri(false).Dir())
 					if err := skip(path.Join(parent, f.DisplayName()), err); err != nil {
 						return err
@@ -367,7 +370,26 @@ func zipEntryName(parent string, file fs.File, taken map[string]bool) string {
 	return filepath.FromSlash(res)
 }
 
-func (m *manager) compressFileToArchive(ctx context.Context, parent string, file fs.File, zipWriter *zip.Writer,
+// zipPacker packs the entries of one ZIP, one after the other (Fylvo). The packer of the standard
+// library takes as long for a video, which does not get smaller, as for a text.
+type zipPacker struct {
+	level int
+	idle  map[int]*flate.Writer
+}
+
+func (p *zipPacker) open(w io.Writer) (io.WriteCloser, error) {
+	if packer := p.idle[p.level]; packer != nil {
+		packer.Reset(w)
+		return packer, nil
+	}
+	packer, err := flate.NewWriter(w, p.level)
+	if err == nil {
+		p.idle[p.level] = packer
+	}
+	return packer, err
+}
+
+func (m *manager) compressFileToArchive(ctx context.Context, parent string, file fs.File, zipWriter *zip.Writer, packer *zipPacker,
 	compression bool, dryrun fs.CreateArchiveDryRunFunc, taken map[string]bool) error {
 	// Fylvo: an empty file may have no content on the server.
 	if file.Size() == 0 && dryrun == nil {
@@ -413,6 +435,8 @@ func (m *manager) compressFileToArchive(ctx context.Context, parent string, file
 		header.Method = zip.Store
 	} else {
 		header.Method = zip.Deflate
+		head, _ := content.Peek(32 << 10)
+		packer.level = util.PackLevel(head)
 	}
 
 	writer, err := zipWriter.CreateHeader(header)
