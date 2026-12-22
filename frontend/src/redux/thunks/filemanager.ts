@@ -863,8 +863,8 @@ export function inverseSelection(index: number): AppThunk {
     if (!files) {
       return;
     }
-    const selected = Object.values(fm.selected);
-    const newSelected = files.filter((file) => !selected.includes(file));
+    const selected = new Set(Object.values(fm.selected));
+    const newSelected = files.filter((file) => !selected.has(file));
     dispatch(setSelected({ index, value: newSelected }));
   };
 }

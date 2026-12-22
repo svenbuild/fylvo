@@ -7,6 +7,7 @@ import siteConfigSliceReducer from "./siteConfigSlice";
 import globalStateSliceReducer from "./globalStateSlice";
 import fileManagerSliceReducer from "./fileManagerSlice.ts";
 import fylvoSliceReducer from "./fylvoSlice.ts";
+import { thumbMiddleware } from "./thumbCache.ts";
 
 export const store = configureStore({
   reducer: {
@@ -15,6 +16,7 @@ export const store = configureStore({
     fileManager: fileManagerSliceReducer,
     fylvo: fylvoSliceReducer,
   },
+  middleware: (defaults) => defaults().concat(thumbMiddleware),
   devTools: process.env.NODE_ENV !== "production",
 });
 

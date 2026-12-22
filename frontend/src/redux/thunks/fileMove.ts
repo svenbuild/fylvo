@@ -177,18 +177,16 @@ function processFileListDiff(index: number, deleted: FileResponse[], refreshIfNe
     const newNavigateUri = new CrUri(newNavigatePath);
     // remove deleted files from selected (Fylvo: for both kinds of pagination, so "1 selected"
     // does not stay after the file is gone)
-    const newSelected = { ...fm.selected };
-    Object.keys(newSelected).forEach((p) => {
-      if (deleted.find((f) => f.path === p)) {
-        delete newSelected[p];
-      }
-    });
-    dispatch(setSelected({ index, value: Object.values(newSelected) }));
+    const gone = new Set(deleted.map((f) => f.path));
+    const newSelected = Object.keys(fm.selected)
+      .filter((p) => !gone.has(p))
+      .map((p) => fm.selected[p]);
+    dispatch(setSelected({ index, value: newSelected }));
 
     const isCursorPagination = fm.list?.pagination.is_cursor;
     if (isCursorPagination) {
       // For cursor pagination, Remove file from file list
-      const newList = fm.list?.files.filter((f) => !deleted.find((d) => d.path === f.path));
+      const newList = fm.list?.files.filter((f) => !gone.has(f.path));
       if (newList) {
         dispatch(setFileList({ index, value: newList }));
       }

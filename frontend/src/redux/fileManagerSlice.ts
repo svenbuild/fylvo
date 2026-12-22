@@ -1,11 +1,12 @@
-import { createSlice, PayloadAction } from "@reduxjs/toolkit";
-import { FileResponse, FileThumbResponse, FileType, ListResponse } from "../api/explorer.ts";
+import { createSlice, original, PayloadAction } from "@reduxjs/toolkit";
+import { FileResponse, FileType, ListResponse } from "../api/explorer.ts";
 import { AppError, Response } from "../api/request.ts";
 import { Capacity } from "../api/user.ts";
 import { ListViewColumnSetting } from "../component/FileManager/Explorer/ListView/Column.tsx";
 import SessionManager, { UserSettings } from "../session";
 import { SearchParam } from "../util/uri.ts";
 import { folderEnterable } from "../api/connected.ts";
+import { appended, withEntries } from "./largeState.ts";
 
 export const ContextMenuTypes = {
   empty: "empty",
@@ -85,17 +86,7 @@ export const Layouts = {
 
 export interface FmTreeItem {
   file?: FileResponse;
-  thumb?: ThumbCache;
   children?: string[];
-}
-
-export interface ThumbCache {
-  src: string;
-  expires?: string;
-  // Fylvo: the version (primary entity) the thumbnail was made for.
-  entity?: string;
-  // Fylvo: the thumbnail of this version could not be loaded.
-  failed?: boolean;
 }
 
 export interface FileManagerArgsBase<T> {
@@ -132,11 +123,6 @@ export const fileManagerSlice = createSlice({
     setListViewColumns: (state, action: PayloadAction<ListViewColumnSetting[]>) => {
       state.forEach((_fm, index) => {
         state[index].listViewColumns = action.payload;
-      });
-    },
-    removeThumbCache: (state, action: PayloadAction<FileManagerArgsBase<string[]>>) => {
-      action.payload.value.forEach((path) => {
-        state[action.payload.index].tree[path].thumb = undefined;
       });
     },
     resetFileManager: (state, action: PayloadAction<number>) => {
@@ -176,11 +162,9 @@ export const fileManagerSlice = createSlice({
       state[action.payload.index].list = action.payload.value;
     },
     appendListResponse: (state, action: PayloadAction<FileManagerArgsBase<ListResponse>>) => {
-      const newList = [...(state[action.payload.index].list?.files || []), ...action.payload.value.files];
-      state[action.payload.index].list = {
-        ...action.payload.value,
-        files: newList,
-      };
+      const fm = state[action.payload.index];
+      const files = fm.list ? original(fm.list.files) : undefined;
+      fm.list = { ...action.payload.value, files: appended(files ?? [], action.payload.value.files) };
     },
     setFileList: (state, action: PayloadAction<FileManagerArgsBase<FileResponse[]>>) => {
       const fm = state[action.payload.index];
@@ -189,28 +173,17 @@ export const fileManagerSlice = createSlice({
       }
     },
     appendTreeCache: (state, action: PayloadAction<FileManagerArgsBase<[FileResponse[], string | undefined]>>) => {
-      const path = action.payload.value[1];
+      const [files, path] = action.payload.value;
       const fm = state[action.payload.index];
-      action.payload.value[0].forEach((file) => {
-        if (!fm.tree[file.path]) {
-          fm.tree[file.path] = {};
-        }
-        fm.tree[file.path].file = file;
-      });
-
-      if (!path) return;
-
-      if (!fm.tree[path]) {
-        fm.tree[path] = {};
+      const tree = original(fm.tree) ?? {};
+      const entries = new Map<string, FmTreeItem>();
+      const entry = (p: string) => entries.get(p) ?? tree[p] ?? {};
+      files.forEach((file) => entries.set(file.path, { ...entry(file.path), file }));
+      if (path) {
+        const folders = files.filter((t) => t.type == FileType.folder && folderEnterable(t)).map((file) => file.path);
+        entries.set(path, { ...entry(path), children: [...new Set([...(entry(path).children ?? []), ...folders])] });
       }
-      fm.tree[path].children = [
-        ...new Set([
-          ...(fm.tree[path].children ?? []),
-          ...action.payload.value[0]
-            .filter((t) => t.type == FileType.folder && folderEnterable(t))
-            .map((file) => file.path),
-        ]),
-      ];
+      fm.tree = withEntries(tree, entries);
     },
     removeTreeCache: (state, action: PayloadAction<FileManagerArgsBase<string[]>>) => {
       const path = action.payload.value;
@@ -285,25 +258,6 @@ export const fileManagerSlice = createSlice({
         // @ts-ignore
         state[index].list.pagination.next_token = undefined;
       }
-    },
-    setThumbCache: (
-      state,
-      action: PayloadAction<FileManagerArgsBase<[string, FileThumbResponse, string?, boolean?]>>,
-    ) => {
-      const index = action.payload.index;
-      const path = action.payload.value[0];
-      const thumb = action.payload.value[1];
-      const entity = action.payload.value[2];
-      const failed = action.payload.value[3];
-      if (!state[index].tree[path]) {
-        state[index].tree[path] = {};
-      }
-      state[index].tree[path].thumb = {
-        src: thumb?.url,
-        expires: thumb?.expires,
-        entity,
-        failed,
-      };
     },
     setCapacity: (state, action: PayloadAction<FileManagerArgsBase<Capacity>>) => {
       const index = action.payload.index;
@@ -437,6 +391,8 @@ export const fileManagerSlice = createSlice({
     ) => {
       for (const fmIndex of [0, 1]) {
         const fm = state[fmIndex];
+        // Changed in a plain copy: in the draft of a long list each look would copy the rows it passes.
+        const rows = fm.list ? [...(original(fm.list.files) ?? [])] : [];
         action.payload.value.forEach((v) => {
           const file = v.file;
           const oldPath = v.oldPath;
@@ -458,15 +414,9 @@ export const fileManagerSlice = createSlice({
             interestFields = { ...interestFields, metadata: file.metadata };
           }
 
-          if (fm.list) {
-            const list = fm.list.files;
-            const idx = list.findIndex((f) => f.path == oldPath);
-            if (idx >= 0) {
-              list[idx] = {
-                ...list[idx],
-                ...interestFields,
-              };
-            }
+          const row = rows.findIndex((f) => f.path == oldPath);
+          if (row >= 0) {
+            rows[row] = { ...rows[row], ...interestFields };
           }
 
           if (fm.selected[oldPath]) {
@@ -490,7 +440,6 @@ export const fileManagerSlice = createSlice({
           const treeCache = fm.tree[oldPath];
           if (treeCache && treeCache.file) {
             if (pathChanged) treeCache.children = [];
-            treeCache.thumb = undefined;
             treeCache.file = {
               ...treeCache.file,
               ...interestFields,
@@ -510,6 +459,9 @@ export const fileManagerSlice = createSlice({
             }
           }
         });
+        if (fm.list) {
+          fm.list.files = appended([], rows);
+        }
       }
     },
   },
@@ -517,7 +469,6 @@ export const fileManagerSlice = createSlice({
 
 export default fileManagerSlice.reducer;
 export const {
-  removeThumbCache,
   clearMultiSelectHovered,
   setGalleryWidth,
   setListViewColumns,
@@ -550,5 +501,4 @@ export const {
   setShowThumb,
   setPageSize,
   setSortOption,
-  setThumbCache,
 } = fileManagerSlice.actions;
