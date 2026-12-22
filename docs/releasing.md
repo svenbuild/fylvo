@@ -71,7 +71,9 @@ release. Without a draft or without the bundle in it the workflow warns, makes t
 the image carries no apps. After a failure, start the failed run again: the draft stays. When you
 publish the release, [Promote](../.github/workflows/promote.yml) also tags that image `:1.0`, `:1`
 and `:latest`, the tags people pull. A tag like `v1.1.0-rc.1` becomes a pre-release and is never
-promoted.
+promoted. The parts of the image that did not change since `:latest` are taken from there, so an
+update loads only the rest: `scripts/perf/layers.py ghcr.io/svenbuild/fylvo 1.0.0 1.0.1` tells how
+much.
 
 Publish one release at a time and wait until Promote has finished before the next one: GitHub keeps
 only one waiting run of it.

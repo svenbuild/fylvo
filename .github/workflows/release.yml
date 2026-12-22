@@ -108,6 +108,11 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: false
+          # The layers that did not change come from the last release (see Dockerfile), so an update
+          # does not load them again. The packages are always asked for anew.
+          build-args: RELEASE=${{ github.run_id }}-${{ github.run_attempt }}
+          cache-from: type=registry,ref=${{ steps.version.outputs.image }}:latest
+          cache-to: type=inline
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
