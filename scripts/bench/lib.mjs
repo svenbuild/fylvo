@@ -34,8 +34,11 @@ export const later = {
   password: "password-of-bench",
 };
 const hashOf = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex").slice(0, 12);
-// Made anew when the seed program changes.
-const template = path.join(os.tmpdir(), `fylvo-bench-${files}-${trash}-${hashOf(opt("seed"))}`);
+// Made anew when the seed program or the server that makes it changes.
+const template = path.join(
+  os.tmpdir(),
+  `fylvo-bench-${files}-${trash}-${hashOf(opt("seed"))}-${hashOf(programs[0][1])}`,
+);
 export const uri = (p = "") => "cloudreve://my" + (p && "/" + p.split("/").map(encodeURIComponent).join("/"));
 export const query = (o) => new URLSearchParams(o).toString();
 
@@ -173,6 +176,8 @@ export async function compare(steps, { setup, end } = {}) {
         for (const [name, times, action, before] of steps) {
           if (!only.test(name)) continue;
           try {
+            // The step before can have used the other account.
+            await signIn();
             for (let i = 0; i < Math.min(times, samples); i++) {
               await before?.(i, state);
               const start = performance.now();
@@ -240,4 +245,26 @@ export async function answersOf(collect) {
     }
   }
   return all;
+}
+
+// Starts each program twice, in turn, all on one copy of the data: old, new, old, new. Runs visit on each and
+// check on the database when all have stopped.
+export async function inTurn(visit, check) {
+  await prepare();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fylvo-bench-run-"));
+  fs.cpSync(path.join(template, "data"), path.join(dir, "data"), { recursive: true });
+  try {
+    for (const [which, program] of [...programs, ...programs]) {
+      const server = await startServer(program, dir);
+      try {
+        await signIn();
+        await visit(which);
+      } finally {
+        await server.stop();
+      }
+    }
+    check(path.join(dir, "data", "fylvo.db"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+  }
 }

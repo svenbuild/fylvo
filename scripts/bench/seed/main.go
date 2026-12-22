@@ -118,6 +118,7 @@ func seed(dbFile, data string, files, trash int) error {
 			if err := os.WriteFile(filepath.Join(filepath.Dir(data), filepath.FromSlash(source(thumb, thumbnail))), picture(i), 0o644); err != nil {
 				return err
 			}
+			must(tx.Exec("UPDATE entities SET size = ? WHERE id = ?", len(picture(i)), thumb))
 		}
 	}
 	large := s.folder(root, "Large")

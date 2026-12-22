@@ -123,7 +123,7 @@ const steps = [
   ["used space", 5, () => api("GET", "/user/capacity")],
   ["my shares", 5, () => api("GET", "/share?page_size=50")],
   ["home folder of an account registered later", 5, () => list(uri()), (i) => i || signIn(later)],
-  ["overview: what needs space", 1, () => api("GET", "/fylvo/space"), () => signIn()],
+  ["overview: what needs space", 1, () => api("GET", "/fylvo/space")],
   [
     "admin: list files",
     3,
