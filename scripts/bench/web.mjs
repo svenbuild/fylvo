@@ -16,7 +16,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function open(s) {
   const login = await api("POST", "/session/token", user);
   const id = login.user.id;
-  const session = { current: id, sessions: { [id]: { ...login, settings: {} } }, anonymousSettings: {} };
+  const session = {
+    current: id,
+    sessions: { [id]: { ...login, settings: { used_tags: { bench: "#2ec4b6" } } } },
+    anonymousSettings: {},
+  };
   s.page = await s.browser.newPage();
   await s.page.setViewport({ width: 1440, height: 900 });
   await s.page.evaluateOnNewDocument((value) => {
@@ -37,6 +41,12 @@ const selected = (n) => document.body.innerText.includes(`${n} selected`);
 const press = async (page, ...keys) => {
   for (const key of keys) await page.keyboard.down(key);
   for (const key of keys.reverse()) await page.keyboard.up(key);
+};
+
+const card = (i) => `[data-rect-id="${i}"]`;
+const middle = async (page, selector) => {
+  const { x, y, width, height } = await (await page.waitForSelector(selector, { visible: true })).boundingBox();
+  return [x + width / 2, y + height / 2];
 };
 
 // Runs a step and keeps what the page did meanwhile for the rows below it.
@@ -63,6 +73,45 @@ await compare(
       await page.waitForFunction(selected, { timeout: 170000, polling: 50 }, photos);
     }),
     // One turn of the mouse wheel every 50 ms.
+    ...rows(
+      `tag 100 of ${photos} loaded photos`,
+      "tag",
+      async ({ page }) => {
+        await page.mouse.click(...(await middle(page, card(99))), { button: "right" });
+        const menu = await page.waitForSelector("::-p-text(Tags)", { visible: true });
+        await menu.hover();
+        await (
+          await page.waitForSelector(".MuiPopover-root ::-p-text(bench), .MuiMenu-root ::-p-text(bench)", {
+            visible: true,
+          })
+        ).click();
+        // Shown on the photo.
+        await page.waitForFunction(
+          (c) => document.querySelector(c)?.innerText.includes("bench"),
+          { timeout: 60000, polling: 50 },
+          card(98),
+        );
+      },
+      async ({ page }) => {
+        await press(page, "Escape");
+        await page.mouse.click(...(await middle(page, card(0))));
+        await page.evaluate((c) => {
+          const scroller = document.querySelector(c).closest("[style*=overflow], .MuiBox-root[class]");
+          for (let e = scroller; e; e = e.parentElement)
+            if (/auto|scroll/.test(getComputedStyle(e).overflowY)) return (e.scrollTop = 900);
+        }, card(0));
+        while (!(await page.$(card(99)))) {
+          await page.mouse.wheel({ deltaY: 300 });
+          await sleep(100);
+        }
+        await page.$eval(card(99), (e) => e.scrollIntoView({ block: "center" }));
+        await sleep(500);
+        await page.keyboard.down("Shift");
+        await page.mouse.click(...(await middle(page, card(99))));
+        await page.keyboard.up("Shift");
+        await page.waitForFunction(selected, { timeout: 30000, polling: 50 }, 100);
+      },
+    ),
     ...rows(
       `scroll past 1 000 photos with ${photos} loaded`,
       "scroll",
