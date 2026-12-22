@@ -64,7 +64,7 @@ func InitRouter(dep dependency.Dep) *gin.Engine {
 	// Fylvo: the Craft editors come compressed already (middleware.CraftFiles), so do the
 	// files of the web app (middleware.FrontendGzipAssets).
 	r.Use(middleware.FrontendGzipAssets(dep.ServerStaticFS()))
-	r.Use(gzip.Gzip(gzip.DefaultCompression, gzip.WithExcludedPaths([]string{"/api/", fylvosetting.CraftRoute})))
+	r.Use(middleware.Gzip("/api/", fylvosetting.CraftRoute))
 	r.Use(middleware.SharePreview(dep))
 	if dir := fylvosetting.CraftDir(); dir != "" {
 		r.Use(middleware.CraftFiles(dir))
