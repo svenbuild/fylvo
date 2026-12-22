@@ -409,8 +409,7 @@ func (c *spaceCount) step(ctx context.Context, folder int, after string) ([]*ent
 		return f.ID, f.OwnerID == c.owner.ID && f.Type == int(types.FileTypeFile)
 	})
 	stored := map[int][]*ent.Entity{}
-	// What is stored of 10 files at a time: a file can have many versions.
-	for _, some := range lo.Chunk(files, inventory.SpaceStep) {
+	for _, some := range lo.Chunk(files, c.limit()) {
 		if err := c.goOn(); err != nil {
 			return nil, nil, err
 		}
