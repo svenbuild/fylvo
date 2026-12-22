@@ -54,7 +54,7 @@ async function collect() {
   };
   const trash = async () => {
     const files = await pages("cloudreve://trash", { page_size: 1500 });
-    files.forEach((f) => trashNames.set(f.name, `trashed ${f.id}`));
+    files.forEach((f) => trashNames.set(f.path.split("/").pop(), `trashed ${f.id}`));
     return files;
   };
 
@@ -101,6 +101,8 @@ async function collect() {
     );
   }
   await ask("GET", "/fylvo/tags");
+  // The log is written a little later than what it tells.
+  await new Promise((r) => setTimeout(r, 8000));
   await ask("GET", "/user/setting/activity");
   for (const more of [
     {},
