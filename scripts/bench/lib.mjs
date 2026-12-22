@@ -43,7 +43,8 @@ let token;
 let id;
 // The account that is signed in.
 export const me = () => id;
-export async function api(method, p, body) {
+// whole: the answer with its code, also when it is an error.
+export async function api(method, p, body, whole) {
   const res = await fetch(url + "/api/v4" + p, {
     method,
     headers: {
@@ -54,8 +55,8 @@ export async function api(method, p, body) {
   });
   const text = await res.text();
   const answer = JSON.parse(text);
-  if (answer.code !== 0) throw new Error(`${method} ${p}: ${text.slice(0, 500)}`);
-  return answer.data;
+  if (answer.code !== 0 && !whole) throw new Error(`${method} ${p}: ${text.slice(0, 500)}`);
+  return whole ? answer : answer.data;
 }
 const ping = () =>
   fetch(url + "/api/v4/site/ping").then(
@@ -211,4 +212,23 @@ export async function compare(steps, { setup, end } = {}) {
         1,
       ),
     );
+}
+
+// Runs collect on each program, one after the other, on a fresh copy of the data. Returns what it returned.
+export async function answersOf(collect) {
+  await prepare();
+  const all = {};
+  for (const [which, program] of programs) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fylvo-bench-run-"));
+    fs.cpSync(path.join(template, "data"), path.join(dir, "data"), { recursive: true });
+    const server = await startServer(program, dir);
+    try {
+      await signIn();
+      all[which] = await collect();
+    } finally {
+      await server.stop();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+    }
+  }
+  return all;
 }
