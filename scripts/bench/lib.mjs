@@ -2,7 +2,7 @@
 // fresh copies of its data, the table of the results. Nothing here opens a window or listens beyond 127.0.0.1.
 //
 // Arguments of all of them: --old <program> [--new <program>] --seed <program of seed/main.go>
-//   [--files 100000] [--trash 200] [--rounds 10] [--samples <most of a step in a round>]
+//   [--files 100000] [--trash 200] [--rounds 10] [--samples <most of a step in a round>] [--again: start twice]
 //   [--minutes <no new round after>] [--only <regular expression>] [--port 5391] [--out <file>]
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -158,10 +158,16 @@ export async function compare(steps, { setup, end } = {}) {
       fs.cpSync(path.join(template, "data"), path.join(dir, "data"), {
         recursive: true,
       });
-      const server = await startServer(program, dir);
+      let server = await startServer(program, dir);
       const state = {};
       try {
-        note("start of the server", which, server.startMs);
+        // The first one after an update can have more to do, such as making indexes.
+        note("first start of the server", which, server.startMs);
+        if (args.includes("--again")) {
+          await server.stop();
+          server = await startServer(program, dir);
+          note("next start of the server", which, server.startMs);
+        }
         await signIn();
         await setup?.(state);
         for (const [name, times, action, before] of steps) {
