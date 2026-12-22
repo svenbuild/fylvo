@@ -393,6 +393,7 @@ export const fileManagerSlice = createSlice({
         const fm = state[fmIndex];
         // Changed in a plain copy: in the draft of a long list each look would copy the rows it passes.
         const rows = fm.list ? [...(original(fm.list.files) ?? [])] : [];
+        let changed = false;
         action.payload.value.forEach((v) => {
           const file = v.file;
           const oldPath = v.oldPath;
@@ -417,6 +418,7 @@ export const fileManagerSlice = createSlice({
           const row = rows.findIndex((f) => f.path == oldPath);
           if (row >= 0) {
             rows[row] = { ...rows[row], ...interestFields };
+            changed = true;
           }
 
           if (fm.selected[oldPath]) {
@@ -459,7 +461,7 @@ export const fileManagerSlice = createSlice({
             }
           }
         });
-        if (fm.list) {
+        if (fm.list && changed) {
           fm.list.files = appended([], rows);
         }
       }

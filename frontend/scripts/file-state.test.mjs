@@ -70,6 +70,10 @@ test("changed files are changed in the list, the selection and the tree", () => 
   assert.equal(fm.tree[file(1).path], undefined);
   assert.equal(fm.tree[renamed.path].file.size, 9);
   assert.ok(frozen(fm));
+
+  // A file that is not in the list leaves it as it is, so nothing is drawn again.
+  const other = { index: 0, value: [{ oldPath: file(77).path, file: file(77) }] };
+  assert.equal(m.default([fm, fm], m.fileUpdated(other))[0].list, fm.list);
 });
 
 test("a thumbnail is known until its file changes or goes", () => {
