@@ -241,7 +241,9 @@ func buildSSRFOptions(ctx context.Context, dep dependency.Dep, node *types.NodeS
 }
 
 func (m *RemoteDownloadTask) monitor(ctx context.Context, dep dependency.Dep) (task.Status, error) {
-	resumeAfter := time.Duration(m.node.Settings(ctx).Interval) * time.Second
+	// Fylvo: without an interval in the settings, once a second. Asked without a pause, each time
+	// with two writes to the database, everybody else had to wait for the database.
+	resumeAfter := time.Duration(max(m.node.Settings(ctx).Interval, 1)) * time.Second
 
 	// Update task status
 	status, err := m.d.Info(ctx, m.state.Handle)

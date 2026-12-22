@@ -61,6 +61,7 @@ func (a *aria2Client) CreateTask(ctx context.Context, url string, options map[st
 		if err != nil {
 			return nil, fmt.Errorf("cannot create rpc client: %w", err)
 		}
+		defer caller.Close()
 	}
 
 	path := a.tempPath(ctx)
@@ -95,6 +96,7 @@ func (a *aria2Client) Info(ctx context.Context, handle *downloader.TaskHandle) (
 		if err != nil {
 			return nil, fmt.Errorf("cannot create rpc client: %w", err)
 		}
+		defer caller.Close()
 	}
 
 	status, err := caller.TellStatus(handle.ID)
@@ -194,6 +196,7 @@ func (a *aria2Client) Cancel(ctx context.Context, handle *downloader.TaskHandle)
 		if err != nil {
 			return fmt.Errorf("cannot create rpc client: %w", err)
 		}
+		defer caller.Close()
 	}
 
 	status, err := a.Info(ctx, handle)
@@ -227,6 +230,7 @@ func (a *aria2Client) SetFilesToDownload(ctx context.Context, handle *downloader
 		if err != nil {
 			return fmt.Errorf("cannot create rpc client: %w", err)
 		}
+		defer caller.Close()
 	}
 
 	status, err := a.Info(ctx, handle)
@@ -264,6 +268,7 @@ func (a *aria2Client) Test(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("cannot create rpc client: %w", err)
 		}
+		defer caller.Close()
 	}
 
 	version, err := caller.GetVersion()
