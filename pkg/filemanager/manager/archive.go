@@ -46,6 +46,9 @@ type (
 
 const (
 	ArchiveListCacheTTL = 3600 // 1 hour
+
+	// archiveBuffer is how much of a file is read at once for a ZIP (Fylvo).
+	archiveBuffer = 256 << 10
 )
 
 // errArchiveBroken: an entry of the archive was begun and could not be finished.
@@ -394,7 +397,7 @@ func (m *manager) compressFileToArchive(ctx context.Context, parent string, file
 
 	// Fylvo: a file that cannot be read is noticed before its entry is begun.
 	es.Apply(entitysource.WithContext(ctx))
-	content := bufio.NewReaderSize(es, 64<<10)
+	content := bufio.NewReaderSize(es, int(min(max(file.Size(), 4<<10), archiveBuffer)))
 	if _, err := content.Peek(1); err != nil {
 		return fmt.Errorf("failed to read file %s: %w", file.Uri(false), err)
 	}

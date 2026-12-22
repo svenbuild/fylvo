@@ -19,6 +19,9 @@ import (
 
 const (
 	Perm = 0744
+
+	// copyBuffer is how much of an upload is written at once (Fylvo).
+	copyBuffer = 256 << 10
 )
 
 var (
@@ -171,7 +174,10 @@ func (handler *Driver) Put(ctx context.Context, file *fs.UploadRequest) error {
 	if file.WrapWriter != nil {
 		w = file.WrapWriter(out)
 	}
-	_, err = io.Copy(w, file)
+	// Fylvo: in bigger pieces than io.Copy takes, for far fewer system calls. Both sides are
+	// wrapped, a file as the target would go back to the small ones.
+	buf := make([]byte, min(max(file.Props.Size, 32<<10), copyBuffer))
+	_, err = io.CopyBuffer(struct{ io.Writer }{w}, struct{ io.Reader }{file}, buf)
 	return err
 }
 
