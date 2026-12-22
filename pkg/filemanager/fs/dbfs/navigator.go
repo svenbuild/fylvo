@@ -273,6 +273,12 @@ func (b *baseNavigator) walkNext(ctx context.Context, root *File, next string, i
 		root.mu.Unlock()
 	}
 
+	if read, ok := ctx.Value(readTogetherCtx{}).(readFiles); ok && isLeaf {
+		if child := read.take(model, next); child != nil {
+			return newFile(root, child), nil
+		}
+	}
+
 	child, err := b.fileClient.GetChildFile(ctx, model, b.user.ID, next, isLeaf)
 	if err != nil {
 		if ent.IsNotFound(err) {

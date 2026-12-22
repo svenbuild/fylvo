@@ -2,6 +2,7 @@ package dbfs
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,14 @@ type interleavingFileClient struct {
 func (c *interleavingFileClient) GetChildFile(ctx context.Context, root *ent.File, ownerID int, child string, eagerLoading bool) (*ent.File, error) {
 	res, err := c.FileClient.GetChildFile(ctx, root, ownerID, child, eagerLoading)
 	if child == c.target {
+		c.once.Do(c.between)
+	}
+	return res, err
+}
+
+func (c *interleavingFileClient) GetChildFilesByName(ctx context.Context, root *ent.File, ownerID int, names []string) ([]*ent.File, error) {
+	res, err := c.FileClient.GetChildFilesByName(ctx, root, ownerID, names)
+	if slices.Contains(names, c.target) {
 		c.once.Do(c.between)
 	}
 	return res, err

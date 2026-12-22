@@ -211,6 +211,8 @@ type FileClient interface {
 	QueryMetadata(ctx context.Context, root *ent.File) error
 	// SoftDelete soft-deletes a file, also renaming it to a random name
 	SoftDelete(ctx context.Context, file *ent.File) error
+	// UpsertPublicMetadata is UpsertMetadata for several files, by their id, all of it public (Fylvo).
+	UpsertPublicMetadata(ctx context.Context, data map[int]map[string]string) error
 	// SetPrimaryEntity sets primary entity of a file
 	SetPrimaryEntity(ctx context.Context, file *ent.File, entity *ent.Entity) error
 	// UnlinkEntity unlinks an entity from a file
@@ -232,6 +234,8 @@ type FileClient interface {
 	SearchableFiles(ctx context.Context, after, to, limit int) (res []SearchableFile, last int, err error)
 	// SearchableFilesByID lists those of the files of an owner that this search may show (Fylvo).
 	SearchableFilesByID(ctx context.Context, ownerID int, ids []int) ([]SearchableFile, error)
+	// GetChildFilesByName is GetChildFile for several names. Those that are not there are left out (Fylvo).
+	GetChildFilesByName(ctx context.Context, root *ent.File, ownerID int, names []string) ([]*ent.File, error)
 	// ListChildIDs returns the ids of all entries in the folders with an id above after, sorted (Fylvo).
 	ListChildIDs(ctx context.Context, folders []*ent.File, after int) ([]int, error)
 	// CountBelow adds up what is below a folder. ok is false when there are more than limit entries (Fylvo).
@@ -420,20 +424,23 @@ func (f *fileClient) GetByHashID(ctx context.Context, hashID string) (*ent.File,
 	return withFileEagerLoading(ctx, f.client.File.Query().Where(file.ID(id))).First(ctx)
 }
 
-func (f *fileClient) SoftDelete(ctx context.Context, file *ent.File) error {
+func (f *fileClient) SoftDelete(ctx context.Context, target *ent.File) error {
 	newName := uuid.Must(uuid.NewV4())
 	// Rename file to random UUID and make it stale. Fylvo: in the trash the date tells when the
 	// file was deleted; its own date is kept in its metadata until it is restored.
-	_, err := f.client.File.UpdateOne(file).
+	n, err := f.client.File.Update().Where(file.ID(target.ID)).
 		SetName(newName.String()).
 		ClearParent().
 		SetUpdatedAt(time.Now()).
 		Save(ctx)
+	if err == nil && n == 0 {
+		err = fmt.Errorf("the file is gone")
+	}
 	if err != nil {
-		return fmt.Errorf("failed to soft delete file %d: %w", file.ID, err)
+		return fmt.Errorf("failed to soft delete file %d: %w", target.ID, err)
 	}
 
-	return err
+	return nil
 }
 
 func (f *fileClient) RemoveEntitiesByID(ctx context.Context, ids ...int) (map[int]int64, error) {
@@ -754,20 +761,25 @@ func (f *fileClient) UpsertMetadata(ctx context.Context, file *ent.File, data ma
 		}
 	}
 
-	if err := f.client.Metadata.
-		CreateBulk(lo.MapToSlice(data, func(key string, value string) *ent.MetadataCreate {
-			isPrivate := false
-			if privateMask != nil {
-				_, isPrivate = privateMask[key]
-			}
+	return f.upsertMetadata(ctx, lo.MapToSlice(data, func(key string, value string) *ent.MetadataCreate {
+		isPrivate := false
+		if privateMask != nil {
+			_, isPrivate = privateMask[key]
+		}
 
-			return f.client.Metadata.Create().
-				SetName(key).
-				SetValue(value).
-				SetFile(file).
-				SetIsPublic(!isPrivate).
-				SetNillableDeletedAt(nil)
-		})...).
+		return f.client.Metadata.Create().
+			SetName(key).
+			SetValue(value).
+			SetFile(file).
+			SetIsPublic(!isPrivate).
+			SetNillableDeletedAt(nil)
+	}))
+}
+
+// upsertMetadata stores metadata, over what is there with the same name (Fylvo: also of several files).
+func (f *fileClient) upsertMetadata(ctx context.Context, rows []*ent.MetadataCreate) error {
+	if err := f.client.Metadata.
+		CreateBulk(rows...).
 		OnConflictColumns(metadata.FieldFileID, metadata.FieldName).
 		UpdateNewValues().
 		Exec(ctx); err != nil {

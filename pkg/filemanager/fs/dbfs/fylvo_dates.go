@@ -2,10 +2,11 @@ package dbfs
 
 import (
 	"context"
+	"fmt"
 	"time"
 
-	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
+	"github.com/samber/lo"
 )
 
 // Fylvo: "last changed" of a file changes only with its content. In the trash it tells when
@@ -13,15 +14,26 @@ import (
 // metadata and comes back when the file is restored.
 const MetadataRestoreModifiedAt = MetadataSysPrefix + "restore_modified_at"
 
-// keptModifiedAt reads the date of the file as it is now, after the lock is held, so that a
-// new version saved just before the delete is not missed.
-func keptModifiedAt(ctx context.Context, fc inventory.FileClient, file *ent.File) (string, error) {
-	current, err := fc.GetByID(ctx, file.ID)
-	if err != nil {
-		return "", err
+// keptModifiedAt reads the dates of the files, by id, as they are now, after the lock is held, so
+// that a new version saved just before the delete is not missed.
+func keptModifiedAt(ctx context.Context, fc inventory.FileClient, files []*File) (map[int]string, error) {
+	ids := lo.Uniq(lo.Map(files, func(file *File, _ int) int { return file.ID() }))
+	dates := make(map[int]string, len(ids))
+	for page := 0; page >= 0 && len(ids) > 0; {
+		current, next, err := fc.GetByIDs(ctx, ids, page)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range current {
+			dates[file.ID] = file.UpdatedAt.Format(time.RFC3339Nano)
+		}
+		page = next
+	}
+	if len(dates) < len(ids) {
+		return nil, fmt.Errorf("%d of the files are gone", len(ids)-len(dates))
 	}
 
-	return current.UpdatedAt.Format(time.RFC3339Nano), nil
+	return dates, nil
 }
 
 // restoreModifiedAt gives a file back from the trash its own date. Files deleted before Fylvo
