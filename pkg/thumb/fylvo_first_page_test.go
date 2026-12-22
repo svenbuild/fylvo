@@ -123,15 +123,15 @@ func TestCuttingAPDFIsLimited(t *testing.T) {
 	}
 }
 
-// Files that say they have two pages: one names a page 100,000 times, the other 10 to the power of
-// 8 times. qpdf 12 gives up on both within a second; what a program that hangs costs is tested above.
+// Small files that name one page again and again. "flat" has the 5,000 pages it says it has, each with
+// a long list, which costs qpdf 9 s without a limit of memory. "deep" says 2 and has 10 to the power of 8.
 func TestCraftedPDFIsLeftAlone(t *testing.T) {
 	for _, program := range []string{"pdfinfo", "qpdf"} {
 		if _, err := exec.LookPath(program); err != nil {
 			t.Skip(err)
 		}
 	}
-	for name, tree := range map[string]struct{ levels, kids int }{"flat": {1, 100_000}, "deep": {8, 10}} {
+	for name, tree := range map[string]struct{ levels, kids, count, list int }{"flat": {1, 5000, 5000, 20_000}, "deep": {8, 10, 2, 0}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var pdf strings.Builder
@@ -143,15 +143,18 @@ func TestCraftedPDFIsLeftAlone(t *testing.T) {
 			pdf.WriteString("%PDF-1.4\n")
 			object("<</Type/Catalog/Pages 2 0 R>>")
 			for level := range tree.levels {
-				object("<</Type/Pages/Count 2/MediaBox[0 0 595 842]/Kids[" + strings.Repeat(fmt.Sprintf("%d 0 R ", level+3), tree.kids) + "]>>")
+				object(fmt.Sprintf("<</Type/Pages/Count %d/MediaBox[0 0 595 842]/Kids[", tree.count) + strings.Repeat(fmt.Sprintf("%d 0 R ", level+3), tree.kids) + "]>>")
 			}
-			object(fmt.Sprintf("<</Type/Page/Parent %d 0 R/Resources<<>>>>", tree.levels+1))
+			object(fmt.Sprintf("<</Type/Page/Parent %d 0 R/Resources<<>>/List[%s]>>", tree.levels+1, strings.Repeat("0 ", tree.list)))
 			xref := pdf.Len()
-			fmt.Fprintf(&pdf, "xref\n0 %d\n0000000000 65535 f \n", len(at)+1)
+			// pdfinfo believes in as many pages as there are objects, so the rest are unused ones.
+			size := len(at) + 1 + tree.count
+			fmt.Fprintf(&pdf, "xref\n0 %d\n0000000000 65535 f \n", size)
 			for _, offset := range at {
 				fmt.Fprintf(&pdf, "%010d 00000 n \n", offset)
 			}
-			fmt.Fprintf(&pdf, "trailer\n<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", len(at)+1, xref)
+			pdf.WriteString(strings.Repeat("0000000000 65535 f \n", tree.count))
+			fmt.Fprintf(&pdf, "trailer\n<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", size, xref)
 
 			dir := t.TempDir()
 			src := filepath.Join(dir, "crafted.pdf")
@@ -160,7 +163,7 @@ func TestCraftedPDFIsLeftAlone(t *testing.T) {
 			require.True(t, severalPagesOfOneSize(info), "qpdf is not asked at all")
 			start := time.Now()
 			require.False(t, firstPageOnly(context.Background(), src, "pdf", filepath.Join(dir, "first.pdf")))
-			t.Logf("left alone after %s", time.Since(start))
+			t.Logf("%d KB, left alone after %s", pdf.Len()>>10, time.Since(start))
 			require.Less(t, time.Since(start), 2*firstPageTime)
 		})
 	}
