@@ -143,6 +143,12 @@ const steps = [
       }),
   ],
   [
+    "tag 1 000 files",
+    1,
+    (i, s) => api("PATCH", "/file/metadata", { uris: s.files, patches: [{ key: "tag:new", value: "#2ec4b6" }] }),
+    async (i, s) => (s.files = await firstOf("Camera", 1000)),
+  ],
+  [
     "put 1 000 files into the trash",
     1,
     (i, s) => api("DELETE", "/file", { uris: s.files }),
