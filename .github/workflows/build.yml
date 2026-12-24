@@ -121,8 +121,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # Once checked, the same files give the same result: only a change of them needs a new check.
+      # GitHub drops the mark when no run asked for it for 7 days.
+      - uses: actions/cache@v5
+        id: checked
+        with:
+          path: craft-checked
+          key: craft-checked-${{ hashFiles('Dockerfile', 'scripts/craft/**') }}
+
       - name: Craft editors
+        if: steps.checked.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           docker build --target craft -t fylvo-craft .
           docker run --rm fylvo-craft sh -c 'for a in wordcraft gridcraft deckcraft pdfcraft; do test -f "/craft/$a/index.html" || { echo "$a is missing" >&2; exit 1; }; done'
+          touch craft-checked
