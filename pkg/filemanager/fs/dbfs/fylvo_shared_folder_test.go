@@ -63,6 +63,9 @@ func newSharedFolderEnv(t *testing.T) *sharedFolderEnv {
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
+	// The database is thrown away after the test: waiting for the disk after every change is not needed.
+	_, err = db.Exec("PRAGMA synchronous = OFF")
+	require.NoError(t, err)
 	client := enttest.NewClient(t, enttest.WithOptions(ent.Driver(entsql.OpenDB(dialect.SQLite, db))))
 	t.Cleanup(func() { _ = client.Close() })
 	client, err = inventory.InitializeDBClient(logger, client, kv, "4.19.1")
