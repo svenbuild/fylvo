@@ -48,11 +48,9 @@ grep -v '^#' "$LOCK" | awk '$1 != "key" && NF == 3' | while read -r APP VERSION 
   [ -f "$SRC/index.html" ] || { echo "$APP: no index.html in $ZIP" >&2; exit 1; }
   # Only what the browser loads, and the licenses.
   find "$SRC" -type f \( -name '.htaccess' -o -name '_headers' -o -name 'HOSTING.md' -o -name 'README.md' \) -delete
-  find "$SRC" -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.onnx' \) | while read -r FILE; do
-    gzip -9 -k -n "$FILE"
-    brotli -q 11 -k "$FILE"
-    rm "$FILE"
-  done
+  # One file per core at a time: brotli -q 11 is slow and uses only one core.
+  find "$SRC" -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.onnx' \) -print0 \
+    | xargs -0 -r -n 1 -P "$(nproc)" sh -c 'gzip -9 -k -n "$1" && brotli -q 11 -k "$1" && rm "$1"' sh
   echo "$VERSION" > "$SRC/VERSION"
   rm -rf "${TARGET:?}/$APP"
   mv "$SRC" "$TARGET/$APP"
