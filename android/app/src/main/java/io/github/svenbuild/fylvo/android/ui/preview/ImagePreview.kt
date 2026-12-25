@@ -34,7 +34,6 @@ import coil.request.ImageRequest
 import io.github.svenbuild.fylvo.android.api.FileObject
 import io.github.svenbuild.fylvo.android.ui.files.FilesViewModel
 import io.github.svenbuild.fylvo.android.ui.files.rememberThumbUrl
-import io.github.svenbuild.fylvo.android.ui.files.thumbCacheKey
 import io.github.svenbuild.fylvo.android.ui.files.thumbRequest
 import io.github.svenbuild.fylvo.android.util.asString
 import kotlinx.coroutines.launch
@@ -46,7 +45,7 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun ImagePreview(file: FileObject, viewModel: FilesViewModel, active: Boolean, nextPhoto: NextPhoto, onLoaded: () -> Unit, onTap: () -> Unit, onDismiss: () -> Unit = {}) {
+internal fun ImagePreview(file: FileObject, viewModel: FilesViewModel, active: Boolean, nextPhoto: NextPhoto, onLoaded: () -> Unit, onTap: () -> Unit, onDismiss: () -> Unit) {
     val thumb = rememberThumbUrl(viewModel, file)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var fullFailed by remember(file.id) { mutableStateOf(false) }

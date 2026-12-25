@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.OfflinePin
@@ -109,7 +108,7 @@ fun AccountScreen(
     onOpenSecurity: () -> Unit,
     onOpenTasks: () -> Unit,
     /** Fylvo 1.6: connected storages (null when the account cannot use them). */
-    onOpenConnected: (() -> Unit)? = null,
+    onOpenConnected: (() -> Unit)?,
     /** Fylvo: Account › Customise. */
     onOpenCustomize: () -> Unit,
     onBack: () -> Unit,

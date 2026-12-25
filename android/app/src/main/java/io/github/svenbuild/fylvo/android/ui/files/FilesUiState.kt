@@ -155,9 +155,8 @@ data class FilesUiState(
     /** Fylvo 1.6: filters of the search (type, size, date, tags) and the full-text mode. */
     val searchFilters: io.github.svenbuild.fylvo.android.util.SearchFilters = io.github.svenbuild.fylvo.android.util.SearchFilters(),
     val searchFullText: Boolean = false,
-    /** Full-text snippets by path, and how many hits there are in all. */
+    /** Full-text snippets by path. */
     val searchSnippets: Map<String, String> = emptyMap(),
-    val searchFullTextTotal: Long = 0,
     val searchResults: List<FileObject> = emptyList(),
     val searchNextToken: String? = null,
     val searchLoading: Boolean = false,

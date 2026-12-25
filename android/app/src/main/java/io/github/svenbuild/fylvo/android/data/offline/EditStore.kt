@@ -92,7 +92,6 @@ class EditStore(private val base: File, val accountKey: String) {
     fun deleteFiles(entry: EditEntry) {
         File(filesDir, entry.id).deleteRecursively()
         File(doneDir, entry.id).deleteRecursively()
-        snapshotOf(entry).delete()
         tmpDir.listFiles().orEmpty().filter { ownerOf(it) == entry.id }.forEach { it.delete() }
         creatingOf(entry).delete()
     }

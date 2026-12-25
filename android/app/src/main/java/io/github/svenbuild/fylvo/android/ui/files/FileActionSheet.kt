@@ -79,29 +79,29 @@ fun FileActionSheet(
     /** Shown when the sheet was opened outside the file's own folder (home, categories, search). */
     onShowInFolder: (() -> Unit)? = null,
     /** Fylvo: rename, move, copy and delete; false inside a share without edit right. */
-    canModify: Boolean = true,
-    canShare: Boolean = true,
+    canModify: Boolean,
+    canShare: Boolean,
     inTrash: Boolean = false,
     onRestore: () -> Unit = {},
     onDeleteForever: () -> Unit = {},
     /** Fylvo: "Bearbeiten" is offered (FilesUiState.canEdit). */
-    canEdit: Boolean = false,
+    canEdit: Boolean,
     /** Fylvo: the file has a working copy in use: finish or discard it. */
-    edited: Boolean = false,
-    onEdit: () -> Unit = {},
-    onFinishEdit: () -> Unit = {},
-    onDiscardEdit: () -> Unit = {},
+    edited: Boolean,
+    onEdit: () -> Unit,
+    onFinishEdit: () -> Unit,
+    onDiscardEdit: () -> Unit,
     /** Fylvo: the star of this file (add, remove or none) and its colour and tags. */
-    star: io.github.svenbuild.fylvo.android.data.prefs.StarState = io.github.svenbuild.fylvo.android.data.prefs.StarState.NONE,
-    onStar: (Boolean) -> Unit = {},
-    canEditMetadata: Boolean = false,
-    onColor: () -> Unit = {},
-    onTags: () -> Unit = {},
+    star: io.github.svenbuild.fylvo.android.data.prefs.StarState,
+    onStar: (Boolean) -> Unit,
+    canEditMetadata: Boolean,
+    onColor: () -> Unit,
+    onTags: () -> Unit,
     /** Fylvo: false for a favourite from the cached list (its path may be old). */
-    canDownload: Boolean = true,
+    canDownload: Boolean,
     /** Fylvo 1.6: further actions after "Share link" (manage shares, versions, archives, ...). */
-    extras: List<SelectionAction> = emptyList(),
-    onExtra: (SelectionAction) -> Unit = {},
+    extras: List<SelectionAction>,
+    onExtra: (SelectionAction) -> Unit,
 ) {
     // Every action should be reachable without a second drag, so skip the half-open state.
     ModalBottomSheet(

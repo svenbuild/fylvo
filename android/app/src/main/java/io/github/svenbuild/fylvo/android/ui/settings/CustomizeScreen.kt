@@ -64,7 +64,7 @@ fun CustomizeScreen(
     onBack: () -> Unit,
     bottomBar: @Composable () -> Unit,
     /** Ids of the connected storages (they can become tabs); null while not known yet. */
-    storages: List<String>? = null,
+    storages: List<String>?,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as FylvoApp

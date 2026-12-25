@@ -108,7 +108,7 @@ class LoginViewModel(
                 session.saveServerUrl(serverUrl)
                 val resp = api.authService().login(PasswordLoginRequest(s.email, s.password))
                 val body = resp.body()
-                loginRefusal(resp.isSuccessful, resp.code(), body?.code, body?.msg, body?.data != null)
+                loginRefusal(resp.isSuccessful, resp.code(), body?.code, body?.data != null)
                     ?.let { throw LoginError(it) }
                 // loginRefusal returned null: the body and its data are there.
                 val data = checkNotNull(body?.data)
@@ -177,7 +177,7 @@ class LoginViewModel(
                         twoFactorSessionId = if (expired) null else sessionId,
                         otp = "",
                         error = if (expired) UiText.Res(R.string.sign_in_timed_out)
-                        else if (body != null && body.code != 0) serverError(body.code, body.msg)
+                        else if (body != null && body.code != 0) serverError(body.code)
                         else UiText.Res(R.string.login_failed_http, resp.code()),
                     )
                     return@launch
@@ -212,7 +212,7 @@ class LoginViewModel(
             try {
                 val resp = api.authService().setNewPassword(NewPasswordRequest(sessionId = ticket, password = s.newPassword))
                 val body = resp.body()
-                when (val outcome = passwordChangeOutcome(resp.isSuccessful, resp.code(), body?.code, body?.msg, body?.data != null)) {
+                when (val outcome = passwordChangeOutcome(resp.isSuccessful, resp.code(), body?.code, body?.data != null)) {
                     PasswordChangeOutcome.Done ->
                         completeLogin(api.json.decodeFromJsonElement(LoginResponse.serializer(), checkNotNull(body?.data)))
                     PasswordChangeOutcome.Expired -> _state.value = _state.value.copy(
@@ -260,15 +260,15 @@ class LoginViewModel(
          * (signed in, or the 2FA step). Refusals such as a wrong password or the lock come
          * as HTTP 200 with a code and no data, so the code is checked before the data.
          */
-        fun loginRefusal(httpOk: Boolean, httpCode: Int, code: Int?, msg: String?, hasData: Boolean): UiText? = when {
+        fun loginRefusal(httpOk: Boolean, httpCode: Int, code: Int?, hasData: Boolean): UiText? = when {
             !httpOk || code == null -> UiText.Res(R.string.login_failed_http, httpCode)
-            code != 0 && code != CODE_NOT_FULLY_SUCCESS && code != CODE_PASSWORD_CHANGE_REQUIRED -> serverError(code, msg.orEmpty())
+            code != 0 && code != CODE_NOT_FULLY_SUCCESS && code != CODE_PASSWORD_CHANGE_REQUIRED -> serverError(code)
             !hasData -> UiText.Res(R.string.login_failed)
             else -> null
         }
 
         /** Sign-in refusals in the app's own words and language; the server's text is never shown. */
-        fun serverError(code: Int, msg: String): UiText = when (code) {
+        fun serverError(code: Int): UiText = when (code) {
             CODE_INVALID_PASSWORD -> UiText.Res(R.string.login_wrong_password)
             CODE_TOO_MANY_ATTEMPTS -> UiText.Res(R.string.login_too_many_attempts)
             CODE_WRONG_2FA_CODE -> UiText.Res(R.string.login_wrong_code)
@@ -299,14 +299,14 @@ class LoginViewModel(
         }
 
         /** What the answer to the new password means. */
-        fun passwordChangeOutcome(httpOk: Boolean, httpCode: Int, code: Int?, msg: String?, hasData: Boolean): PasswordChangeOutcome = when {
+        fun passwordChangeOutcome(httpOk: Boolean, httpCode: Int, code: Int?, hasData: Boolean): PasswordChangeOutcome = when {
             !httpOk || code == null -> PasswordChangeOutcome.Retry(UiText.Res(R.string.login_failed_http, httpCode))
             code == 0 && hasData -> PasswordChangeOutcome.Done
             code == 0 -> PasswordChangeOutcome.Retry(UiText.Res(R.string.login_failed))
             code == CODE_PASSWORD_CHANGE_EXPIRED -> PasswordChangeOutcome.Expired
             code == CODE_SAME_PASSWORD -> PasswordChangeOutcome.Retry(UiText.Res(R.string.new_password_same))
             code == CODE_PARAM_ERR -> PasswordChangeOutcome.Retry(UiText.Res(R.string.new_password_length))
-            else -> PasswordChangeOutcome.Retry(serverError(code, msg.orEmpty()))
+            else -> PasswordChangeOutcome.Retry(serverError(code))
         }
 
         /** serializer.CodeNotFullySuccess: password accepted, 2FA code still required. */

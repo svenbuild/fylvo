@@ -15,7 +15,7 @@ class PasswordChangeTest {
     @Test
     fun passwordChangeRequiredIsNotARefusal() {
         // The answer carries the ticket as data; the app shows the new-password step.
-        assertNull(LoginViewModel.loginRefusal(true, 200, 40901, "Bitte zuerst im Browser anmelden", hasData = true))
+        assertNull(LoginViewModel.loginRefusal(true, 200, 40901, hasData = true))
     }
 
     @Test

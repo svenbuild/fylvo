@@ -14,7 +14,6 @@ import java.util.concurrent.ConcurrentHashMap
 object Connected {
     // Bits of the server's capability set (see Permissions.enabled).
     const val BIT_DOWNLOAD = 7
-    const val BIT_LIST = 9
     const val BIT_INFO = 19
     const val BIT_ENTER = 23
 

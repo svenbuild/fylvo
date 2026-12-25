@@ -206,56 +206,54 @@ class OfflineEdits(
      * Fylvo 1.6: [standalone] makes the working copy from the server (the file is not kept
      * offline): exactly its current version is downloaded.
      */
-    suspend fun startEditing(file: FileObject, offlineMode: Boolean, standalone: Boolean = false): StartResult = withContext(Dispatchers.IO) {
+    suspend fun startEditing(file: FileObject, offlineMode: Boolean, standalone: Boolean): StartResult = withContext(Dispatchers.IO) {
         val (_, store) = stores() ?: return@withContext StartResult.NotReady
         guarded(StartResult.NotReady) { lock.withLock { startLocked(store, file, offlineMode, standalone) } }
     }
 
-    private suspend fun startLocked(store: EditStore, given: FileObject, offlineMode: Boolean, standalone: Boolean = false): StartResult {
-        run {
-            val existing = store.load().entries.firstOrNull { it.active && it.fileId == given.id }
-            // A standalone copy is compared with (and made from) the server's version now, never
-            // with a listing that may be older than the last upload.
-            val fromServer = !offlineMode && (standalone || existing?.standalone == true)
-            val file = if (fromServer) fresh(given) else given
-            if (file == null) {
-                // No answer now: a copy in use is reopened as it is, a new one waits for the server.
-                val local = existing?.let { store.fileOf(it) }
-                return if (existing != null && !existing.outdated && local?.isFile == true) StartResult.Ready(local, existing.id) else StartResult.NotReady
-            }
-            existing?.let { existing ->
-                val local = store.fileOf(existing)
-                // Fylvo 1.6: a standalone copy with nothing new of its own, while the server has a
-                // newer version: it is finished, a fresh copy follows (like an outdated synced one).
-                val stale = existing.standalone && local.isFile && file.primaryEntity.isNotEmpty() &&
-                    file.primaryEntity != existing.baseEntity && existing.pending == null &&
-                    existing.refusedSnapshots.isEmpty() && !isChanged(existing, EditStore.sha256(local))
-                if (!existing.outdated && !stale && local.isFile) return StartResult.Ready(local, existing.id)
-                // Outdated (no unsaved change) or gone: it is finished, a fresh copy follows.
-                retireLocked(store, existing)
-            }
-            // The entry first: a stop while copying leaves an entry (deleted at the next pass), no orphan.
-            val entry = EditEntry(
-                id = EditStore.newId(), fileId = file.id, uri = file.path, name = EditStore.safeName(file.name),
-                base = EditSnapshot(-1, 0, ""), createdAt = System.currentTimeMillis(),
-            )
-            publish(store.put(entry))
-            val made = try {
-                // A finished standalone copy is followed by a standalone one (the file is not kept offline).
-                if (fromServer) makeStandaloneCopy(store, entry, file) else makeCopy(store, entry, file, offlineMode)
-            } catch (e: CancellationException) {
-                withContext(NonCancellable) { dropCreating(store, entry) }
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-            if (made == null) {
-                dropCreating(store, entry)
-                return StartResult.NotReady
-            }
-            publish(store.put(made))
-            return StartResult.Ready(store.fileOf(made), made.id)
+    private suspend fun startLocked(store: EditStore, given: FileObject, offlineMode: Boolean, standalone: Boolean): StartResult {
+        val existing = store.load().entries.firstOrNull { it.active && it.fileId == given.id }
+        // A standalone copy is compared with (and made from) the server's version now, never
+        // with a listing that may be older than the last upload.
+        val fromServer = !offlineMode && (standalone || existing?.standalone == true)
+        val file = if (fromServer) fresh(given) else given
+        if (file == null) {
+            // No answer now: a copy in use is reopened as it is, a new one waits for the server.
+            val local = existing?.let { store.fileOf(it) }
+            return if (existing != null && !existing.outdated && local?.isFile == true) StartResult.Ready(local, existing.id) else StartResult.NotReady
         }
+        existing?.let { existing ->
+            val local = store.fileOf(existing)
+            // Fylvo 1.6: a standalone copy with nothing new of its own, while the server has a
+            // newer version: it is finished, a fresh copy follows (like an outdated synced one).
+            val stale = existing.standalone && local.isFile && file.primaryEntity.isNotEmpty() &&
+                file.primaryEntity != existing.baseEntity && existing.pending == null &&
+                existing.refusedSnapshots.isEmpty() && !isChanged(existing, EditStore.sha256(local))
+            if (!existing.outdated && !stale && local.isFile) return StartResult.Ready(local, existing.id)
+            // Outdated (no unsaved change) or gone: it is finished, a fresh copy follows.
+            retireLocked(store, existing)
+        }
+        // The entry first: a stop while copying leaves an entry (deleted at the next pass), no orphan.
+        val entry = EditEntry(
+            id = EditStore.newId(), fileId = file.id, uri = file.path, name = EditStore.safeName(file.name),
+            base = EditSnapshot(-1, 0, ""), createdAt = System.currentTimeMillis(),
+        )
+        publish(store.put(entry))
+        val made = try {
+            // A finished standalone copy is followed by a standalone one (the file is not kept offline).
+            if (fromServer) makeStandaloneCopy(store, entry, file) else makeCopy(store, entry, file, offlineMode)
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { dropCreating(store, entry) }
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (made == null) {
+            dropCreating(store, entry)
+            return StartResult.NotReady
+        }
+        publish(store.put(made))
+        return StartResult.Ready(store.fileOf(made), made.id)
     }
 
     /** [file] as the server has it now (same id), or null when that cannot be told. */

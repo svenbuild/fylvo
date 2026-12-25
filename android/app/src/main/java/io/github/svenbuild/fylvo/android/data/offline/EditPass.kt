@@ -7,7 +7,6 @@ import io.github.svenbuild.fylvo.android.api.FileObject
 import io.github.svenbuild.fylvo.android.data.ApiException
 import io.github.svenbuild.fylvo.android.data.FileRepository
 import io.github.svenbuild.fylvo.android.util.CrUri
-import io.github.svenbuild.fylvo.android.util.Connected
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date

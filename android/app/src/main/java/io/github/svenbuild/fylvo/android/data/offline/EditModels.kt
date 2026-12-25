@@ -324,9 +324,6 @@ private fun settled(entry: EditEntry, marker: EditMarker) = entry.copy(
 fun isUnsent(entry: EditEntry, sha256: String?): Boolean =
     entry.pending != null || entry.refusedSnapshots.isNotEmpty() || (sha256 != null && sha256 != entry.reference.sha256)
 
-/** Nothing of the working copy waits for an upload: it can be finished (or the account signed out). */
-fun isSettled(entry: EditEntry, sha256: String?): Boolean = sha256 != null && !isUnsent(entry, sha256)
-
 /**
  * The working copies that must be uploaded or discarded before a sign-out: in use and not
  * settled, or holding a kept snapshot not confirmed on the server (also when the working copy is

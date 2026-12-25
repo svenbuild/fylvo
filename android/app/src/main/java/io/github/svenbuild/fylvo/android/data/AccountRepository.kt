@@ -2,7 +2,6 @@ package io.github.svenbuild.fylvo.android.data
 
 import io.github.svenbuild.fylvo.android.api.ApiClient
 import io.github.svenbuild.fylvo.android.api.Me
-import io.github.svenbuild.fylvo.android.api.SessionTag
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

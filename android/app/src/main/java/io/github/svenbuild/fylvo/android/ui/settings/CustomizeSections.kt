@@ -42,8 +42,6 @@ import io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs
 import io.github.svenbuild.fylvo.android.data.prefs.MobileView
 import io.github.svenbuild.fylvo.android.data.prefs.Place
 import io.github.svenbuild.fylvo.android.data.prefs.SwipeAction
-import io.github.svenbuild.fylvo.android.data.prefs.SwipePrefs
-import io.github.svenbuild.fylvo.android.ui.files.placeIcons
 import io.github.svenbuild.fylvo.android.ui.files.placeLabel
 import io.github.svenbuild.fylvo.android.util.CrUri
 import kotlinx.coroutines.launch

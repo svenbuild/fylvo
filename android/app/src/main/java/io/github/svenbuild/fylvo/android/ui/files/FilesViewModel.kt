@@ -1385,7 +1385,7 @@ class FilesViewModel(
         _state.value = s.copy(
             searchQuery = "", searchScope = scope, searchType = null, searchResults = emptyList(), selected = emptySet(),
             searchFilters = io.github.svenbuild.fylvo.android.util.SearchFilters(), searchFullText = false,
-            searchSnippets = emptyMap(), searchFullTextTotal = 0,
+            searchSnippets = emptyMap(),
         )
     }
 
@@ -1509,7 +1509,7 @@ class FilesViewModel(
                         snippets = snippets + page.second
                     }
                     _state.value = _state.value.copy(
-                        searchLoading = false, searchResults = files, searchSnippets = snippets, searchFullTextTotal = total, selected = selectedIn(files),
+                        searchLoading = false, searchResults = files, searchSnippets = snippets, selected = selectedIn(files),
                         searchNextToken = res.nextToken(files.size < total),
                     )
                     prefetchThumbs(files)
@@ -1558,7 +1558,7 @@ class FilesViewModel(
                     val all = shown + files.filter { f -> shown.none { it.path == f.path } }
                     _state.value = _state.value.copy(
                         searchLoadingMore = false, searchResults = all,
-                        searchSnippets = _state.value.searchSnippets + snippets, searchFullTextTotal = res.total,
+                        searchSnippets = _state.value.searchSnippets + snippets,
                         searchNextToken = res.nextToken(files.isNotEmpty() && all.size < res.total),
                     )
                     return@launch
@@ -1592,7 +1592,6 @@ class FilesViewModel(
             searchFilters = io.github.svenbuild.fylvo.android.util.SearchFilters(),
             searchFullText = false,
             searchSnippets = emptyMap(),
-            searchFullTextTotal = 0,
             searchResults = emptyList(),
             searchNextToken = null,
             searchLoading = false,

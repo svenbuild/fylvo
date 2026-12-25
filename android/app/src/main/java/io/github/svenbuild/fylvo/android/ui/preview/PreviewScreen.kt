@@ -67,7 +67,6 @@ import io.github.svenbuild.fylvo.android.ui.files.fileIconOf
 import io.github.svenbuild.fylvo.android.ui.files.fileKey
 import io.github.svenbuild.fylvo.android.ui.files.fileIconTint
 import io.github.svenbuild.fylvo.android.ui.files.FilesViewModel
-import io.github.svenbuild.fylvo.android.ui.files.subtitleFor
 import io.github.svenbuild.fylvo.android.util.userError
 import kotlinx.coroutines.ensureActive
 import java.io.File
@@ -114,8 +113,8 @@ fun PreviewScreen(
     canShare: (FileObject) -> Boolean,
     canDelete: (FileObject) -> Boolean,
     /** Fylvo 1.6: the text editor may open this file (see TextEditorScreen). */
-    canEdit: (FileObject) -> Boolean = { false },
-    onEdit: (FileObject) -> Unit = {},
+    canEdit: (FileObject) -> Boolean,
+    onEdit: (FileObject) -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, files.lastIndex)) { files.size }
     var chromeVisible by remember { mutableStateOf(true) }

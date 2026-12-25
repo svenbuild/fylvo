@@ -249,9 +249,6 @@ class ConnectController(
         if (reload) runCatching { reload() }
     }
 
-    /** A retry after "no answer": the stored request again. */
-    suspend fun retry() = resume()
-
     private fun startError(e: Exception): UiText = when ((e as? ApiException)?.reason) {
         "not_allowed" -> UiText.Res(R.string.connect_not_allowed)
         "not_configured", "app_signin_off" -> UiText.Res(R.string.connect_not_offered)

@@ -104,7 +104,6 @@ object ConnectedThumbs {
         val loader = context.imageLoader
         loader.memoryCache?.let { cache -> cache.keys.filter { storageOf(it.key) == storage }.forEach { cache.remove(it) } }
         keys.forEach { k ->
-            loader.memoryCache?.remove(MemoryCache.Key(k))
             runCatching { loader.diskCache?.remove(k) }
         }
         if (final) synchronized(this) {

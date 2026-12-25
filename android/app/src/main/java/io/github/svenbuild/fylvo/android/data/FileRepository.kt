@@ -372,9 +372,7 @@ class FileRepository(private val api: ApiClient) {
         if (Connected.isConnected(uri)) api.editService() else readService(uri)
 
     /** Subfolders of [uri] only, for the destination picker. */
-    suspend fun listFolders(uri: String): List<FileObject> = listFoldersWithParent(uri).first
-
-    /** Fylvo: [listFolders] with the listed folder itself. A listing that expired (40926) starts again once. */
+    // Fylvo: with the listed folder itself. A listing that expired (40926) starts again once.
     suspend fun listFoldersWithParent(uri: String): Pair<List<FileObject>, FileObject?> {
         var restarted = false
         while (true) {

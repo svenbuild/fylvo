@@ -154,12 +154,11 @@ class EditModelsTest {
         assertEquals("a.txt", e.name)
     }
 
-    @Test fun settledOnlyWhenTheServerHoldsTheBytes() {
-        assertTrue(isSettled(entry(), "base"))
-        assertFalse(isSettled(entry(), "changed"))
-        assertFalse(isSettled(entry(), null))
-        assertFalse(isSettled(entry(pending = marker()), "base"))
-        assertTrue(isSettled(entry(confirmed = EditSnapshot(6, 2, "up")), "up"))
+    @Test fun unsentUntilTheServerHoldsTheBytes() {
+        assertFalse(isUnsent(entry(), "base"))
+        assertTrue(isUnsent(entry(), "changed"))
+        assertTrue(isUnsent(entry(pending = marker()), "base"))
+        assertFalse(isUnsent(entry(confirmed = EditSnapshot(6, 2, "up")), "up"))
     }
 
     @Test fun signOutAsksForChangedCopiesInUse() {

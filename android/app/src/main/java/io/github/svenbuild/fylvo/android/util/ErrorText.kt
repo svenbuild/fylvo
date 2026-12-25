@@ -40,7 +40,7 @@ object ErrorText {
         else -> UiText.Res(fallback ?: R.string.error_generic)
     }
 
-    private fun forCode(code: Int, innerCodes: List<Int>, involvesUpload: Boolean, @StringRes fallback: Int?, reason: String? = null): UiText {
+    private fun forCode(code: Int, innerCodes: List<Int>, involvesUpload: Boolean, @StringRes fallback: Int?, reason: String?): UiText {
         if (code == CODE_BATCH_NOT_COMPLETED && innerCodes.isNotEmpty()) {
             // The most telling single failure: a lock first, otherwise the first one.
             val inner = innerCodes.firstOrNull { it in LOCKED } ?: innerCodes.first()
