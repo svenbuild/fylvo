@@ -17,6 +17,7 @@ import (
 
 func init() {
 	gob.Register(File{})
+	gob.Register(shareNavigatorState{})
 	gob.Register(map[string]*File{})
 	gob.Register(map[int]*File{})
 }

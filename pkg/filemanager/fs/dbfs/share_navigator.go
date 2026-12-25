@@ -72,6 +72,13 @@ type (
 		// Fylvo: the current user is a visitor of a link that does not show the folder.
 		hideContent bool
 	}
+
+	// shareNavigatorState is what versions up to 1.4.2 kept of a share. Nothing uses it any more, but the
+	// file in which a server keeps its cache over a restart can only be read as a whole: without this type
+	// the first start after an update would lose all of it, also which sign-ins were ended.
+	shareNavigatorState struct {
+		SingleFileShare bool
+	}
 )
 
 // PersistState keeps nothing (Fylvo). What a share holds and whom it lets in is up to its owner, who may
