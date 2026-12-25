@@ -34,8 +34,9 @@ var fylvoIndexes = []struct{ name, on string }{
 }
 
 const (
-	tagPrefix = "tag:"
-	isTag     = "name LIKE '" + tagPrefix + "%'"
+	// TagPrefix starts the name of the metadata a tag is stored in.
+	TagPrefix = "tag:"
+	isTag     = "name LIKE '" + TagPrefix + "%'"
 
 	// firstAccountType is the lowest type of the entries about an account itself, see pkg/activity.
 	firstAccountType = 30

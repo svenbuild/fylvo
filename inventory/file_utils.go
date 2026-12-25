@@ -70,7 +70,7 @@ func (f *fileClient) searchQuery(q *ent.FileQuery, args *SearchFileParameters, p
 			}
 
 			nameEq := metadata.And(metadata.IsPublic(true), metadata.NameEQ(item.Key))
-			if strings.HasPrefix(item.Key, tagPrefix) {
+			if strings.HasPrefix(item.Key, TagPrefix) {
 				nameEq = metadata.And(nameEq, IsTag()) // Fylvo: says nothing new, for the index of the tags
 			}
 			if item.Value == "" {
