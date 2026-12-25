@@ -237,6 +237,41 @@ async fn a_read_in_the_last_chunk_of_a_read_ahead_keeps_it() {
     assert_eq!(setup.server.count("raw"), 2);
 }
 
+/// Another program changed the file and deleted it, or put another one in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_gone_gives_an_error_and_no_zeros() {
+    let setup = setup(12).await;
+    let program = setup.open();
+    program.read(0).await.unwrap();
+    let (_, cell, _) = setup.drive.handle_cell(program.fh).unwrap();
+    setup.drive.contents.remove(&cell);
+    assert_eq!(program.read(5 * CHUNK).await, Err(Errno::EIO));
+    assert_eq!(setup.server.count("raw"), 1, "nothing is asked for");
+    // What was loaded is still there.
+    program.read(PIECE).await.unwrap();
+}
+
+/// The file goes while a read loads it: an error, but not for what a program wrote meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_goes_while_it_is_loaded_keeps_what_was_written() {
+    for written in [true, false] {
+        let setup = setup(12).await;
+        let program = setup.open();
+        let (_, cell, _) = setup.drive.handle_cell(program.fh).unwrap();
+        setup.server.lock().held.insert("raw");
+        let reading = tokio::spawn(async move { program.read(5 * CHUNK).await });
+        requests(&setup.server, 1).await;
+        if written {
+            let chunk = setup.text.as_bytes()[5 * CHUNK as usize..6 * CHUNK as usize].to_vec();
+            setup.drive.write(setup.ino, cell.clone(), 5 * CHUNK, chunk, || false).await.unwrap();
+        }
+        setup.drive.contents.remove(&cell);
+        setup.server.lock().held.clear();
+        assert_eq!(reading.await.unwrap(), if written { Ok(()) } else { Err(Errno::EIO) });
+        assert_eq!(setup.server.count("raw"), 1, "not asked for again");
+    }
+}
+
 /// Two requests and then an error, whether a read loads alone or far ahead.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_tries_twice() {

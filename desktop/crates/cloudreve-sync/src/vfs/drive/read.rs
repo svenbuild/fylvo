@@ -239,12 +239,15 @@ impl Drive {
         tries: u32,
     ) -> Result<(), Errno> {
         cell.loads_to(end);
-        let (runs, key, version, remote_len) = {
+        let (runs, key, version, remote_len, dropped) = {
             let state = cell.lock();
-            (state.missing_runs(start, end), state.key.clone(), state.version.clone(), state.remote_len)
+            (state.missing_runs(start, end), state.key.clone(), state.version.clone(), state.remote_len, state.dropped)
         };
         if runs.is_empty() {
             return Ok(());
+        }
+        if dropped {
+            return Err(Errno::EIO);
         }
         if !self.is_online() {
             return Err(Errno::ENETUNREACH);
@@ -267,7 +270,7 @@ impl Drive {
                 }
                 // Maybe an expired link: the next try gets a new one.
                 self.urls.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-                if !self.is_online() {
+                if !self.is_online() || cell.lock().dropped {
                     break;
                 }
             }
@@ -353,8 +356,12 @@ impl Drive {
         use std::os::unix::fs::FileExt;
         let chunk = offset / CHUNK;
         let mut state = cell.lock();
-        if state.dropped || state.chunks.get(chunk) || offset >= state.remote_len {
+        if state.chunks.get(chunk) || offset >= state.remote_len {
             return Ok(());
+        }
+        if state.dropped {
+            // The read would get zeros in its place.
+            return Err(Errno::EIO);
         }
         let len = (data.len() as u64).min(state.remote_len - offset) as usize;
         cell.file.write_all_at(&data[..len], offset).map_err(Errno::from)?;
