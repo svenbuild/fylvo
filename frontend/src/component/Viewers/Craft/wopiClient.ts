@@ -29,20 +29,20 @@ export class WopiClient {
     return `${this.src}${suffix}?access_token=${encodeURIComponent(this.token)}`;
   }
 
-  async info(): Promise<WopiInfo> {
-    const res = await fetch(this.url(), { cache: "no-store", credentials: "omit" });
+  private async get(suffix?: string) {
+    const res = await fetch(this.url(suffix), { cache: "no-store", credentials: "omit" });
     if (!res.ok) {
-      throw new WopiError(res.status);
+      throw new Error(`WOPI ${res.status}`);
     }
-    return res.json();
+    return res;
+  }
+
+  async info(): Promise<WopiInfo> {
+    return (await this.get()).json();
   }
 
   async contents(): Promise<ArrayBuffer> {
-    const res = await fetch(this.url("/contents"), { cache: "no-store", credentials: "omit" });
-    if (!res.ok) {
-      throw new WopiError(res.status);
-    }
-    return res.arrayBuffer();
+    return (await this.get("/contents")).arrayBuffer();
   }
 
   // keepalive lets an UNLOCK go out while the page is closing.
@@ -70,18 +70,6 @@ export class WopiClient {
     return { status: res.status, version: res.headers.get("X-WOPI-ItemVersion") ?? undefined };
   }
 }
-
-export class WopiError extends Error {
-  constructor(public readonly status: number) {
-    super(`WOPI ${status}`);
-  }
-}
-
-export const newLockToken = () => {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-};
 
 // What happens with a file an editor hands over to save.
 export type SaveRoute = "put" | "copy";

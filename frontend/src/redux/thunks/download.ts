@@ -44,13 +44,17 @@ const createWriteStream = (name: string): WritableStream<Uint8Array> => {
   return new WritableStream({
     write: (chunk) => void chunks.push(chunk),
     close: () => {
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob(chunks));
-      link.download = name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      saveBlob(new Blob(chunks), name);
     },
   });
+};
+
+export const saveBlob = (blob: Blob, name: string) => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 };
 
 export function downloadFiles(index: number, files: FileResponse[]): AppThunk {
@@ -95,7 +99,7 @@ export function downloadMultipleFiles(files: FileResponse[]): AppThunk {
 const serverCannotPack = (e: unknown) =>
   e instanceof AppError && [Code.TooManyUris, Code.FileCountLimitedReached, Code.ArchiveIncomplete].includes(e.code);
 
-export function backendBatchDownload(files: FileResponse[], hasFallback = false): AppThunk {
+function backendBatchDownload(files: FileResponse[], hasFallback = false): AppThunk {
   return async (dispatch, _getState) => {
     const downloadUrl = await longRunningTaskWithSnackbar(
       dispatch(
@@ -322,6 +326,16 @@ export function streamSaverDownload(files: FileResponse[]): AppThunk {
       },
     });
 
+    const failedNote = () =>
+      failedNames.length > 0
+        ? [
+            i18next.t("application:connected.downloadFailed", {
+              count: failedNames.length,
+              names: shortList(failedNames),
+            }),
+          ]
+        : [];
+
     if (window.WritableStream && readableZipStream.pipeTo) {
       try {
         await longRunningTaskWithSnackbar(
@@ -343,12 +357,7 @@ export function streamSaverDownload(files: FileResponse[]): AppThunk {
             i18next.t("application:connected.archiveBroken"),
             activeName ? i18next.t("application:connected.archiveBrokenAt", { name: activeName }) : "",
             ...skippedNotes(skipped),
-            failedNames.length > 0
-              ? i18next.t("application:connected.downloadFailed", {
-                  count: failedNames.length,
-                  names: shortList(failedNames),
-                })
-              : "",
+            ...failedNote(),
           ]
             .filter(Boolean)
             .join(" "),
@@ -359,17 +368,9 @@ export function streamSaverDownload(files: FileResponse[]): AppThunk {
         return;
       }
       // Fylvo: name what is missing from the archive.
-      const notes = skippedNotes(skipped);
+      const notes = [...skippedNotes(skipped), ...failedNote()];
       if (stopReason) {
         notes.unshift(i18next.t(stopReason));
-      }
-      if (failedNames.length > 0) {
-        notes.push(
-          i18next.t("application:connected.downloadFailed", {
-            count: failedNames.length,
-            names: shortList(failedNames),
-          }),
-        );
       }
       if (notes.length > 0) {
         enqueueSnackbar({ message: notes.join(" "), variant: "warning", persist: true, action: DefaultCloseAction });

@@ -1,4 +1,4 @@
-import { Alert, Box, Button, Chip } from "@mui/material";
+import { Alert, Box, Button, ButtonProps, Chip } from "@mui/material";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getFileInfo } from "../../../api/api.ts";
@@ -6,14 +6,15 @@ import { getConnectedOfficeState, inConnectedStorage } from "../../../api/connec
 import { closeCraftViewer } from "../../../redux/globalStateSlice.ts";
 import { fileUpdated } from "../../../redux/fileManagerSlice.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
+import { saveBlob } from "../../../redux/thunks/download.ts";
 import { saveFile } from "../../../redux/thunks/viewer.ts";
 import SessionManager from "../../../session";
-import { getFileLinkedUri } from "../../../util";
+import { getFileLinkedUri, sleep, uuidv4 } from "../../../util";
 import CrUri from "../../../util/uri.ts";
 import { FileManagerIndex } from "../../FileManager/FileManager.tsx";
 import ViewerDialog, { ViewerLoading } from "../ViewerDialog.tsx";
 import { loadBlankTemplate } from "../../../util/craft.ts";
-import { newLockToken, saveRoute, WopiClient } from "./wopiClient.ts";
+import { saveRoute, WopiClient } from "./wopiClient.ts";
 
 // Fylvo: a Craft editor (WordCraft, GridCraft, DeckCraft, PdfCraft). The editor runs in a frame of
 // this server and gets the file through its host messages (`<app>:open`), and hands every save back
@@ -63,7 +64,9 @@ interface Session {
 // The page command API of an editor (window.<app>).
 type CraftApi = { execute?: (command: string, params: object) => Promise<unknown> };
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const NoticeButton = (props: ButtonProps) => (
+  <Button color="inherit" size="small" sx={{ whiteSpace: "nowrap" }} {...props} />
+);
 
 const CraftViewer = () => {
   const { t } = useTranslation();
@@ -224,11 +227,7 @@ const CraftViewer = () => {
         return false;
       }
       if (!SessionManager.currentLoginOrNull()) {
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL(new Blob([bytes]));
-        link.download = name;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 60 * 1000);
+        saveBlob(new Blob([bytes]), name);
         return true;
       }
       try {
@@ -296,7 +295,7 @@ const CraftViewer = () => {
       s.name = info.BaseFileName || file.name;
       s.edit = info.UserCanWrite && !viewerState.version;
       if (s.edit && info.SupportsLocks) {
-        const lock = newLockToken();
+        const lock = uuidv4();
         const answer = await s.client.lock("LOCK", lock);
         if (answer == 200 && s.closed) {
           // Closed meanwhile: the lock is given back at once.
@@ -546,15 +545,13 @@ const CraftViewer = () => {
               notice.key == "craft.copyFailed" ||
               notice.key == "craft.sessionEnded" ||
               notice.key == "craft.readOnlySave" ? (
-              <Button color="inherit" size="small" onClick={copyAndClose} sx={{ whiteSpace: "nowrap" }}>
+              <NoticeButton onClick={copyAndClose}>
                 {notice.key == "craft.conflictConnected" && status == "saved"
                   ? t("common:close")
                   : t("application:craft.saveCopy")}
-              </Button>
+              </NoticeButton>
             ) : notice.key == "craft.saveFailed" ? (
-              <Button color="inherit" size="small" onClick={() => store()} sx={{ whiteSpace: "nowrap" }}>
-                {t("application:craft.retry")}
-              </Button>
+              <NoticeButton onClick={() => store()}>{t("application:craft.retry")}</NoticeButton>
             ) : undefined
           }
         >
@@ -567,15 +564,9 @@ const CraftViewer = () => {
           sx={{ borderRadius: 0, alignItems: "center" }}
           action={
             <>
-              <Button color="inherit" size="small" onClick={copyAndClose} sx={{ whiteSpace: "nowrap" }}>
-                {t("application:craft.saveCopy")}
-              </Button>
-              <Button color="inherit" size="small" onClick={finishClose} sx={{ whiteSpace: "nowrap" }}>
-                {t("application:craft.discard")}
-              </Button>
-              <Button color="inherit" size="small" onClick={() => setAskClose(false)} sx={{ whiteSpace: "nowrap" }}>
-                {t("common:cancel")}
-              </Button>
+              <NoticeButton onClick={copyAndClose}>{t("application:craft.saveCopy")}</NoticeButton>
+              <NoticeButton onClick={finishClose}>{t("application:craft.discard")}</NoticeButton>
+              <NoticeButton onClick={() => setAskClose(false)}>{t("common:cancel")}</NoticeButton>
             </>
           }
         >
