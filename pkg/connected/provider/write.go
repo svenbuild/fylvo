@@ -56,8 +56,10 @@ type Upload interface {
 	//
 	// An error of kind KindExists, KindStale, KindFull, KindForbidden, KindDailyLimit or
 	// KindNotFound (the session is gone) means the provider refused and stored nothing.
-	// Any other error leaves open what the provider has: the caller asks State. Send
-	// never sends a range a second time by itself.
+	// KindRetry, KindReconnect, KindSetup and an error that was not Sent mean that it took
+	// nothing of the range, which can be sent again. After KindOpen State cannot settle what
+	// is stored either. Any other error leaves open what the provider has: the caller asks
+	// State. Send never sends a range a second time by itself.
 	Send(ctx context.Context, offset int64, body io.Reader, length int64) (*Item, error)
 	// State asks the provider where the upload stands: the number of bytes it has, or,
 	// when the upload is complete, the stored file. A session the provider no longer

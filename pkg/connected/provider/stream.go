@@ -2,11 +2,8 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
-
-	"github.com/cloudreve/Cloudreve/v4/pkg/request"
 )
 
 // Stream sends one request whose body is read once, for a range of an upload. There
@@ -43,13 +40,7 @@ func (c *Caller) Stream(ctx context.Context, method, address string, header http
 
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if errors.Is(err, request.ErrUnsafeURL) {
-			return nil, &Error{Kind: KindUnsafe}
-		}
-		return nil, &Error{Kind: KindOther}
+		return nil, unanswered(ctx, err, KindOther)
 	}
 	if withToken && res.StatusCode == http.StatusUnauthorized {
 		// This attempt is over. The next call gets a new token; when there is none to
@@ -62,10 +53,4 @@ func (c *Caller) Stream(ctx context.Context, method, address string, header http
 		return nil, &Error{Kind: KindRetry, Status: http.StatusUnauthorized}
 	}
 	return res, nil
-}
-
-// Failure turns an error answer (status 400 and above) into an Error, the way Do does.
-// It reads the start of the body; the caller still closes it.
-func (c *Caller) Failure(res *http.Response) error {
-	return c.classify(res)
 }

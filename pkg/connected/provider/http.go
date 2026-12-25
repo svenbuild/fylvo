@@ -169,18 +169,29 @@ func ByStatus(status int, _ http.Header, _ []byte) *Error {
 	return e
 }
 
-func (c *Caller) classify(res *http.Response) error {
+// Failure turns an error answer (status 400 and above) into an Error. It reads the start
+// of the body; the caller still closes it.
+func (c *Caller) Failure(res *http.Response) *Error {
 	body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
 	classify := c.Classify
 	if classify == nil {
 		classify = ByStatus
 	}
 	e := classify(res.StatusCode, res.Header, body)
-	if e == nil {
-		e = ByStatus(res.StatusCode, res.Header, nil)
-	}
 	e.Status = res.StatusCode
 	return e
+}
+
+// unanswered is the error for a request that got no answer. It is of the given kind when
+// neither the caller gave up nor the address was refused.
+func unanswered(ctx context.Context, err error, kind Kind) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, request.ErrUnsafeURL) {
+		return &Error{Kind: KindUnsafe}
+	}
+	return &Error{Kind: kind}
 }
 
 func (c *Caller) checkAddress(address string) error {
@@ -260,13 +271,7 @@ func (c *Caller) do(ctx context.Context, method, address string, header http.Hea
 
 		res, err := c.HTTP.Do(req)
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if errors.Is(err, request.ErrUnsafeURL) {
-				return nil, &Error{Kind: KindUnsafe}
-			}
-			return nil, &Error{Kind: KindBusy}
+			return nil, unanswered(ctx, err, KindBusy)
 		}
 		if res.StatusCode < 400 {
 			return res, nil
@@ -303,7 +308,7 @@ func (c *Caller) do(ctx context.Context, method, address string, header http.Hea
 
 		// "Slow down" comes as 429 or 503, and from some providers as a 403 that only
 		// its body tells apart. The call is tried again while the total wait stays small.
-		failure := c.classify(res)
+		failure := c.Failure(res)
 		res.Body.Close()
 		if KindOf(failure) == KindBusy && patient {
 			wait, said := retryAfter(res.Header)
@@ -411,16 +416,10 @@ func (c *Caller) Download(ctx context.Context, address, rangeHeader string) (*Co
 		}
 		res, err = c.HTTP.Do(req)
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if errors.Is(err, request.ErrUnsafeURL) {
-				return nil, &Error{Kind: KindUnsafe}
-			}
-			return nil, &Error{Kind: KindBusy}
+			return nil, unanswered(ctx, err, KindBusy)
 		}
 		if res.StatusCode >= 400 {
-			err := c.classify(res)
+			err := c.Failure(res)
 			res.Body.Close()
 			return nil, err
 		}

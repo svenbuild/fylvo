@@ -102,7 +102,7 @@ func (c *client) write(ctx context.Context, method, address string, header http.
 	status := res.StatusCode
 	switch {
 	case status >= 400:
-		failure := c.caller.Failure(res).(*provider.Error)
+		failure := c.caller.Failure(res)
 		switch {
 		case method == http.MethodPut && status == http.StatusConflict:
 			failure.Kind = provider.KindExists
@@ -216,19 +216,17 @@ func (u *upload) Send(ctx context.Context, offset int64, body io.Reader, length 
 			// stays so.
 			return nil, &provider.Error{Kind: provider.KindOpen, Status: res.StatusCode}
 		}
-		if end == u.size {
-			var entry driveItem
-			if err := decodeWrite(res, &entry); err != nil {
-				return nil, err
-			}
-			if item, err := writeResult(&entry); err == nil && entry.File != nil && item.Version != "" {
-				return item, nil
-			}
-			// Not the answer for a stored file with a state: what was stored is open.
-			return nil, &provider.Error{Kind: provider.KindOpen, Status: res.StatusCode}
+		var entry driveItem
+		if err := decodeWrite(res, &entry); err != nil {
+			return nil, err
 		}
+		if item, err := writeResult(&entry); err == nil && entry.File != nil && item.Version != "" {
+			return item, nil
+		}
+		// Not the answer for a stored file with a state: what was stored is open.
+		return nil, &provider.Error{Kind: provider.KindOpen, Status: res.StatusCode}
 	case http.StatusConflict:
-		failure := u.caller.Failure(res).(*provider.Error)
+		failure := u.caller.Failure(res)
 		if failure.Code == "nameAlreadyExists" {
 			return nil, failure
 		}
@@ -244,7 +242,7 @@ func (u *upload) Send(ctx context.Context, offset int64, body io.Reader, length 
 	case http.StatusForbidden:
 		// A storage that is full can also answer like this. Any other "no" here says
 		// nothing certain about what was stored.
-		if failure := u.caller.Failure(res).(*provider.Error); failure.Kind == provider.KindFull {
+		if failure := u.caller.Failure(res); failure.Kind == provider.KindFull {
 			return nil, failure
 		}
 	}

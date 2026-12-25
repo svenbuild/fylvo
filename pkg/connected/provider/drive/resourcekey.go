@@ -24,9 +24,6 @@ func (t *keyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // withResourceKeys returns a copy of c that sends resource keys to the API at host.
 func withResourceKeys(c *http.Client, host string) *http.Client {
-	if c == nil {
-		return nil
-	}
 	base := c.Transport
 	if base == nil {
 		base = http.DefaultTransport

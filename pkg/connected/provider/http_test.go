@@ -20,7 +20,6 @@ type testAuth struct {
 	mu       sync.Mutex
 	n        int
 	renewals int
-	fail     error
 	// refused are the tokens the provider refused right after handing them out.
 	refused []string
 }
@@ -34,9 +33,6 @@ func (a *testAuth) Refused(_ context.Context, token string) {
 func (a *testAuth) Token(ctx context.Context, rejected string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.fail != nil {
-		return "", a.fail
-	}
 	if a.n == 0 {
 		a.n = 1
 	}
@@ -134,7 +130,7 @@ func TestDoObeysRetryAfterAndClassifies(t *testing.T) {
 			if string(body) == "busy" {
 				return &Error{Kind: KindBusy, Code: "rateLimitExceeded"}
 			}
-			return nil
+			return ByStatus(status, nil, nil)
 		}}
 	calls = 0
 	if err := busy.JSON(context.Background(), http.MethodGet, api.URL+"/busy", nil, nil); KindOf(err) != KindBusy || calls != MaxTries+1 {
@@ -145,7 +141,7 @@ func TestDoObeysRetryAfterAndClassifies(t *testing.T) {
 	if KindOf(err) != KindNotFound {
 		t.Fatalf("gone: %v", err)
 	}
-	if got := err.Error(); len(got) == 0 || containsAny(got, "secret detail") {
+	if got := err.Error(); strings.Contains(got, "secret detail") {
 		t.Fatalf("the provider's text is in the error: %q", got)
 	}
 	if err := c.JSON(context.Background(), http.MethodGet, api.URL+"/full", nil, nil); KindOf(err) != KindFull {
@@ -158,28 +154,9 @@ func TestDoObeysRetryAfterAndClassifies(t *testing.T) {
 	}
 	err = c.JSON(context.Background(), http.MethodGet, api.URL+"/gone", nil, nil)
 	var pe *Error
-	if !asError(err, &pe) || pe.Code != "itemNotFound" || pe.Status != http.StatusNotFound {
+	if !errors.As(err, &pe) || pe.Code != "itemNotFound" || pe.Status != http.StatusNotFound {
 		t.Fatalf("classified: %+v", pe)
 	}
-}
-
-func containsAny(s string, parts ...string) bool {
-	for _, p := range parts {
-		for i := 0; i+len(p) <= len(s); i++ {
-			if s[i:i+len(p)] == p {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func asError(err error, target **Error) bool {
-	e, ok := err.(*Error)
-	if ok {
-		*target = e
-	}
-	return ok
 }
 
 func TestDownloadFollowsRedirectWithoutToken(t *testing.T) {

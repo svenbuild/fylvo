@@ -31,7 +31,7 @@ const (
 	// this many pages means Drive is not filtering, and the answer would not be complete.
 	maxNamedPages = 10
 
-	itemFields = "id,name,mimeType,size,modifiedTime,md5Checksum,headRevisionId,version,trashed," +
+	itemFields = "id,name,mimeType,size,modifiedTime,md5Checksum,headRevisionId,trashed," +
 		"webViewLink,resourceKey,hasThumbnail,capabilities(canReadRevisions)," +
 		"shortcutDetails(targetId,targetMimeType,targetResourceKey)"
 

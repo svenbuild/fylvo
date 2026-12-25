@@ -100,7 +100,7 @@ func (entry *driveItem) version() string {
 		return "c:" + entry.CTag
 	case entry.ETag != "":
 		return "e:" + entry.ETag
-	case entry.File != nil && entry.File.Hashes.QuickXorHash != "":
+	case entry.File.Hashes.QuickXorHash != "":
 		return "h:" + entry.File.Hashes.QuickXorHash + ":" + strconv.FormatInt(entry.Size, 10)
 	}
 	return ""

@@ -31,13 +31,11 @@ var _ provider.Writer = (*client)(nil)
 var fileFields = "fields=" + url.QueryEscape(itemFields)
 
 func (c *client) CreateFolder(ctx context.Context, parentID, name string) (*provider.Item, error) {
-	var f file
-	return c.create(ctx, parentID, map[string]any{"name": name, "mimeType": folderType, "parents": []string{parentID}}, &f)
+	return c.create(ctx, parentID, map[string]any{"name": name, "mimeType": folderType, "parents": []string{parentID}})
 }
 
 func (c *client) CreateEmpty(ctx context.Context, parentID, name string) (*provider.Item, error) {
-	var f file
-	item, err := c.create(ctx, parentID, map[string]any{"name": name, "parents": []string{parentID}}, &f)
+	item, err := c.create(ctx, parentID, map[string]any{"name": name, "parents": []string{parentID}})
 	if err == nil && (item.IsDir || item.Native != "" || item.Link != nil) {
 		// Not the answer for a plain file: what was made is open.
 		return nil, &provider.Error{Kind: provider.KindOpen}
@@ -45,14 +43,14 @@ func (c *client) CreateEmpty(ctx context.Context, parentID, name string) (*provi
 	return item, err
 }
 
-// create adds an entry to a folder and reads Drive's answer into f. Drive allows several
-// entries with one name in a folder, so a taken name is no error here: the package above
-// checks names first.
-func (c *client) create(ctx context.Context, parentID string, meta map[string]any, f *file) (*provider.Item, error) {
-	if err := c.change(c.keyed(ctx, parentID), http.MethodPost, c.api+"files?"+fileFields, meta, f); err != nil {
+// create adds an entry to a folder. Drive allows several entries with one name in a folder,
+// so a taken name is no error here: the package above checks names first.
+func (c *client) create(ctx context.Context, parentID string, meta map[string]any) (*provider.Item, error) {
+	var f file
+	if err := c.change(c.keyed(ctx, parentID), http.MethodPost, c.api+"files?"+fileFields, meta, &f); err != nil {
 		return nil, err
 	}
-	return c.changed(f)
+	return c.changed(&f)
 }
 
 func (c *client) Update(ctx context.Context, id string, change provider.Change) (*provider.Item, error) {
@@ -117,23 +115,24 @@ func (c *client) change(ctx context.Context, method, address string, in, out any
 	return err
 }
 
+// slowDown tells whether an answer says to slow down: Drive did nothing then.
+func slowDown(status int, code string) bool {
+	return status == http.StatusTooManyRequests || code == "rateLimitExceeded" || code == "userRateLimitExceeded"
+}
+
 // classifyOnce is classify for calls that change something. Caller.Do repeats a call
 // whose answer is of kind KindBusy, which is right only where Drive said to slow down.
 // Every other busy answer is marked KindOther here, and change turns it back.
 func classifyOnce(status int, header http.Header, body []byte) *provider.Error {
 	e := classify(status, header, body)
-	slowDown := status == http.StatusTooManyRequests || e.Code == "rateLimitExceeded" || e.Code == "userRateLimitExceeded"
-	if e.Kind == provider.KindBusy && !slowDown {
+	if e.Kind == provider.KindBusy && !slowDown(status, e.Code) {
 		e.Kind = provider.KindOther
 	}
 	return e
 }
 
 func (c *client) NewUpload(ctx context.Context, parentID, name string, size int64) (provider.Upload, error) {
-	meta, err := json.Marshal(map[string]any{"name": name, "parents": []string{parentID}})
-	if err != nil {
-		return nil, &provider.Error{Kind: provider.KindOther}
-	}
+	meta, _ := json.Marshal(map[string]any{"name": name, "parents": []string{parentID}})
 	return c.startUpload(c.keyed(ctx, parentID), http.MethodPost, c.uploadAPI(), meta, size)
 }
 
@@ -253,7 +252,7 @@ func refusal(err error) error {
 	if errors.As(err, &e) && (e.Kind == provider.KindExists || e.Kind == provider.KindStale) {
 		e.Kind = provider.KindOther
 	}
-	if errors.As(err, &e) && (e.Status == http.StatusTooManyRequests || e.Code == "rateLimitExceeded" || e.Code == "userRateLimitExceeded") {
+	if errors.As(err, &e) && slowDown(e.Status, e.Code) {
 		// "Slow down": Drive took nothing of the range, and it can be sent again.
 		e.Kind = provider.KindRetry
 	}
