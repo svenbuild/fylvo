@@ -1,5 +1,6 @@
 package io.github.svenbuild.fylvo.android.ui.files
 
+import io.github.svenbuild.fylvo.android.api.FileObject
 import java.text.DecimalFormat
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -69,3 +70,9 @@ fun dayGroupLabel(
 /** Stable key for grouping: the local calendar day. */
 fun dayKey(iso: String): String =
     runCatching { OffsetDateTime.parse(iso).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString() }.getOrDefault("")
+
+/** Fylvo: the [count] newest files; the answer of a search has them folder level by folder level. */
+internal fun newestOf(files: List<FileObject>, count: Int): List<FileObject> =
+    files.filter { !it.isFolder }
+        .map { it to (runCatching { OffsetDateTime.parse(it.updatedAt).toInstant() }.getOrNull() ?: Instant.EPOCH) }
+        .sortedByDescending { it.second }.take(count).map { it.first }

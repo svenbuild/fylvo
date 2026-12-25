@@ -81,6 +81,8 @@ class FilesViewModel(
         /** Marks the address of a search in contents (see searchUri); never sent. */
         const val FULL_TEXT = "fulltext:"
         const val RECENT_COUNT = 12
+        /** The search goes folder level by folder level: only a longer list has the newest files of the subfolders, too. */
+        private const val RECENT_WINDOW = 200
         const val PREFETCH_THUMBS = 40
         /** Fylvo 1.6: one reload of a folder for stale previews in this time at most. */
         const val STALE_RELOAD_MS = 60_000L
@@ -463,9 +465,9 @@ class FilesViewModel(
         _state.value = _state.value.copy(recentLoading = true)
         viewModelScope.launch {
             runCatching {
-                repo.list(Category.RECENT.uri, orderBy = "updated_at", orderDirection = "desc", pageSize = RECENT_COUNT)
+                repo.list(Category.RECENT.uri, orderBy = "updated_at", orderDirection = "desc", pageSize = RECENT_WINDOW)
             }.onSuccess { res ->
-                _state.value = _state.value.copy(recent = res.files.filter { !it.isFolder }, recentLoading = false, recentFailed = false)
+                _state.value = _state.value.copy(recent = newestOf(res.files, RECENT_COUNT), recentLoading = false, recentFailed = false)
             }.onFailure { e ->
                 _state.value = _state.value.copy(recentLoading = false, recentFailed = true)
                 if (!handleSessionExpiry(e as? Exception ?: Exception(e))) {
