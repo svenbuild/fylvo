@@ -71,93 +71,25 @@ type (
 		addable bool
 		// Fylvo: the current user is a visitor of a link that does not show the folder.
 		hideContent bool
-		// Fylvo: the navigator was filled from the cache and not checked against the share yet.
-		restored       bool
-		disableRecycle bool
-		persist        func()
-	}
-
-	shareNavigatorState struct {
-		ShareRoot       *File
-		OwnerRoot       *File
-		SingleFileShare bool
-		Share           *ent.Share
-		Owner           *ent.User
 	}
 )
 
-func (n *shareNavigator) PersistState(kv cache.Driver, key string) {
-	n.disableRecycle = true
-	n.persist = func() {
-		// Fylvo: never cache access to a member-only share or to a link that takes uploads,
-		// so that removing a member or changing a right takes effect with the next request.
-		// The cached state would not carry the rights either.
-		if n.share == nil || n.share.Props.IsMemberOnly() || n.share.Props.AllowsUpload() {
-			return
-		}
-
-		kv.Set(key, shareNavigatorState{
-			ShareRoot:       n.shareRoot,
-			OwnerRoot:       n.ownerRoot,
-			SingleFileShare: n.singleFileShare,
-			Share:           n.share,
-			Owner:           n.owner,
-		}, ContextHintTTL)
-	}
-}
+// PersistState keeps nothing (Fylvo). What a share holds and whom it lets in is up to its owner, who may
+// change it at any time: every request starts at the share and walks down from there.
+func (n *shareNavigator) PersistState(kv cache.Driver, key string) {}
 
 func (n *shareNavigator) RestoreState(s State) error {
-	n.disableRecycle = true
-	if state, ok := s.(shareNavigatorState); ok {
-		// Such a state is never written, see PersistState. This only makes sure of it.
-		if state.Share == nil || state.Share.Props.IsMemberOnly() || state.Share.Props.AllowsUpload() {
-			return fmt.Errorf("state of a share with rights of its own is not restored")
-		}
-
-		n.shareRoot = state.ShareRoot
-		n.ownerRoot = state.OwnerRoot
-		n.singleFileShare = state.SingleFileShare
-		n.share = state.Share
-		n.owner = state.Owner
-		n.restored = true
-		return nil
-	}
-
-	return fmt.Errorf("invalid state type: %T", s)
+	return fmt.Errorf("the state of a share is never kept")
 }
 
 func (n *shareNavigator) Recycle() {
-	if n.persist != nil {
-		n.persist()
-		n.persist = nil
+	if n.ownerRoot != nil {
+		n.ownerRoot.Recycle()
+	} else if n.shareRoot != nil {
+		n.shareRoot.Recycle()
 	}
-
-	if !n.disableRecycle {
-		if n.ownerRoot != nil {
-			n.ownerRoot.Recycle()
-		} else if n.shareRoot != nil {
-			n.shareRoot.Recycle()
-		}
-		// Fylvo: a second Recycle must not put the same files back twice.
-		n.ownerRoot, n.shareRoot = nil, nil
-	}
-}
-
-// forgetIfChanged drops what was restored from the cache if the share was changed or
-// deleted since, or has run out. The cache keeps a share for minutes; without this check a link that the
-// owner has just closed, protected or set to hide its folder would stay open that long.
-func (n *shareNavigator) forgetIfChanged(ctx context.Context) {
-	if !n.restored {
-		return
-	}
-	n.restored = false
-
-	current, err := n.shareClient.GetByID(ctx, n.share.ID)
-	if err == nil && current.UpdatedAt.Equal(n.share.UpdatedAt) && inventory.IsShareExpired(current) == nil {
-		return
-	}
-
-	n.shareRoot, n.ownerRoot, n.share, n.owner, n.singleFileShare = nil, nil, nil, nil, false
+	// Fylvo: a second Recycle must not put the same files back twice.
+	n.ownerRoot, n.shareRoot = nil, nil
 }
 
 // Root loads the share and checks that the current user may open it. It is the only way

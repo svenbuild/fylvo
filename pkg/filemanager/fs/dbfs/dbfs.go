@@ -784,7 +784,6 @@ func (f *DBFS) getNavigator(ctx context.Context, path *fs.URI, requiredCapabilit
 	// Fylvo: what a share allows depends on the share and on the user, so the share is
 	// loaded and checked before its capabilities are.
 	if shared, ok := res.(*shareNavigator); ok {
-		shared.forgetIfChanged(ctx)
 		if shared.shareRoot == nil {
 			if _, err := shared.Root(ctx, path); err != nil {
 				return nil, err
