@@ -181,10 +181,11 @@ export const useFileBlockState = (props: FileBlockProps) => {
   const fileTag = useMemo(() => getFileTags(file), [file]);
 
   // The first placeholder asks for the next page. Fylvo: again after a refresh, which stays in the same list
-  // and makes an answer still on its way invalid.
+  // and makes an answer still on its way invalid. But not when the new answer has another next page, or none: this
+  // row is about to go, and without a next page the first one would come again.
   const page = useAppSelector((state) => (file.first ? state.fileManager[fmIndex].list?.pagination : undefined));
   useEffect(() => {
-    if (inView && file.first) {
+    if (inView && file.first && file.id == `loadingPlaceholder-${page?.next_token}-0`) {
       dispatch(navigateReconcile(fmIndex, { next_page: true }));
     }
   }, [inView, page]);

@@ -514,11 +514,14 @@ check("a long folder loads on after a refresh", async ({ open, dir }) => {
     await view(dir, layout, 50);
     const tab = await open(admin);
     const asked = [];
+    let starts = 0;
     // The first answer is held back. The refresh gets its answer at once, as from a fast server.
     const first = JSON.stringify(await admin.call("GET", `/file?uri=${encodeURIComponent(uri(dir))}`));
     await intercept(tab, "GET", /\/api\/v4\/file\?/, (r) => {
-      if (!r.url().includes("next_page_token=")) r.respond({ contentType: "application/json", body: first });
-      else if (asked.push(r) > 1) r.continue();
+      if (!r.url().includes("next_page_token=")) {
+        starts++;
+        r.respond({ contentType: "application/json", body: first });
+      } else if (asked.push(r) > 1) r.continue();
     });
     await tab.wait(() => document.querySelector("[aria-label=Refresh]"));
     // Only what a person can scroll; the inside of the rows would confuse the list about their height.
@@ -530,12 +533,15 @@ check("a long folder loads on after a refresh", async ({ open, dir }) => {
       );
     await until(`${layout}: asking for the next page`, () => toEnd().then(() => asked.length > 0));
     assert.equal(asked.length, 1, layout);
+    starts = 0;
     await tab.page.click("[aria-label=Refresh]");
     await until(`${layout}: asking again`, () => asked.length > 1);
     await asked[0].continue().catch(() => {});
     // The gallery shows no names.
     if (layout == "gallery") continue;
     await until(`${layout}: the last file`, () => toEnd().then(() => tab.has("69.txt")));
+    await sleep(500);
+    assert.equal(starts, 1, `${layout}: after the last page the first one does not come again`);
   }
 });
 
