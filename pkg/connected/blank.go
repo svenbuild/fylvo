@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"html"
+	"path"
 	"strings"
 )
 
@@ -187,16 +188,12 @@ func presentation() []byte {
 // BlankDocument returns an empty Office document for a file of the given name, by its
 // extension. ok is false for every other kind of file: those are created empty.
 func BlankDocument(name string) (content []byte, ok bool) {
-	dot := strings.LastIndex(name, ".")
-	if dot < 0 {
-		return nil, false
-	}
-	switch strings.ToLower(name[dot+1:]) {
-	case "docx":
+	switch strings.ToLower(path.Ext(name)) {
+	case ".docx":
 		return wordDocument(""), true
-	case "xlsx":
+	case ".xlsx":
 		return workbook(), true
-	case "pptx":
+	case ".pptx":
 		return presentation(), true
 	}
 	return nil, false

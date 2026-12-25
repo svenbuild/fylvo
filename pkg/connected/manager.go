@@ -6,8 +6,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -194,32 +195,15 @@ func (m *Manager) Leaving(userID int) (done func()) {
 	}
 }
 
-func clientIDSetting(provider string) string {
-	return inventory.ConnectedClientIDSetting(provider)
-}
-
-func clientSecretSetting(provider string) string {
-	return inventory.ConnectedClientSecretSetting(provider)
-}
-
-func (m *Manager) providerTypes() []string {
-	kinds := make([]string, 0, len(m.specs))
-	for kind := range m.specs {
-		kinds = append(kinds, kind)
-	}
-	sort.Strings(kinds)
-	return kinds
-}
-
 // client returns the OAuth client of the installation for a provider, without the
 // redirect address. ok is false when the operator has not set it up.
 func (m *Manager) client(ctx context.Context, provider string) (c Client, ok bool, err error) {
-	values, err := m.settings.Gets(ctx, []string{clientIDSetting(provider), clientSecretSetting(provider)})
+	values, err := m.settings.Gets(ctx, []string{inventory.ConnectedClientIDSetting(provider), inventory.ConnectedClientSecretSetting(provider)})
 	if err != nil {
 		return c, false, serializer.NewError(serializer.CodeDBError, "Failed to read settings", err)
 	}
-	c.ID = values[clientIDSetting(provider)]
-	sealed := values[clientSecretSetting(provider)]
+	c.ID = values[inventory.ConnectedClientIDSetting(provider)]
+	sealed := values[inventory.ConnectedClientSecretSetting(provider)]
 	if c.ID == "" || sealed == "" {
 		return c, false, nil
 	}
@@ -240,7 +224,7 @@ func (m *Manager) client(ctx context.Context, provider string) (c Client, ok boo
 // Providers lists the providers and whether each one is set up.
 func (m *Manager) Providers(ctx context.Context) ([]ProviderInfo, error) {
 	res := make([]ProviderInfo, 0, len(m.specs))
-	for _, kind := range m.providerTypes() {
+	for _, kind := range slices.Sorted(maps.Keys(m.specs)) {
 		_, ok, err := m.client(ctx, kind)
 		if err != nil {
 			return nil, err
@@ -253,8 +237,8 @@ func (m *Manager) Providers(ctx context.Context) ([]ProviderInfo, error) {
 // Setup returns what the operator may see of the OAuth clients: never a secret.
 func (m *Manager) Setup(ctx context.Context) (map[string]ProviderSetup, error) {
 	res := make(map[string]ProviderSetup, len(m.specs))
-	for _, kind := range m.providerTypes() {
-		values, err := m.settings.Gets(ctx, []string{clientIDSetting(kind), clientSecretSetting(kind)})
+	for _, kind := range slices.Sorted(maps.Keys(m.specs)) {
+		values, err := m.settings.Gets(ctx, []string{inventory.ConnectedClientIDSetting(kind), inventory.ConnectedClientSecretSetting(kind)})
 		if err != nil {
 			return nil, serializer.NewError(serializer.CodeDBError, "Failed to read settings", err)
 		}
@@ -262,7 +246,7 @@ func (m *Manager) Setup(ctx context.Context) (map[string]ProviderSetup, error) {
 		if err != nil {
 			return nil, err
 		}
-		res[kind] = ProviderSetup{ClientID: values[clientIDSetting(kind)], SecretSet: usable}
+		res[kind] = ProviderSetup{ClientID: values[inventory.ConnectedClientIDSetting(kind)], SecretSet: usable}
 	}
 	return res, nil
 }
@@ -278,10 +262,10 @@ func (m *Manager) SetProvider(ctx context.Context, provider, clientID string, se
 		return serializer.NewError(serializer.CodeParamErr, "Value is too long", nil)
 	}
 
-	values := map[string]string{clientIDSetting(provider): clientID}
+	values := map[string]string{inventory.ConnectedClientIDSetting(provider): clientID}
 	switch {
 	case clientID == "":
-		values[clientSecretSetting(provider)] = ""
+		values[inventory.ConnectedClientSecretSetting(provider)] = ""
 	case secret != nil:
 		value := strings.TrimSpace(*secret)
 		if value == "" {
@@ -291,7 +275,7 @@ func (m *Manager) SetProvider(ctx context.Context, provider, clientID string, se
 		if err != nil {
 			return serializer.NewError(serializer.CodeInternalSetting, "Failed to seal the client secret", err)
 		}
-		values[clientSecretSetting(provider)] = base64.StdEncoding.EncodeToString(sealed)
+		values[inventory.ConnectedClientSecretSetting(provider)] = base64.StdEncoding.EncodeToString(sealed)
 	}
 
 	if err := m.settings.Set(ctx, values); err != nil {
@@ -736,8 +720,8 @@ func (m *Manager) store(ctx context.Context, userID int, granted *Granted, kept 
 	return storage, err
 }
 
-// Create stores a new connection of an account from a token its provider granted. The
-// sign-in flow ends here; other callers are tests and tools that hold such a token.
+// Create stores a new connection of an account from a token its provider granted. For
+// tests; Finish stores the result of a sign-in.
 func (m *Manager) Create(ctx context.Context, userID int, kind string, identity *Identity, token string) (*Storage, error) {
 	if m.specs[kind] == nil {
 		return nil, serializer.NewError(serializer.CodeParamErr, "Unknown provider", nil)
@@ -884,7 +868,7 @@ func (m *Manager) takeBack(ctx context.Context, revokes ...revoke) {
 func (m *Manager) afterDelete(ctx context.Context, row *ent.ConnectedStorage) revoke {
 	m.closeLive(row.PublicID)
 	// Nothing of its previews is served or kept from here on. The files themselves are
-	// removed once the lock is released (see dropThumbs).
+	// removed once the lock is released (see thumbs.drop).
 	m.thumbs.end(row.PublicID)
 	if m.hooks.Closed != nil {
 		m.hooks.Closed(row.PublicID, row.Generation)

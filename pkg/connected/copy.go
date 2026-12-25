@@ -5,6 +5,7 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,18 +52,46 @@ func splitName(name string) (base, ext string) {
 // has that version. If not, that last read answers ErrCopyChanged instead of the last
 // bytes, so whatever takes the bytes never ends up with a whole file.
 type CopyReader struct {
-	c       *Conn
-	ctx     context.Context
-	body    io.ReadCloser
-	release func()
-	stop    context.CancelFunc
-	watch   *time.Timer
+	versionRead
+	want       string
+	size, read int64
+	sum        hash.Hash
+	text       func(hash.Hash) string
+	checked    bool
+}
 
-	id, version, want string
-	size, read        int64
-	sum               hash.Hash
-	text              func(hash.Hash) string
-	checked           bool
+// versionRead is a read of one version of an entry.
+type versionRead struct {
+	c           *Conn
+	ctx         context.Context
+	body        io.ReadCloser
+	id, version string
+	release     func()
+	stop        context.CancelFunc
+	watch       *time.Timer
+}
+
+// unchanged asks the provider whether it still has the version that is read.
+func (r *versionRead) unchanged() error {
+	ctx, stop := context.WithTimeout(r.ctx, 30*time.Second)
+	defer stop()
+	after, err := r.c.P.Get(ctx, r.id)
+	if err != nil {
+		return Error(ctx, err)
+	}
+	if after.Version != r.version {
+		return ErrCopyChanged
+	}
+	return nil
+}
+
+// Close ends the read and frees its place.
+func (r *versionRead) Close() error {
+	r.watch.Stop()
+	err := r.body.Close()
+	r.stop()
+	r.release()
+	return err
 }
 
 // waitForStream takes one of the server's places for streams, waiting for as long as
@@ -114,8 +143,9 @@ func (m *Manager) OpenCopy(ctx context.Context, c *Conn, row *Row) (*CopyReader,
 		return nil, Error(ctx, err)
 	}
 	r := &CopyReader{
-		c: c, ctx: parent, body: content.Body, release: release, stop: stop, watch: watch,
-		id: item.ID, version: item.Version, want: item.Hash, size: item.Size,
+		versionRead: versionRead{c: c, ctx: parent, body: content.Body, id: item.ID, version: item.Version,
+			release: release, stop: stop, watch: watch},
+		want: item.Hash, size: item.Size,
 	}
 	if r.want != "" {
 		r.sum, r.text = checksum(c.Provider)
@@ -186,25 +216,7 @@ func (r *CopyReader) verify() error {
 	if r.sum != nil && r.text(r.sum) != r.want {
 		return ErrCopyChanged
 	}
-	ctx, stop := context.WithTimeout(r.ctx, 30*time.Second)
-	defer stop()
-	after, err := r.c.P.Get(ctx, r.id)
-	if err != nil {
-		return Error(ctx, err)
-	}
-	if after.Version != r.version {
-		return ErrCopyChanged
-	}
-	return nil
-}
-
-// Close ends the read and frees its place.
-func (r *CopyReader) Close() error {
-	r.watch.Stop()
-	err := r.body.Close()
-	r.stop()
-	r.release()
-	return err
+	return r.unchanged()
 }
 
 // OpenExport opens a document that exists only at the provider in the given format, for
@@ -215,11 +227,7 @@ func (m *Manager) OpenExport(ctx context.Context, c *Conn, row *Row, format stri
 	if row.Native == "" || row.Unsupported != "" {
 		return nil, ErrUnsupported
 	}
-	known := false
-	for _, f := range ExportFormats[row.Native] {
-		known = known || f == format
-	}
-	if !known {
+	if !slices.Contains(ExportFormats[row.Native], format) {
 		return nil, ErrUnsupported
 	}
 	release, err := waitForStream(ctx)
@@ -246,20 +254,13 @@ func (m *Manager) OpenExport(ctx context.Context, c *Conn, row *Row, format stri
 		release()
 		return nil, Error(ctx, err)
 	}
-	return &exportReader{c: c, ctx: parent, body: content.Body, id: item.ID, version: item.Version,
-		release: release, stop: stop, watch: watch}, nil
+	return &exportReader{versionRead: versionRead{c: c, ctx: parent, body: content.Body, id: item.ID, version: item.Version,
+		release: release, stop: stop, watch: watch}}, nil
 }
 
 type exportReader struct {
-	c       *Conn
-	ctx     context.Context
-	body    io.ReadCloser
-	id      string
-	version string
-	release func()
-	stop    context.CancelFunc
-	watch   *time.Timer
-	done    bool
+	versionRead
+	done bool
 }
 
 func (r *exportReader) Read(p []byte) (int, error) {
@@ -272,23 +273,9 @@ func (r *exportReader) Read(p []byte) (int, error) {
 	if err != io.EOF {
 		return n, err
 	}
-	ctx, stop := context.WithTimeout(r.ctx, 30*time.Second)
-	defer stop()
-	after, gerr := r.c.P.Get(ctx, r.id)
-	if gerr != nil {
-		return 0, Error(ctx, gerr)
-	}
-	if after.Version != r.version {
-		return 0, ErrCopyChanged
+	if err := r.unchanged(); err != nil {
+		return 0, err
 	}
 	r.done = true
 	return n, io.EOF
-}
-
-func (r *exportReader) Close() error {
-	r.watch.Stop()
-	err := r.body.Close()
-	r.stop()
-	r.release()
-	return err
 }

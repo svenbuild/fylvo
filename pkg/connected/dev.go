@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/drive"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/drive/drivetest"
@@ -74,7 +75,7 @@ var dev = sync.OnceValue(func() *devProvider {
 	}
 	d := &devProvider{sim: drivetest.Start()}
 	d.tokens = httptest.NewServer(http.HandlerFunc(d.serveTokens))
-	d.sim.RejectTokens(func(token string) bool { return !d.valid(token, "dev") })
+	d.sim.RejectTokens(func(token string) bool { return d.account(token, "dev") == "" })
 	devSampleData(d.sim)
 	return d
 })
@@ -102,8 +103,6 @@ func (d *devProvider) account(token, kind string) string {
 	}
 	return parts[1]
 }
-
-func (d *devProvider) valid(token, kind string) bool { return d.account(token, kind) != "" }
 
 // serveTokens is the token endpoint and the "who am I" call of the simulated provider.
 // Only the server itself talks to it.
@@ -185,10 +184,7 @@ func devPage(w http.ResponseWriter, body string) {
 	_, _ = fmt.Fprintf(w, `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Simulated provider</title><body style="font-family: sans-serif; margin: 2em">%s</body>`, body)
 }
 
-// DevPath is where the server serves the pages of the simulated provider.
-const DevPath = devPath
-
-// DevHandler returns what serves the pages of the simulated provider below DevPath, or
+// DevHandler returns what serves the pages of the simulated provider below devPath, or
 // nil when it is off.
 func DevHandler() http.Handler {
 	if d := dev(); d != nil {
@@ -273,9 +269,9 @@ func (s devSettings) Gets(ctx context.Context, names []string) (map[string]strin
 	}
 	for _, name := range names {
 		switch name {
-		case clientIDSetting(ProviderDrive):
+		case inventory.ConnectedClientIDSetting(ProviderDrive):
 			values[name] = "simulated"
-		case clientSecretSetting(ProviderDrive):
+		case inventory.ConnectedClientSecretSetting(ProviderDrive):
 			sealed, err := s.sealer.Seal(ctx, PurposeClientSecret, Context(ProviderDrive), []byte("simulated"))
 			if err != nil {
 				return nil, err
@@ -289,7 +285,7 @@ func (s devSettings) Gets(ctx context.Context, names []string) (map[string]strin
 func (s devSettings) Set(ctx context.Context, settings map[string]string) error {
 	kept := map[string]string{}
 	for name, value := range settings {
-		if name != clientIDSetting(ProviderDrive) && name != clientSecretSetting(ProviderDrive) {
+		if name != inventory.ConnectedClientIDSetting(ProviderDrive) && name != inventory.ConnectedClientSecretSetting(ProviderDrive) {
 			kept[name] = value
 		}
 	}

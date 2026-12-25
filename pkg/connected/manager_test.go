@@ -135,7 +135,7 @@ func TestProviderSetup(t *testing.T) {
 	require.NoError(t, f.SetProvider(ctx, ProviderDrive, " client-id ", &secret))
 
 	// The secret is stored sealed and is shown to nobody.
-	stored := f.settings.values[clientSecretSetting(ProviderDrive)]
+	stored := f.settings.values[inventory.ConnectedClientSecretSetting(ProviderDrive)]
 	require.NotEmpty(t, stored)
 	require.NotContains(t, stored, "client-secret")
 	setup, err := f.Setup(ctx)
@@ -154,8 +154,8 @@ func TestProviderSetup(t *testing.T) {
 	require.Equal(t, "client-secret", client.Secret)
 
 	// A secret sealed for one provider does not open as the secret of another.
-	f.settings.values[clientIDSetting(ProviderOneDrive)] = "other-id"
-	f.settings.values[clientSecretSetting(ProviderOneDrive)] = stored
+	f.settings.values[inventory.ConnectedClientIDSetting(ProviderOneDrive)] = "other-id"
+	f.settings.values[inventory.ConnectedClientSecretSetting(ProviderOneDrive)] = stored
 	_, ok, err = f.client(ctx, ProviderOneDrive)
 	require.NoError(t, err)
 	require.False(t, ok)
@@ -166,7 +166,7 @@ func TestProviderSetup(t *testing.T) {
 
 	// Removing the client id removes the secret with it.
 	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "", nil))
-	require.Empty(t, f.settings.values[clientSecretSetting(ProviderDrive)])
+	require.Empty(t, f.settings.values[inventory.ConnectedClientSecretSetting(ProviderDrive)])
 }
 
 func TestConnectListRenameDisconnect(t *testing.T) {

@@ -26,10 +26,8 @@ func For(dep dependency.Dep) *Manager {
 
 	options := ManagerOptions{
 		Storages: inventory.NewConnectedStorageClient(dep.DBClient()),
-		Settings: &depSettings{client: dep.SettingClient(), kv: dep.KV()},
-		Sealer: NewSealer(func(ctx context.Context) ([]byte, error) {
-			return dep.MasterEncryptKeyVault(ctx).GetMasterKey(ctx)
-		}),
+		Settings: DepSettings(dep),
+		Sealer:   DepSealer(dep),
 		UserExists: func(ctx context.Context, userID int) bool {
 			u, err := dep.UserClient().GetByID(ctx, userID)
 			return err == nil && u != nil

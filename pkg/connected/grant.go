@@ -85,25 +85,22 @@ var grantContext = Context("grant")
 
 // SealGrant returns the grant in the form that goes into an address.
 func (m *Manager) SealGrant(ctx context.Context, g *Grant) (string, error) {
-	plain, err := json.Marshal(g)
-	if err != nil {
-		return "", err
-	}
-	sealed, err := m.sealer.Seal(ctx, PurposeGrant, grantContext, plain)
-	if err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(sealed), nil
+	return sealGrant(ctx, g, m.sealer.Seal)
 }
 
 // SealGrantStable is SealGrant with an address part that is the same every time for the
 // same grant, so a client can keep what it loaded from that address.
 func (m *Manager) SealGrantStable(ctx context.Context, g *Grant) (string, error) {
+	return sealGrant(ctx, g, m.sealer.SealStable)
+}
+
+func sealGrant(ctx context.Context, g *Grant,
+	seal func(ctx context.Context, purpose string, context, plain []byte) ([]byte, error)) (string, error) {
 	plain, err := json.Marshal(g)
 	if err != nil {
 		return "", err
 	}
-	sealed, err := m.sealer.SealStable(ctx, PurposeGrant, grantContext, plain)
+	sealed, err := seal(ctx, PurposeGrant, grantContext, plain)
 	if err != nil {
 		return "", err
 	}
