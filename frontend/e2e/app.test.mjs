@@ -498,8 +498,13 @@ check("a long folder loads on after a refresh", async ({ open, dir }) => {
       else if (asked.push(r) > 1) r.continue();
     });
     await tab.wait(() => document.querySelector("[aria-label=Refresh]"));
+    // Only what a person can scroll; the inside of the rows would confuse the list about their height.
     const toEnd = () =>
-      tab.page.evaluate(() => document.querySelectorAll("body *").forEach((e) => (e.scrollTop = e.scrollHeight)));
+      tab.page.evaluate(() =>
+        [...document.querySelectorAll("body *")]
+          .filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY))
+          .forEach((e) => (e.scrollTop = e.scrollHeight)),
+      );
     await until(`${layout}: asking for the next page`, () => toEnd().then(() => asked.length > 0));
     assert.equal(asked.length, 1, layout);
     await tab.page.click("[aria-label=Refresh]");
