@@ -107,6 +107,8 @@ func TestFrequentQueriesReadNoWholeTable(t *testing.T) {
 			"fylvo_metadata_tags (name=?)"},
 		"sign-ins of an account": {func() { _, _ = log.List(e.ctx, &ListActivityArgs{OwnerID: 1, Types: []int{30, 31, 36}}) },
 			"fylvo_activities_account (owner_id=? AND type=?)"},
+		"stale entities": {func() { _, _ = files.StaleEntities(e.ctx) }, "USING INDEX fylvo_entities_stale"},
+		"stale uploads":  {func() { _, _ = files.StaleUploads(e.ctx, time.Now()) }, "USING INDEX fylvo_entities_uploading"},
 	} {
 		plan := e.plans(c.do)
 		require.Contains(t, plan, c.want, name)

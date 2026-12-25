@@ -507,9 +507,7 @@ func (f *fileClient) StaleEntities(ctx context.Context, ids ...int) ([]*ent.Enti
 
 	// No explicit IDs are given, we need to query all entities
 	entities, err := f.client.Entity.Query().
-		Where(entity.Or(
-			entity.ReferenceCountLTE(0),
-		)).
+		Where(isStale()).
 		All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query stale entities: %w", err)

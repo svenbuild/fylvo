@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
@@ -44,19 +45,34 @@ type (
 func init() {
 	queue.RegisterResumableTaskFactory(queue.ExplicitEntityRecycleTaskType, NewExplicitEntityRecycleTaskFromModel)
 	queue.RegisterResumableTaskFactory(queue.EntityRecycleRoutineTaskType, NewEntityRecycleRoutineTaskFromModel)
-	crontab.Register(setting.CronTypeEntityCollect, func(ctx context.Context) {
-		dep := dependency.FromContext(ctx)
-		l := dep.Logger()
-		t, err := NewEntityRecycleRoutineTask(ctx)
-		if err != nil {
-			l.Error("Failed to create entity recycle routine task: %s", err)
-		}
-
-		if err := dep.EntityRecycleQueue(ctx).QueueTask(ctx, t); err != nil {
-			l.Error("Failed to queue entity recycle routine task: %s", err)
-		}
-	})
+	crontab.Register(setting.CronTypeEntityCollect, CronRecycleEntities)
 	crontab.Register(setting.CronTypeTrashBinCollect, CronCollectTrashBin)
+}
+
+// lastRoutine is the last clean-up task that CronRecycleEntities made since the start.
+var lastRoutine atomic.Pointer[EntityRecycleRoutineTask]
+
+// CronRecycleEntities queues the task that deletes stale entities. Fylvo: not when there are none, unless
+// the last one did not complete or is not known: only a completed one ends the alert about failed tasks.
+func CronRecycleEntities(ctx context.Context) {
+	dep := dependency.FromContext(ctx)
+	l := dep.Logger()
+	if last := lastRoutine.Load(); last != nil && last.Status() == task.StatusCompleted {
+		if stale, err := dep.FileClient().StaleEntities(ctx); err == nil && len(stale) == 0 {
+			return
+		}
+	}
+
+	t, err := NewEntityRecycleRoutineTask(ctx)
+	if err != nil {
+		l.Error("Failed to create entity recycle routine task: %s", err)
+		return
+	}
+
+	lastRoutine.Store(t.(*EntityRecycleRoutineTask))
+	if err := dep.EntityRecycleQueue(ctx).QueueTask(ctx, t); err != nil {
+		l.Error("Failed to queue entity recycle routine task: %s", err)
+	}
 }
 
 func NewExplicitEntityRecycleTaskFromModel(task *ent.Task) queue.Task {

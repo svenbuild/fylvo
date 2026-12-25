@@ -31,6 +31,10 @@ var fylvoIndexes = []struct{ name, on string }{
 	// Sign-ins and changes of the password of an account, among all that happened to its files. Only
 	// taken by a query that has aboutAccount as well.
 	{"fylvo_activities_account", "activities (owner_id, type) WHERE " + aboutAccount},
+	// For the clean-ups that run all day, the few among all entities: what no file has any more, only taken
+	// by a query that has isStale as well, and uploads that are not finished.
+	{"fylvo_entities_stale", "entities (id) WHERE " + noReference},
+	{"fylvo_entities_uploading", "entities (id) WHERE upload_session_id IS NOT NULL"},
 }
 
 const (
@@ -41,11 +45,18 @@ const (
 	// firstAccountType is the lowest type of the entries about an account itself, see pkg/activity.
 	firstAccountType = 30
 	aboutAccount     = "type >= 30"
+
+	noReference = "reference_count <= 0"
 )
 
 // IsTag matches the tags among the metadata.
 func IsTag() predicate.Metadata {
 	return func(s *sql.Selector) { s.Where(sql.ExprP(isTag)) }
+}
+
+// isStale matches the entities that no file has any more.
+func isStale() predicate.Entity {
+	return func(s *sql.Selector) { s.Where(sql.ExprP(noReference)) }
 }
 
 // ensureIndexes adds the indexes above. It runs on every start, because the schema migration only runs
