@@ -633,3 +633,17 @@ check("an empty number field is saved as a number", async ({ open }) => {
   await policy.page.keyboard.press("Backspace");
   assert.notEqual((await saved(policy)).policy.settings.chunk_concurrency, null);
 });
+
+check("a new theme has a whole color", async ({ open }) => {
+  const tab = await open(admin, "/admin/settings?tab=appearance");
+  await tab.at("Add theme option", "button");
+  await tab.page.evaluate(() => (Math.random = () => 0.00001));
+  await tab.click("Add theme option", "button");
+  await tab.at("OK", ".MuiDialog-root button");
+  await tab.wait(() => /#[0-9a-f]+/.test(document.querySelector(".MuiDialog-root .view-lines")?.textContent));
+  const text = await tab.page.$eval(".MuiDialog-root .view-lines", (e) => e.textContent);
+  assert.deepEqual(
+    text.match(/#[0-9a-f]+/g).filter((c) => c.length != 7),
+    [],
+  );
+});
