@@ -162,8 +162,10 @@ func TestWatcher(t *testing.T) {
 		require.NoError(t, client.Task.Create().SetType("media_meta").SetStatus(task.StatusError).SetCorrelationID(uuid.Must(uuid.NewV4())).
 			SetPublicState(&types.TaskPublicState{}).Exec(ctx))
 	}
-	// Whatever the disk of the test is like.
+	// Whatever the disk of the test is like: nothing is mailed about it, and it is not in the list.
 	check := func(now time.Time) {
+		w.note(Disk, Broken, now)
+		w.mailed(Disk)
 		w.check(ctx, now)
 		w.mu.Lock()
 		delete(w.entries, Disk)
