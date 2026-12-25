@@ -3,9 +3,9 @@ name: Desktop
 on:
   push:
     branches: [main]
-    paths: ['desktop/**', '!**.md', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', '!**.md', '.github/workflows/desktop.yml', '.github/actions/**']
   pull_request:
-    paths: ['desktop/**', '!**.md', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', '!**.md', '.github/workflows/desktop.yml', '.github/actions/**']
   workflow_dispatch:
 
 concurrency:
@@ -21,11 +21,13 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  # The tests and the app at the same time: they are compiled in different ways and share little.
   desktop:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        part: [tests, app]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -43,11 +45,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
 
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/node-packages
+        if: matrix.part == 'app'
         with:
-          node-version: 22
-          cache: yarn
-          cache-dependency-path: desktop/ui/yarn.lock
+          folder: desktop/ui
 
       # Rust is part of the runner. Pull requests use the cache of main.
       - uses: actions/cache@v5
@@ -56,20 +57,23 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             desktop/target
-          key: desktop-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
-          restore-keys: desktop-${{ runner.os }}-
+          key: desktop-${{ matrix.part }}-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: desktop-${{ matrix.part }}-${{ runner.os }}-
+
+      # They need no user interface: Tauri embeds it only with custom-protocol (below).
+      # Not win32_notif, a copy of another project without its tests and examples.
+      - name: Tests
+        if: matrix.part == 'tests'
+        run: cargo test --locked -p cloudreve-api -p cloudreve-sync -p fylvo-update -p fylvo-desktop
 
       # Embedded into the app, so it comes first.
       - name: User interface
+        if: matrix.part == 'app'
         run: |
           cd ui
-          corepack yarn install --frozen-lockfile --network-timeout 1000000
           corepack yarn build
-
-      # Not win32_notif, a copy of another project without its tests and examples.
-      - name: Tests
-        run: cargo test --locked -p cloudreve-api -p cloudreve-sync -p fylvo-update -p fylvo-desktop
 
       # As "cargo tauri build" does it (the user interface is embedded), but neither optimized nor signed.
       - name: Build
+        if: matrix.part == 'app'
         run: cargo build --locked -p fylvo-desktop --features tauri/custom-protocol
