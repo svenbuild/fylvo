@@ -50,6 +50,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -129,6 +130,16 @@ fun PreviewScreen(
     // Fylvo: the files that are loaded (or failed to). The neighbours wait for the one on screen.
     var loaded by remember { mutableStateOf(emptySet<String>()) }
     val currentLoaded = fileKey(current) in loaded || previewKindOf(current) == null
+    // Fylvo: the photo after a complete one is loaded ahead. Swiping to it lets that go on,
+    // any other swipe and closing end it.
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val nextPhoto = remember { NextPhoto(scope) }
+    val next = files.getOrNull(position + 1)?.takeIf { previewKindOf(current) == PreviewKind.IMAGE && previewKindOf(it) == PreviewKind.IMAGE }
+    LaunchedEffect(fileKey(current), next?.let(::fileKey), currentLoaded) {
+        nextPhoto.keepOnly(current, next)
+        if (currentLoaded && next != null) nextPhoto.load(context, next, viewModel)
+    }
 
     BackHandler(onBack = onClose)
 
@@ -167,6 +178,7 @@ fun PreviewScreen(
                 active = page == position,
                 load = page == position || currentLoaded,
                 onLoaded = { loaded = loaded + fileKey(files[page]) },
+                nextPhoto = nextPhoto,
                 chromeVisible = chromeVisible,
                 onChromeChange = { chromeVisible = it },
                 onTap = { chromeVisible = !chromeVisible },
@@ -267,6 +279,7 @@ private fun PreviewPage(
     active: Boolean,
     load: Boolean,
     onLoaded: () -> Unit,
+    nextPhoto: NextPhoto,
     chromeVisible: Boolean,
     onChromeChange: (Boolean) -> Unit,
     onTap: () -> Unit,
@@ -274,7 +287,7 @@ private fun PreviewPage(
     onDismiss: () -> Unit,
 ) {
     when (previewKindOf(file)) {
-        PreviewKind.IMAGE -> ImagePreview(file, viewModel, active, onTap, onDismiss)
+        PreviewKind.IMAGE -> ImagePreview(file, viewModel, active, nextPhoto, onLoaded, onTap, onDismiss)
         PreviewKind.VIDEO, PreviewKind.AUDIO -> MediaPreview(file, viewModel, active, chromeVisible, onChromeChange)
         PreviewKind.PDF -> PdfPreview(file, viewModel, active, load, onLoaded, onTap)
         PreviewKind.TEXT -> TextPreview(file, viewModel, active, load, onLoaded)

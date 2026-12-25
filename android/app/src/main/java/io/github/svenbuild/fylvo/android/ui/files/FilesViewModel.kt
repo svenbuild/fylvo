@@ -906,6 +906,21 @@ class FilesViewModel(
     }
 
     /**
+     * Fylvo: the address of a photo to load before it is shown; null where that must not happen. Only
+     * for the account's own files: in a share each address the server hands out counts as a download.
+     */
+    suspend fun nextPhotoUrl(file: FileObject): String? {
+        if (CrUri.root(file.path) != CrUri.MY_PREFIX || _state.value.offlineMode || currentOfflineCopy(file) != null) return null
+        return try {
+            repo.contentUrl(file.path)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
      * Fylvo: the copy on this phone of a file kept offline when it is the version the listing
      * shows (any copy while the folder is shown from the phone); null otherwise.
      */

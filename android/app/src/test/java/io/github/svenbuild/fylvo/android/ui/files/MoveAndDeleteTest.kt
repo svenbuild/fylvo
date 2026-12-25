@@ -112,6 +112,7 @@ class MoveAndDeleteTest {
                 uris.forEach { val (id, path) = trash.remove(it)!!; files[path] = id }
                 """{"code":0}"""
             }
+            request.startsWith("POST /api/v4/file/url") -> """{"code":0,"data":{"urls":[{"url":"https://files.example/photo.jpg"}]}}"""
             else -> """{"code":404,"msg":"none"}"""
         }
     }
@@ -145,6 +146,16 @@ class MoveAndDeleteTest {
     }
 
     @After fun stop() = server.close()
+
+    /** Each address the server hands out in a share counts as a download of its link. */
+    @Test fun onlyOwnPhotosAreLoadedAhead() = runBlocking {
+        fun photo(path: String) = io.github.svenbuild.fylvo.android.api.FileObject(id = "p", name = "photo.jpg", path = path, primaryEntity = "v")
+        for (path in listOf("cloudreve://abc@share/photo.jpg", "cloudreve://abc:secret@share/A/photo.jpg", "cloudreve://shared_with_me/photo.jpg", "cloudreve://abc@connected/photo.jpg")) {
+            assertEquals(path, null, vm.nextPhotoUrl(photo(path)))
+        }
+        assertEquals(emptyList<String>(), server.requests.map { it.first }.filter { "/file/url" in it })
+        assertEquals("https://files.example/photo.jpg", vm.nextPhotoUrl(photo("cloudreve://my/A/photo.jpg")))
+    }
 
     @Test fun aTakenNameIsAskedAboutAndKeepBothAnswersForAll() {
         files["cloudreve://my/A/x"] = "1"; files["cloudreve://my/A/y"] = "2"; files["cloudreve://my/B/x"] = "3"

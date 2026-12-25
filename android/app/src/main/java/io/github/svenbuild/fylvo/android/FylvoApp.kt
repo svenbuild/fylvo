@@ -140,6 +140,7 @@ class FylvoApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .okHttpClient {
             ApiClient.baseClient.newBuilder().dispatcher(Dispatcher()).addInterceptor(ApiClient.userAgent)
+                .addInterceptor(io.github.svenbuild.fylvo.android.ui.preview.StoppableDownload.interceptor)
                 // Fylvo 1.6: pictures of connected storages are kept by version (30 days).
                 .addNetworkInterceptor(io.github.svenbuild.fylvo.android.data.ConnectedThumbs.keepLonger)
                 .build()

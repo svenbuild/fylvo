@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ImagePreview(file: FileObject, viewModel: FilesViewModel, active: Boolean = true, onTap: () -> Unit, onDismiss: () -> Unit = {}) {
+internal fun ImagePreview(file: FileObject, viewModel: FilesViewModel, active: Boolean, nextPhoto: NextPhoto, onLoaded: () -> Unit, onTap: () -> Unit, onDismiss: () -> Unit = {}) {
     val thumb = rememberThumbUrl(viewModel, file)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var fullFailed by remember(file.id) { mutableStateOf(false) }
@@ -54,11 +54,14 @@ fun ImagePreview(file: FileObject, viewModel: FilesViewModel, active: Boolean = 
     var fullError by remember(file.id) { mutableStateOf<io.github.svenbuild.fylvo.android.util.UiText?>(null) }
     val fullUrl by produceState<String?>(initialValue = null, file.id, active) {
         if (!active) return@produceState
-        value = runCatching { viewModel.previewUrl(file) }.onFailure { e ->
+        val address = runCatching { viewModel.previewUrl(file) }.onFailure { e ->
             if (io.github.svenbuild.fylvo.android.util.Connected.isConnected(file.path)) {
                 fullError = io.github.svenbuild.fylvo.android.util.userError(e)
             }
         }.getOrNull()
+        // Fylvo: a download ahead goes on; the picture is on disk then.
+        nextPhoto.await(file)
+        value = address
         fullFailed = value == null
     }
 
@@ -140,7 +143,7 @@ fun ImagePreview(file: FileObject, viewModel: FilesViewModel, active: Boolean = 
                 contentDescription = file.name,
                 contentScale = ContentScale.Fit,
                 modifier = layerModifier,
-                onSuccess = { fullShown = true },
+                onSuccess = { fullShown = true; onLoaded() },
                 onError = { state ->
                     val status = (state.result.throwable as? coil.network.HttpException)?.response?.code
                     if (status != null) scope.launch { fullError = viewModel.contentFailed(file, status) }
