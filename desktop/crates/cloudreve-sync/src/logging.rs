@@ -62,6 +62,18 @@ impl LogConfig {
 /// Global flag for whether file logging is enabled
 static FILE_LOGGING_ENABLED: OnceLock<std::sync::RwLock<bool>> = OnceLock::new();
 
+/// The filter for the level of the config, used when RUST_LOG is not set.
+///
+/// At debug, fuser and hyper_util write lines for every file system and HTTP request. A program
+/// that scans the virtual drive makes hundreds of MB of them, so only their warnings are kept.
+fn filter_directives(level: &str) -> String {
+    match level {
+        "info" | "debug" | "trace" => format!("{level},fuser=warn,hyper_util=warn"),
+        // Already as quiet or quieter, the extra rules would make `error` louder.
+        _ => level.to_string(),
+    }
+}
+
 /// Initialize the logging system with both file and stdout output
 ///
 /// This sets up:
@@ -101,7 +113,7 @@ pub fn init_logging(config: LogConfig) -> Result<LogGuard> {
 
     // Configure environment filter with defaults
     let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(&config.log_level));
+        .unwrap_or_else(|_| EnvFilter::new(filter_directives(&config.log_level)));
 
     // Initialize the subscriber based on whether file logging is enabled
     // We need separate branches due to tracing-subscriber's type system
@@ -206,5 +218,62 @@ impl Drop for LogGuard {
     fn drop(&mut self) {
         tracing::info!(target: "main", "Flushing logs before shutdown");
         // WorkerGuard will be dropped here, flushing remaining logs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::layer::{Context, Layer};
+
+    /// Collects the message of every line that passes the filter.
+    struct Seen(Arc<Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> Layer<S> for Seen {
+        fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+            let mut line = String::new();
+            event.record(&mut |_: &tracing::field::Field, value: &dyn std::fmt::Debug| line = format!("{value:?}"));
+            self.0.lock().unwrap().push(line);
+        }
+    }
+
+    /// The lines that reach the log at `level`.
+    fn lines(level: LogLevel) -> Vec<String> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry()
+            .with(EnvFilter::new(filter_directives(level.as_str())))
+            .with(Seen(seen.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "fuser::request", "fuser debug");
+            tracing::warn!(target: "fuser::request", "fuser warn");
+            tracing::debug!(target: "hyper_util::client::legacy::pool", "hyper_util debug");
+            tracing::warn!(target: "hyper_util::client::legacy::pool", "hyper_util warn");
+            tracing::debug!(target: "vfs", "vfs debug");
+            tracing::debug!(target: "drive::mounts", "mounts debug");
+            tracing::debug!("no target debug");
+            tracing::info!("no target info");
+            tracing::error!("no target error");
+        });
+        let seen = seen.lock().unwrap();
+        seen.clone()
+    }
+
+    #[test]
+    fn libraries_log_only_warnings_and_own_lines_stay() {
+        let debug = [
+            "fuser warn",
+            "hyper_util warn",
+            "vfs debug",
+            "mounts debug",
+            "no target debug",
+            "no target info",
+            "no target error",
+        ];
+        assert_eq!(lines(LogLevel::Trace), debug);
+        assert_eq!(lines(LogLevel::Debug), debug);
+        assert_eq!(lines(LogLevel::Info), ["fuser warn", "hyper_util warn", "no target info", "no target error"]);
+        assert_eq!(lines(LogLevel::Warn), ["fuser warn", "hyper_util warn", "no target error"]);
+        assert_eq!(lines(LogLevel::Error), ["no target error"]);
     }
 }
