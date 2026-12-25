@@ -360,6 +360,14 @@
     <string name="backup_now">Jetzt sichern</string>
     <string name="backup_unreadable">Der Handy-Ordner lässt sich nicht mehr lesen. Tippe, um ihn neu zu wählen.</string>
     <string name="backup_not_sent">Die Datei liess sich nicht lesen oder senden. Es wird erneut versucht.</string>
+    <plurals name="backup_folders_unreadable">
+        <item quantity="one">Ein Ordner liess sich nicht lesen, seine Dateien können in der Sicherung fehlen: %2$s. Es wird von selbst erneut versucht.</item>
+        <item quantity="other">%1$d Ordner liessen sich nicht lesen, ihre Dateien können in der Sicherung fehlen: %2$s. Es wird von selbst erneut versucht.</item>
+    </plurals>
+    <plurals name="backup_waiting">
+        <item quantity="one">%d Datei ist noch nicht gesichert, sie folgt von selbst</item>
+        <item quantity="other">%d Dateien sind noch nicht gesichert, sie folgen von selbst</item>
+    </plurals>
     <plurals name="backup_failed">
         <item quantity="one">%d Datei konnte nicht gesichert werden</item>
         <item quantity="other">%d Dateien konnten nicht gesichert werden</item>

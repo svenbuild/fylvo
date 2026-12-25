@@ -63,6 +63,7 @@ class FolderBackupTest {
     private val phone = LinkedHashMap<String, Pair<String, Long>>()
     private var now = 1_000_000_000L
     private var wanted = true
+    private var unreadable: String? = null
 
     @Before fun setUp() { recordsFile = File(tmp.root, "sub/records.jsonl") }
 
@@ -73,7 +74,7 @@ class FolderBackupTest {
     /** A new backup each time, as after a restart of the app. */
     private fun backup() = FolderBackup(
         server, BackupRecords(recordsFile), "cloudreve://my/Sync", emptySet(),
-        stage = { f -> File.createTempFile("stage", null, tmp.root).apply { writeText(phone.getValue(f.uri.removePrefix("content://")).first) } },
+        stage = { f -> if (f.name == unreadable) throw IOException("no"); File.createTempFile("stage", null, tmp.root).apply { writeText(phone.getValue(f.uri.removePrefix("content://")).first) } },
         stillWanted = { wanted }, clock = { now },
     )
 
@@ -175,6 +176,39 @@ class FolderBackupTest {
         run()
         assertEquals(listOf("small=x"), paths())
         assertEquals(listOf("big", "bigger"), backup().failed(files()).map { it.first.name })
+    }
+
+    /** "Last backup" stands for everything, except files the person is told about. */
+    @Test fun aBackupWithFilesLeftIsNotComplete() {
+        fun waiting() = backup().waiting(files())
+        phone["a.txt"] = "A" to 1L; phone["b.txt"] = "B" to 1L
+        assertTrue(run(max = 1))
+        assertEquals(1, waiting())
+        assertTrue(run())
+        assertEquals(0, waiting())
+        // Not readable: twice it is only tried again, then it is shown.
+        phone["c.txt"] = "C" to 1L
+        unreadable = "c.txt"
+        repeat(2) {
+            assertTrue(run())
+            assertEquals(1, waiting())
+        }
+        run()
+        assertEquals(listOf("c.txt"), backup().failed(files()).map { it.first.name })
+        assertEquals(0, waiting())
+        unreadable = null
+        run()
+        assertEquals(listOf("a.txt=A", "b.txt=B", "c.txt=C"), paths())
+    }
+
+    @Test fun aFileThatGrowsInEveryRunIsShown() {
+        phone["log.txt"] = "A" to 1L
+        unreadable = "log.txt"
+        repeat(3) { n ->
+            phone["log.txt"] = "A".repeat(n + 2) to n + 2L
+            run()
+        }
+        assertEquals(listOf("log.txt"), backup().failed(files()).map { it.first.name })
     }
 
     @Test fun withoutAConnectionItWaits() {

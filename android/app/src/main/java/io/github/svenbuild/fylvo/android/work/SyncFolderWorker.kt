@@ -71,13 +71,13 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
         suspend fun stillWanted() = app.sessionManager.isCurrent(tag) && settings.isStill(cfg)
 
         createChannel()
-        val files = try {
+        val (files, folders) = try {
             walkFolder(applicationContext, treeUri)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             if (!stillWanted()) return Result.success()
-            settings.saveRun(finished = false, unreadable = true, failed = cfg.failedFiles)
+            settings.savePickedUnreadable(cfg)
             if (!cfg.unreadable) notifyProblem(applicationContext.localized().getString(R.string.backup_unreadable))
             return Result.success()
         }
@@ -93,7 +93,7 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
         // Resolve the pending set first so progress can say "x of y".
         val pending = backup.pending(files, all = inputData.getBoolean(KEY_ALL, false))
         var lastForeground = 0L
-        val finished = backup.run(pending, MAX_PER_RUN) { i, file ->
+        val gotThrough = backup.run(pending, MAX_PER_RUN) { i, file ->
             setProgress(BackgroundSync.progress(BackgroundSync.Kind.FOLDER, file.name, i, pending.size))
             // Notification updates are throttled; setProgress above stays per-file.
             val now = System.currentTimeMillis()
@@ -105,10 +105,15 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
         }
         if (!stillWanted()) return Result.success()
         val failed = backup.failed(files).map { (file, code) -> SyncFolderSettings.Failed(file.name, code) }
-        settings.saveRun(finished, unreadable = false, failed = failed)
-        if (failed.size > cfg.failed) {
-            notifyProblem(applicationContext.localized().resources.getQuantityString(R.plurals.backup_failed, failed.size, failed.size))
-        }
+        val waiting = backup.waiting(files)
+        settings.saveRun(cfg, gotThrough && folders.isEmpty() && waiting == 0, folders, waiting, failed)
+        val texts = applicationContext.localized()
+        val problems = listOfNotNull(
+            unreadableText(texts, folders).takeIf { folders.take(SyncFolderSettings.MAX_FOLDERS).any { it !in cfg.unreadableFolders } },
+            texts.resources.getQuantityString(R.plurals.backup_failed, failed.size, failed.size).takeIf { failed.size > cfg.failed },
+        )
+        if (problems.isNotEmpty()) notifyProblem(problems.joinToString("\n"))
+        else if (cfg.unreadable || (folders.isEmpty() && failed.isEmpty())) NotificationManagerCompat.from(applicationContext).cancel(PROBLEM_ID)
         return Result.success()
     }
 
@@ -140,6 +145,7 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
                 .setSmallIcon(android.R.drawable.stat_notify_error)
                 .setContentTitle(applicationContext.localized().getString(R.string.mirror_local_folder))
                 .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build(),
@@ -233,6 +239,12 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
     }
 }
 
+/** Fylvo: which folders below the picked one could not be read (the first of them by name). */
+internal fun unreadableText(texts: Context, folders: List<String>): String {
+    val names = folders.take(3).joinToString(", ") + if (folders.size > 3) ", …" else ""
+    return texts.resources.getQuantityString(R.plurals.backup_folders_unreadable, folders.size, folders.size, names)
+}
+
 private const val LOG_TAG = "SyncFolderWorker"
 
 private val ID_ONLY = arrayOf(Document.COLUMN_DOCUMENT_ID)
@@ -246,48 +258,91 @@ private class Folder(val uri: Uri, val path: String, val parent: Folder?) {
     fun isInside(folder: Uri) = generateSequence(this) { it.parent }.any { it.uri == folder }
 }
 
+/** What a walk found; [incomplete]: the folders of which something may be missing. */
+internal data class Walk(val files: List<PhoneFile>, val incomplete: List<String>)
+
+/** How the listing of a folder ended: whole, something in it left out, or refused or broken off. */
+private enum class Listing { WHOLE, PARTS_MISSING, FAILED }
+
 /**
  * Flattens the tree into uploadable file entries with relative dirs; fails when the folder cannot be read.
  * One query for each folder: DocumentFile asks the system five more times for every file. It is still asked for what
  * a listing leaves out, as the address, date and size are the file's signature: another one uploads the file again.
  */
-internal suspend fun walkFolder(context: Context, treeUri: Uri): List<PhoneFile> {
+internal suspend fun walkFolder(context: Context, treeUri: Uri): Walk {
     val root = DocumentFile.fromTreeUri(context, treeUri)
     if (root == null || !root.isDirectory || !root.canRead()) throw java.io.IOException("folder not readable")
     val out = mutableListOf<PhoneFile>()
+    val incomplete = sortedSetOf<String>()
     val stack = ArrayDeque(listOf(Folder(root.uri, "", null)))
     while (stack.isNotEmpty()) {
         val folder = stack.removeLast()
         val files = out.size
         val folders = stack.size
         // Refused or broken off: read once more by the ids alone. What that gives counts, as with DocumentFile.
-        if (!readFolder(context, folder, COLUMNS, out, stack)) {
+        var listing = readFolder(context, folder, COLUMNS, out, stack)
+        if (listing == Listing.FAILED) {
             out.subList(files, out.size).clear()
             stack.subList(folders, stack.size).clear()
-            readFolder(context, folder, ID_ONLY, out, stack)
+            listing = readFolder(context, folder, ID_ONLY, out, stack)
+        }
+        when {
+            listing == Listing.WHOLE -> {}
+            folder.parent != null -> if (listing != Listing.FAILED || !isGone(context, folder)) incomplete += folder.path
+            listing == Listing.FAILED && out.isEmpty() && stack.isEmpty() -> throw java.io.IOException("folder not readable")
+            else -> incomplete += root.name ?: "/"
         }
     }
-    return out
+    return Walk(out, incomplete.toList())
 }
 
-/** Adds what is in [folder] to [files] and [folders]; false when it could not be read to its end. */
+/**
+ * Whether a listing says of itself that nothing is missing. One that is still loading counts when it has something:
+ * some storages in the cloud say that at every question.
+ */
+private fun Cursor.tellsAll(): Boolean =
+    extras?.getString(DocumentsContract.EXTRA_ERROR) == null && !(count == 0 && extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true)
+
+/** Whether [folder] was deleted since the walk found it: a folder above it can be read and no longer has the one below. */
+private fun isGone(context: Context, folder: Folder): Boolean {
+    val parent = folder.parent ?: return false
+    val ids = idsIn(context, parent.uri) ?: return isGone(context, parent)
+    return DocumentsContract.getDocumentId(folder.uri) !in ids
+}
+
+/** The ids of everything in a folder; null when that is not certain. */
+private fun idsIn(context: Context, folder: Uri): List<String>? = try {
+    val children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, DocumentsContract.getDocumentId(folder))
+    context.contentResolver.query(children, ID_ONLY, null, null, null)?.use { c ->
+        val id = c.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
+        generateSequence { if (c.moveToNext()) c.getString(id)!! else null }.toList().takeIf { it.size == c.count && c.tellsAll() }
+    }
+} catch (_: Exception) {
+    null
+}
+
+/** Adds what is in [folder] to [files] and [folders]. */
 private suspend fun readFolder(
     context: Context, folder: Folder, columns: Array<String>, files: MutableList<PhoneFile>, folders: MutableList<Folder>,
-): Boolean {
+): Listing {
     val job = currentCoroutineContext()
     job.ensureActive()
     try {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(folder.uri, DocumentsContract.getDocumentId(folder.uri))
         context.contentResolver.query(children, columns, null, null, null)?.use { c ->
             val (id, name, type, modified, size) = COLUMNS.map { c.getColumnIndex(it) }
-            if (id < 0) return false
+            if (id < 0) return Listing.FAILED
+            var whole = c.tellsAll()
+            var rows = 0
             while (c.moveToNext()) {
                 job.ensureActive()
+                rows++
                 // Without its id a row could be a whole folder: only the reading by ids may leave it out.
-                val childId = c.value(id) { getString(it) } ?: if (columns === ID_ONLY) continue else return false
+                val childId = c.value(id) { getString(it) } ?: if (columns === ID_ONLY) { whole = false; continue } else return Listing.FAILED
                 val uri = DocumentsContract.buildDocumentUriUsingTree(folder.uri, childId)
                 val single by lazy { DocumentFile.fromSingleUri(context, uri)!! }
-                val childName = c.value(name) { getString(it) } ?: single.name ?: continue
+                val childName = c.value(name) { getString(it) } ?: single.name
+                if (childName == null) { whole = false; continue }
                 val childType = c.value(type) { getString(it) }
                 if (childType?.equals(Document.MIME_TYPE_DIR) ?: single.isDirectory) {
                     // A provider with a folder inside itself would never end.
@@ -300,16 +355,16 @@ private suspend fun readFolder(
                             c.value(size) { getLong(it) } ?: single.length(),
                         ),
                     )
-                }
+                } else whole = false
             }
-            return true
+            return if (rows < c.count) Listing.FAILED else if (whole) Listing.WHOLE else Listing.PARTS_MISSING
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Log.w(LOG_TAG, "Cannot read a folder with ${columns.size} columns: ${e.javaClass.simpleName}")
     }
-    return false
+    return Listing.FAILED
 }
 
 /** One value of the row; null when it is missing or cannot be read. */

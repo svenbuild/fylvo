@@ -101,7 +101,7 @@ internal class TreeProvider : DocumentsProvider() {
 }
 
 /** Robolectric asks a provider the way of old Android versions, which a DocumentsProvider refuses: handed on the new way. */
-private class Front(private val documents: DocumentsProvider) : ContentProvider() {
+internal class Front(private val documents: DocumentsProvider) : ContentProvider() {
     override fun onCreate() = true
     override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor? =
         documents.query(uri, projection, null as Bundle?, null)
@@ -122,6 +122,8 @@ class WalkFolderTest {
             if (uri in readable) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
     }
     private lateinit var provider: TreeProvider
+    /** The folders the last scan could not read completely. */
+    private var unreadable = emptySet<String>()
 
     @Before fun setUp() {
         val info = ProviderInfo().apply {
@@ -174,7 +176,9 @@ class WalkFolderTest {
     /** Both scans of [tree]; the same files in the same order. Returns what they found. */
     private fun same(tree: Uri): List<PhoneFile> {
         val old = before(tree)
-        val new = runBlocking { walkFolder(context, tree) }
+        val walk = runBlocking { walkFolder(context, tree) }
+        val new = walk.files
+        unreadable = walk.incomplete.toSet()
         assertEquals(old, new)
         assertEquals(old.map { it.signature }, new.map { it.signature })
         return new
@@ -205,6 +209,8 @@ class WalkFolderTest {
     @Test fun findsTheSameFilesWithTheSameAddresses() {
         val found = same(picked(mixed()))
         assertEquals(24, found.size)
+        // Things without a name or a kind are left out.
+        assertEquals(setOf("Base"), unreadable)
         val names = found.map { it.name }
         assertTrue(names.containsAll(listOf("100%.txt", "name/with/slash.txt", "virtual", "x")))
         assertTrue(names.none { it in listOf("noname", "hidden", "notype", "emptytype") })
@@ -227,7 +233,7 @@ class WalkFolderTest {
         // 21 folders listed, 5 for each file, 2 for each folder below, 2 for the picked one.
         assertEquals(21 + 5 * 1000 + 2 * 20 + 2, provider.queries)
         provider.queries = 0
-        assertEquals(1000, runBlocking { walkFolder(context, tree) }.size)
+        assertEquals(1000, runBlocking { walkFolder(context, tree) }.files.size)
         assertEquals(21 + 2, provider.queries)
     }
 
@@ -241,10 +247,11 @@ class WalkFolderTest {
         ).forEach { trouble ->
             provider.broken["p:bad"] = trouble
             assertEquals(listOf("a", "b"), same(tree).map { it.name })
+            assertEquals(setOf("bad"), unreadable)
         }
-        // The picked folder itself cannot be listed: nothing found, nothing changed.
+        // The picked folder itself cannot be listed: that is no empty folder.
         provider.broken["p:"] = { null }
-        assertEquals(emptyList<PhoneFile>(), same(tree))
+        assertThrows(IOException::class.java) { runBlocking { walkFolder(context, tree) } }
     }
 
     @Test fun whatWasReadBeforeAFolderBrokeOffCounts() {
@@ -255,6 +262,82 @@ class WalkFolderTest {
             }
         }
         assertEquals(listOf("a", "b", "x"), same(tree).map { it.name })
+        assertEquals("not the message that it cannot be read at all", setOf("p"), unreadable)
+    }
+
+    @Test fun aListingThatEndsTooEarlyIsNotComplete() {
+        val tree = picked(dir("p:", "p", dir("p:d", "d", file("p:d/x", "x"), file("p:d/y", "y"))))
+        provider.broken["p:d"] = {
+            object : CursorWrapper(provider.listed("p:d", it)) {
+                override fun moveToNext() = position < 0 && super.moveToNext()
+            }
+        }
+        assertEquals(listOf("x"), same(tree).map { it.name })
+        assertEquals(setOf("d"), unreadable)
+    }
+
+    @Test fun twoFoldersOfTheSameNameAreEachCounted() {
+        val tree = picked(dir("p:", "p", dir("p:1", "d", file("p:1/x", "x")), dir("p:2", "d", file("p:2/y", "y"))))
+        provider.broken["p:2"] = { throw SecurityException("no") }
+        // Read well, but only the second time.
+        provider.broken["p:1"] = { if (it!!.size > 1) throw IllegalArgumentException("no such column") else provider.listed("p:1", it) }
+        assertEquals(listOf("x"), same(tree).map { it.name })
+        assertEquals(setOf("d"), unreadable)
+    }
+
+    @Test fun aListingWithAnErrorIsNotComplete() {
+        val tree = picked(dir("p:", "p", file("p:a", "a"), dir("p:d", "d", file("p:d/x", "x"))))
+        fun saying(more: Bundle) { provider.broken["p:d"] = { provider.listed("p:d", it).apply { extras = more } } }
+        saying(Bundle().apply { putString(DocumentsContract.EXTRA_ERROR, "no") })
+        assertEquals(listOf("a", "x"), same(tree).map { it.name })
+        assertEquals(setOf("d"), unreadable)
+        // Said at every question by some storages.
+        saying(Bundle().apply { putBoolean(DocumentsContract.EXTRA_LOADING, true) })
+        same(tree)
+        assertEquals(emptySet<String>(), unreadable)
+        // With nothing in it, nothing is known yet.
+        provider.broken["p:d"] = { provider.rows(it, emptyList()).apply { extras = Bundle().apply { putBoolean(DocumentsContract.EXTRA_LOADING, true) } } }
+        assertEquals(listOf("a"), same(tree).map { it.name })
+        assertEquals(setOf("d"), unreadable)
+    }
+
+    /** The folder above gives no whole answer either: that does not prove that the folder was deleted. */
+    @Test fun aFolderIsOnlyTakenForDeletedWhenTheOneAboveSaysSo() {
+        val tree = picked(dir("p:", "p", dir("p:d", "d", file("p:d/x", "x"))))
+        listOf<(Array<out String>?) -> Cursor?>(
+            { provider.rows(it, emptyList()).apply { extras = Bundle().apply { putString(DocumentsContract.EXTRA_ERROR, "no") } } },
+            { provider.rows(it, emptyList()).apply { extras = Bundle().apply { putBoolean(DocumentsContract.EXTRA_LOADING, true) } } },
+            { object : CursorWrapper(provider.listed("p:", it)) { override fun moveToNext() = false } },
+            { null },
+        ).forEach { above ->
+            provider.broken.clear()
+            provider.broken["p:d"] = {
+                provider.broken["p:"] = above
+                null
+            }
+            assertEquals(listOf("d"), runBlocking { walkFolder(context, tree) }.incomplete)
+        }
+    }
+
+    @Test fun aFolderDeletedDuringTheWalkIsNotMissed() {
+        val tree = picked(dir("p:", "p", file("p:a", "a"), dir("p:tmp", "tmp", file("p:tmp/x", "x"))))
+        provider.broken["p:tmp"] = {
+            provider.broken["p:"] = { columns -> provider.rows(columns, listOf("p:a")) }
+            null
+        }
+        val walk = runBlocking { walkFolder(context, tree) }
+        assertEquals(listOf("a"), walk.files.map { it.name })
+        assertEquals(emptyList<String>(), walk.incomplete)
+    }
+
+    @Test fun aFolderDeletedWithTheOneAboveIsNotMissed() {
+        val tree = picked(dir("p:", "p", file("p:a", "a"), dir("p:tmp", "tmp", dir("p:tmp/x", "x"))))
+        provider.broken["p:tmp/x"] = {
+            provider.broken["p:"] = { columns -> provider.rows(columns, listOf("p:a")) }
+            provider.broken["p:tmp"] = { null }
+            null
+        }
+        assertEquals(emptyList<String>(), runBlocking { walkFolder(context, tree) }.incomplete)
     }
 
     @Test fun whatAListingLeavesOutIsAskedForTheFile() {
@@ -311,6 +394,7 @@ class WalkFolderTest {
         }
         // Every file once, and the folder below as well.
         assertEquals(listOf("a", "b", "c", "x"), same(tree).map { it.name })
+        assertEquals(emptySet<String>(), unreadable)
     }
 
     @Test fun aRowWithoutItsIdIsReadAgainByIds() {
@@ -341,7 +425,7 @@ class WalkFolderTest {
         provider.broken["p:d"] = { provider.rows(it, listOf("p:", "p:d", "p:x")) }
         var listings = 0
         provider.onList = { if (++listings > 50) throw AssertionError("lists without end") }
-        assertEquals(listOf("" to "x", "d" to "x"), runBlocking { walkFolder(context, tree) }.map { it.dir to it.name })
+        assertEquals(listOf("" to "x", "d" to "x"), runBlocking { walkFolder(context, tree) }.files.map { it.dir to it.name })
         assertEquals(2, listings)
     }
 

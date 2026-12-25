@@ -83,6 +83,7 @@ import io.github.svenbuild.fylvo.android.util.CrUri
 import io.github.svenbuild.fylvo.android.data.SyncFolderSettings
 import io.github.svenbuild.fylvo.android.work.InboxWorker
 import io.github.svenbuild.fylvo.android.work.SyncFolderWorker
+import io.github.svenbuild.fylvo.android.work.unreadableText
 import io.github.svenbuild.fylvo.android.work.TaskPollWorker
 import java.text.DateFormat
 import java.util.Date
@@ -325,6 +326,10 @@ fun AccountScreen(
                         headlineContent = { Text(stringResource(R.string.backup_unreadable), color = MaterialTheme.colorScheme.error) },
                     )
                 }
+                val unreadableFolders = syncSnap?.unreadableFolders.orEmpty()
+                if (unreadableFolders.isNotEmpty()) {
+                    ListItem(headlineContent = { Text(unreadableText(context, unreadableFolders), color = MaterialTheme.colorScheme.error) })
+                }
                 val failed = syncSnap?.failed ?: 0
                 if (failed > 0) {
                     ListItem(
@@ -333,9 +338,13 @@ fun AccountScreen(
                         supportingContent = { Text(syncSnap?.failedFiles.orEmpty().take(3).joinToString(", ") { it.name }, maxLines = 2) },
                     )
                 }
-                syncSnap?.lastSyncAt?.takeIf { it > 0 }?.let {
+                val waiting = syncSnap?.waiting ?: 0
+                listOfNotNull(
+                    syncSnap?.lastSyncAt?.takeIf { it > 0 }?.let { stringResource(R.string.last_folder_sync, formatDateTime(it)) },
+                    if (waiting > 0) pluralStringResource(R.plurals.backup_waiting, waiting, waiting) else null,
+                ).forEach {
                     Text(
-                        stringResource(R.string.last_folder_sync, formatDateTime(it)),
+                        it,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),

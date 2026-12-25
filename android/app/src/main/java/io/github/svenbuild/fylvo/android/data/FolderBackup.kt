@@ -153,6 +153,9 @@ internal class FolderBackup(
         if (!done(f) && r.failedSignature == f.signature && (r.code != 0 || r.tries >= SHOWN_TRIES)) f to r.code else null
     }
 
+    /** How many of [files] are not on the server yet, without those that [failed] names. */
+    fun waiting(files: List<PhoneFile>): Int = pending(files, all = true).size - failed(files).size
+
     /** Backs up [pending], at most [max] of them; false when it stopped because the server cannot be reached. */
     suspend fun run(pending: List<PhoneFile>, max: Int, onFile: suspend (index: Int, file: PhoneFile) -> Unit = { _, _ -> }): Boolean {
         var troubles = 0
@@ -173,7 +176,9 @@ internal class FolderBackup(
                 if ((e as? ApiException)?.code == ApiException.CODE_LOGIN_REQUIRED) return false
                 if (code == ApiException.CODE_QUOTA) tooLarge = minOf(tooLarge, file.size)
                 val r = records[file.uri]
-                records.put(r.copy(failedSignature = file.signature, failedAt = clock(), code = code, tries = if (r.failedSignature == file.signature) r.tries + 1 else 1))
+                // A file that grows all the time is another one in each run, but has the same trouble.
+                val again = r.failedSignature == file.signature || (e is LocalFailure && r.failedSignature.isNotEmpty() && r.code == 0)
+                records.put(r.copy(failedSignature = file.signature, failedAt = clock(), code = code, tries = if (again) r.tries + 1 else 1))
                 // No clear answer several times in a row: the server or the network is away.
                 if (code != 0 || e is LocalFailure) troubles = 0 else if (++troubles >= MAX_TROUBLES) return false
             }
