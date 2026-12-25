@@ -317,7 +317,8 @@ impl ExplorerApi for Client {
             query_params.push(format!("order_direction={}", order_direction));
         }
         if let Some(next_page_token) = &params.next_page_token {
-            query_params.push(format!("next_page_token={}", next_page_token));
+            // Fylvo: Base64, where a plus sign would arrive as a space.
+            query_params.push(format!("next_page_token={}", urlencoding::encode(next_page_token)));
         }
 
         let query = format!("?{}", query_params.join("&"));
@@ -868,5 +869,39 @@ impl FileEventsApi for Client {
                 message: format!("Unexpected response: {}", response_text),
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ClientConfig;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// The mark of the next page is Base64. With a file name in it, it can hold a plus sign.
+    #[tokio::test]
+    async fn the_mark_of_the_next_page_arrives_as_it_was_given_out() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::new(ClientConfig::new(format!("http://{}", server.local_addr().unwrap())));
+        client.set_tokens("access".into(), "refresh".into()).await;
+        let asked = tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let n = stream.read(&mut request).await.unwrap();
+            let _ = stream.write_all(b"HTTP/1.1 500 x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+            String::from_utf8_lossy(&request[..n]).to_string()
+        });
+        let params = ListFileService {
+            uri: "cloudreve://my".into(),
+            page: None,
+            page_size: None,
+            order_by: None,
+            order_direction: None,
+            next_page_token: Some("a+b/c=".into()),
+        };
+        let _ = client.list_files(&params).await;
+
+        let request = asked.await.unwrap();
+        assert!(request.contains("next_page_token=a%2Bb%2Fc%3D"), "{request}");
     }
 }
