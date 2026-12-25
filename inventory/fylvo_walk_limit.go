@@ -9,9 +9,8 @@ import (
 )
 
 // Fylvo: folder size, copy, ZIP download and WebDAV listings walk a folder up to the
-// MaxWalkedFiles of the group. The walk now passes entries page by page and only holds the
-// folders of a level, so its memory no longer grows with the number of entries. The default is
-// raised so that a folder with all the files of a Nextcloud (about 174'000) is walked in full.
+// MaxWalkedFiles of the group. A walk only holds the folders of a level in memory, so the default
+// can be high enough for a folder with all the files of a Nextcloud (about 174'000).
 const (
 	DefaultMaxWalkedFiles = 1000000
 	// upstreamMaxWalkedFiles is the default of Cloudreve, which earlier Fylvo versions stored.

@@ -183,9 +183,9 @@ func (f *fileClient) ensureNoCaseTwins(ctx context.Context, ids ...int) error {
 			return fmt.Errorf("failed to read written files: %w", err)
 		}
 
-		// A folder with one written entry is asked with LIKE. For a folder with several, as in
-		// a copy of a big folder, its names are read once: asking per entry read the whole
-		// folder each time, so copying 60'000 files into one folder took 6 minutes.
+		// A single written entry of a folder is looked up with CaseTwins. For a folder with
+		// several, as in a copy of a big folder, its names are read once: asking per entry read
+		// the whole folder each time, so copying 60'000 files into one folder took 6 minutes.
 		byParent := lo.GroupBy(lo.Filter(written, func(w *ent.File, _ int) bool {
 			return w.FileChildren != 0 // not a root folder or an entry in the trash
 		}), func(w *ent.File) int { return w.FileChildren })
