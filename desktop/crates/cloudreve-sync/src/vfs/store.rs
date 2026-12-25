@@ -157,6 +157,12 @@ impl Store {
         Ok(f(&mut conn)?)
     }
 
+    #[cfg(test)]
+    pub(crate) fn hold(&self, during: impl FnOnce()) {
+        let _conn = self.conn.lock().unwrap();
+        during();
+    }
+
     // ---- known tree ----
 
     /// Replace the stored listing of folder `parent` (`at` in Unix seconds).

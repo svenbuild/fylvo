@@ -186,8 +186,7 @@ pub(crate) fn make_room(needed: u64) -> Result<(), Errno> {
         if used + needed <= limit {
             break;
         }
-        if let Some(freed) = drive.contents.evict(&key) {
-            let _ = drive.store.delete_content(&key);
+        if let Some(freed) = drive.evict(&key) {
             used = used.saturating_sub(freed);
         }
     }
@@ -381,9 +380,7 @@ impl VirtualDrive {
             if path.is_some_and(|p| !names::is_below(&cell.path, p)) || pinned(drive, &cell) {
                 continue;
             }
-            if drive.contents.evict(&cell.key).is_some() {
-                let _ = drive.store.delete_content(&cell.key);
-            }
+            drive.evict(&cell.key);
         }
     }
 

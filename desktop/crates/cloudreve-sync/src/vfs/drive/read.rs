@@ -372,11 +372,30 @@ impl Drive {
         Ok(())
     }
 
-    /// Remove the cached copy `key` if nothing uses it. Returns the bytes freed.
+    /// Remove the cached copy `key` if nothing uses it. Returns the bytes freed. Its record goes
+    /// first: a file without a record is only loaded again, but a record without its file would
+    /// count the chunks of a new empty copy as loaded.
     pub(crate) fn evict(&self, key: &str) -> Option<u64> {
-        let freed = self.contents.evict(key)?;
+        {
+            // The record of a local change is all that brings it back.
+            let cell = self.contents.get(key)?;
+            let state = cell.lock();
+            if state.open > 0 || state.changed {
+                return None;
+            }
+        }
         let _ = self.store.delete_content(key);
-        Some(freed)
+        let freed = self.contents.evict(key);
+        if freed.is_some() {
+            // A close may have recorded it meanwhile. Or the disk was full: now there is space.
+            if let Err(e) = self.store.delete_content(key) {
+                tracing::warn!(target: "vfs", error = %e, "Failed to remove the record of a cached file");
+            }
+        } else if let Some(cell) = self.contents.get(key) {
+            // In use again.
+            self.save_row(&cell);
+        }
+        freed
     }
 
     /// Save a cell's chunk map (also when a load stopped half way), serialized with the other

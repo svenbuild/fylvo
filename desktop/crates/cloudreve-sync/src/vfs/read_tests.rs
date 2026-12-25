@@ -345,10 +345,9 @@ async fn an_evicted_file_leaves_no_record() {
         let key = setup.drive.handle_cell(program.fh).unwrap().1.key();
         let closing = std::thread::spawn(move || program.drive.release(program.fh));
         let begun = Instant::now();
-        while setup.drive.contents.evict(&key).is_none() {
+        while setup.drive.evict(&key).is_none() {
             assert!(begun.elapsed() < Duration::from_secs(20));
         }
-        setup.drive.store.delete_content(&key).unwrap();
         closing.join().unwrap();
         assert!(setup.drive.store.load_contents().unwrap().is_empty());
     }

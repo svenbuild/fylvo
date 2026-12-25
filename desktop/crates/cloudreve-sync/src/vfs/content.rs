@@ -108,6 +108,8 @@ fn common(a: &Range<u64>, b: &Range<u64>) -> Range<u64> {
 /// tree lock).
 pub(crate) struct Cell {
     pub file: File,
+    /// The disk did not take some bytes: which ones is not known, and the system says so only once.
+    lost: AtomicBool,
     pub state: Mutex<CellState>,
     pub gate: std::sync::RwLock<()>,
     /// One loader per file at a time (two reads of the same part share it).
@@ -184,6 +186,7 @@ impl Cell {
     fn new(file: File, state: CellState) -> Self {
         Self {
             file,
+            lost: AtomicBool::new(false),
             state: Mutex::new(state),
             gate: Default::default(),
             fetch: Default::default(),
@@ -194,6 +197,11 @@ impl Cell {
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, CellState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lose(&self) {
+        self.lost.store(true, Ordering::SeqCst);
     }
 
     /// Taken before `state`, never after it.

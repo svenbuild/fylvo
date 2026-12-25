@@ -107,3 +107,55 @@ async fn an_uploaded_file_evicted_before_it_is_recorded_is_loaded_again() {
     let (next, ino) = start(&server, dir.path()).await;
     assert!(read(&next, ino, 0).await.unwrap() == text().as_bytes()[..1000]);
 }
+
+/// A file without a record is removed at the next start, a record without its file counts for the next empty copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_record_of_an_evicted_file_goes_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    server.put("a.txt", &text(), "v1");
+    let (drive, ino) = start(&server, dir.path()).await;
+    read(&drive, ino, 0).await.unwrap();
+    let key = drive.contents.all().pop().unwrap().key();
+    // The record cannot go yet.
+    let (go_on, ended) = std::sync::mpsc::channel::<()>();
+    let (locked, is_locked) = std::sync::mpsc::channel();
+    let holding = std::thread::spawn({
+        let drive = drive.clone();
+        move || {
+            drive.store.hold(|| {
+                locked.send(()).unwrap();
+                let _ = ended.recv();
+            })
+        }
+    });
+    is_locked.recv().unwrap();
+    let evicting = std::thread::spawn({
+        let (drive, key) = (drive.clone(), key.clone());
+        move || drive.evict(&key)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let there = drive.contents.get(&key).is_some();
+    drop(go_on);
+    holding.join().unwrap();
+    assert!(evicting.join().unwrap().is_some());
+    assert!(there, "the file went before its record");
+    assert!(drive.contents.get(&key).is_none());
+    assert!(drive.store.load_contents().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn free_up_space_leaves_a_change_and_its_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let drive = drive(&server.url, dir.path()).await;
+    let ino = changed(&drive, "a.txt", None, "mine");
+    drive.persist_change(ino).unwrap();
+    let cell = drive.contents.all().pop().unwrap();
+    // Also if it cannot be recorded again.
+    cell.lose();
+    assert!(drive.evict(&cell.key()).is_none());
+    assert_eq!(drive.store.load_contents().unwrap().len(), 1);
+    let (next, ino) = again(&server, dir.path()).await;
+    assert!(read(&next, ino, 0).await.unwrap() == b"mine");
+}
