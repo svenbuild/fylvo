@@ -107,9 +107,9 @@ func (m *ExplicitEntityRecycleTask) Do(ctx context.Context) (task.Status, error)
 	err := fm.RecycleEntities(ctx, false, state.EntityIDs...)
 	if err != nil {
 		appendAe(&state.Errors, err)
-		privateState, err := json.Marshal(state)
-		if err != nil {
-			return task.StatusError, fmt.Errorf("failed to marshal state: %w", err)
+		privateState, marshalErr := json.Marshal(state)
+		if marshalErr != nil {
+			return task.StatusError, fmt.Errorf("failed to marshal state: %w", marshalErr)
 		}
 		m.Task.PrivateState = string(privateState)
 		return task.StatusError, err
@@ -176,9 +176,9 @@ func (m *EntityRecycleRoutineTask) Do(ctx context.Context) (task.Status, error) 
 	if err != nil {
 		appendAe(&state.Errors, err)
 
-		privateState, err := json.Marshal(state)
-		if err != nil {
-			return task.StatusError, fmt.Errorf("failed to marshal state: %w", err)
+		privateState, marshalErr := json.Marshal(state)
+		if marshalErr != nil {
+			return task.StatusError, fmt.Errorf("failed to marshal state: %w", marshalErr)
 		}
 		m.Task.PrivateState = string(privateState)
 		return task.StatusError, err
