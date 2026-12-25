@@ -30,23 +30,20 @@ sudo apt install "./Fylvo Desktop_0.3.0_amd64.deb"
 updates fail), make it executable (`chmod +x`, or in the file manager's properties) and start it.
 Ubuntu needs `sudo apt install libfuse2` once for AppImages.
 
-**NixOS:** use the flake of this repository. It is built against its own pinned nixpkgs and each
-release for x86_64 is in the binary cache `fylvo.cachix.org`, so nothing is compiled, also not
-when the system's nixpkgs changes. Allow flakes and the cache once in `configuration.nix`:
+**NixOS:** use the flake of this repository. It is built on your computer against its own pinned
+nixpkgs (about 10 minutes), and not again when the system's nixpkgs changes. Allow flakes once in
+`configuration.nix`:
 ```nix
 nix.settings.experimental-features = [ "nix-command" "flakes" ];
-nix.settings.substituters = [ "https://fylvo.cachix.org" ];
-nix.settings.trusted-public-keys = [ "fylvo.cachix.org-1:CACHIX_PUBLIC_KEY" ];
 ```
 Then either for your user only:
 ```
-nix profile add github:svenbuild/fylvo/v1.3.3#fylvo-desktop
+nix profile add github:svenbuild/fylvo/v1.4.1#fylvo-desktop
 ```
 or in the `flake.nix` of the system:
 ```nix
-inputs.fylvo.url = "github:svenbuild/fylvo/v1.3.3";
-# In the configuration (no `inputs.fylvo.inputs.nixpkgs.follows`: the cache has the build
-# against the flake's own nixpkgs only, anything else is compiled):
+inputs.fylvo.url = "github:svenbuild/fylvo/v1.4.1";
+# In the configuration:
 environment.systemPackages = [ inputs.fylvo.packages.${pkgs.stdenv.hostPlatform.system}.default ];
 ```
 The app does not update itself: a newer release tag updates it (for the profile,
