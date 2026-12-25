@@ -1,6 +1,7 @@
 package request
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -24,6 +25,9 @@ func SniffContentLength(r *http.Request) (LimitReaderCloser, int64, error) {
 			res, err := strconv.ParseInt(length, 10, 64)
 			if err != nil {
 				return nil, 0, err
+			}
+			if res < 0 {
+				return nil, 0, fmt.Errorf("negative length in header %q", header)
 			}
 
 			return newLimitReaderCloser(r.Body, res), res, nil
