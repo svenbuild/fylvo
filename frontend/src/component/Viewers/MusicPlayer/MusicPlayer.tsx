@@ -97,7 +97,6 @@ const MusicPlayer = () => {
             const nextIndex = Math.floor(Math.random() * playerState?.files.length);
             playIndex(nextIndex);
           } else {
-            playHistory.current.pop();
             playIndex(playHistory.current.pop() ?? index ?? 0);
           }
           break;

@@ -692,3 +692,46 @@ check("a column is there once", async ({ open, dir }) => {
   const rows = await tab.page.$$eval(".MuiDialog-root tbody th", (cells) => cells.map((c) => c.textContent));
   assert.deepEqual(rows.slice(-2), ["Description", "Rating"]);
 });
+
+check("the song before, in random order", async ({ open, dir }) => {
+  // Half a minute of silence.
+  const wav = Buffer.alloc(44 + 240000, 128);
+  wav.write("RIFF\0\0\0\0WAVEfmt ", "latin1");
+  wav.writeUInt32LE(wav.length - 8, 4);
+  [
+    [16, 4],
+    [1, 2],
+    [1, 2],
+    [8000, 4],
+    [8000, 4],
+    [1, 2],
+    [8, 2],
+  ].reduce((at, [v, n]) => wav.writeUIntLE(v, at, n), 16);
+  wav.write("data", 36);
+  wav.writeUInt32LE(240000, 40);
+  for (const name of ["1.wav", "2.wav", "3.wav"]) await admin.put(`${dir}/${name}`, wav);
+  const tab = await open(admin);
+  const plays = (name) =>
+    tab.wait(
+      (n) =>
+        document.querySelector("audio")?.paused == false &&
+        document.querySelector(".MuiPopover-root b")?.textContent == n,
+      name,
+    );
+  await tab.click("1.wav", null, { count: 2 });
+  await plays("1.wav");
+  await tab.page.click("[aria-label='loop mode']");
+  await tab.click("Shuffle", ".MuiPopover-root");
+  await tab.page.keyboard.press("Escape");
+  const press = async (button, name) => {
+    await sleep(500);
+    await tab.page.$eval(`[aria-label='${button}']`, (b) => b.click());
+    await plays(name);
+  };
+  await tab.page.evaluate(() => (Math.random = () => 0.5));
+  await press("next song", "2.wav");
+  await tab.page.evaluate(() => (Math.random = () => 0.9));
+  await press("next song", "3.wav");
+  await press("previous song", "2.wav");
+  await press("previous song", "1.wav");
+});
