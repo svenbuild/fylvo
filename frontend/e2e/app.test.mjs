@@ -436,6 +436,45 @@ check("a preview that is switched on again comes back", async ({ open, dir }) =>
   }
 });
 
+check("a change of the view does not end the loading of a folder", async ({ open, dir }) => {
+  await admin.folder(dir + "/outer");
+  await admin.put(dir + "/keep.txt", "x");
+  await view(dir, "list");
+  const tab = await open(admin);
+  await tab.at("keep.txt");
+  const saves = [];
+  const lists = [];
+  await tab.page.setRequestInterception(true);
+  tab.page.on("request", (r) => {
+    if (r.method() == "PATCH" && r.url().includes("/file/view")) saves.push(r);
+    else if (r.method() == "GET" && r.url().includes("/api/v4/file?")) lists.push(r);
+    else r.continue();
+  });
+  for (const change of ["Off", "Grid"]) {
+    await tab.click("View", "button");
+    await tab.click(change, ".MuiPopover-root button");
+    await until("saving the view", () => saves.length > 0);
+    await tab.page.keyboard.press("Escape");
+    await tab.gone(change, ".MuiPopover-root button");
+    if (change == "Off") {
+      // In the tree, as the list is not shown while the view is saved.
+      await tab.click("outer", "[role=treeitem]");
+      await until("the request", () => lists.length > 0);
+      await tab.page.evaluate(() => document.activeElement?.blur());
+    }
+    const saved = tab.page.waitForResponse((r) => r.url().includes("/file/view"));
+    await saves.pop().continue();
+    await saved;
+    await sleep(300);
+    await tab.keys("Control", "a");
+    await tab.page.keyboard.press("Delete");
+    await sleep(500);
+    assert.deepEqual(await admin.names(dir), ["keep.txt", "outer"], change);
+  }
+  for (const r of lists) await r.continue();
+  await tab.at("Drag and drop the file here");
+});
+
 check("a long folder loads on after a refresh", async ({ open, dir }) => {
   const names = Array.from({ length: 60 }, (_, i) => `${i + 10}.txt`);
   await Promise.all(names.map((name) => admin.put(`${dir}/${name}`, "x")));

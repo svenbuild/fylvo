@@ -883,13 +883,16 @@ export function openContextUrlFromUri(index: number, uri: string, e: React.Mouse
   };
 }
 
+// Fylvo: a folder that is opened or refreshed meanwhile goes on loading.
+const endViewChange = (index: number) => setFmLoading({ index, value: replacing[index] !== undefined });
+
 export function setThumbToggle(index: number, value: boolean): AppThunk {
   return async (dispatch, _getState) => {
     dispatch(setFmLoading({ index, value: true }));
     await dispatch(syncViewSettings(index, undefined, undefined, value));
     dispatch(setShowThumb({ index: index, value: value }));
     SessionManager.set(UserSettings.ShowThumb, value);
-    dispatch(setFmLoading({ index, value: false }));
+    dispatch(endViewChange(index));
   };
 }
 
@@ -899,7 +902,7 @@ export function setLayoutSetting(index: number, value: string): AppThunk {
     dispatch(setLayout({ index: index, value: value }));
     SessionManager.set(UserSettings.Layout, value);
     await dispatch(syncViewSettings(index));
-    dispatch(setFmLoading({ index, value: false }));
+    dispatch(endViewChange(index));
   };
 }
 
