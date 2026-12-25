@@ -3,6 +3,7 @@ package io.github.svenbuild.fylvo.android.work
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import io.github.svenbuild.fylvo.android.data.offline.OfflineStore
+import io.github.svenbuild.fylvo.android.data.offline.replaceWith
 import java.io.File
 import java.util.UUID
 
@@ -103,12 +104,7 @@ class UploadQueue(private val dir: File) {
     fun save(batch: UploadBatch) {
         require(OfflineStore.isValidId(batch.id)) { "bad batch id" }
         dir.mkdirs()
-        val tmp = File(dir, "${batch.id}.json.tmp")
-        tmp.writeText(json.encodeToString(UploadBatch.serializer(), batch))
-        if (!tmp.renameTo(File(dir, "${batch.id}.json"))) {
-            File(dir, "${batch.id}.json").delete()
-            check(tmp.renameTo(File(dir, "${batch.id}.json"))) { "could not store the upload list" }
-        }
+        File(dir, "${batch.id}.json").replaceWith(json.encodeToString(UploadBatch.serializer(), batch), "the upload list")
     }
 
     fun delete(id: String) {

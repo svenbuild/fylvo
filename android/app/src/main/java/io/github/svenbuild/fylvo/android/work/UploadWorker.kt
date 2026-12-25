@@ -85,7 +85,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             ?: return Result.success(workDataOf(KEY_UPLOADED to 0, KEY_FAILED to 0))
         // Queued for another account (a sign-out raced with queuing): never upload it here.
         if (batch.account != null && !isCurrent(app, batch.account.orEmpty())) {
-            finish(queue, batch)
+            finish(applicationContext, queue, batch)
             return Result.success(workDataOf(KEY_UPLOADED to 0, KEY_FAILED to 0))
         }
         val parentUri = batch.parentUri
@@ -109,7 +109,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     }
                 }
                 queue.save(batch)
-                finish(queue, batch)
+                finish(applicationContext, queue, batch)
                 return Result.success(
                     workDataOf(KEY_UPLOADED to batch.uploaded, KEY_FAILED to batch.failed, KEY_PARENT_URI to parentUri, KEY_ERROR to targetChanged),
                 )
@@ -336,7 +336,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                             update(i) { it.copy(sessionId = null, targetUri = null) }
                         }
                     }
-                    finish(queue, batch)
+                    finish(applicationContext, queue, batch)
                 }
             }
             throw e
@@ -346,7 +346,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
         // Fylvo: an upload whose outcome is not known is told whatever else happened (kept in the batch).
         batch.items.firstOrNull { it.unknownOutcome }?.let { lastError = applicationContext.localized().getString(R.string.upload_outcome_unknown, it.name) }
-        finish(queue, batch)
+        finish(applicationContext, queue, batch)
         val output = workDataOf(
             KEY_PARENT_URI to parentUri,
             KEY_UPLOADED to batch.uploaded,
@@ -558,12 +558,6 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
     }
 
-    /** Cancels the item's server session if it has one; true when there is none left. */
-    private suspend fun cancelSession(app: FylvoApp, item: UploadItem): Boolean {
-        val sessionId = item.sessionId ?: return true
-        return app.fileRepository.deleteUploadSession(sessionId, item.targetUri ?: return true)
-    }
-
     /** Cancelled by the person (or sign-out), as opposed to a stop by the system. Any Android version. */
     private suspend fun isCancelledByPerson(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
@@ -571,13 +565,6 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             // Gone means cancelled and already pruned by the screen.
             info == null || info.state == WorkInfo.State.CANCELLED
         }.getOrDefault(false)
-    }
-
-    /** The batch is over: forget its list and give back read permissions no other upload needs. */
-    private fun finish(queue: UploadQueue, batch: UploadBatch) {
-        queue.delete(batch.id)
-        releasePhotos(applicationContext, batch)
-        releaseUnused(applicationContext, queue, batch.items.map { it.uri })
     }
 
     /**
@@ -830,14 +817,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val queue = queue(context)
             val batch = queue.load(batchId) ?: return // already cleaned up by the worker
             val app = context.applicationContext as FylvoApp
-            batch.items.forEach { item ->
-                val sessionId = item.sessionId
-                val target = item.targetUri
-                if (sessionId != null && target != null) app.fileRepository.deleteUploadSession(sessionId, target)
-            }
-            queue.delete(batchId)
-            releasePhotos(context, batch)
-            releaseUnused(context, queue, batch.items.map { it.uri })
+            batch.items.forEach { cancelSession(app, it) }
+            finish(context, queue, batch)
             runCatching { FolderUpload.releaseFinished(context) }
             stagingFiles(context, workId).forEach { it.delete() }
         }
@@ -865,13 +846,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             // First, so the requests below cannot keep photos from being kept.
             queue.ids().forEach { id -> queue.load(id)?.let { releasePhotos(context, it) } }
             queue.ids().forEach { id ->
-                queue.load(id)?.items?.forEach { item ->
-                    val sessionId = item.sessionId
-                    val target = item.targetUri
-                    if (item.state == UploadItem.State.Pending && sessionId != null && target != null) {
-                        app.fileRepository.deleteUploadSession(sessionId, target)
-                    }
-                }
+                queue.load(id)?.items?.filter { it.state == UploadItem.State.Pending }?.forEach { cancelSession(app, it) }
                 queue.delete(id)
             }
         }
@@ -915,6 +890,19 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
 
+        /** Cancels the item's server session if it has one; true when there is none left. */
+        private suspend fun cancelSession(app: FylvoApp, item: UploadItem): Boolean {
+            val sessionId = item.sessionId ?: return true
+            return app.fileRepository.deleteUploadSession(sessionId, item.targetUri ?: return true)
+        }
+
+        /** The batch is over: forget its list and give back read permissions no other upload needs. */
+        private fun finish(context: Context, queue: UploadQueue, batch: UploadBatch) {
+            queue.delete(batch.id)
+            releasePhotos(context, batch)
+            releaseUnused(context, queue, batch.items.map { it.uri })
+        }
+
         /** The copies of picked files that the job [workId] made. */
         private fun stagingFiles(context: Context, workId: java.util.UUID): List<File> =
             File(context.cacheDir, "upload_staging").listFiles { f -> f.name.startsWith("$workId-") }.orEmpty().toList()
@@ -940,9 +928,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 .toSet()
             queue.idsOlderThan(TimeUnit.DAYS.toMillis(7)).filter { it !in live }.forEach { id ->
                 val batch = queue.load(id)
-                queue.delete(id)
-                if (batch != null) releasePhotos(context, batch)
-                releaseUnused(context, queue, batch?.items?.map { it.uri }.orEmpty())
+                if (batch != null) finish(context, queue, batch) else queue.delete(id)
             }
         }
 

@@ -29,13 +29,7 @@ class OfflineStore(private val base: File, val accountKey: String) {
     fun save(index: OfflineIndex) {
         require(isValidId(index.root.id)) { "bad root id" }
         indexDir.mkdirs()
-        val target = File(indexDir, "${index.root.id}.json")
-        val tmp = File(indexDir, "${index.root.id}.json.tmp")
-        tmp.writeText(json.encodeToString(OfflineIndex.serializer(), index))
-        if (!tmp.renameTo(target)) {
-            target.delete()
-            check(tmp.renameTo(target)) { "could not store the offline index" }
-        }
+        File(indexDir, "${index.root.id}.json").replaceWith(json.encodeToString(OfflineIndex.serializer(), index), "the offline index")
     }
 
     /** Removes a root: its index first (it is no longer offered), then its copies. */
@@ -167,6 +161,16 @@ class OfflineStore(private val base: File, val accountKey: String) {
             File(base, INDEX_DIR).deleteRecursively()
             File(base, TMP_DIR).deleteRecursively()
         }
+    }
+}
+
+/** Writes [text] to a temporary file first, so a stop on the way leaves the old content; [what] is named in the error. */
+internal fun File.replaceWith(text: String, what: String) {
+    val tmp = File("$path.tmp")
+    tmp.writeText(text)
+    if (!tmp.renameTo(this)) {
+        delete()
+        check(tmp.renameTo(this)) { "could not store $what" }
     }
 }
 

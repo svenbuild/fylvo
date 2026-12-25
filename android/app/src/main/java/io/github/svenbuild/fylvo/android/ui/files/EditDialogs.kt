@@ -65,14 +65,10 @@ private fun unsentNote(unsent: Boolean, text: String): String =
 /** Fylvo: "Änderungen an X verwerfen?" before a working copy goes. */
 @Composable
 internal fun DiscardEditDialog(entry: EditEntry, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.edit_discard_title, entry.name)) },
-        text = { Text(unsentNote(entry.pending != null || entry.refusedSnapshots.isNotEmpty(), stringResource(R.string.edit_discard_text))) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text(stringResource(R.string.edit_discard), color = MaterialTheme.colorScheme.error) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    ConfirmDeleteDialog(
+        stringResource(R.string.edit_discard_title, entry.name), onConfirm, onDismiss,
+        note = unsentNote(entry.pending != null || entry.refusedSnapshots.isNotEmpty(), stringResource(R.string.edit_discard_text)),
+        confirmLabel = stringResource(R.string.edit_discard),
     )
 }
 

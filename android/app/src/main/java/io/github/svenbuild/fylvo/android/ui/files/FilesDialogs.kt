@@ -80,13 +80,15 @@ internal fun MoveConflictDialog(conflict: MoveConflict, onAnswer: (String?) -> U
 }
 
 @Composable
-internal fun ConfirmDeleteDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit, note: String? = null) {
+internal fun ConfirmDeleteDialog(
+    title: String, onConfirm: () -> Unit, onDismiss: () -> Unit, note: String? = null, confirmLabel: String = stringResource(R.string.delete),
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(note ?: stringResource(R.string.delete_to_trash_note)) },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = onConfirm) { Text(confirmLabel, color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
