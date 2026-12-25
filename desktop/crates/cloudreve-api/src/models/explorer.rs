@@ -259,6 +259,8 @@ pub struct FileThumbResponse {
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires: Option<String>,
+    /// Fylvo: a Fylvo server does not send it.
+    #[serde(default)]
     pub obfuscated: bool,
 }
 
@@ -612,5 +614,19 @@ mod share_link_tests {
         let shares = ext.shares.unwrap();
         assert!(!shares[0].is_plain_link());
         assert!(shares[1].is_plain_link());
+    }
+}
+
+#[cfg(test)]
+mod thumb_tests {
+    use super::*;
+
+    /// The answer of `FileThumbService.Get` (service/explorer/file.go).
+    #[test]
+    fn the_thumbnail_answer_of_the_server_is_read() {
+        let answer = r#"{"url":"https://example.com/thumb","expires":"2026-01-01T00:00:00Z"}"#;
+        let thumb: FileThumbResponse = serde_json::from_str(answer).unwrap();
+        assert_eq!(thumb.url, "https://example.com/thumb");
+        assert!(!thumb.obfuscated);
     }
 }
