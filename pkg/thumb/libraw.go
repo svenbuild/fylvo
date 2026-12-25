@@ -47,6 +47,14 @@ func (l *LibRawGenerator) Generate(ctx context.Context, es entitysource.EntitySo
 		return nil, fmt.Errorf("failed to create temp file: %w", err)
 	}
 
+	// Fylvo: the folder stays only for the next generator, which reads the picture in it.
+	cleanup := func() { _ = os.RemoveAll(tempFolder) }
+	done := false
+	defer func() {
+		if !done {
+			cleanup()
+		}
+	}()
 	defer os.Remove(tempPath)
 	defer tempInputFile.Close()
 
@@ -68,13 +76,14 @@ func (l *LibRawGenerator) Generate(ctx context.Context, es entitysource.EntitySo
 		return &Result{Path: tempPath}, fmt.Errorf("failed to invoke dcraw: %w, raw output: %s", err, dcrawErr.String())
 	}
 
+	done = true
 	return &Result{
 		Path: filepath.Join(
 			tempFolder,
 			tempInputFileName+".thumb.jpg",
 		),
 		Continue: true,
-		Cleanup:  []func(){func() { _ = os.RemoveAll(tempFolder) }},
+		Cleanup:  []func(){cleanup},
 	}, nil
 }
 
