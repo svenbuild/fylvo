@@ -340,6 +340,8 @@ async fn file_url(State(server): Shared, Json(request): Json<Value>) -> Response
 }
 
 async fn raw(State(server): Shared, UrlPath(name): UrlPath<String>, headers: axum::http::HeaderMap) -> Response {
+    server.note("raw", &name);
+    server.wait_if_stuck("raw").await;
     let range = headers.get("range").and_then(|range| range.to_str().ok()?.strip_prefix("bytes=")?.split_once('-'));
     match (server.content(&name), range) {
         (Some(content), Some((from, to))) => {

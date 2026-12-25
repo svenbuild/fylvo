@@ -10,7 +10,7 @@ use cloudreve_api::Client;
 use dashmap::{DashMap, mapref::entry::Entry};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -65,6 +65,8 @@ pub struct TaskQueue {
     cancel_tokens: DashMap<String, CancellationToken>,
     /// Fylvo: files with an upload waiting to be queued later, and when (see `upload_later`).
     later: DashMap<String, (PathBuf, Instant)>,
+    /// Fylvo: running downloads (their task_id) whose file changed on the server meanwhile.
+    download_again: dashmap::DashSet<String>,
 }
 
 struct InFlight(Arc<TaskQueue>);
@@ -116,6 +118,7 @@ impl TaskQueue {
             task_paths: DashMap::new(),
             cancel_tokens: DashMap::new(),
             later: DashMap::new(),
+            download_again: Default::default(),
         });
 
         queue.spawn_dispatcher(command_rx).await;
@@ -171,13 +174,22 @@ impl TaskQueue {
             record = record.with_custom_state(state);
         }
 
+        // Looked up before the insert: a download that starts later takes the file as it is by then.
+        let path = payload.local_path_display();
+        let running = (payload.kind == TaskKind::Download)
+            .then(|| self.task_paths.iter().find(|task| *task.value() == path).map(|task| task.key().clone()))
+            .flatten();
         let inserted = self
             .inventory
             .insert_task_if_not_exist(&record)
             .with_context(|| format!("Failed to persist task {}", task_id))?;
 
         if !inserted {
-            // Fylvo: queued or running already; that task takes the file as it is then.
+            // Fylvo: queued or running already; that task takes the file as it is then. A download
+            // that runs can have an older version: the file is compared again after it.
+            if let Some(running) = running {
+                self.changed_during(&running, &payload.local_path);
+            }
             debug!(
                 target: "tasks::queue",
                 drive = %self.drive_id,
@@ -343,6 +355,7 @@ impl TaskQueue {
                 token.cancel();
             }
             self.task_paths.remove(&task_id);
+            self.download_again.remove(&task_id);
             self.progress.remove(&task_id);
         }
 
@@ -543,6 +556,9 @@ impl TaskQueue {
                         "Failed to mark task as completed"
                     );
                 }
+                if self.download_again.remove(&task.task_id).is_some() {
+                    self.sync_again(&task.payload.local_path);
+                }
             }
             Ok(TaskRunState::UploadAgain(path, delay)) => {
                 // Fylvo: the file changed during the upload (or a download kept a local
@@ -631,13 +647,9 @@ impl TaskQueue {
                 if let Some(delay) = retry {
                     self.upload_later(path.clone(), delay, crate::activity::enter_now());
                 }
-                if conflict {
-                    use crate::drive::{commands::MountCommand, sync::SyncMode};
-                    let _ = self.mount_commands.send(MountCommand::Sync {
-                        local_paths: vec![path.clone()],
-                        mode: SyncMode::PathOnly,
-                        user_initiated: false,
-                    });
+                let changed = self.download_again.remove(&task.task_id).is_some();
+                if conflict || (changed && !cancelled) {
+                    self.sync_again(path);
                 }
                 self.cleanup_task_entry(&task.task_id).await;
                 return;
@@ -645,6 +657,28 @@ impl TaskQueue {
         }
 
         self.cleanup_task_entry(&task.task_id).await;
+    }
+
+    /// Fylvo: `path` is compared again when the download `task_id` ends, or now if it has ended.
+    pub(crate) fn changed_during(&self, task_id: &str, path: &Path) {
+        self.download_again.insert(task_id.to_string());
+        // A task sets its status before it looks for the note, so one of both finds it.
+        let status = self.inventory.get_task_status(task_id);
+        if !matches!(status, Ok(Some(TaskStatus::Running)))
+            && self.download_again.remove(task_id).is_some()
+            && matches!(status, Ok(Some(TaskStatus::Completed | TaskStatus::Failed)))
+        {
+            self.sync_again(path);
+        }
+    }
+
+    fn sync_again(&self, path: &Path) {
+        use crate::drive::{commands::MountCommand, sync::SyncMode};
+        let _ = self.mount_commands.send(MountCommand::Sync {
+            local_paths: vec![path.to_path_buf()],
+            mode: SyncMode::PathOnly,
+            user_initiated: false,
+        });
     }
 
     /// Fylvo: queue an upload of `path` after `delay` (at once for none). A task for the path
@@ -842,6 +876,7 @@ impl TaskQueue {
     async fn cleanup_task_entry(&self, task_id: &str) {
         self.progress.remove(task_id);
         self.task_paths.remove(task_id);
+        self.download_again.remove(task_id);
         self.cancel_tokens.remove(task_id);
     }
 

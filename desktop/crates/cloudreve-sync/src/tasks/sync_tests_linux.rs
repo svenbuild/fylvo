@@ -759,3 +759,34 @@ async fn a_folder_that_cannot_be_read_is_given_up() {
     assert_eq!(d.server.count("list"), 5);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_changes_while_it_is_downloaded_comes_in_the_new_version() {
+    let d = Drive::start().await;
+    for (n, (first, second)) in [("first", "other"), ("first", "a longer one")].into_iter().enumerate() {
+        let (name, before) = (format!("{n}.txt"), (d.server.count("raw"), d.server.count("list")));
+        d.server.put(&name, first, "v1");
+        d.server.lock().held.insert("raw");
+        d.sync_later(&name);
+        wait_for("the download", || d.server.count("raw") > before.0).await;
+        d.server.put(&name, second, "v2");
+        d.sync_later(&name);
+        wait_for("the second sync", || d.server.count("list") == before.1 + 2).await;
+        a_moment().await;
+        d.server.lock().held.clear();
+        wait_for("the new version", || std::fs::read(d.path(&name)).is_ok_and(|text| text == second.as_bytes())).await;
+        assert_eq!(d.version(&d.path(&name)), Some("v2".into()));
+    }
+}
+
+/// The download can end between the refused second one and its note.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_noted_after_the_download_ended_is_synced_at_once() {
+    let d = Drive::start().await;
+    d.server.put("a.txt", "first", "v1");
+    d.sync_later("a.txt");
+    let done = || inventory().list_tasks(Some(&d.mount.id), Some(&[TaskStatus::Completed])).unwrap().pop();
+    wait_for("the download", || done().is_some()).await;
+    d.server.put("a.txt", "second", "v2");
+    d.mount.task_queue.changed_during(&done().unwrap().id, &d.path("a.txt"));
+    wait_for("the new version", || std::fs::read(d.path("a.txt")).is_ok_and(|text| text == b"second")).await;
+}
