@@ -485,8 +485,13 @@ mod tests {
         db.forget_failures("drive", "cancelled").unwrap();
         assert_eq!(open(), ["other kind failed"]);
         // A removed drive leaves nothing that would be shown as waiting.
+        let props = || crate::inventory::DrivePropsUpdate::default().with_storage_policies(vec![]);
+        db.upsert_drive_props("drive", props()).unwrap();
+        db.upsert_drive_props("another", props()).unwrap();
         db.nuke_drive("drive").unwrap();
         assert!(db.list_tasks(Some("drive"), None).unwrap().is_empty());
+        assert!(!db.has_drive_props("drive").unwrap());
+        assert!(db.has_drive_props("another").unwrap());
     }
 
     #[test]

@@ -37,13 +37,16 @@ impl InventoryDb {
         .execute(&mut conn)
         .context("Failed to delete inventory rows for drive")?;
         // Fylvo: with its tasks, which would else be shown as waiting for ever.
-        use crate::inventory::schema::{task_queue, upload_sessions};
+        use crate::inventory::schema::{drive_props, task_queue, upload_sessions};
         diesel::delete(task_queue::table.filter(task_queue::drive_id.eq(drive)))
             .execute(&mut conn)
             .context("Failed to delete tasks of drive")?;
         diesel::delete(upload_sessions::table.filter(upload_sessions::drive_id.eq(drive)))
             .execute(&mut conn)
             .context("Failed to delete upload sessions of drive")?;
+        diesel::delete(drive_props::table.filter(drive_props::drive_id.eq(drive)))
+            .execute(&mut conn)
+            .context("Failed to delete properties of drive")?;
         Ok(())
     }
 
