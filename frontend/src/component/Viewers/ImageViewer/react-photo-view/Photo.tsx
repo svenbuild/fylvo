@@ -23,6 +23,8 @@ export interface IPhotoLoadedParams {
 export interface IPhotoProps extends React.HTMLAttributes<HTMLElement> {
   file: FileResponse;
   version?: string;
+  // whether it is the turn of this photo; one that has begun stops until it is again
+  canLoad: boolean;
   loaded: boolean;
   broken: boolean;
   onPhotoLoad: (params: IPhotoLoadedParams) => void;
@@ -36,6 +38,7 @@ const heicConversionCache = new LRUCache<string, string>(50);
 export default function Photo({
   file,
   version,
+  canLoad,
   loaded,
   broken,
   className,
@@ -107,7 +110,14 @@ export default function Photo({
     }
   };
 
+  const started = React.useRef(false);
+  const imgRef = React.useRef<HTMLImageElement>(null);
+  // Without this, the browser goes on loading a photo that was swiped away.
+  React.useLayoutEffect(() => () => imgRef.current?.removeAttribute("src"), []);
+
   useEffect(() => {
+    if (!canLoad || started.current) return;
+    started.current = true;
     dispatch(
       getFileEntityUrl({
         uris: [getFileLinkedUri(file)],
@@ -146,7 +156,7 @@ export default function Photo({
           });
         }
       });
-  }, []);
+  }, [canLoad]);
 
   const loadLivePhoto = async (file: FileResponse, imgUrl: string) => {
     if (!file.metadata?.[Metadata.live_photo]) {
@@ -184,6 +194,8 @@ export default function Photo({
         player.photoSrc = imgUrl;
         player.videoSrc = livePhotoEntityUrl.urls[0].url;
         player.proactivelyLoadsVideo = true;
+        // The player takes the image over, which then may never say that it is loaded. The next photo does not wait.
+        onPhotoLoad({});
       }
     } catch (e) {
       console.error("Failed to load live photo:", e);
@@ -250,7 +262,8 @@ export default function Photo({
             <img
               id={file?.id ?? "photobox-img"}
               className={`PhotoView__Photo${className ? ` ${className}` : ""}`}
-              src={imageSrc}
+              ref={imgRef}
+              src={canLoad || loaded || file.metadata?.[Metadata.live_photo] ? imageSrc : undefined}
               draggable={false}
               onLoad={handleImageLoaded}
               onError={handleImageBroken}

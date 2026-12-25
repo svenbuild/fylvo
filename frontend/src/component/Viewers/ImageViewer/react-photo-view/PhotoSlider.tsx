@@ -354,6 +354,15 @@ export default function PhotoSlider(props: IPhotoSliderProps) {
   // take the adjacent images
   const adjacentImages = useAdjacentImages(images, index, enableLoop);
   const currentFile = images[index]?.file;
+  // The shown photo has the connection for itself; when it is there (or broken), the next one loads, then the one before.
+  const [settled, setSettled] = useState<DataType["key"][]>([]);
+  const shownAt = !enableLoop && index === 0 ? 0 : 1;
+  const loadOrder = [adjacentImages[shownAt], adjacentImages[shownAt + 1], adjacentImages[shownAt - 1]];
+  const loadingAt = loadOrder.findIndex((item) => item?.file && !settled.includes(item.key));
+  // One that left the page loads anew when it comes back.
+  useEffect(() => {
+    setSettled((keys) => keys.filter((key) => adjacentImages.some((item) => item.key == key)));
+  }, [adjacentImages]);
   const displayOpt = useActionDisplayOpt(currentFile ? [currentFile] : []);
 
   useEffect(() => {
@@ -516,6 +525,8 @@ export default function PhotoSlider(props: IPhotoSliderProps) {
               brokenElement={brokenElement}
               onPhotoResize={handleResize(dynamicInnerWidth)}
               isActive={virtualIndexRef.current === nextIndex}
+              canLoad={loadingAt < 0 || loadOrder.indexOf(item) <= loadingAt}
+              onSettled={() => setSettled((keys) => (keys.includes(item.key) ? keys : [...keys, item.key]))}
               expose={updateState}
             />
           );

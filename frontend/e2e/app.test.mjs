@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { Account, APP, launch, sleep, startServer, Tab, uri } from "./lib.mjs";
+import { Account, APP, BROWSER, launch, png, sleep, startServer, Tab, uri } from "./lib.mjs";
 
 const OUT = process.env.E2E_OUT || "e2e-out";
 const MB = 1 << 20;
@@ -292,6 +292,52 @@ check("edit and save a text", async ({ open, dir }) => {
   await tab.fill("changed");
   await tab.keys("Control", "s");
   await until("saving", async () => String(await admin.content(dir + "/text.txt")) == "changed");
+});
+
+check("the shown photo loads before the ones next to it", async ({ open, dir }) => {
+  for (let i = 1; i <= 7; i++) {
+    const photo = png(40, 30, () => [i * 30, 90, 90]);
+    await admin.put(`${dir}/photo${i}.png`, photo);
+  }
+  const tab = await open(admin);
+  // With their thumbnails, which would count below.
+  await tab.wait(
+    () => [...document.querySelectorAll("[data-rect-id] img")].filter((i) => i.complete && i.naturalWidth).length == 7,
+  );
+  // The photos the browser asks for, each waits here for its answer.
+  const asked = [];
+  const held = new Map();
+  await intercept(tab, "GET", /\/file\/content\/.*photo\d\.png/, (r) => {
+    const n = +r.url().match(/photo(\d)\.png/)[1];
+    asked.push(n);
+    held.set(n, r);
+  });
+  const stopped = [];
+  tab.page.on("requestfailed", (r) => stopped.push(r));
+  const expect = async (...photos) => {
+    await until(`asking for ${photos}`, () => asked.length >= photos.length);
+    await sleep(500);
+    assert.deepEqual(asked.splice(0), photos);
+  };
+  await tab.click("photo3.png", null, { count: 2 });
+  await expect(3);
+  await held.get(3).continue();
+  await expect(4);
+  // Its connection breaks: the one before does not wait for it.
+  await held.get(4).abort();
+  await expect(2);
+  // Two on, before that one is there: it stops and the new one starts, nothing after it.
+  // On the way, the broken one may be tried again.
+  await tab.page.keyboard.press("ArrowRight");
+  await tab.page.keyboard.press("ArrowRight");
+  await until("asking for 5", () => asked.includes(5));
+  await sleep(500);
+  assert.equal(asked.at(-1), 5);
+  asked.length = 0;
+  // Firefox loads it to the end.
+  if (BROWSER == "chrome") assert.ok(stopped.includes(held.get(2)));
+  await held.get(5).continue();
+  await expect(6);
 });
 
 check("two accounts see only what is shared with them", async ({ open, dir }) => {

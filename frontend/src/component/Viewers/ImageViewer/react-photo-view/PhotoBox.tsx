@@ -70,6 +70,10 @@ export interface PhotoBoxProps {
   expose: (state: ExposedProperties) => void;
   // whether an operation is in progress
   isActive: boolean;
+  // whether it is the turn of this photo to load
+  canLoad: boolean;
+  // the photo is there or broken
+  onSettled: () => void;
 }
 
 const initialState = {
@@ -153,6 +157,8 @@ export default function PhotoBox({
   onReachUp,
   onPhotoResize,
   isActive,
+  canLoad,
+  onSettled,
   expose,
 }: PhotoBoxProps) {
   const [state, updateState] = useSetState(initialState);
@@ -378,6 +384,7 @@ export default function PhotoBox({
   }, [isActive]);
 
   function handlePhotoLoad(params: IPhotoLoadedParams) {
+    onSettled();
     updateState({
       ...params,
       ...(params.loaded &&
@@ -488,6 +495,7 @@ export default function PhotoBox({
           <Photo
             file={file}
             version={version}
+            canLoad={canLoad}
             loaded={loaded}
             broken={broken}
             {...attrs}
