@@ -120,6 +120,7 @@ async fn init_sync_service(app: AppHandle) -> anyhow::Result<()> {
     event_broadcaster.connection_status_changed(true);
 
     // Store the state in the global cell
+    let drives = drive_manager.clone();
     let state = AppState {
         drive_manager,
         event_broadcaster: event_broadcaster.clone(),
@@ -133,9 +134,7 @@ async fn init_sync_service(app: AppHandle) -> anyhow::Result<()> {
         .map_err(|_| anyhow::anyhow!("App state already initialized"))?;
 
     // Fylvo: updates from the app (desktop/UPDATER.md).
-    if let Some(state) = APP_STATE.get() {
-        updater::start(app.clone(), state.drive_manager.clone());
-    }
+    updater::start(app.clone(), drives);
 
     // Store in Tauri's managed state as well for commands
     app.manage(AppStateHandle);

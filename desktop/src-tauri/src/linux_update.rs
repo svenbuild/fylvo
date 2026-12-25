@@ -66,10 +66,7 @@ pub fn prepare_appimage(download: &Path) -> anyhow::Result<PathBuf> {
     let prepared = prepared_path(&target);
     // A leftover of an earlier try (or anything else under that name) goes first; removing a
     // link removes the link, not its target.
-    match std::fs::remove_file(&prepared) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-        _ => {}
-    }
+    crate::linux::remove_if_present(&prepared)?;
     let mut out = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

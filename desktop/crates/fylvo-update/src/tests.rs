@@ -11,8 +11,7 @@ fn v(text: &str) -> Version {
 fn versions_parse_and_compare_part_by_part() {
     assert_eq!(v("0.2.2"), v("0.2.2.0"));
     assert!(v("0.10.0") > v("0.9.9.9"));
-    assert!(is_newer(v("0.2.1"), v("0.2.0.9")));
-    assert!(!is_newer(v("0.2.0"), v("0.2.0.0")));
+    assert!(v("0.2.1") > v("0.2.0.9"));
     assert_eq!(v("65535.0.0.1").to_string(), "65535.0.0.1");
     for bad in ["", ".", "1.", "1..2", "1.2.3.4.5", "65536", "-1", "+1", " 1", "1.2a", "000001"] {
         assert!(Version::parse(bad).is_none(), "{bad:?} must not parse");
@@ -156,16 +155,13 @@ async fn latest_reads_release_nothing_and_errors() {
     assert!(latest(&http, &server, &WINDOWS_X64).await.is_err());
 }
 
-#[test]
-fn redirects_are_not_followed() {
+#[tokio::test]
+async fn redirects_are_not_followed() {
     // A redirect answer is not a success, so it ends as an error instead of a second request.
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(async {
-        let answer = b"HTTP/1.1 302 Found\r\nLocation: http://example.net/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
-        let server = Server { base_url: serve(answer).await, access_token: "t".into() };
-        let err = latest(&http_client("test").unwrap(), &server, &WINDOWS_X64).await.unwrap_err();
-        assert!(err.to_string().contains("302"), "{err}");
-    });
+    let answer = b"HTTP/1.1 302 Found\r\nLocation: http://example.net/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
+    let server = Server { base_url: serve(answer).await, access_token: "t".into() };
+    let err = latest(&http_client("test").unwrap(), &server, &WINDOWS_X64).await.unwrap_err();
+    assert!(err.to_string().contains("302"), "{err}");
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Fylvo: updates from the app (desktop/UPDATER.md). Asks the signed-in servers of the drives
 //! for a newer version, downloads and checks it, waits until no sync work runs, stops sync like
-//! "Quit" and lets Windows install it; Windows restarts the app afterwards.
+//! "Quit", installs it (Windows: the system does, Linux: the AppImage file or the package manager)
+//! and starts the app again.
 //!
 //! The general steps come from the crate `fylvo-update`; only `install()` is per platform.
 
@@ -69,7 +70,6 @@ fn set_status(f: impl FnOnce(&mut UpdateStatus)) {
     }
 }
 
-/// The status for the settings page.
 pub fn status() -> UpdateStatus {
     UPDATER
         .get()
@@ -210,7 +210,7 @@ async fn run(
         set_status(|s| s.phase = "up_to_date");
         return Ok(());
     };
-    if !fylvo_update::is_newer(release.version, running) {
+    if release.version <= running {
         tracing::info!(target: "updater", published = %release.version, "Up to date");
         set_status(|s| s.phase = "up_to_date");
         return Ok(());
@@ -264,7 +264,7 @@ async fn download_release(
         match fylvo_update::download(http, server, platform, release, dir).await? {
             Downloaded::File(path) => return Ok(Some(path)),
             Downloaded::Gone => match fylvo_update::latest(http, server, platform).await? {
-                Some(r) if fylvo_update::is_newer(r.version, running) => *release = r,
+                Some(r) if r.version > running => *release = r,
                 _ => return Ok(None),
             },
         }
@@ -292,7 +292,7 @@ async fn find_release(
 ) -> anyhow::Result<Option<(Server, Release)>> {
     let mut last_error = None;
     for mount in drives.mounts().await {
-        let token = match mount.cr_client.fresh_access_token().await {
+        let token = match mount.cr_client.get_access_token().await {
             Ok(t) => t,
             Err(e) => {
                 last_error = Some(anyhow::anyhow!("not signed in: {e}"));
@@ -402,10 +402,7 @@ async fn install(
         tokio::task::spawn_blocking(move || win::read_identity(&path)).await??
     };
     win::check_package(&package, &current, release.version)?;
-    {
-        let path = path.clone();
-        tokio::task::spawn_blocking(move || win::stage(&path)).await??;
-    }
+    tokio::task::spawn_blocking(move || win::stage(&path)).await??;
     tracing::info!(target: "updater", package = %package.full_name, "Update staged");
 
     if !wait_until_idle(updater, drives, manual, MIN_UPTIME).await? {
@@ -431,8 +428,7 @@ async fn install(
         anyhow::bail!("failed to save drive settings: {e}");
     }
 
-    let full_name = package.full_name.clone();
-    let result = tokio::task::spawn_blocking(move || win::register(&full_name)).await;
+    let result = tokio::task::spawn_blocking(move || win::register(&package.full_name)).await;
     // Here Windows normally has closed the app already. Still running: either it failed, or
     // Windows did not need to close it; start the installed version fresh in both cases.
     let error = match result {
@@ -499,7 +495,6 @@ async fn install(
     let result = match (format, prepared) {
         (fylvo_update::LinuxFormat::AppImage, Some(prepared)) => lin::replace_appimage(&prepared),
         (other, _) => {
-            let path = path.clone();
             let sha256 = release.sha256.clone();
             tokio::task::spawn_blocking(move || lin::install_package(other, &path, &sha256))
                 .await

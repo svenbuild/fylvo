@@ -9,7 +9,6 @@ use anyhow::{anyhow, bail, Context, Result};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::cmp::Ordering;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -228,9 +227,7 @@ pub fn http_client(user_agent: &str) -> Result<reqwest::Client> {
         .context("failed to create the HTTP client")
 }
 
-/// Asks the server for the published release of this platform. `None`: nothing published.
-pub async fn latest(http: &reqwest::Client, server: &Server, platform: &Platform) -> Result<Option<Release>> {
-    let url = server.api_url(&format!("{}/latest", platform.key))?;
+async fn get(http: &reqwest::Client, server: &Server, url: Url) -> Result<reqwest::Response> {
     let answer = http
         .get(url)
         .bearer_auth(&server.access_token)
@@ -240,6 +237,13 @@ pub async fn latest(http: &reqwest::Client, server: &Server, platform: &Platform
     if !answer.status().is_success() {
         bail!("the server answered {}", answer.status());
     }
+    Ok(answer)
+}
+
+/// Asks the server for the published release of this platform. `None`: nothing published.
+pub async fn latest(http: &reqwest::Client, server: &Server, platform: &Platform) -> Result<Option<Release>> {
+    let url = server.api_url(&format!("{}/latest", platform.key))?;
+    let answer = get(http, server, url).await?;
     let answer: ApiAnswer = answer.json().await.context("unexpected answer from the server")?;
     match answer.code {
         0 => answer
@@ -276,15 +280,7 @@ pub async fn download(
     let part = dir.join(format!("{}.part", release.sha256));
     let target = dir.join(format!("{}.{}", release.sha256, platform.ext));
 
-    let answer = http
-        .get(url)
-        .bearer_auth(&server.access_token)
-        .send()
-        .await
-        .context("the server is not reachable")?;
-    if !answer.status().is_success() {
-        bail!("the server answered {}", answer.status());
-    }
+    let answer = get(http, server, url).await?;
     // A JSON answer is the server's error ("not found" when the release changed).
     let is_json = answer
         .headers()
@@ -346,11 +342,6 @@ pub fn clean_downloads(dir: &Path) {
             let _ = std::fs::remove_file(&path);
         }
     }
-}
-
-/// True if `candidate` is newer than `running`.
-pub fn is_newer(candidate: Version, running: Version) -> bool {
-    candidate.cmp(&running) == Ordering::Greater
 }
 
 #[cfg(test)]

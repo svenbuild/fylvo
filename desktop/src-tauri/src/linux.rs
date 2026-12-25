@@ -77,7 +77,6 @@ fn autostart_entry(program: &Path) -> Option<String> {
     ))
 }
 
-/// Whether the app starts with the session.
 pub fn autostart_enabled() -> bool {
     autostart_file().is_some_and(|file| file.exists())
 }
@@ -90,7 +89,6 @@ pub fn enable_autostart_default() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Switch starting with the session on or off.
 pub fn set_autostart(enabled: bool) -> std::io::Result<()> {
     let file = autostart_file()
         .ok_or_else(|| std::io::Error::other("no home folder"))?;
@@ -99,16 +97,17 @@ pub fn set_autostart(enabled: bool) -> std::io::Result<()> {
         let entry = autostart_entry(&launcher())
             .ok_or_else(|| std::io::Error::other("the program path cannot be written to a desktop file"))?;
         write_file(&file, &entry, false)?;
-        match std::fs::remove_file(disabled) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
+        remove_if_present(&disabled)
     } else {
         write_file(&disabled, "disabled\n", false)?;
-        match std::fs::remove_file(&file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
+        remove_if_present(&file)
+    }
+}
+
+pub fn remove_if_present(file: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 
