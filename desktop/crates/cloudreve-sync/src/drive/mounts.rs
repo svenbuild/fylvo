@@ -1013,7 +1013,7 @@ impl Mount {
         *self.props_refresh_handle.lock().await = Some(handle);
     }
 
-    /// Refresh drive props from the API (capacity and user settings)
+    /// Refresh drive props from the API (read-only or not, and the capacity)
     pub async fn refresh_drive_props(&self) -> Result<()> {
         tracing::debug!(target: "drive::mounts", id=%self.id, "Refreshing drive props");
         self.refresh_capabilities().await;
@@ -1032,17 +1032,6 @@ impl Mount {
             }
             Err(e) => {
                 tracing::warn!(target: "drive::mounts", id=%self.id, error=%e, "Failed to fetch user capacity");
-            }
-        }
-
-        // Fetch user settings
-        match self.cr_client.get_user_storage_policies().await {
-            Ok(policies) => {
-                tracing::debug!(target: "drive::mounts", id=%self.id, "Fetched user storage policies");
-                update = update.with_storage_policies(policies);
-            }
-            Err(e) => {
-                tracing::warn!(target: "drive::mounts", id=%self.id, error=%e, "Failed to fetch user storage policies");
             }
         }
 
