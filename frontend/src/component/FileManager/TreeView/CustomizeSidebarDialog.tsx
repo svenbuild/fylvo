@@ -2,7 +2,7 @@ import { ArrowDownward, ArrowUpward, DragIndicator } from "@mui/icons-material";
 import { Box, DialogContent, IconButton, Menu, MenuItem, Stack, Tooltip, Typography } from "@mui/material";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { getPrefs, SidebarItem } from "../../../api/fylvo.ts";
+import { getPrefs, PrefsPatch, SidebarItem } from "../../../api/fylvo.ts";
 import { raisedHoverSurface } from "../../../fylvoTheme.ts";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
 import { selectPath } from "../../../redux/thunks/dialog.ts";
@@ -103,7 +103,6 @@ const CustomizeSidebarDialog = ({ open, onClose }: CustomizeSidebarDialogProps) 
   }, [open]);
 
   const move = (from: number, to: number) => {
-    if (from == to || to < 0 || to >= rows.length) return;
     setRows((current) => {
       const next = [...current];
       const [moved] = next.splice(from, 1);
@@ -139,28 +138,19 @@ const CustomizeSidebarDialog = ({ open, onClose }: CustomizeSidebarDialogProps) 
     }
   };
 
-  const save = async () => {
+  const submit = async (patch: PrefsPatch) => {
     setLoading(true);
     try {
-      await dispatch(savePrefs({ sidebar: { items, base: baseLinks } }));
+      await dispatch(savePrefs(patch));
       onClose();
     } catch (e) {
     } finally {
       setLoading(false);
     }
   };
-
+  const save = () => submit({ sidebar: { items, base: baseLinks } });
   // Only the sidebar goes back to the default (the links stay); it is saved at once.
-  const reset = async () => {
-    setLoading(true);
-    try {
-      await dispatch(savePrefs({ sidebar: null }));
-      onClose();
-    } catch (e) {
-    } finally {
-      setLoading(false);
-    }
-  };
+  const reset = () => submit({ sidebar: null });
 
   return (
     <DraggableDialog
