@@ -305,11 +305,14 @@ impl Contents {
         for row in rows {
             match open_file(&dir.join(&row.key), false) {
                 Ok(file) => {
+                    // A changed file shorter than its row was cut right before the app was killed:
+                    // the chunks behind its end are gone, they must not count as loaded.
+                    let kept = if row.changed != 0 { file.metadata().map_or(u64::MAX, |m| m.len()) } else { u64::MAX };
                     let state = CellState {
                         key: row.key.clone(),
                         file_id: row.file_id,
                         version: row.version,
-                        remote_len: row.remote_len.max(0) as u64,
+                        remote_len: (row.remote_len.max(0) as u64).min(kept),
                         chunks: ChunkMap::from_bytes(row.chunks),
                         last_used: row.last_used,
                         open: 0,

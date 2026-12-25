@@ -1,0 +1,65 @@
+//! Fylvo: what is there after the app was killed or the disk failed at a bad moment, against `fake_server.rs`.
+//! Zeros in place of the content would go to the server with the next change of the file.
+
+use super::super::chunks::CHUNK;
+use super::tests::drive;
+use super::*;
+use crate::tasks::fake_server::FakeServer;
+
+const SIZE: usize = 3 * CHUNK as usize;
+
+fn text() -> String {
+    (0..SIZE).map(|i| (b'a' + (i % 26) as u8) as char).collect()
+}
+
+/// A drive on `dir` that knows `a.txt` of the server, and the file. Another one on the same folder is as after a kill.
+async fn start(server: &FakeServer, dir: &std::path::Path) -> (Arc<Drive>, u64) {
+    let drive = drive(&server.url, dir).await;
+    restore(&drive);
+    drive.refresh_now(ROOT).await.unwrap();
+    let ino = Drive::find(&drive.tree(), "a.txt").unwrap();
+    (drive, ino)
+}
+
+/// The same with a file only this computer has.
+async fn again(server: &FakeServer, dir: &std::path::Path) -> (Arc<Drive>, u64) {
+    let drive = drive(&server.url, dir).await;
+    restore(&drive);
+    let ino = Drive::find(&drive.tree(), "a.txt").expect("the file is gone");
+    (drive, ino)
+}
+
+async fn read(drive: &Arc<Drive>, ino: u64, offset: u64) -> Result<Vec<u8>, Errno> {
+    let (fh, _) = drive.open(ino, false, false, false)?;
+    let (_, cell, _) = drive.handle_cell(fh)?;
+    let data = if drive.read_needs(&cell, offset, 1000) {
+        drive.read(ino, cell, offset, 1000, false).await
+    } else {
+        cell.read_at(offset, 1000).map_err(Errno::from)
+    };
+    drive.release(fh);
+    data
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_cut_right_before_the_kill_is_cut() {
+    let _working = crate::activity::WORKING_TESTS.read().await;
+    for cut in [0, SIZE / 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let server = FakeServer::start().await;
+        server.put("a.txt", &text(), "v1");
+        let (first, ino) = start(&server, dir.path()).await;
+        // The first and the last part are loaded.
+        read(&first, ino, 0).await.unwrap();
+        read(&first, ino, SIZE as u64 - 1000).await.unwrap();
+        // The change is recorded, the file is cut, and the new length is not recorded any more.
+        first.setattr(ino, Some(SIZE as u64), None, None).await.unwrap();
+        let cell = first.tree().nodes[&ino].change.as_ref().unwrap().cell.clone();
+        cell.file.set_len(cut as u64).unwrap();
+
+        let (next, ino) = start(&server, dir.path()).await;
+        assert_eq!(next.getattr(ino).unwrap().size, cut as u64);
+        upload(&next, ino).await;
+        assert!(server.content("a.txt").unwrap() == text()[..cut], "cut at {cut}: other content on the server");
+    }
+}

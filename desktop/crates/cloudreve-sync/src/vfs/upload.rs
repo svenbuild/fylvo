@@ -667,6 +667,9 @@ mod stop_tests;
 #[cfg(test)]
 #[path = "read_tests.rs"]
 mod read_tests;
+#[cfg(test)]
+#[path = "crash_tests.rs"]
+mod crash_tests;
 
 #[cfg(test)]
 pub(super) mod tests {
