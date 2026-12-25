@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"cmp"
 	"context"
 	rawsql "database/sql"
 	"database/sql/driver"
@@ -89,6 +90,13 @@ func InitializeDBClient(l logging.Logger,
 }
 
 // NewRawEntClient returns a new ent.Client without additional configurations.
+// postgresSource is the address of a Postgres database. Fylvo: with the SSLMode of the config, without one
+// the connection is not encrypted, as before.
+func postgresSource(db *conf.Database) string {
+	return fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%d sslmode=%s",
+		db.Host, db.User, db.Password, db.Name, db.Port, cmp.Or(db.SSLMode, "disable"))
+}
+
 func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client, error) {
 	l.Info("Initializing database connection...")
 	dbConfig := config.Database()
@@ -124,12 +132,7 @@ func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client,
 			client, err = sql.Open("sqlite3", util.RelativePath(dbConfig.DBFile))
 		case conf.PostgresDB:
 			l.Info("Connect to Postgres database %q.", dbConfig.Host)
-			client, err = sql.Open("postgres", fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%d sslmode=disable",
-				dbConfig.Host,
-				dbConfig.User,
-				dbConfig.Password,
-				dbConfig.Name,
-				dbConfig.Port))
+			client, err = sql.Open("postgres", postgresSource(dbConfig))
 		case conf.MySqlDB, conf.MsSqlDB:
 			l.Info("Connect to MySQL/SQLServer database %q.", dbConfig.Host)
 			var host string
