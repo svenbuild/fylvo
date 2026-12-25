@@ -10,6 +10,7 @@
 //!
 //! See `desktop/docs/linux-plan.md`.
 
+use super::{BACKUP_PREFIX, DOWNLOAD_PREFIX};
 use super::DownloadTask;
 use crate::drive::local_linux::LocalStamp;
 use crate::drive::placeholder::CrPlaceholder;
@@ -17,14 +18,11 @@ use crate::drive::utils::move_no_replace;
 use crate::inventory::MetadataEntry;
 use anyhow::{Context, Result};
 use std::os::unix::fs::MetadataExt;
+use crate::drive::watch_linux::{forget_own_move, register_own_move};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tracing::info;
 use uuid::Uuid;
-
-/// Prefix of the name an old file gets while its new version is put in place. Ignored by the
-/// sync (`~*.tmp`); the original name follows, so a backup left by a crash can be put back.
-pub(crate) const BACKUP_PREFIX: &str = "~fylvo-backup-";
 
 impl DownloadTask<'_> {
     /// Linux: put the downloaded `temp` at the task's path (new file or update) and write the row.
@@ -70,9 +68,9 @@ impl DownloadTask<'_> {
             // A new file: row first, then the file (see the module comment).
             let old_row = self.inventory.query_by_path(&path_text)?;
             placeholder().commit_downloaded(&self.inventory)?;
-            own_move(temp, &local);
+            register_own_move(temp, &local);
             if let Err(err) = move_no_replace(temp, &local) {
-                forget(temp, &local);
+                forget_own_move(temp, &local);
                 match old_row {
                     Some(row) => {
                         self.inventory.upsert(&MetadataEntry::from(&row))?;
@@ -102,17 +100,17 @@ impl DownloadTask<'_> {
             .permissions();
         std::fs::set_permissions(temp, rights).context("failed to keep the access rights")?;
         let backup = backup_path(&local);
-        own_move(&local, &backup);
+        register_own_move(&local, &backup);
         if let Err(err) = move_no_replace(&local, &backup) {
-            forget(&local, &backup);
+            forget_own_move(&local, &backup);
             return Err(err).context("failed to move the local file aside");
         }
-        own_move(temp, &local);
+        register_own_move(temp, &local);
         if let Err(err) = move_no_replace(temp, &local) {
-            forget(temp, &local);
-            own_move(&backup, &local);
+            forget_own_move(temp, &local);
+            register_own_move(&backup, &local);
             if let Err(back) = move_no_replace(&backup, &local) {
-                forget(&backup, &local);
+                forget_own_move(&backup, &local);
                 return Err(back.context("failed to put the local file back after a failed replace"));
             }
             return Err(err).context("failed to replace the local file");
@@ -128,14 +126,6 @@ impl DownloadTask<'_> {
 /// Longest file name a backup may carry the original name in (Linux allows 255 bytes; the
 /// prefix and suffix need 18 more).
 const MAX_NAME_IN_BACKUP: usize = 230;
-
-fn own_move(from: &Path, to: &Path) {
-    crate::drive::watch_linux::register_own_move(from, to);
-}
-
-fn forget(from: &Path, to: &Path) {
-    crate::drive::watch_linux::forget_own_move(from, to);
-}
 
 /// The backup name of `local`, in the same folder. A very long name does not fit: then the
 /// backup gets a short unique name and, if a crash leaves it, it is kept as a conflict copy.
@@ -183,7 +173,6 @@ pub(crate) fn original_of_backup(backup: &Path) -> Option<PathBuf> {
     (!original.is_empty() && !original.starts_with('#')).then(|| backup.with_file_name(original))
 }
 
-/// Remove the backup if nothing can still change it, else keep it as a conflict copy.
 /// Remove the backup if nothing can still change it, else keep it as a conflict copy (returned,
 /// its upload is asked for by the caller).
 fn settle_backup(backup: &Path, local: &Path, synced: Option<LocalStamp>) -> Option<PathBuf> {
@@ -201,25 +190,15 @@ fn settle_backup(backup: &Path, local: &Path, synced: Option<LocalStamp>) -> Opt
 /// uploaded like any new file). An own move: the watcher may merge it with the move to the
 /// backup name, so the upload is asked for explicitly (or by the first sync at start).
 pub(crate) fn keep_as_conflict_copy(backup: &Path, local: &Path) -> Option<PathBuf> {
-    let mut copy = crate::drive::sync::generate_conflict_path(local);
-    if copy.file_name().is_some_and(|name| name.len() > 255) {
-        // Too long for Linux (255 bytes): a short conflict name with the extension.
-        let ext = local
-            .extension()
-            .map(|e| format!(".{}", e.to_string_lossy()))
-            .filter(|e| e.len() < 32)
-            .unwrap_or_default();
-        let short = uuid::Uuid::new_v4().simple().to_string();
-        copy = local.with_file_name(format!("__conflict__{}{ext}", &short[..12]));
-    }
-    own_move(backup, &copy);
+    let copy = crate::drive::sync::generate_conflict_path(local);
+    register_own_move(backup, &copy);
     match move_no_replace(backup, &copy) {
         Ok(()) => {
             info!(target: "tasks::download", path = %copy.display(), "Kept the replaced local file as a conflict copy");
             Some(copy)
         }
         Err(err) => {
-            forget(backup, &copy);
+            forget_own_move(backup, &copy);
             tracing::warn!(target: "tasks::download", path = %backup.display(), error = ?err, "Failed to keep the backup as a conflict copy, it stays under its backup name");
             None
         }
@@ -329,7 +308,7 @@ pub(crate) fn clean_leftovers(folder: &Path) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with("~fylvo-download-") && name.ends_with(".tmp") {
+        if name.starts_with(DOWNLOAD_PREFIX) && name.ends_with(".tmp") {
             // An unfinished download; the name alone does not prove it, so to the trash, not
             // deleted for good.
             let _ = crate::drive::utils::move_to_recycle_bin(&path);

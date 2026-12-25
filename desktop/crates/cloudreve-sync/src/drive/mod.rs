@@ -10,6 +10,7 @@ pub mod drive_letter;
 pub mod event_blocker;
 pub mod guard;
 pub mod ignore;
+mod letter_state;
 pub mod local;
 #[cfg(target_os = "linux")]
 pub mod local_linux;

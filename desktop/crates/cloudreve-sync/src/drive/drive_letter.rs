@@ -13,10 +13,10 @@
 //! `HKCU\Software\Classes\Applications\Explorer.exe\Drives\<letter>` (excluded from the package's
 //! registry virtualization in the manifest).
 
+pub use crate::drive::letter_state::LetterState;
 use crate::drive::mounts::Mount;
 use crate::utils::toast;
 use anyhow::Result;
-use serde::Serialize;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -102,19 +102,6 @@ pub fn next_step(owner: LetterOwner, claimed: bool) -> Step {
     }
 }
 
-/// What the settings show about a drive's letter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum LetterState {
-    /// Switched off.
-    #[default]
-    Off,
-    /// The letter shows the sync folder.
-    Active,
-    /// The wished letter is used by something else.
-    Conflict,
-}
-
 /// Name and icon written by Fylvo carry this value (the sync folder), so Fylvo only ever removes
 /// its own.
 const MARKER: &str = "FylvoSyncFolder";
@@ -144,11 +131,7 @@ impl Mount {
             return self.drive_letter_state();
         }
         // A letter Windows cannot tell about counts as used by someone else.
-        let targets = win::targets(letter);
-        let owner = targets
-            .as_ref()
-            .map(|t| classify(t, &folder))
-            .unwrap_or(LetterOwner::Other);
+        let owner = owner_now(letter, &folder);
         let claimed = win::claimed_elsewhere(letter);
         let state = match next_step(owner, claimed) {
             Step::Keep => {

@@ -2,22 +2,9 @@
 //! always off and cannot be switched on; the settings page hides it.
 
 use anyhow::Result;
-use serde::Serialize;
 
+pub use crate::drive::letter_state::LetterState;
 use crate::drive::mounts::Mount;
-
-/// What the settings show about a drive's letter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum LetterState {
-    /// Switched off.
-    #[default]
-    Off,
-    /// The letter shows the sync folder.
-    Active,
-    /// The wished letter is used by something else.
-    Conflict,
-}
 
 /// No letter is usable on Linux, so a stored letter (from a copied config) is ignored.
 pub fn is_usable(_letter: char) -> bool {

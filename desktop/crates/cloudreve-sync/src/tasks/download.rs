@@ -41,6 +41,12 @@ use super::types::TaskProgress;
 #[cfg(windows)]
 use crate::drive::placeholder::CrPlaceholder;
 
+/// Start of the name of an unfinished download next to its file. Ignored by the sync (`~*.tmp`).
+pub(super) const DOWNLOAD_PREFIX: &str = "~fylvo-download-";
+/// Prefix of the name an old file gets while its new version is put in place. Ignored by the
+/// sync (`~*.tmp`); the original name follows, so a backup left by a crash can be put back.
+pub(super) const BACKUP_PREFIX: &str = "~fylvo-backup-";
+
 /// Fylvo: the Linux end of a download (new files and updates of normal local files).
 #[cfg(target_os = "linux")]
 #[path = "download_linux.rs"]
@@ -451,7 +457,7 @@ impl<'a> DownloadTask<'a> {
             local_path
                 .parent()
                 .context("file without a parent folder")?
-                .join(format!("~fylvo-download-{}.tmp", self.task.task_id)),
+                .join(format!("{DOWNLOAD_PREFIX}{}.tmp", self.task.task_id)),
         );
         let temp_path = &temp.0;
 
@@ -661,7 +667,7 @@ fn replace_with_backup(local: &Path, temp: &Path, task_id: &str) -> Result<()> {
     let wide = |path: &Path| -> Vec<u16> {
         OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect()
     };
-    let backup = RemoveOnDrop(temp.with_file_name(format!("~fylvo-backup-{task_id}.tmp")));
+    let backup = RemoveOnDrop(temp.with_file_name(format!("{BACKUP_PREFIX}{task_id}.tmp")));
     let (local_wide, temp_wide, backup_wide) = (wide(local), wide(temp), wide(&backup.0));
     let result = unsafe {
         ReplaceFileW(
