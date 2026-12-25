@@ -2,16 +2,14 @@ package fylvo
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
-	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
@@ -23,9 +21,8 @@ import (
 const (
 	connectedCallbackPath = constants.APIPrefix + "/fylvo/connected/callback"
 	// connectedCookie ties a sign-in at a provider to the browser that started it.
-	connectedCookie = "fylvo_connect"
-	// connectedCookieAge matches the time a started sign-in stays valid.
-	connectedCookieAge = 10 * 60
+	connectedCookie    = "fylvo_connect"
+	connectedCookieAge = int(connected.StateLife / time.Second)
 	// connectedSettingsPage is where the web app shows the connected storages.
 	connectedSettingsPage = "/settings"
 )
@@ -33,7 +30,7 @@ const (
 type (
 	// ConnectedListResponse is what an account sees of connected storages.
 	ConnectedListResponse struct {
-		// Available is false when connected storages cannot work on this server.
+		// Available is always true. The apps hide connected storages without it.
 		Available bool `json:"available"`
 		// Allowed tells whether the group of the account may connect storages.
 		Allowed bool `json:"allowed"`
@@ -95,41 +92,36 @@ type (
 	}
 )
 
-// The sidebar of an account knows connected storages through these two hooks of the
-// preferences: which ones there are, and whether a link leads into one of them.
-func init() {
-	ConnectedStorages = func(ctx context.Context, dep dependency.Dep, u *ent.User) []string {
-		storages, err := connected.For(dep).List(ctx, u.ID)
-		if err != nil {
-			return nil
-		}
-		ids := make([]string, 0, len(storages))
-		for _, s := range storages {
-			ids = append(ids, s.ID)
-		}
-		return ids
-	}
-
-	CheckConnectedLink = func(ctx context.Context, dep dependency.Dep, u *ent.User, uri *fs.URI) error {
-		if _, err := connected.CheckPath(uri.U.Path); err != nil || len(uri.U.Query()) > 0 {
-			return paramError("invalid link into a connected storage")
-		}
-		id := ""
-		if uri.U.User != nil {
-			id = uri.U.User.Username()
-		}
-		// Only that the storage is one of the account. Whether the folder still exists
-		// shows when the link is opened, as for any other link.
-		if !connected.For(dep).Has(ctx, u.ID, id) {
-			return paramError("the link leads into a storage that is not connected")
-		}
+// connectedStorages returns the IDs of the connected storages of an account, in their order. The
+// sidebar is reconciled with it on every read.
+func connectedStorages(ctx context.Context, dep dependency.Dep, u *ent.User) []string {
+	storages, err := connected.For(dep).List(ctx, u.ID)
+	if err != nil {
 		return nil
 	}
+	ids := make([]string, 0, len(storages))
+	for _, s := range storages {
+		ids = append(ids, s.ID)
+	}
+	return ids
 }
 
-func mayConnectStorages(u *ent.User) bool {
-	return u != nil && u.Edges.Group != nil && u.Edges.Group.Permissions != nil &&
-		u.Edges.Group.Permissions.Enabled(int(types.GroupPermissionConnectedStorage))
+// checkConnectedLink checks a sidebar link into a connected storage; the normal file checks
+// refuse such addresses on purpose.
+func checkConnectedLink(ctx context.Context, dep dependency.Dep, u *ent.User, uri *fs.URI) error {
+	if _, err := connected.CheckPath(uri.U.Path); err != nil || len(uri.U.Query()) > 0 {
+		return paramError("invalid link into a connected storage")
+	}
+	id := ""
+	if uri.U.User != nil {
+		id = uri.U.User.Username()
+	}
+	// Only that the storage is one of the account. Whether the folder still exists
+	// shows when the link is opened, as for any other link.
+	if !connected.For(dep).Has(ctx, u.ID, id) {
+		return paramError("the link leads into a storage that is not connected")
+	}
+	return nil
 }
 
 // primarySiteURL is the address of the installation the operator registered at the
@@ -159,7 +151,7 @@ func ConnectedList(c *gin.Context) (*ConnectedListResponse, error) {
 
 	return &ConnectedListResponse{
 		Available: true,
-		Allowed:   mayConnectStorages(user),
+		Allowed:   inventory.MayUseConnected(user),
 		Max:       connected.MaxPerUser,
 		Providers: providers,
 		Storages:  storages,
@@ -179,7 +171,7 @@ func (s *ConnectedAuthorizeService) Authorize(c *gin.Context) (*ConnectedAuthori
 	case s.Client != "" && !connected.ValidChallenge(s.Challenge):
 		return nil, paramError("invalid challenge")
 	}
-	if !mayConnectStorages(user) {
+	if !inventory.MayUseConnected(user) {
 		return nil, connected.ErrNotAllowed
 	}
 	if s.Client == connectedClientApp {
@@ -209,8 +201,7 @@ func connectedCookieName(address string) string {
 	if u, err := url.Parse(address); err == nil {
 		state = u.Query().Get("state")
 	}
-	sum := sha256.Sum256([]byte(state))
-	return connectedCookie + "_" + hex.EncodeToString(sum[:8])
+	return hashedName(connectedCookie, state)
 }
 
 // setConnectedCookie sets or, with a negative age, removes the cookie of a sign-in. It is
@@ -273,7 +264,7 @@ func (s *ConnectedFinishService) Finish(c *gin.Context) (any, error) {
 		// Dropping a result needs the account and the verifier, not the right to connect.
 		return nil, m.Cancel(user.ID, s.Code, s.Verifier)
 	}
-	if !mayConnectStorages(user) {
+	if !inventory.MayUseConnected(user) {
 		return nil, connected.ErrNotAllowed
 	}
 	if s.Preview {
@@ -294,7 +285,7 @@ func (s *ConnectedFinishService) Finish(c *gin.Context) (any, error) {
 func (s *ConnectedRenameService) Rename(c *gin.Context, id string) (*connected.Storage, error) {
 	dep := dependency.FromContext(c)
 	user := inventory.UserFromContext(c)
-	if !mayConnectStorages(user) {
+	if !inventory.MayUseConnected(user) {
 		return nil, connected.ErrNotAllowed
 	}
 	return connected.For(dep).Rename(c, user.ID, id, s.Name)

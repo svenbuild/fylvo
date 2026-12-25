@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
@@ -39,7 +40,7 @@ const (
 	// sent only to the page of that ticket, and only by that page itself.
 	connectedConfirmCookie = "fylvo_confirm"
 	// connectedConfirmAge is as long as a ticket and the sign-in made from it can live.
-	connectedConfirmAge = 13 * 60
+	connectedConfirmAge = int((connected.TicketLife + connected.StateLife) / time.Second)
 	// connectedAppCookie is connectedCookie for a sign-in an app started.
 	connectedAppCookie = "fylvo_connect_app"
 	// connectedConfirmField is the field of the form that carries the value derived from
@@ -238,7 +239,7 @@ func ConnectedStart(c *gin.Context) {
 				return serializer.NewError(serializer.CodeDBError, "Failed to load the account", err)
 			case inventory.MustChangePassword(u):
 				return connected.ErrFlowExpired
-			case !mayConnectStorages(u):
+			case !inventory.MayUseConnected(u):
 				return connected.ErrNotAllowed
 			}
 			return nil

@@ -46,16 +46,16 @@ const (
 	spaceTrash    = "trash"
 	// spaceUncounted is the difference to the used capacity, such as an upload made meanwhile.
 	spaceUncounted = "uncounted"
-)
 
-var (
 	// spaceWait is how long a request waits; then it is asked again.
 	spaceWait = 5 * time.Second
 	// spaceLeft is how long after the last request a count goes on.
 	spaceLeft = 15 * time.Second
 	// spaceForeign is how many entries of others one count reads in the trash, which has all accounts.
 	spaceForeign = 20000
+)
 
+var (
 	spaceCategories = []setting.SearchCategory{setting.CategoryImage, setting.CategoryVideo, setting.CategoryAudio,
 		setting.CategoryDocument}
 	spaceParts = []string{string(setting.CategoryImage), string(setting.CategoryVideo), string(setting.CategoryAudio),
@@ -155,17 +155,12 @@ var (
 	spaceReaderMu sync.Mutex
 	// spaceDropped are readers that failed, kept to be closed when the server stops.
 	spaceDropped []*ent.Client
-	// spaceOwnReader is false in tests that watch the queries of the database.
-	spaceOwnReader = true
 )
 
 // spaceClient returns what a count reads through: with SQLite a read-only connection of its own,
 // else (or when it cannot be opened) the database of the server, and whether that is shared.
 func spaceClient(ctx context.Context, dep dependency.Dep) (*ent.Client, bool) {
 	db := dep.DBClient()
-	if !spaceOwnReader {
-		return db, true
-	}
 	spaceReaderMu.Lock()
 	defer spaceReaderMu.Unlock()
 	if ctx.Err() != nil { // the server stops

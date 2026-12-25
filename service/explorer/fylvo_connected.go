@@ -128,17 +128,12 @@ type connectedRequest struct {
 	path string
 }
 
-func mayUseConnected(u *ent.User) bool {
-	return u != nil && !inventory.IsAnonymousUser(u) && u.Edges.Group != nil && u.Edges.Group.Permissions != nil &&
-		u.Edges.Group.Permissions.Enabled(int(types.GroupPermissionConnectedStorage))
-}
-
 // openConnected admits the request to the connection its address names. The caller must
 // call done. Addresses with search parameters are refused here; listing handles them.
 func openConnected(c context.Context, uri *fs.URI) (*connectedRequest, error) {
 	dep := dependency.FromContext(c)
 	user := inventory.UserFromContext(c)
-	if !mayUseConnected(user) {
+	if !inventory.MayUseConnected(user) {
 		return nil, connected.ErrNotAllowed
 	}
 
@@ -146,26 +141,12 @@ func openConnected(c context.Context, uri *fs.URI) (*connectedRequest, error) {
 	if err != nil {
 		return nil, connected.Error(c, err)
 	}
-	id := ""
-	if uri.U.User != nil {
-		id = uri.U.User.Username()
-	}
-
 	m := connected.For(dep)
-	conn, ctx, done, err := m.Use(c, user.ID, id)
+	conn, ctx, done, err := m.Use(c, user.ID, connectionOf(uri))
 	if err != nil {
 		return nil, err
 	}
 	return &connectedRequest{m: m, conn: conn, ctx: ctx, done: done, user: user, path: path}, nil
-}
-
-// connectedRowURI is the address of a row.
-func connectedRowURI(connection, path string) string {
-	base, err := fs.NewAnyUriFromString(connected.RootURI(connection))
-	if err != nil || path == "" {
-		return connected.RootURI(connection)
-	}
-	return base.Join(strings.Split(path, "/")...).String()
 }
 
 func connectedCapability(conn *connected.Conn, row *connected.Row) *boolset.BooleanSet {
@@ -209,7 +190,7 @@ func connectedFile(req *connectedRequest, row *connected.Row, extended bool) *Fi
 		UpdatedAt:     row.ModTime,
 		Size:          row.Size,
 		Metadata:      map[string]string{},
-		Path:          connectedRowURI(req.conn.ID, row.Path),
+		Path:          connected.RowURI(req.conn.ID, row.Path),
 		Capability:    connectedCapability(req.conn, row),
 		PrimaryEntity: connected.VersionID(req.conn.ID, row),
 		// The storage is the account's own. What can be done with a row is in its capability.
@@ -246,11 +227,11 @@ func connectedFile(req *connectedRequest, row *connected.Row, extended bool) *Fi
 	}
 	if row.Link != nil {
 		res.Metadata[connectedMetaLink] = "1"
-		if row.Link != nil && !row.Enterable() && row.IsDir {
+		if !row.Enterable() && row.IsDir {
 			// A folder in another drive: it opens at the provider.
 			res.Metadata[connectedMetaExternalURL] = row.WebURL
 		}
-		if row.Link != nil && !row.IsDir && row.Version == "" {
+		if !row.IsDir && row.Version == "" {
 			res.Metadata[connectedMetaSizeUnknown] = "1"
 		}
 		if _, only := res.Metadata[connectedMetaExternalURL]; !only && !row.IsDir && row.Unsupported == "" && row.WebURL != "" {
@@ -365,15 +346,6 @@ func connectedList(c *gin.Context, uri *fs.URI, s *ListFileService) (*ListRespon
 		return nil, connected.Error(c, err)
 	}
 
-	parent := page.Parent
-	if parent == nil {
-		// A further page: the folder was checked when the listing started.
-		parent = &connected.Row{Item: provider.Item{IsDir: true}, Path: req.path}
-		if req.path != "" {
-			_, parent.Name = connected.ParentOf(req.path)
-		}
-	}
-
 	res := &ListResponse{
 		Files: make([]FileResponse, 0, len(page.Rows)),
 		Pagination: &inventory.PaginationResults{
@@ -408,14 +380,7 @@ func connectedList(c *gin.Context, uri *fs.URI, s *ListFileService) (*ListRespon
 	for _, row := range page.Rows {
 		res.Files = append(res.Files, *connectedFile(req, row, false))
 	}
-	if page.Parent != nil {
-		res.Parent = *connectedFile(req, parent, false)
-	} else {
-		res.Parent = FileResponse{
-			Type: int(types.FileTypeFolder), Name: parent.Name, Path: connectedRowURI(req.conn.ID, req.path),
-			Capability: res.Props.Capability,
-		}
-	}
+	res.Parent = *connectedFile(req, page.Parent, false)
 	res.View = view
 	return res, nil
 }
@@ -555,15 +520,9 @@ func connectedPatchView(c *gin.Context, uri *fs.URI, view *types.ExplorerView) e
 	return req.m.SetView(c, req.user.ID, req.conn.ID, req.conn.Generation, view)
 }
 
-// ConnectedCapacityResponse is the fill level of a connected storage. Total is 0 when the
-// provider does not tell.
-type ConnectedCapacityResponse struct {
-	Used  int64 `json:"used"`
-	Total int64 `json:"total"`
-}
-
-// ConnectedCapacity answers GET /fylvo/connected/:id/capacity.
-func ConnectedCapacity(c *gin.Context, id string) (*ConnectedCapacityResponse, error) {
+// ConnectedCapacity answers GET /fylvo/connected/:id/capacity. Total is 0 when the provider
+// does not tell.
+func ConnectedCapacity(c *gin.Context, id string) (*fs.Capacity, error) {
 	uri, err := fs.NewAnyUriFromString(connected.RootURI(id))
 	if err != nil {
 		return nil, connected.ErrNoStorage
@@ -578,7 +537,38 @@ func ConnectedCapacity(c *gin.Context, id string) (*ConnectedCapacityResponse, e
 	if err != nil {
 		return nil, connected.Error(c, err)
 	}
-	return &ConnectedCapacityResponse{Used: usage.Used, Total: usage.Total}, nil
+	return &fs.Capacity{Used: usage.Used, Total: usage.Total}, nil
+}
+
+// openGranted opens the connection of the grant in the path of a request without a sign-in, after
+// the checks of the grant. The caller must call done. It is nil when the request was answered
+// with "not found".
+func openGranted(c *gin.Context, kind string) (grant *connected.Grant, conn *connected.Conn, ctx context.Context, done func()) {
+	dep := dependency.FromContext(c)
+	m := connected.For(dep)
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+
+	grant, err := m.OpenGrant(c, c.Param("grant"))
+	if err != nil || grant.Kind != kind {
+		c.AbortWithStatus(http.StatusNotFound)
+		return nil, nil, nil, nil
+	}
+	user, err := dep.UserClient().GetLoginUserByID(c, grant.User)
+	if err != nil || !inventory.SessionStillValid(user, grant.Fingerprint) || !inventory.MayUseConnected(user) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return nil, nil, nil, nil
+	}
+	conn, ctx, done, err = m.Use(c, user.ID, grant.Conn)
+	if err == nil && conn.Generation != grant.Generation {
+		done()
+		err = connected.ErrNoStorage
+	}
+	if err != nil {
+		c.AbortWithStatus(http.StatusNotFound)
+		return nil, nil, nil, nil
+	}
+	return grant, conn, ctx, done
 }
 
 // ServeConnectedContent answers GET and HEAD /fylvo/connected/content/:grant/:name.
@@ -589,27 +579,8 @@ func ConnectedCapacity(c *gin.Context, id string) (*ConnectedCapacityResponse, e
 // ignored. Errors are HTTP status codes, since a player or a download would store an
 // error answer as the file.
 func ServeConnectedContent(c *gin.Context) {
-	dep := dependency.FromContext(c)
-	m := connected.For(dep)
-	c.Header("Cache-Control", "private, no-store")
-	c.Header("X-Content-Type-Options", "nosniff")
-
-	grant, err := m.OpenGrant(c, c.Param("grant"))
-	if err != nil || grant.Kind != connected.GrantContent {
-		c.AbortWithStatus(http.StatusNotFound)
-		return
-	}
-	user, err := dep.UserClient().GetLoginUserByID(c, grant.User)
-	if err != nil || !inventory.SessionStillValid(user, grant.Fingerprint) || !mayUseConnected(user) {
-		c.AbortWithStatus(http.StatusNotFound)
-		return
-	}
-	conn, ctx, done, err := m.Use(c, user.ID, grant.Conn)
-	if err != nil || conn.Generation != grant.Generation {
-		if err == nil {
-			done()
-		}
-		c.AbortWithStatus(http.StatusNotFound)
+	grant, conn, ctx, done := openGranted(c, connected.GrantContent)
+	if done == nil {
 		return
 	}
 	defer done()
@@ -619,8 +590,7 @@ func ServeConnectedContent(c *gin.Context) {
 	if c.Request.Method != http.MethodHead {
 		release, err := connected.AcquireStream(ctx)
 		if err != nil {
-			c.Header("Retry-After", "5")
-			c.AbortWithStatus(http.StatusServiceUnavailable)
+			connectedBusy(c)
 			return
 		}
 		defer release()
@@ -657,7 +627,7 @@ func ServeConnectedContent(c *gin.Context) {
 		disposition = "attachment"
 	}
 	c.Header("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
-	c.Header("Content-Type", dep.MimeDetector(c).TypeByName(name))
+	c.Header("Content-Type", dependency.FromContext(c).MimeDetector(c).TypeByName(name))
 	if item.Native == "" {
 		c.Header("Accept-Ranges", "bytes")
 	}
@@ -748,6 +718,12 @@ func singleRange(header string) string {
 	return header
 }
 
+// connectedBusy tells the client to come back later.
+func connectedBusy(c *gin.Context) {
+	c.Header("Retry-After", "5")
+	c.AbortWithStatus(http.StatusServiceUnavailable)
+}
+
 func connectedContentError(c *gin.Context, err error) {
 	var failure *provider.Error
 	switch {
@@ -755,8 +731,7 @@ func connectedContentError(c *gin.Context, err error) {
 		c.AbortWithStatus(499)
 	case errors.Is(err, context.DeadlineExceeded):
 		// The provider took too long to answer: come back later, as for "busy".
-		c.Header("Retry-After", "5")
-		c.AbortWithStatus(http.StatusServiceUnavailable)
+		connectedBusy(c)
 	case errors.As(err, &failure) && failure.Status == http.StatusRequestedRangeNotSatisfiable:
 		// A range past the end of the file, as a player may ask for.
 		c.AbortWithStatus(http.StatusRequestedRangeNotSatisfiable)
@@ -765,8 +740,7 @@ func connectedContentError(c *gin.Context, err error) {
 	case provider.KindOf(err) == provider.KindStale:
 		c.AbortWithStatus(http.StatusConflict)
 	case provider.KindOf(err) == provider.KindBusy, provider.KindOf(err) == provider.KindIncomplete:
-		c.Header("Retry-After", "5")
-		c.AbortWithStatus(http.StatusServiceUnavailable)
+		connectedBusy(c)
 	case provider.KindOf(err) == provider.KindForbidden, provider.KindOf(err) == provider.KindFlagged,
 		provider.KindOf(err) == provider.KindExportTooLarge, provider.KindOf(err) == provider.KindDailyLimit:
 		c.AbortWithStatus(http.StatusForbidden)

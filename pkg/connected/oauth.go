@@ -242,7 +242,8 @@ var (
 )
 
 const (
-	stateLife  = 10 * time.Minute
+	// StateLife is how long a started sign-in stays valid.
+	StateLife  = 10 * time.Minute
 	finishLife = 5 * time.Minute
 	// callbackTime bounds the calls to the provider that complete a sign-in.
 	callbackTime = time.Minute
@@ -372,7 +373,7 @@ func (f *Flow) sweep() {
 	for k, t := range f.tickets {
 		// One that was not used runs out by itself; one that was used lives as long
 		// as the state it became.
-		if (t.state == "" && now.After(t.made.Add(ticketLife))) || (t.state != "" && f.states[t.state] == nil) {
+		if (t.state == "" && now.After(t.made.Add(TicketLife))) || (t.state != "" && f.states[t.state] == nil) {
 			delete(f.tickets, k)
 		}
 	}
@@ -484,7 +485,7 @@ func (f *Flow) Begin(userID int, provider string, client Client, reconnect *Reco
 	}
 	f.states[state] = &flowState{
 		userID: userID, provider: provider, verifier: verifier, browser: sha256.Sum256([]byte(cookie)),
-		redirect: client.Redirect, reconnect: reconnect, expires: f.now().Add(stateLife),
+		redirect: client.Redirect, reconnect: reconnect, expires: f.now().Add(StateLife),
 		clientID: client.ID, clientAuth: client.Secret, made: f.now(),
 	}
 	return f.consent(spec, client, state, verifier, false), cookie, nil

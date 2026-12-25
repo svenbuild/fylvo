@@ -27,8 +27,8 @@ import (
 //     is handed out only to that account and only with the verifier.
 
 const (
-	// ticketLife is how long a ticket can be turned into a sign-in at the provider.
-	ticketLife = 3 * time.Minute
+	// TicketLife is how long a ticket can be turned into a sign-in at the provider.
+	TicketLife = 3 * time.Minute
 	// ticketOpen is how long the app's browser has to open a ticket for the first time.
 	ticketOpen = time.Minute
 	// receiptLife is how long a finished sign-in of an app can be asked for again.
@@ -217,7 +217,7 @@ func (f *Flow) Start(ticket, cookie string, client Client) (address, signIn stri
 	state, verifier, signIn := appState+randomToken(24), randomToken(32), randomToken(32)
 	f.states[state] = &flowState{
 		userID: t.userID, provider: t.provider, verifier: verifier, browser: sha256.Sum256([]byte(signIn)),
-		redirect: client.Redirect, reconnect: t.reconnect, expires: f.now().Add(stateLife),
+		redirect: client.Redirect, reconnect: t.reconnect, expires: f.now().Add(StateLife),
 		clientID: client.ID, clientAuth: client.Secret,
 		app: true, challenge: t.challenge, attempt: t.attempt, made: t.made,
 	}

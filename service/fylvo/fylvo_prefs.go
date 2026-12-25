@@ -47,22 +47,8 @@ var (
 	modes             = []string{"system", "light", "dark"}
 )
 
-// ConnectedStorages returns the IDs of the connected storages of an account, in their order.
-// Connected storages do not exist yet; their feature fills this in. The sidebar is reconciled
-// with it on every read.
-var ConnectedStorages = func(ctx context.Context, dep dependency.Dep, u *ent.User) []string {
-	return nil
-}
-
 // connectedFileSystem is the file system of connected storages in addresses.
 const connectedFileSystem = "connected"
-
-// CheckConnectedLink checks a sidebar link into a connected storage; the normal file checks
-// refuse such addresses on purpose. Connected storages come later and fill this in; until then
-// these links are refused.
-var CheckConnectedLink = func(ctx context.Context, dep dependency.Dep, u *ent.User, uri *fs.URI) error {
-	return paramError("links into connected storages are not supported")
-}
 
 type (
 	PrefsResponse struct {
@@ -186,7 +172,7 @@ func prefsChange(ctx context.Context, dep dependency.Dep, u *ent.User, key strin
 		if err := strictUnmarshal(raw, &sidebar); err != nil || sidebar.Items == nil {
 			return nil, paramError("sidebar needs a list of items")
 		}
-		connected := ConnectedStorages(ctx, dep, u)
+		connected := connectedStorages(ctx, dep, u)
 		allowed := connectedSet(connected)
 		// A link into a storage the account has disconnected since falls away, here and
 		// from what is stored: a client sends the whole list, and one dead link in it
@@ -197,7 +183,7 @@ func prefsChange(ctx context.Context, dep dependency.Dep, u *ent.User, key strin
 				continue
 			}
 			if uri, err := parseLink(item.Uri); err == nil && string(uri.FileSystem()) == connectedFileSystem {
-				if err := CheckConnectedLink(ctx, dep, u, uri); err != nil {
+				if err := checkConnectedLink(ctx, dep, u, uri); err != nil {
 					return nil, err
 				}
 			}
@@ -370,11 +356,10 @@ func checkSidebar(items []types.FylvoSidebarItem, pined []types.PinedFile, conne
 	return result, nil
 }
 
-// parseLink reads the address of a sidebar link. It is the one place to change when connected
-// storages need their own parser for "connected" addresses.
+// parseLink reads the address of a sidebar link.
 func parseLink(raw string) (*fs.URI, error) {
 	// Links may lead into connected storages, which the ordinary parser refuses on
-	// purpose. Such a link is then checked by CheckConnectedLink, never by the file manager.
+	// purpose. Such a link is then checked by checkConnectedLink, never by the file manager.
 	return fs.NewAnyUriFromString(raw)
 }
 
@@ -453,7 +438,7 @@ func linksOf(items []types.FylvoSidebarItem) []types.PinedFile {
 // sidebarOf is the sidebar an account sees. Links into a connected storage it no longer
 // has are left out, like the entry of that storage itself.
 func sidebarOf(ctx context.Context, dep dependency.Dep, u *ent.User, saved []types.FylvoSidebarItem, pined []types.PinedFile) []types.FylvoSidebarItem {
-	connected := ConnectedStorages(ctx, dep, u)
+	connected := connectedStorages(ctx, dep, u)
 	return effectiveSidebar(saved, livePins(pined, connectedSet(connected)), connected)
 }
 
@@ -502,21 +487,11 @@ func DropConnectedLinks(ctx context.Context, dep dependency.Dep, u *ent.User, st
 		return ok && id == storage
 	}
 	_, err := dep.UserClient().UpdateSettings(ctx, u.ID, func(s *types.UserSetting) error {
-		pined := make([]types.PinedFile, 0, len(s.Pined))
-		for _, p := range s.Pined {
-			if !gone(p.Uri) {
-				pined = append(pined, p)
-			}
-		}
-		s.Pined = pined
-		if s.FylvoPrefs != nil && s.FylvoPrefs.Sidebar != nil {
-			items := make([]types.FylvoSidebarItem, 0, len(s.FylvoPrefs.Sidebar))
-			for _, item := range s.FylvoPrefs.Sidebar {
-				if item.Type != SidebarLink || !gone(item.Uri) {
-					items = append(items, item)
-				}
-			}
-			s.FylvoPrefs.Sidebar = items
+		s.Pined = slices.DeleteFunc(s.Pined, func(p types.PinedFile) bool { return gone(p.Uri) })
+		if s.FylvoPrefs != nil {
+			s.FylvoPrefs.Sidebar = slices.DeleteFunc(s.FylvoPrefs.Sidebar, func(item types.FylvoSidebarItem) bool {
+				return item.Type == SidebarLink && gone(item.Uri)
+			})
 		}
 		return nil
 	})

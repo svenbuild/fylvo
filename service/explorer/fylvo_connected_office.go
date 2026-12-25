@@ -35,7 +35,7 @@ import (
 // guarantee are in pkg/connected/office.go; this is their side towards the browser (one
 // call that opens a session) and towards the Office server (the three calls it makes).
 
-// sessionExpiresPadding is taken off the lifetime a client is told, as for other sessions.
+// connectedSessionPadding is taken off the lifetime a client is told, as for other sessions.
 const connectedSessionPadding = 10 * time.Second
 
 // connectedWopiSrc is the address the Office server reaches a session under.
@@ -163,11 +163,11 @@ func openConnectedOffice(c *gin.Context) (*connectedOffice, bool) {
 		return refuse(http.StatusServiceUnavailable, "busy")
 	}
 	user, err := dep.UserClient().GetLoginUserByID(c, session.User)
-	if err != nil || !inventory.SessionStillValid(user, session.Fingerprint) || !mayUseConnected(user) {
+	if err != nil || !inventory.SessionStillValid(user, session.Fingerprint) || !inventory.MayUseConnected(user) {
 		leave()
 		return refuse(http.StatusUnauthorized, "session ended")
 	}
-	if !viewerEnabled(dep.SettingProvider().FileViewers(c), session.ViewerID) {
+	if wopiViewer(dep.SettingProvider().FileViewers(c), session.ViewerID) == nil {
 		leave()
 		return refuse(http.StatusUnauthorized, "viewer not found")
 	}
@@ -226,26 +226,20 @@ func officeEdits(viewer *types.Viewer, ext string) bool {
 
 // officeViewerEdits tells whether the editor of a session still edits this kind of file.
 func officeViewerEdits(groups []types.ViewerGroup, id, name string) bool {
-	for _, group := range groups {
-		for _, viewer := range group.Viewers {
-			if viewer.ID == id && !viewer.Disabled && viewer.Type == types.ViewerTypeWopi {
-				return officeEdits(&viewer, util.Ext(name))
-			}
-		}
-	}
-	return false
+	viewer := wopiViewer(groups, id)
+	return viewer != nil && officeEdits(viewer, util.Ext(name))
 }
 
-// viewerEnabled tells whether a viewer is still there and switched on.
-func viewerEnabled(groups []types.ViewerGroup, id string) bool {
+// wopiViewer returns the viewer of a session if it is still there and switched on.
+func wopiViewer(groups []types.ViewerGroup, id string) *types.Viewer {
 	for _, group := range groups {
 		for _, viewer := range group.Viewers {
 			if viewer.ID == id && !viewer.Disabled && viewer.Type == types.ViewerTypeWopi {
-				return true
+				return &viewer
 			}
 		}
 	}
-	return false
+	return nil
 }
 
 // connectedOfficeError answers a call of the Office server with an error. The Office
@@ -319,7 +313,7 @@ func ConnectedOfficeInfo(c *gin.Context) {
 		BreadcrumbBrandName:  settings.SiteBasic(c).Name,
 		BreadcrumbBrandUrl:   siteURL.String(),
 		BreadcrumbFolderName: folderName,
-		BreadcrumbFolderUrl:  routes.FrontendHomeUrl(siteURL, connectedRowURI(o.req.conn.ID, folder)).String(),
+		BreadcrumbFolderUrl:  routes.FrontendHomeUrl(siteURL, connected.RowURI(o.req.conn.ID, folder)).String(),
 		ClosePostMessage:     true,
 		PostMessageOrigin:    "*",
 		FileNameMaxLength:    dbfs.MaxFileNameLength,
@@ -346,11 +340,11 @@ type movingWriter struct {
 	end     time.Time
 }
 
-// deadline is how long the next write may take: a while, and never past the end.
-func (m *movingWriter) deadline() time.Time {
+// idleDeadline is how long the next read or write may take: a while, and never past the end.
+func idleDeadline(end time.Time) time.Time {
 	deadline := time.Now().Add(connectedIdle)
-	if m.end.Before(deadline) {
-		deadline = m.end
+	if end.Before(deadline) {
+		deadline = end
 	}
 	return deadline
 }
@@ -358,14 +352,14 @@ func (m *movingWriter) deadline() time.Time {
 func (m *movingWriter) Write(p []byte) (int, error) {
 	// For this write only: between writes the provider is read, which has a watch of
 	// its own, and must not run into a deadline left over from the last write.
-	_ = m.control.SetWriteDeadline(m.deadline())
+	_ = m.control.SetWriteDeadline(idleDeadline(m.end))
 	defer func() { _ = m.control.SetWriteDeadline(time.Time{}) }()
 	return m.w.Write(p)
 }
 
 // Flush sends what was written on its way to the client, and tells when that failed.
 func (m *movingWriter) Flush() error {
-	_ = m.control.SetWriteDeadline(m.deadline())
+	_ = m.control.SetWriteDeadline(idleDeadline(m.end))
 	defer func() { _ = m.control.SetWriteDeadline(time.Time{}) }()
 	return m.control.Flush()
 }
@@ -597,7 +591,7 @@ type ConnectedOfficeStateResponse struct {
 // is asked, and no call of the Office server is waited for.
 func ConnectedOfficeState(c *gin.Context, id string) (*ConnectedOfficeStateResponse, error) {
 	user := inventory.UserFromContext(c)
-	if !mayUseConnected(user) {
+	if !inventory.MayUseConnected(user) {
 		return nil, connected.ErrNotAllowed
 	}
 	standing, err := connected.For(dependency.FromContext(c)).OfficeConflict(user.ID, id)

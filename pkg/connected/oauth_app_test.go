@@ -161,7 +161,7 @@ func TestAppTicketBelongsToTheFirstBrowser(t *testing.T) {
 	require.NoError(t, err)
 	_, slowConfirm, err := flow.Open(slow, "")
 	require.NoError(t, err)
-	now = now.Add(ticketLife - time.Second)
+	now = now.Add(TicketLife - time.Second)
 	_, err = flow.Check(slow, slowConfirm)
 	require.NoError(t, err)
 	now = now.Add(2 * time.Second)
@@ -178,7 +178,7 @@ func TestAppTicketEndsWithItsState(t *testing.T) {
 
 	ticket, _, confirm, address, signIn := appStart(t, flow, client, 7)
 	// Long after the ticket itself would have run out, the repeat still works.
-	now = now.Add(ticketLife + time.Minute)
+	now = now.Add(TicketLife + time.Minute)
 	again, _, err := flow.Start(ticket, confirm, client)
 	require.NoError(t, err)
 	require.Equal(t, address, again)
@@ -195,7 +195,7 @@ func TestAppTicketEndsWithItsState(t *testing.T) {
 
 	// The same when the state runs out.
 	ticket, _, confirm, _, _ = appStart(t, flow, client, 7)
-	now = now.Add(stateLife + time.Second)
+	now = now.Add(StateLife + time.Second)
 	_, _, err = flow.Start(ticket, confirm, client)
 	require.ErrorIs(t, err, ErrFlowExpired)
 	require.Empty(t, flow.tickets)
@@ -298,7 +298,7 @@ func TestAppTicketsAndReceiptsAreSwept(t *testing.T) {
 
 	_, _, err := flow.Ticket(7, ProviderDrive, nil, appChallenge)
 	require.NoError(t, err)
-	now = now.Add(ticketLife + time.Second)
+	now = now.Add(TicketLife + time.Second)
 	flow.mu.Lock()
 	flow.sweep()
 	flow.mu.Unlock()

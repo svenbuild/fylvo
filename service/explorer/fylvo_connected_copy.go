@@ -58,22 +58,18 @@ func (s *ConnectedCopyService) CreateConnectedCopy(c *gin.Context) (*TaskRespons
 	dep := dependency.FromContext(c)
 	user := inventory.UserFromContext(c)
 	hasher := dep.HashIDEncoder()
-	if !mayUseConnected(user) {
+	if !inventory.MayUseConnected(user) {
 		return nil, connected.ErrNotAllowed
 	}
 	fm := manager.NewFileManager(dep, user)
 	defer fm.Recycle()
-	uid := ""
-	if user != nil {
-		uid = hashid.EncodeUserID(hasher, user.ID)
-	}
+	uid := hashid.EncodeUserID(hasher, user.ID)
 
 	// The target: a folder that can take new entries.
 	dst, err := s.checkEnd(c, fm, s.Dst, true)
 	if err != nil {
 		return nil, err
 	}
-	involvesConnected := dst.connection != ""
 	for _, raw := range s.Src {
 		src, err := s.checkEnd(c, fm, raw, false)
 		if err != nil {
@@ -83,15 +79,10 @@ func (s *ConnectedCopyService) CreateConnectedCopy(c *gin.Context) (*TaskRespons
 			// Within Fylvo the ordinary copy does it, also beside sources of a storage.
 			return nil, serializer.NewError(serializer.CodeParamErr, "Files of Fylvo cannot be copied into Fylvo here", nil)
 		}
-		involvesConnected = involvesConnected || src.connection != ""
 		if src.contains(dst, uid) {
 			// Into itself, or below itself.
 			return nil, serializer.NewError(serializer.CodeParamErr, "A folder cannot be copied into itself", nil)
 		}
-	}
-	if !involvesConnected {
-		// Within Fylvo the ordinary copy does it.
-		return nil, serializer.NewError(serializer.CodeParamErr, "Nothing of a connected storage is involved", nil)
 	}
 
 	t, err := workflows.NewConnectedCopyTask(c, s.Src, s.Dst)

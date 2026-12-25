@@ -50,18 +50,10 @@ func NewAndroidReleases(dirs ...string) *AndroidReleases {
 	return &AndroidReleases{store: newReleaseStore[AndroidRelease](dirs, ".apk", maxApkSize, ErrNoAndroidRelease)}
 }
 
-var (
-	defaultReleases     *AndroidReleases
-	defaultReleasesOnce sync.Once
-)
-
 // DefaultAndroidReleases reads from <data>/android and what came with the server.
-func DefaultAndroidReleases() *AndroidReleases {
-	defaultReleasesOnce.Do(func() {
-		defaultReleases = NewAndroidReleases(util.DataPath("android"), util.RelativePath(filepath.Join(bundledApps, "android")))
-	})
-	return defaultReleases
-}
+var DefaultAndroidReleases = sync.OnceValue(func() *AndroidReleases {
+	return NewAndroidReleases(util.DataPath("android"), util.RelativePath(filepath.Join(bundledApps, "android")))
+})
 
 // Latest returns the published release, or ErrNoAndroidRelease when there is none or it does
 // not match its APK.

@@ -320,8 +320,7 @@ func (m *ConnectedCopyTask) run(ctx context.Context, dep dependency.Dep) (task.S
 		return task.StatusError, fmt.Errorf("the task has no owner (%w)", queue.CriticalErr)
 	}
 	user, err := dep.UserClient().GetLoginUserByID(ctx, owner.ID)
-	if err != nil || user.Edges.Group == nil || user.Edges.Group.Permissions == nil ||
-		!user.Edges.Group.Permissions.Enabled(int(types.GroupPermissionConnectedStorage)) {
+	if err != nil || !inventory.MayUseConnected(user) {
 		return task.StatusError, fmt.Errorf("the account may not use connected storages (%w)", queue.CriticalErr)
 	}
 	ctx = context.WithValue(ctx, inventory.UserCtx{}, user)
@@ -1129,7 +1128,7 @@ func (s *copySides) children(ctx context.Context, it *copyItem, note func(string
 	if it.whole && cc.c.Shares() {
 		// What is shared with the account, after everything of its own.
 		name := connected.CopyName(s.shared)
-		shared := &copyItem{key: "2", name: name, show: connectedShow(cc.c.ID, name), dir: true,
+		shared := &copyItem{key: "2", name: name, show: connected.RowURI(cc.c.ID, name), dir: true,
 			conn: cc, row: &connected.Row{Path: name}, shared: true}
 		items = append(items, shared)
 	}
@@ -1138,7 +1137,7 @@ func (s *copySides) children(ctx context.Context, it *copyItem, note func(string
 
 // connectedItem is an entry of a connected storage, as it is copied.
 func connectedItem(cc *copyConn, r *connected.Row) *copyItem {
-	it := &copyItem{name: connected.CopyName(r.Name), show: connectedShow(cc.c.ID, r.Path), dir: r.IsDir, size: r.Size,
+	it := &copyItem{name: connected.CopyName(r.Name), show: connected.RowURI(cc.c.ID, r.Path), dir: r.IsDir, size: r.Size,
 		sum: copySum{kind: cc.c.Provider, value: r.Hash}, mod: r.ModTime, conn: cc, row: r}
 	switch {
 	case r.Unsupported != "":
@@ -1156,14 +1155,6 @@ func connectedItem(cc *copyConn, r *connected.Row) *copyItem {
 		}
 	}
 	return it.keyed(r.Name)
-}
-
-func connectedShow(id, path string) string {
-	uri, err := fs.NewAnyUriFromString(connected.RootURI(id))
-	if err != nil || path == "" {
-		return connected.RootURI(id)
-	}
-	return uri.Join(strings.Split(path, "/")...).String()
 }
 
 var errExportTooLarge = errors.New("the exported document is too large")
@@ -1396,8 +1387,7 @@ func (t *connectedTarget) folder(ctx context.Context, parent, name string) (stri
 	for n := 1; n <= copyMaxNumbers; n++ {
 		candidate := connected.NumberedName(name, n)
 		row, err := t.s.cm.CreateEntry(t.cc.ctx, t.cc.c, t.path(parent, candidate), true, false)
-		var app serializer.AppError
-		if errors.As(err, &app) && (app.Code == serializer.CodeObjectExist || app.Code == serializer.CodeNameCaseTaken) {
+		if connected.IsNameTaken(err) {
 			continue
 		}
 		if err != nil {
@@ -1432,8 +1422,7 @@ func (t *connectedTarget) look(ctx context.Context, parent, name string) (*copyT
 
 func (t *connectedTarget) write(ctx context.Context, parent, name string, size int64, body io.Reader) error {
 	_, err := t.s.cm.Save(t.cc.ctx, t.cc.c, connected.UploadRequest{Path: t.path(parent, name), Size: size}, body)
-	var app serializer.AppError
-	if errors.As(err, &app) && (app.Code == serializer.CodeObjectExist || app.Code == serializer.CodeNameCaseTaken) {
+	if connected.IsNameTaken(err) {
 		return errTargetTaken
 	}
 	return err

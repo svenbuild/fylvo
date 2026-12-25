@@ -31,7 +31,7 @@ func connectedPolicy(req *connectedRequest) *StoragePolicy {
 // connectedUploadRequest admits a request to the connection an upload goes into.
 func connectedUploadRequest(c context.Context, id string) (*connectedRequest, error) {
 	user := inventory.UserFromContext(c)
-	if !mayUseConnected(user) {
+	if !inventory.MayUseConnected(user) {
 		return nil, connected.ErrNotAllowed
 	}
 	conn, err := connected.For(dependency.FromContext(c)).UploadConnection(user.ID, id)
@@ -73,7 +73,7 @@ func connectedCreateUpload(c context.Context, uri *fs.URI, s *CreateUploadSessio
 		SessionID:     info.ID,
 		ChunkSize:     info.ChunkSize,
 		Expires:       info.Expires.Unix(),
-		Uri:           connectedRowURI(req.conn.ID, req.path),
+		Uri:           connected.RowURI(req.conn.ID, req.path),
 		StoragePolicy: connectedPolicy(req),
 	}, nil
 }
@@ -182,11 +182,7 @@ type stallingReader struct {
 func (s *stallingReader) Read(p []byte) (int, error) {
 	// Not every connection can take a deadline (a recorder in a test cannot). It is
 	// for this read only: what the request does after its body must not run into it.
-	deadline := time.Now().Add(connectedIdle)
-	if s.end.Before(deadline) {
-		deadline = s.end
-	}
-	_ = s.control.SetReadDeadline(deadline)
+	_ = s.control.SetReadDeadline(idleDeadline(s.end))
 	defer func() { _ = s.control.SetReadDeadline(time.Time{}) }()
 	return s.r.Read(p)
 }
@@ -204,7 +200,7 @@ type ConnectedUploadStateResponse struct {
 // ConnectedUploadState answers GET /fylvo/connected/upload/:session.
 func ConnectedUploadState(c *gin.Context, id string) (*ConnectedUploadStateResponse, error) {
 	user := inventory.UserFromContext(c)
-	if !mayUseConnected(user) {
+	if !inventory.MayUseConnected(user) {
 		return nil, connected.ErrNotAllowed
 	}
 	status, err := connected.For(dependency.FromContext(c)).UploadStatus(c, user.ID, id)

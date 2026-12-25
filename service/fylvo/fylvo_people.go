@@ -126,10 +126,7 @@ func newShares(ctx context.Context, dep dependency.Dep, m manager.FileManager, u
 			continue
 		}
 		id := hashid.EncodeShareID(dep.HashIDEncoder(), share.ID)
-		uri, err := fs.NewUriFromString(fs.NewShareUri(id, ""))
-		if err != nil {
-			continue
-		}
+		uri := lo.Must(fs.NewUriFromString(fs.NewShareUri(id, "")))
 		// Whatever keeps the member from opening it, as a folder in the trash, keeps it out here.
 		if _, err := m.Get(ctx, uri); err != nil {
 			continue

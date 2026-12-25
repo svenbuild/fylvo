@@ -54,6 +54,12 @@ func IsProtectedSetting(name string) bool {
 	return strings.HasPrefix(name, ConnectedSettingPrefix)
 }
 
+// MayUseConnected tells whether the group of an account may use connected storages.
+func MayUseConnected(u *ent.User) bool {
+	return u != nil && !IsAnonymousUser(u) && u.Edges.Group != nil && u.Edges.Group.Permissions != nil &&
+		u.Edges.Group.Permissions.Enabled(int(types.GroupPermissionConnectedStorage))
+}
+
 type (
 	ConnectedStorageClient interface {
 		TxOperator

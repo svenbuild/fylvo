@@ -86,13 +86,8 @@ func (r *favoriteResolver) memberShares(ctx context.Context) ([]*ent.Share, erro
 	if err != nil {
 		return nil, err
 	}
-	r.shares = make([]*ent.Share, 0, len(shares))
-	for _, share := range shares {
-		if share.Edges.File != nil {
-			r.shares = append(r.shares, share)
-		}
-	}
-	return r.shares, nil
+	r.shares = shares
+	return shares, nil
 }
 
 // isMemberShare tells whether the share with the given hash ID is a member-only share the user
@@ -183,7 +178,7 @@ func (r *favoriteResolver) load(ctx context.Context, id int) (fs.File, error) {
 	}
 
 	f, err := r.fm.Get(ctx, uri, dbfs.WithFilePublicMetadata(), dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityInfo))
-	if err != nil || f == nil || f.ID() != id {
+	if err != nil || f.ID() != id {
 		return nil, errFavoriteUnavailable
 	}
 
@@ -254,7 +249,7 @@ func (s *FavoritesAddService) Add(c *gin.Context) (*FavoriteIDsResponse, error) 
 		}
 
 		f, err := fm.Get(c, uri, dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityInfo))
-		if err != nil || f == nil {
+		if err != nil {
 			return nil, paramError("file not found: %q", raw)
 		}
 		if f.IsRootFolder() && fsType == constants.FileSystemMy {

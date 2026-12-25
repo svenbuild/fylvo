@@ -240,7 +240,7 @@ func TestFlowRefusals(t *testing.T) {
 		flow.now = func() time.Time { return now }
 		address, cookie, _ := flow.Begin(7, ProviderDrive, client, nil)
 		state, code := p.consent(t, address)
-		now = now.Add(stateLife + time.Second)
+		now = now.Add(StateLife + time.Second)
 		if _, err := flow.Callback(ctx, state, cookie, code, ""); !errors.Is(err, ErrFlowExpired) {
 			t.Fatalf("late callback: %v", err)
 		}

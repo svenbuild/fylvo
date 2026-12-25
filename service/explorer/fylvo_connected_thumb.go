@@ -98,30 +98,13 @@ func connectedThumb(c *gin.Context, uri *fs.URI, entity string) (*FileThumbRespo
 // account, with the right of its group, and with the connection: disconnected or
 // connected again, the address is worth nothing from that moment on.
 func ServeConnectedThumb(c *gin.Context) {
-	dep := dependency.FromContext(c)
-	m := connected.For(dep)
-	c.Header("Cache-Control", "private, no-store")
-	c.Header("X-Content-Type-Options", "nosniff")
-
-	grant, err := m.OpenGrant(c, c.Param("grant"))
-	if err != nil || grant.Kind != connected.GrantThumb {
-		c.AbortWithStatus(http.StatusNotFound)
-		return
-	}
-	user, err := dep.UserClient().GetLoginUserByID(c, grant.User)
-	if err != nil || !inventory.SessionStillValid(user, grant.Fingerprint) || !mayUseConnected(user) {
-		c.AbortWithStatus(http.StatusNotFound)
-		return
-	}
-	conn, ctx, done, err := m.Use(c, user.ID, grant.Conn)
-	if err != nil || conn.Generation != grant.Generation {
-		if err == nil {
-			done()
-		}
-		c.AbortWithStatus(http.StatusNotFound)
+	grant, conn, ctx, done := openGranted(c, connected.GrantThumb)
+	if done == nil {
 		return
 	}
 	defer done()
+	dep := dependency.FromContext(c)
+	m := connected.For(dep)
 
 	picture, err := m.Thumbnail(ctx, conn, grant.Item.ProviderItem(), connectedThumbSize(c, dep.SettingProvider()))
 	switch {
@@ -130,8 +113,7 @@ func ServeConnectedThumb(c *gin.Context) {
 		return
 	case errors.Is(err, connected.ErrBusy):
 		// Too many previews are being fetched right now: later, not at once.
-		c.Header("Retry-After", "5")
-		c.AbortWithStatus(http.StatusServiceUnavailable)
+		connectedBusy(c)
 		return
 	case err != nil:
 		connectedContentError(c, err)

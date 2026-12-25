@@ -20,6 +20,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 )
 
@@ -300,6 +301,15 @@ func storageOf(row *ent.ConnectedStorage) *Storage {
 // RootURI is the address of the root of a connection.
 func RootURI(publicID string) string {
 	return fmt.Sprintf("%s://%s@%s", constants.CloudreveScheme, publicID, constants.FileSystemConnected)
+}
+
+// RowURI is the address of the entry at path, which is relative to the root of a connection.
+func RowURI(publicID, path string) string {
+	root, err := fs.NewAnyUriFromString(RootURI(publicID))
+	if err != nil || path == "" {
+		return RootURI(publicID)
+	}
+	return root.Join(strings.Split(path, "/")...).String()
 }
 
 // List returns the connections of an account, oldest first.

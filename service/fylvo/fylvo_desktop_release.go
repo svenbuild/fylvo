@@ -79,14 +79,11 @@ func validSignature(s string) bool {
 // Windows package version). Apps compare part by part, a missing part counts as 0.
 func ValidDesktopVersion(v string) bool {
 	parts := strings.Split(v, ".")
-	if len(parts) < 1 || len(parts) > 4 {
+	if len(parts) > 4 {
 		return false
 	}
 	for _, p := range parts {
-		if p == "" || len(p) > 5 || strings.Trim(p, "0123456789") != "" {
-			return false
-		}
-		if _, err := strconv.ParseUint(p, 10, 16); err != nil {
+		if _, err := strconv.ParseUint(p, 10, 16); err != nil || len(p) > 5 {
 			return false
 		}
 	}
@@ -109,18 +106,10 @@ func NewDesktopReleases(dirs ...string) *DesktopReleases {
 	return d
 }
 
-var (
-	defaultDesktopReleases     *DesktopReleases
-	defaultDesktopReleasesOnce sync.Once
-)
-
 // DefaultDesktopReleases reads from <data>/desktop and what came with the server.
-func DefaultDesktopReleases() *DesktopReleases {
-	defaultDesktopReleasesOnce.Do(func() {
-		defaultDesktopReleases = NewDesktopReleases(util.DataPath("desktop"), util.RelativePath(filepath.Join(bundledApps, "desktop")))
-	})
-	return defaultDesktopReleases
-}
+var DefaultDesktopReleases = sync.OnceValue(func() *DesktopReleases {
+	return NewDesktopReleases(util.DataPath("desktop"), util.RelativePath(filepath.Join(bundledApps, "desktop")))
+})
 
 // Latest returns the published release of a platform, or ErrNoDesktopRelease.
 func (d *DesktopReleases) Latest(platform string) (*DesktopRelease, error) {
