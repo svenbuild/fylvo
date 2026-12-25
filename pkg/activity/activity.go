@@ -24,28 +24,28 @@ import (
 type Type int
 
 const (
-	FileCreate     Type = 1  // empty file or folder, without upload
-	FileUpload     Type = 2  // new file uploaded
-	FileUpdate     Type = 3  // new version of an existing file
-	FileRename     Type = 4  //
-	FileMove       Type = 5  //
-	FileCopy       Type = 6  // FileID is the new copy
-	FileTrash      Type = 7  //
-	FileRestore    Type = 8  //
-	FileDelete     Type = 9  // for good
-	VersionRestore Type = 10 //
-	VersionDelete  Type = 11 //
-	ShareCreate    Type = 12 //
-	ShareUpdate    Type = 13 //
-	ShareDelete    Type = 14 //
+	FileCreate     Type = 1 // empty file or folder, without upload
+	FileUpload     Type = 2 // new file uploaded
+	FileUpdate     Type = 3 // new version of an existing file
+	FileRename     Type = 4
+	FileMove       Type = 5
+	FileCopy       Type = 6 // FileID is the new copy
+	FileTrash      Type = 7
+	FileRestore    Type = 8
+	FileDelete     Type = 9 // for good
+	VersionRestore Type = 10
+	VersionDelete  Type = 11
+	ShareCreate    Type = 12
+	ShareUpdate    Type = 13
+	ShareDelete    Type = 14
 	GuestDownload  Type = 15 // a guest of a share link downloads a file
 
-	Login          Type = 30 //
+	Login          Type = 30
 	LoginFailed    Type = 31 // wrong password or code for a known account
 	LoginLocked    Type = 32 // a try refused because of too many wrong guesses
-	PasswordChange Type = 33 //
-	TwoFAEnable    Type = 34 //
-	TwoFADisable   Type = 35 //
+	PasswordChange Type = 33
+	TwoFAEnable    Type = 34
+	TwoFADisable   Type = 35
 	AppRevoked     Type = 36 // access of a connected app removed
 	AccountDelete  Type = 37 // an admin deleted an account
 )

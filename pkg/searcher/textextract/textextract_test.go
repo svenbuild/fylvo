@@ -240,7 +240,6 @@ func TestHostileDocuments(t *testing.T) {
 	}
 }
 
-// Over the budget nothing of the text is kept.
 func TestUnsupported(t *testing.T) {
 	require.False(t, Supports("exe"))
 	require.True(t, Supports("pdf"))

@@ -72,8 +72,7 @@ func GenerateWopiSrc(ctx context.Context, action types.ViewerAction, viewer *typ
 }
 
 // ActionURL returns the address of the Office server for a file with the extension ext
-// whose calls go to fileSrc. Fylvo: split off GenerateWopiSrc, for files that are not in
-// Fylvo's own storage.
+// whose calls go to fileSrc (Fylvo), which can also be a file of a connected storage.
 func ActionURL(action types.ViewerAction, viewer *types.Viewer, ext, fileSrc string) (*url.URL, error) {
 	availableActions, ok := viewer.WopiActions[ext]
 	if !ok {

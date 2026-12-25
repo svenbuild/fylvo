@@ -82,7 +82,7 @@ func (w *gzipWriter) start(data []byte) {
 	} else {
 		packer, _ = gzip.NewWriterLevel(w.ResponseWriter, level)
 	}
-	// No time, as before. The packer would write a wrong one.
+	// No time. The packer would write a wrong one.
 	packer.ModTime = time.Unix(0, 0)
 	w.packer = packer
 }

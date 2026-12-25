@@ -686,7 +686,7 @@ func handleCopyMove(c *gin.Context, user *ent.User, fm manager.FileManager) (sta
 	}
 
 	// Fylvo: names in other case. An existing destination that may not be replaced is
-	// answered by performCopyMove (412), as before.
+	// answered by performCopyMove (412).
 	if overwrite || !dstExists {
 		if err := refuseCaseTwin(c, fm, srcUri, dstUri, dstFolderUri, c.Request.Method == "COPY", dstExists,
 			hashid.EncodeUserID(hasher, user.ID)); err != nil {

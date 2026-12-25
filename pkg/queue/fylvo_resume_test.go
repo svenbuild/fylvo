@@ -71,7 +71,7 @@ func TestSchedulerPassesOverWaitingTasks(t *testing.T) {
 	for _, task := range []Task{first, later, second, muchLater} {
 		require.NoError(t, s.Queue(task))
 	}
-	// Of those that are due, the one that came last, as before.
+	// Of those that are due, the one that came last.
 	for _, want := range []Task{second, first} {
 		got, err := s.Request()
 		require.NoError(t, err)
