@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
@@ -21,6 +22,7 @@ const testClient = "6a1c2b1e-7f63-4b92-9d3e-0f5d4c3b2a10"
 type memoryEvents struct {
 	inventory.FsEventClient
 	stored []*ent.FsEvent
+	writes int
 	full   atomic.Bool
 }
 
@@ -28,6 +30,7 @@ func (m *memoryEvents) Create(_ context.Context, _ int, _ uuid.UUID, events ...s
 	if m.full.Load() {
 		return errors.New("no space")
 	}
+	m.writes++
 	for _, event := range events {
 		m.stored = append(m.stored, &ent.FsEvent{Event: event})
 	}
@@ -98,29 +101,64 @@ func (h *hubTest) leave(stream *Stream) {
 	h.hub.Unsubscribe(h.ctx, 1, testClient, stream)
 }
 
-func wait() { time.Sleep(50 * time.Millisecond) }
+// wait lets every batch go out. Only for synctest.
+func wait() {
+	time.Sleep(50 * time.Millisecond)
+	synctest.Wait()
+}
 
 func TestLossesAreTold(t *testing.T) {
 	for name, lose := range map[string]func(h *hubTest, stream *Stream){
 		"not stored": func(h *hubTest, stream *Stream) {
 			h.leave(stream)
 			h.db.full.Store(true)
-			h.publish()
+			for range offlineBuffer {
+				h.publish()
+			}
 			wait()
 			h.db.full.Store(false)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newHubTest(t)
-			stream, _ := h.subscribe()
-			lose(h, stream)
-			stream, resumed := h.subscribe()
-			require.False(t, resumed)
-			h.leave(stream)
-			_, resumed = h.subscribe()
-			require.True(t, resumed)
+			synctest.Test(t, func(t *testing.T) {
+				h := newHubTest(t)
+				stream, _ := h.subscribe()
+				lose(h, stream)
+				stream, resumed := h.subscribe()
+				require.False(t, resumed)
+				h.leave(stream)
+				_, resumed = h.subscribe()
+				require.True(t, resumed)
+			})
 		})
 	}
+}
+
+// The table knows only the client, not the folder.
+func TestTwoFoldersOfOneClientGetTheirOwnEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHubTest(t)
+		folders := []int{1, 2}
+		for _, folder := range folders {
+			stream, _, err := h.hub.Subscribe(h.ctx, folder, testClient)
+			require.NoError(t, err)
+			h.hub.Unsubscribe(h.ctx, folder, testClient, stream)
+			for _, sub := range h.hub.GetSubscribers(h.ctx, folder) {
+				sub.Publish(Event{Type: EventTypeCreate, FileID: fmt.Sprint(folder)})
+			}
+		}
+		wait()
+		for _, folder := range folders {
+			stream, resumed, err := h.hub.Subscribe(h.ctx, folder, testClient)
+			require.NoError(t, err)
+			require.True(t, resumed)
+			wait()
+			require.Len(t, stream.Events, 1)
+			batch := <-stream.Events
+			require.Len(t, batch, 1)
+			require.Equal(t, fmt.Sprint(folder), batch[0].FileID)
+		}
+	})
 }
 
 func TestAnEndedStreamOfAShareLeavesNothingBehind(t *testing.T) {

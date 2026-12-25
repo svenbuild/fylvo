@@ -94,36 +94,88 @@ func TestNoTimerIsLeftRunning(t *testing.T) {
 				end(s, stream)
 				require.Nil(t, s.timer)
 				require.False(t, timer.Stop())
-				require.Empty(t, s.buffer)
+				if name == "offline" {
+					require.Len(t, s.buffer, 1)
+				} else {
+					require.Empty(t, s.buffer)
+				}
 			})
 		})
 	}
 }
 
+func received(stream *Stream) (ids []string) {
+	for batch := range stream.Events {
+		for _, event := range batch {
+			ids = append(ids, event.FileID)
+		}
+	}
+	return ids
+}
+
 func TestEventsOfAnOfflineClientComeOnceAndInOrder(t *testing.T) {
+	for count, writes := range map[int]int{offlineBuffer - 1: 0, 250: 2} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, db := newTestSubscriber(t)
+				s.setOffline(s.addStreamLocked())
+				var want []string
+				for i := range count {
+					want = append(want, fmt.Sprint(i))
+					s.Publish(Event{Type: EventTypeCreate, FileID: fmt.Sprint(i)})
+					time.Sleep(900 * time.Millisecond)
+				}
+				time.Sleep(time.Minute)
+				require.Equal(t, writes, db.writes)
+				require.NotEmpty(t, s.Buffer())
+				require.Len(t, db.stored, count-len(s.Buffer()))
+				stream, complete := s.setOnline(testContext)
+				require.True(t, complete)
+				time.Sleep(time.Minute)
+				s.close()
+				require.Equal(t, want, received(stream))
+			})
+		})
+	}
+}
+
+func TestALineThatBreaksAgainAtOnceLosesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, db := newTestSubscriber(t)
 		s.setOffline(s.addStreamLocked())
-		var want []string
-		for i := range 10 {
-			want = append(want, fmt.Sprint(i))
-			s.Publish(Event{Type: EventTypeCreate, FileID: fmt.Sprint(i)})
-			time.Sleep(900 * time.Millisecond)
-		}
-		synctest.Wait()
-		require.NotEmpty(t, s.Buffer())
-		require.Len(t, db.stored, 10-len(s.Buffer()))
+		s.Publish(Event{Type: EventTypeCreate, FileID: "1"})
+		time.Sleep(time.Minute)
 		stream, complete := s.setOnline(testContext)
+		require.True(t, complete)
+		s.Publish(Event{Type: EventTypeCreate, FileID: "2"})
+		time.Sleep(500 * time.Millisecond)
+		s.setOffline(stream)
+		require.Empty(t, received(stream))
+		s.Publish(Event{Type: EventTypeCreate, FileID: "3"})
+		time.Sleep(time.Minute)
+		stream, complete = s.setOnline(testContext)
 		require.True(t, complete)
 		time.Sleep(time.Minute)
 		s.close()
-		var got []string
-		for batch := range stream.Events {
-			for _, event := range batch {
-				got = append(got, event.FileID)
-			}
-		}
-		require.Equal(t, want, got)
+		require.Equal(t, []string{"1", "2", "3"}, received(stream))
+		require.Zero(t, db.writes)
+	})
+}
+
+func TestABatchThatDidNotArriveIsTold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := newTestSubscriber(t)
+		s.setOffline(s.addStreamLocked())
+		s.Publish(Event{Type: EventTypeCreate, FileID: "1"})
+		stream, complete := s.setOnline(testContext)
+		require.True(t, complete)
+		time.Sleep(time.Minute)
+		require.Len(t, <-stream.Events, 1)
+		stream.Lost = true
+		s.setOffline(stream)
+		_, complete = s.setOnline(testContext)
+		require.False(t, complete)
+		s.close()
 	})
 }
 

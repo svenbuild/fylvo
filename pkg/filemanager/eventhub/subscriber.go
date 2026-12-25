@@ -43,6 +43,9 @@ type Stream struct {
 const (
 	userCacheTTL = 1 * time.Hour
 	maxDelays    = 3
+	// Fylvo: from so many events on, those of an offline client go to the database. Fewer wait in
+	// memory: a restart forgets the subscriber and what it stored anyway.
+	offlineBuffer = 100
 )
 
 type subscriber struct {
@@ -193,6 +196,9 @@ func (s *subscriber) flushLocked(ctx context.Context) {
 	}
 
 	if !s.online {
+		if len(s.buffer) < offlineBuffer {
+			return
+		}
 		owner, err := s.ownerLocked()
 		if err != nil {
 			return
