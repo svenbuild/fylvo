@@ -5,6 +5,7 @@ import (
 	rawsql "database/sql"
 	"database/sql/driver"
 	"fmt"
+	"testing"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
@@ -203,8 +204,13 @@ func (d sqlite3Driver) Open(name string) (conn driver.Conn, err error) {
 	}
 	// Fylvo: with the write-ahead log a commit syncs the log once instead of a journal and
 	// the database (FULL: a commit survives a power cut). The mode stays in the file.
+	synchronous := "FULL"
+	if testing.Testing() {
+		// Only in "go test": its databases are thrown away, and waiting for the disk takes most of the time.
+		synchronous = "OFF"
+	}
 	_, err = conn.(sqlite3DriverConn).Exec(fmt.Sprintf("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = %d; "+
-		"PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;", sqliteBusyTimeout), nil)
+		"PRAGMA journal_mode = WAL; PRAGMA synchronous = %s;", sqliteBusyTimeout, synchronous), nil)
 	if err != nil {
 		_ = conn.Close()
 	}
