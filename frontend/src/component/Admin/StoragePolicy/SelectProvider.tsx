@@ -12,7 +12,7 @@ import { raisedHoverSurface } from "../../../fylvoTheme.ts";
 import { useTranslation } from "react-i18next";
 import { PolicyType } from "../../../api/explorer";
 import DraggableDialog from "../../Dialogs/DraggableDialog";
-import { PolicyPropsMap } from "./StoragePolicySetting";
+import { PolicyPropsMap, selectablePolicyTypes } from "./StoragePolicySetting";
 
 export interface SelectProviderProps {
   open: boolean;
@@ -40,9 +40,7 @@ const SelectProvider = ({ open, onClose, onSelect }: SelectProviderProps) => {
     >
       <DialogContent dividers>
         <Grid2 container spacing={1} sx={{ py: 1 }}>
-          {Object.values(PolicyType)
-            .filter((type) => type != PolicyType.load_balance)
-            .map((type) => (
+          {selectablePolicyTypes.map((type) => (
               <Grid2 key={type.toString()} size={{ xs: 12, sm: 6 }}>
                 <StyledCard>
                   <CardActionArea

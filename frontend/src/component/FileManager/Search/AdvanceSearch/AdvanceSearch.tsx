@@ -14,7 +14,7 @@ import DraggableDialog from "../../../Dialogs/DraggableDialog.tsx";
 import { FileManagerIndex } from "../../FileManager.tsx";
 import AddCondition from "./AddCondition.tsx";
 import ConditionBox from "./ConditionBox.tsx";
-import { Condition, ConditionType } from "./Condition.ts";
+import { Condition, ConditionType, connectedConditions } from "./Condition.ts";
 import { inConnectedStorage } from "../../../../api/connected.ts";
 
 const searchParamToConditions = (search_params: SearchParam, base: string): Condition[] => {
@@ -151,9 +151,7 @@ const AdvanceSearch = () => {
   const connectedBase = inConnectedStorage(conditions.find((c) => c.type == ConditionType.base)?.base_uri);
   useEffect(() => {
     if (connectedBase) {
-      const kept = conditions.filter((c) =>
-        [ConditionType.base, ConditionType.name, ConditionType.type].includes(c.type),
-      );
+      const kept = conditions.filter((c) => c.type == ConditionType.base || connectedConditions.includes(c.type));
       if (kept.length != conditions.length) {
         setConditions(kept);
       }

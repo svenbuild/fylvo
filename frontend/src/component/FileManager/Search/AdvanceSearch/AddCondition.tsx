@@ -19,7 +19,7 @@ import TextCaseTitle from "../../../Icons/TextCaseTitle.tsx";
 import { CascadingSubmenu } from "../../ContextMenu/CascadingMenu.tsx";
 import { DenseDivider, SquareMenuItem } from "../../ContextMenu/ContextMenu.tsx";
 import { customPropsMetadataPrefix } from "../../Sidebar/CustomProps/CustomProps.tsx";
-import { Condition, ConditionType } from "./Condition.ts";
+import { Condition, ConditionType, connectedConditions } from "./Condition.ts";
 
 export interface AddConditionProps {
   onConditionAdd: (condition: Condition) => void;
@@ -200,9 +200,6 @@ const mediaMetaOptions: (ConditionOption | null)[] = [
     },
   },
 ];
-
-// Fylvo: the conditions a search in a connected storage takes.
-const connectedConditions = [ConditionType.name, ConditionType.type];
 
 const AddCondition = (props: AddConditionProps) => {
   const { t } = useTranslation();

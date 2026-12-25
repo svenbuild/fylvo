@@ -30,3 +30,6 @@ export enum ConditionType {
   base,
   tag,
 }
+
+// Fylvo: the conditions a search in a connected storage takes.
+export const connectedConditions = [ConditionType.name, ConditionType.type];

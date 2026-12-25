@@ -48,6 +48,8 @@ export interface PolicyProps {
   regionCodeDes?: React.ReactNode;
 }
 
+export const selectablePolicyTypes = Object.values(PolicyType).filter((type) => type != PolicyType.load_balance);
+
 export const PolicyPropsMap: Record<PolicyType, PolicyProps> = {
   [PolicyType.local]: {
     name: "policy.local",
@@ -187,9 +189,7 @@ const StoragePolicySetting = () => {
                 {t("policy.all")}
               </ListItemText>
             </SquareMenuItem>
-            {Object.values(PolicyType)
-              .filter((type) => type != PolicyType.load_balance)
-              .map((type) => (
+            {selectablePolicyTypes.map((type) => (
                 <SquareMenuItem key={type} value={type}>
                   <ListItemText
                     slotProps={{
