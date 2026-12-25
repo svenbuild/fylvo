@@ -72,12 +72,27 @@ jobs:
             go.sum
             scripts/build.sh
 
+      # The built web app, as long as nothing it is made of changes: the names and contents that Git knows.
+      # A release always builds it anew (release.yml).
+      - name: State of the web app
+        id: state
+        run: echo "sum=$(git rev-parse HEAD:frontend HEAD:scripts/build.sh HEAD:.github/actions/node-packages | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v5
+        id: web
+        with:
+          path: application/statics/assets.zip
+          key: web-app-${{ steps.state.outputs.sum }}
+
       - uses: ./.github/actions/node-packages
+        if: steps.web.outputs.cache-hit != 'true'
         with:
           folder: frontend
 
       # Builds the web app, embeds it (application/statics/assets.zip) and builds release/fylvo-linux-amd64.
       - name: Build release
+        env:
+          FYLVO_KEEP_WEB: ${{ steps.web.outputs.cache-hit }}
         run: scripts/build.sh
 
       - name: Short commit
