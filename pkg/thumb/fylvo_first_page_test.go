@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -115,12 +117,21 @@ func TestCuttingAPDFIsLimited(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "524288\n", string(got))
 
+	// Both at once, each in its own document: a limit takes its time.
+	var both sync.WaitGroup
+	program("pdfinfo", `case "$*" in *pdfinfo.pdf*) exec sleep 60; esac; cat '`+info+"'")
+	program("qpdf", "echo > '"+limit+"'; exec sleep 60")
 	for _, slow := range []string{"qpdf", "pdfinfo"} {
-		program(slow, "exec sleep 60")
-		start := time.Now()
-		require.False(t, firstPageOnly(context.Background(), src, "pdf", dst))
-		require.Less(t, time.Since(start), 2*firstPageTime, slow)
+		both.Go(func() {
+			start := time.Now()
+			assert.False(t, firstPageOnly(context.Background(), filepath.Join(dir, slow+".pdf"), "pdf", dst))
+			assert.Less(t, time.Since(start), 2*firstPageTime, slow)
+		})
 	}
+	both.Wait()
+	got, err = os.ReadFile(limit)
+	require.NoError(t, err)
+	require.Equal(t, "\n", string(got), "qpdf was asked")
 }
 
 // Small files that name one page again and again. "flat" has the 5,000 pages it says it has, each with
