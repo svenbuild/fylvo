@@ -663,7 +663,8 @@ impl ExplorerApi for Client {
 /// A subscription handle for file events SSE stream
 pub struct FileEventSubscription {
     response: reqwest::Response,
-    buffer: String,
+    /// Not text yet: a letter can be split between two pieces from the network.
+    buffer: Vec<u8>,
 }
 
 impl FileEventSubscription {
@@ -671,7 +672,7 @@ impl FileEventSubscription {
     fn new(response: reqwest::Response) -> Self {
         Self {
             response,
-            buffer: String::new(),
+            buffer: Vec::new(),
         }
     }
 
@@ -686,10 +687,7 @@ impl FileEventSubscription {
 
             // Need more data from the stream
             match self.response.chunk().await {
-                Ok(Some(chunk)) => {
-                    let text = String::from_utf8_lossy(&chunk);
-                    self.buffer.push_str(&text);
-                }
+                Ok(Some(chunk)) => self.buffer.extend_from_slice(&chunk),
                 Ok(None) => {
                     // Stream ended
                     // Try to parse any remaining data
@@ -717,17 +715,14 @@ impl FileEventSubscription {
         // (blank line)
 
         // Find the end of an event (double newline)
-        let event_end = if let Some(pos) = self.buffer.find("\n\n") {
-            pos + 2
-        } else if let Some(pos) = self.buffer.find("\r\n\r\n") {
-            pos + 4
-        } else {
+        let end_of = |mark: &[u8]| self.buffer.windows(mark.len()).position(|part| part == mark).map(|pos| pos + mark.len());
+        let Some(event_end) = end_of(b"\n\n").or_else(|| end_of(b"\r\n\r\n")) else {
             return Ok(None);
         };
 
         // Extract the event block
-        let event_block = self.buffer[..event_end].to_string();
-        self.buffer = self.buffer[event_end..].to_string();
+        let event_block: Vec<u8> = self.buffer.drain(..event_end).collect();
+        let event_block = String::from_utf8_lossy(&event_block);
 
         // Parse the event
         let mut event_type: Option<&str> = None;
@@ -903,5 +898,28 @@ mod tests {
 
         let request = asked.await.unwrap();
         assert!(request.contains("next_page_token=a%2Bb%2Fc%3D"), "{request}");
+    }
+
+    #[tokio::test]
+    async fn a_letter_that_comes_in_two_pieces_stays_whole() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::new(ClientConfig::new(format!("http://{}", server.local_addr().unwrap())));
+        client.set_tokens("access".into(), "refresh".into()).await;
+        tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 4096]).await.unwrap();
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").await;
+            let event = "event:event\ndata:{\"type\":\"create\",\"file_id\":\"x\",\"from\":\"/Übung/ä.txt\",\"to\":\"\"}\n\n";
+            // Every byte is a piece of its own.
+            for byte in event.bytes() {
+                let _ = stream.write_all(&[b"1\r\n".as_slice(), &[byte], b"\r\n"].concat()).await;
+            }
+            let _ = stream.write_all(b"0\r\n\r\n").await;
+        });
+        let mut subscription = client.subscribe_file_events("cloudreve://my").await.unwrap();
+        match subscription.next_event().await.unwrap() {
+            Some(FileEvent::Event(events)) => assert_eq!(events[0].from, "/Übung/ä.txt"),
+            other => panic!("{other:?}"),
+        }
     }
 }
