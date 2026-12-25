@@ -39,8 +39,5 @@ func gzipStream(zf *zip.File) string {
 
 // OpenGzip is Gzip for a path of the web app, when it is served from the embedded zip.
 func (b *GinFS) OpenGzip(name string) (io.ReadSeeker, time.Time, bool) {
-	if b.zipped.files == nil {
-		return nil, time.Time{}, false
-	}
 	return b.zipped.Gzip(path.Join("assets/build", name))
 }

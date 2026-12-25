@@ -49,12 +49,10 @@ const (
 
 // Limiter counts wrong guesses per key.
 type Limiter struct {
-	mu          sync.Mutex
-	maxFailures int
-	window      time.Duration
-	now         func() time.Time
-	entries     map[string]*entry
-	lastPrune   time.Time
+	mu        sync.Mutex
+	now       func() time.Time
+	entries   map[string]*entry
+	lastPrune time.Time
 }
 
 type entry struct {
@@ -62,18 +60,12 @@ type entry struct {
 	until    time.Time
 }
 
-// New returns a limiter that blocks a key after maxFailures wrong guesses for window.
-func New(maxFailures int, window time.Duration) *Limiter {
-	return &Limiter{
-		maxFailures: maxFailures,
-		window:      window,
-		now:         time.Now,
-		entries:     make(map[string]*entry),
-	}
+func newLimiter() *Limiter {
+	return &Limiter{now: time.Now, entries: make(map[string]*entry)}
 }
 
 // Default is the limiter the server uses.
-var Default = New(MaxFailures, Window)
+var Default = newLimiter()
 
 // ErrTooManyAttempts is returned while a key is blocked.
 var ErrTooManyAttempts = serializer.NewError(serializer.CodeTooManyAttempts,
@@ -161,7 +153,7 @@ func (l *Limiter) Done(key Key, right bool) error {
 		l.entries[id] = e
 	}
 	e.failures++
-	e.until = now.Add(l.window)
+	e.until = now.Add(Window)
 	return nil
 }
 
@@ -195,7 +187,7 @@ func (l *Limiter) live(id string, now time.Time) bool {
 }
 
 func (l *Limiter) blocked(id string, now time.Time) bool {
-	return l.live(id, now) && l.entries[id].failures >= l.maxFailures
+	return l.live(id, now) && l.entries[id].failures >= MaxFailures
 }
 
 // prune drops expired keys, at most once per pruneEvery. The caller holds l.mu.

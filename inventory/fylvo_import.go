@@ -3,7 +3,6 @@ package inventory
 import (
 	"context"
 
-	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/entity"
 	"github.com/samber/lo"
 )
@@ -22,7 +21,7 @@ func (f *fileClient) ImportedSources(ctx context.Context, sources []string) (map
 			Where(entity.SourceIn(chunk...)).
 			Select(entity.FieldSource).
 			Strings(ctx)
-		if err != nil && !ent.IsNotFound(err) {
+		if err != nil {
 			return nil, err
 		}
 		for _, source := range used {

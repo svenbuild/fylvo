@@ -13,18 +13,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func connectedTestDB(t *testing.T) (*ent.Client, cache.Driver, logging.Logger) {
+func connectedTestDB(t *testing.T) *ent.Client {
 	logger := logging.NewConsoleLogger(logging.LevelError)
 	kv := cache.NewMemoStore("", logger)
 	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
 	t.Cleanup(func() { _ = client.Close() })
 	client, err := InitializeDBClient(logger, client, kv, "4.19.1")
 	require.NoError(t, err)
-	return client, kv, logger
+	return client
 }
 
 func TestConnectedStorageClient(t *testing.T) {
-	db, _, _ := connectedTestDB(t)
+	db := connectedTestDB(t)
 	ctx := context.Background()
 	c := NewConnectedStorageClient(db)
 
@@ -106,7 +106,6 @@ func TestConnectedStorageClient(t *testing.T) {
 	renamed, err := c.Rename(ctx, row.ID, "Photos")
 	require.NoError(t, err)
 	require.Equal(t, "Photos", renamed.Name)
-	require.NoError(t, c.Touch(ctx, row.ID))
 
 	// Deleting removes the row for good, token included.
 	require.NoError(t, c.Delete(ctx, row.ID))

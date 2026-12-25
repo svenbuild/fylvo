@@ -13,7 +13,7 @@ import (
 
 func newTestLimiter() (*Limiter, *time.Time) {
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
-	l := New(MaxFailures, Window)
+	l := newLimiter()
 	l.now = func() time.Time { return now }
 	return l, &now
 }

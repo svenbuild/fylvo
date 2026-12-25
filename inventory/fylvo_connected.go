@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/connectedstorage"
@@ -78,8 +77,6 @@ type (
 		UpdateStatus(ctx context.Context, id, generation int, status, message string) (bool, error)
 		// UpdateProps stores the props under the same condition, and nothing else.
 		UpdateProps(ctx context.Context, id, generation int, props *types.ConnectedStorageProps) (bool, error)
-		// Touch notes that the connection was used.
-		Touch(ctx context.Context, id int) error
 		// Delete removes a connection for good.
 		Delete(ctx context.Context, id int) error
 		// DeleteByUser removes all connections of a user and returns what they were.
@@ -202,13 +199,6 @@ func (c *connectedStorageClient) UpdateProps(ctx context.Context, id, generation
 		SetProps(props).
 		Save(ctx)
 	return n > 0, err
-}
-
-func (c *connectedStorageClient) Touch(ctx context.Context, id int) error {
-	return c.client.ConnectedStorage.Update().
-		Where(connectedstorage.ID(id)).
-		SetLastUsedAt(time.Now()).
-		Exec(ctx)
 }
 
 func (c *connectedStorageClient) Delete(ctx context.Context, id int) error {

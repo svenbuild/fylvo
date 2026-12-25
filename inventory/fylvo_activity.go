@@ -47,8 +47,6 @@ type (
 		Folder bool
 		// OwnerID lists entries about this account (owner of the file or account).
 		OwnerID int
-		// UserID lists entries done by this account.
-		UserID int
 		// Types limits the result to these types; empty means all.
 		Types []int
 		// Account lists entries done by or about this account (admin filter).
@@ -109,9 +107,6 @@ func (c *activityClient) List(ctx context.Context, args *ListActivityArgs) (*Lis
 	}
 	if args.OwnerID > 0 {
 		where = append(where, activity.OwnerID(args.OwnerID))
-	}
-	if args.UserID > 0 {
-		where = append(where, activity.UserID(args.UserID))
 	}
 	newestFirst := activity.ByID(sql.OrderDesc())
 	if len(args.Types) > 0 {

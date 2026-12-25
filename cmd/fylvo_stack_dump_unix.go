@@ -5,7 +5,7 @@ package cmd
 import (
 	"os"
 	"os/signal"
-	"runtime"
+	"runtime/pprof"
 	"syscall"
 )
 
@@ -16,17 +16,8 @@ func watchStackDump() {
 	signal.Notify(signals, syscall.SIGUSR1)
 	go func() {
 		for range signals {
-			buf := make([]byte, 1<<20)
-			for {
-				n := runtime.Stack(buf, true)
-				if n < len(buf) || len(buf) >= 64<<20 {
-					buf = buf[:n]
-					break
-				}
-				buf = make([]byte, 2*len(buf))
-			}
 			os.Stderr.WriteString("=== goroutine dump (SIGUSR1) ===\n")
-			os.Stderr.Write(buf)
+			pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
 			os.Stderr.WriteString("=== end of goroutine dump ===\n")
 		}
 	}()

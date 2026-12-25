@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	entsqlschema "entgo.io/ent/dialect/sql/schema"
 	"github.com/cloudreve/Cloudreve/v4/ent"
@@ -19,7 +18,6 @@ func TestTablesAreCompleted(t *testing.T) {
 	ctx := context.Background()
 	driver, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "tables.db"))
 	require.NoError(t, err)
-	require.Equal(t, dialect.SQLite, driver.Dialect())
 	client := ent.NewClient(ent.Driver(driver))
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	require.NoError(t, client.Schema.Create(ctx))
