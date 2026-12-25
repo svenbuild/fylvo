@@ -199,7 +199,20 @@ impl Cell {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    #[cfg(test)]
+    /// Bring the bytes to the disk. False, also later, if that failed once: then the cached copy
+    /// must not be recorded.
+    pub(crate) fn on_disk(&self) -> bool {
+        if let Err(e) = self.file.sync_data() {
+            tracing::warn!(target: "vfs", error = %e, "A cached file did not reach the disk");
+            self.lose();
+        }
+        !self.is_lost()
+    }
+
+    pub(crate) fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::SeqCst)
+    }
+
     pub(crate) fn lose(&self) {
         self.lost.store(true, Ordering::SeqCst);
     }
@@ -475,6 +488,8 @@ impl Contents {
         state.chunks.clear();
         state.chunks.set_range(0, chunk_count(len));
         state.changed = false;
+        // Whoever records it first brings the bytes to the disk before.
+        state.map_changes += 1;
         drop(state);
         map.insert(new, cell.clone());
         Ok(Some(old))

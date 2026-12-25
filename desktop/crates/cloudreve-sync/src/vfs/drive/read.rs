@@ -54,6 +54,9 @@ impl Drive {
     /// Record a cell. No chunk counts as loaded before its bytes are on the disk.
     pub(crate) fn save_row(&self, cell: &Cell) {
         self.save_cell(cell);
+        if cell.is_lost() {
+            return;
+        }
         let state = cell.lock();
         if !state.dropped && state.map_changes == state.saved_map {
             let _ = self.store.save_content(&state.row());
@@ -409,7 +412,9 @@ impl Drive {
             }
             (state.row(), state.map_changes)
         };
-        let _ = cell.file.sync_data();
+        if !cell.on_disk() {
+            return;
+        }
         // Held while the row is written: who evicts or renames the cell removes the row after.
         let mut state = cell.lock();
         if state.dropped || state.key != row.key {

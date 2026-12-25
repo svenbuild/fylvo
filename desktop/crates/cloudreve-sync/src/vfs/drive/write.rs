@@ -35,7 +35,8 @@ impl Drive {
             (state.row(), state.map_changes, state.map_changes != state.saved_map)
         };
         if map_changed {
-            let _ = cell.file.sync_data();
+            // A local change is recorded in any case, nothing else has it.
+            cell.on_disk();
         }
         self.store.save_change_and_content(&row, &content).map_err(|e| {
             tracing::error!(target: "vfs", error = %e, path = %row.path, "Failed to record a local change");
@@ -307,7 +308,10 @@ impl Drive {
 
     pub(crate) fn fsync(&self, ino: u64, fh: u64) -> Result<(), Errno> {
         let (_, cell, _) = self.handle_cell(fh)?;
-        cell.file.sync_all().map_err(Errno::from)?;
+        cell.file.sync_all().map_err(|e| {
+            cell.lose();
+            Errno::from(e)
+        })?;
         self.persist_change(ino)
     }
 

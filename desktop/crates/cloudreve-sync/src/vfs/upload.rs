@@ -503,14 +503,18 @@ fn commit(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: Option<u64>
             }
         }
     };
+    // Before the lock: this can take a while, and other files are recorded meanwhile.
+    let on_disk = cell.on_disk();
     {
         let _one = drive.persist_lock.lock().unwrap_or_else(|e| e.into_inner());
         // Held while the row is written, as in `save_cell`. A copy that was evicted since then (or
         // changed again) gets none: after a restart its chunks would count as loaded.
-        let state = cell.lock();
-        let row = (!state.dropped && state.key == key).then(|| state.row());
+        let mut state = cell.lock();
+        let row = (on_disk && !state.dropped && state.key == key).then(|| state.row());
         if let Err(e) = drive.store.commit_upload(&path, &old_key, &key, row.as_ref()) {
             tracing::warn!(target: "vfs", error = %e, "Failed to record an upload");
+        } else if row.is_some() {
+            state.saved_map = state.map_changes;
         }
     }
     drive.mark_stale(names::parent_of(&path));

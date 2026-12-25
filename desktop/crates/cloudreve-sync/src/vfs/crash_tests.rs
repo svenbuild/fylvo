@@ -2,6 +2,7 @@
 //! Zeros in place of the content would go to the server with the next change of the file.
 
 use super::super::chunks::CHUNK;
+use super::super::store::ContentRow;
 use super::tests::{changed, drive};
 use super::*;
 use crate::tasks::fake_server::FakeServer;
@@ -158,4 +159,51 @@ async fn free_up_space_leaves_a_change_and_its_record() {
     assert_eq!(drive.store.load_contents().unwrap().len(), 1);
     let (next, ino) = again(&server, dir.path()).await;
     assert!(read(&next, ino, 0).await.unwrap() == b"mine");
+}
+
+/// The place of the cached file is a device that takes every byte and cannot sync.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_counts_as_loaded_that_the_disk_did_not_take() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    server.put("a.txt", &text(), "v1");
+    let key = super::super::content::clean_key("id-a.txt", "v1");
+    let first = drive(&server.url, dir.path()).await;
+    std::os::unix::fs::symlink("/dev/null", dir.path().join("content").join(&key)).unwrap();
+    let row = ContentRow {
+        key,
+        file_id: "id-a.txt".into(),
+        version: "v1".into(),
+        remote_len: SIZE as i64,
+        chunks: Vec::new(),
+        last_used: 0,
+        changed: 0,
+        path: "a.txt".into(),
+    };
+    first.store.save_content(&row).unwrap();
+    let (drive, ino) = start(&server, dir.path()).await;
+    let _ = read(&drive, ino, 0).await;
+    assert!(drive.store.load_contents().unwrap().iter().all(|row| row.chunks.iter().all(|byte| *byte == 0)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_uploaded_file_the_disk_did_not_take_is_loaded_again() {
+    let _working = crate::activity::WORKING_TESTS.read().await;
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let first = drive(&server.url, dir.path()).await;
+    first.refresh_now(ROOT).await.unwrap();
+    let ino = changed(&first, "a.txt", None, &text()[..SIZE / 2]);
+    let cell = first.tree().nodes[&ino].change.as_ref().unwrap().cell.clone();
+    cell.lose();
+    first.persist_change(ino).unwrap();
+    upload(&first, ino).await;
+    assert!(first.store.load_changes().unwrap().is_empty());
+    // Closed after a read: a second chance to record it.
+    assert!(read(&first, ino, 0).await.unwrap() == text().as_bytes()[..1000]);
+    assert!(first.store.load_contents().unwrap().is_empty());
+
+    let (next, ino) = start(&server, dir.path()).await;
+    assert!(read(&next, ino, 0).await.unwrap() == text().as_bytes()[..1000]);
+    assert_eq!(server.count("raw"), 1);
 }
