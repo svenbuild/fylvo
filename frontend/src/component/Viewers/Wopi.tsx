@@ -176,6 +176,11 @@ const Wopi = () => {
   }, [conflictCopy, sessionId]);
 
   const handlePostMessage = (e: MessageEvent) => {
+    // Fylvo: only from the editor. Not by its origin: it may be reached under another address than its frame's.
+    const frame = document.getElementById("office_frame") as HTMLIFrameElement | null;
+    if (!frame || e.source !== frame.contentWindow) {
+      return;
+    }
     console.log("Received PostMessage from " + e.origin, e.data);
     let msg;
     try {

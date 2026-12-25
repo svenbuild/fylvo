@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { Account, APP, BROWSER, launch, png, sleep, startServer, Tab, uri } from "./lib.mjs";
@@ -499,5 +500,42 @@ check("a long folder loads on after a refresh", async ({ open, dir }) => {
     // The gallery shows no names.
     if (layout == "gallery") continue;
     await until(`${layout}: the last file`, () => toEnd().then(() => tab.has("69.txt")));
+  }
+});
+
+check("only the editor itself can ask for the share dialog", async ({ open, dir }) => {
+  const { file_viewers: viewers } = await admin.api("POST", "/admin/settings", { keys: ["file_viewers"] });
+  const groups = JSON.parse(viewers);
+  const ask = `postMessage(JSON.stringify({ MessageId: "UI_Share" }), "*")`;
+  const editor = http.createServer((_, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<button onclick='parent.${ask}'>Share</button>`);
+  });
+  await new Promise((done) => editor.listen(0, "127.0.0.1", done));
+  const address = `http://127.0.0.1:${editor.address().port}/`;
+  const actions = { view: address + "view?", edit: address + "edit?" };
+  groups[0].viewers.push({
+    id: "test",
+    type: "wopi",
+    display_name: "Test",
+    exts: ["office"],
+    wopi_actions: { office: actions },
+  });
+  await admin.api("PATCH", "/admin/settings", { settings: { file_viewers: JSON.stringify(groups) } });
+  try {
+    await admin.put(dir + "/text.office", "x");
+    const tab = await open(admin);
+    await tab.click("text.office", null, { count: 2 });
+    const frame = await tab.page.waitForFrame((f) => f.url().startsWith(address));
+    const button = await frame.waitForSelector("button");
+    await tab.page.evaluate(ask);
+    await sleep(1000);
+    assert.equal(await tab.page.$("#share-password-control"), null, "a message of another window does nothing");
+    await button.evaluate((b) => b.click());
+    await tab.page.waitForSelector("#share-password-control", { visible: true });
+  } finally {
+    editor.close();
+    editor.closeAllConnections();
+    await admin.api("PATCH", "/admin/settings", { settings: { file_viewers: viewers } });
   }
 });
