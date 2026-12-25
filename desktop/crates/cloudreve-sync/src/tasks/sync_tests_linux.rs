@@ -237,7 +237,8 @@ async fn an_upload_of_this_pc_that_was_never_finished_is_taken_up_again() {
     wait_for("the upload", || d.server.content("a.txt").as_deref() == Some("mine")).await;
     wait_for("in sync", || LocalFileInfo::from_path(&a).unwrap().in_sync()).await;
     assert_eq!(d.names(), ["a.txt"]);
-    assert!(session().is_none());
+    // Forgotten a moment after the file is in sync.
+    wait_for("the session is forgotten", || session().is_none()).await;
 }
 
 /// A begin that never reached the server, while another device uploads there: that is left alone.
@@ -392,7 +393,8 @@ async fn a_refused_upload_goes_on_when_it_is_saved_again_meanwhile() {
     std::fs::write(&a, "mine, smaller").unwrap();
     d.upload(&a).await;
     wait_for("the upload", || d.server.content("a.txt").as_deref() == Some("mine, smaller")).await;
-    assert!(!super::failed_recently(&a));
+    // Noted when the answer is here, a moment after the server has the file.
+    wait_for("the failure is forgotten", || !super::failed_recently(&a)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -489,7 +491,8 @@ async fn a_finished_upload_whose_answer_got_lost_is_asked_for() {
     assert_eq!(d.version(&b), Some(format!("v-{}", d.server.session(2))));
     assert_eq!(d.requests("chunk"), 2);
     assert_eq!(d.names(), ["a.txt", "b.txt"]);
-    assert!(inventory().get_upload_session_by_path(b.to_str().unwrap()).unwrap().is_none());
+    let session = || inventory().get_upload_session_by_path(b.to_str().unwrap()).unwrap();
+    wait_for("the session is forgotten", || session().is_none()).await;
 }
 
 impl Drive {

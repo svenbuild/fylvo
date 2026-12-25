@@ -1,8 +1,12 @@
 package io.github.svenbuild.fylvo.android
 
 import android.os.Looper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
@@ -50,4 +54,15 @@ fun waitUntil(what: String, condition: () -> Boolean) {
         Thread.sleep(5)
     }
     assertTrue(what, condition())
+}
+
+/**
+ * Ends [screens] and waits for what they still save. Cut off half-way, it would hold the stored session, and every
+ * later test would wait for it for ever.
+ */
+fun endScreens(app: FylvoApp, screens: List<ActivityController<*>>) {
+    screens.forEach { if (!it.get().isDestroyed) runCatching { it.destroy() } }
+    // Its turn comes after what a screen has begun.
+    val saved = CoroutineScope(Dispatchers.IO).launch { app.settleKept() }
+    waitUntil("the screens have saved") { saved.isCompleted }
 }

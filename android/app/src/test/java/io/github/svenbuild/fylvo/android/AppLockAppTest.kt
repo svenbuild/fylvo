@@ -79,7 +79,7 @@ class AppLockAppTest {
 
     @After fun stop() {
         // Nothing of one test may reach the next: windows, and frames Compose waits for.
-        built.forEach { if (!it.get().isDestroyed) runCatching { it.destroy() } }
+        endScreens(app, built)
         idle(300)
         content.countDown()
         IncomingQueue.clear()

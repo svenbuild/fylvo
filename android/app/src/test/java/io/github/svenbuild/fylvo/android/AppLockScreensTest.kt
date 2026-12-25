@@ -30,6 +30,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.FileNotFoundException
@@ -66,6 +67,7 @@ class AppLockScreensTest {
     }
 
     @After fun stop() {
+        endScreens(app, built)
         org.robolectric.shadows.ShadowBinder.reset()
         server.close()
     }
@@ -75,7 +77,8 @@ class AppLockScreensTest {
         assertTrue("no screen is visible", app.appLock.isLocked())
     }
 
-    private fun main(intent: Intent = Intent(Intent.ACTION_MAIN)) = Robolectric.buildActivity(MainActivity::class.java, intent)
+    private val built = ArrayList<ActivityController<*>>()
+    private fun main(intent: Intent = Intent(Intent.ACTION_MAIN)) = Robolectric.buildActivity(MainActivity::class.java, intent).also { built += it }
     private val Activity.secure get() = window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
     private fun share(name: String) = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, Uri.parse("content://docs/$name"))
     private fun shared() = (IncomingQueue.pending.value as? Incoming.Share)?.uris?.map { it.lastPathSegment }
