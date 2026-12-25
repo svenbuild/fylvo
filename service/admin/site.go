@@ -266,26 +266,7 @@ func (s *SetSettingService) SetSetting(c *gin.Context) (map[string]string, error
 	}
 
 	// Preprocess settings
-	allPreprocessors := make(map[string]SettingPreProcessor)
-	allPostprocessors := make(map[string]SettingPostProcessor)
-	for k, _ := range s.Settings {
-		if preprocessor, ok := preprocessors[k]; ok {
-			fnName := reflect.TypeOf(preprocessor).Name()
-			if _, ok := allPreprocessors[fnName]; !ok {
-				allPreprocessors[fnName] = preprocessor
-			}
-		}
-
-		if postprocessor, ok := postprocessors[k]; ok {
-			fnName := reflect.TypeOf(postprocessor).Name()
-			if _, ok := allPostprocessors[fnName]; !ok {
-				allPostprocessors[fnName] = postprocessor
-			}
-		}
-	}
-
-	// Execute all preprocessors
-	for _, preprocessor := range allPreprocessors {
+	for _, preprocessor := range processorsFor(preprocessors, s.Settings) {
 		if err := preprocessor(c, s.Settings); err != nil {
 			return nil, serializer.NewError(serializer.CodeParamErr, "Failed to validate settings", err)
 		}
@@ -312,13 +293,35 @@ func (s *SetSettingService) SetSetting(c *gin.Context) (map[string]string, error
 	}
 
 	// Execute post preprocessors
-	for _, postprocessor := range allPostprocessors {
+	for _, postprocessor := range reloadSteps(s.Settings) {
 		if err := postprocessor(ctx, s.Settings); err != nil {
 			return nil, serializer.NewError(serializer.CodeParamErr, "Failed to post process settings", err)
 		}
 	}
 
 	return s.Settings, nil
+}
+
+// processorsFor returns the processors of the given settings, each once. Fylvo: told apart by the
+// function itself, the name of its type is the same for all of them.
+func processorsFor[F any](registered map[string]F, settings map[string]string) map[uintptr]F {
+	res := make(map[uintptr]F)
+	for k := range settings {
+		if processor, ok := registered[k]; ok {
+			res[reflect.ValueOf(processor).Pointer()] = processor
+		}
+	}
+	return res
+}
+
+// reloadSteps returns the reloads after a save. The one of the index type covers those of the engines.
+func reloadSteps(settings map[string]string) map[uintptr]SettingPostProcessor {
+	steps := processorsFor(postprocessors, settings)
+	if _, ok := settings["fts_index_type"]; ok {
+		delete(steps, reflect.ValueOf(meilisearchPostProcessor).Pointer())
+		delete(steps, reflect.ValueOf(tikaPostProcessor).Pointer())
+	}
+	return steps
 }
 
 func siteUrlPreProcessor(ctx context.Context, settings map[string]string) error {
