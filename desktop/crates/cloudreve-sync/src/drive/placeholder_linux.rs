@@ -123,7 +123,7 @@ impl CrPlaceholder {
         }
         // Changed here since the sync planned the deletion: kept, without its row, so it counts
         // as a new local file (uploaded again) instead of going to the trash.
-        if !info.is_directory && !(info.is_placeholder() && info.in_sync()) {
+        if !(info.is_placeholder() && info.in_sync()) {
             tracing::info!(target: "drive::placeholder", path = %self.local_path.display(), "Changed here, kept instead of moving it to the trash");
             return Ok(());
         }

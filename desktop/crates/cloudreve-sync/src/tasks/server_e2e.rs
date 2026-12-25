@@ -258,7 +258,7 @@ async fn names_in_other_case_are_refused_with_40905_and_read_as_such() {
     server.folder("Docs").await.unwrap();
     let version = server.upload("Docs/b.txt", "one", None).await.unwrap();
 
-    // An upload queued before the server renamed `docs` to `Docs` (the race of the review):
+    // An upload queued before the server renamed `docs` to `Docs`:
     // the server does not create a second folder `docs`.
     let err = server.upload("docs/c.txt", "new", None).await.unwrap_err();
     assert!(is_name_case_taken(&err), "{err:?}");

@@ -105,11 +105,6 @@ pub fn reopen() {
     OPENED.notify_waiters();
 }
 
-/// How many pieces of work run right now.
-pub fn running() -> usize {
-    GATE.lock().unwrap_or_else(|e| e.into_inner()).running
-}
-
 /// Held by tests that run sync work, the test of the gate waits for them.
 #[cfg(test)]
 pub(crate) static WORKING_TESTS: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
@@ -118,6 +113,10 @@ pub(crate) static WORKING_TESTS: tokio::sync::RwLock<()> = tokio::sync::RwLock::
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn running() -> usize {
+        GATE.lock().unwrap_or_else(|e| e.into_inner()).running
+    }
 
     // One test: the gate is global for the process.
     #[tokio::test]

@@ -15,7 +15,8 @@ pub fn init_app_root() {
     APP_ROOT.set(Arc::new(path)).ok();
 }
 
-/// Fylvo: Linux has no package folder with Explorer images; nothing uses them there.
+/// Fylvo: Linux has no package folder with Explorer images. The fallback of the server icon looks
+/// for them all the same, finds nothing, and the drive has no icon then.
 #[cfg(not(windows))]
 pub fn init_app_root() {
     APP_ROOT.set(Arc::new(String::new())).ok();

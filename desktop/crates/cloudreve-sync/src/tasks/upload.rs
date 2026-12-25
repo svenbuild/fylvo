@@ -886,7 +886,7 @@ pub(crate) fn is_conflict_error(error: &anyhow::Error) -> bool {
 }
 
 /// Whether the server's current version of a file is the one an upload created. Unknown when
-/// the server did not name the created version (older server): taken as current, as before.
+/// the server did not name the created version (older server): taken as current.
 pub(crate) fn upload_is_current(created: Option<&str>, file: &FileResponse) -> bool {
     created.is_none_or(|created| file.primary_entity.as_deref() == Some(created))
 }

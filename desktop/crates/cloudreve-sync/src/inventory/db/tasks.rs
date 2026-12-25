@@ -498,29 +498,13 @@ mod tests {
     fn status_changes_only_from_the_expected_status() {
         let dir = tempfile::tempdir().unwrap();
         let db = InventoryDb::with_path(dir.path().join("meta.db")).unwrap();
-        let task = NewTaskRecord {
-            id: "t1".into(),
-            drive_id: "d".into(),
-            task_type: "upload".into(),
-            local_path: native(r"C:\S\a.txt").into(),
-            status: TaskStatus::Pending,
-            progress: 0.0,
-            total_bytes: 0,
-            processed_bytes: 0,
-            priority: 0,
-            custom_state: None,
-            error: None,
-            created_at: 0,
-            updated_at: 0,
-        };
-        assert!(db.insert_task_if_not_exist(&task).unwrap());
+        assert!(db.insert_task_if_not_exist(&task("t1", &native(r"C:\S\a.txt"))).unwrap());
         // A case rename cancels the pending task: the queue can no longer start it.
         assert!(db.change_task_status_if("t1", TaskStatus::Pending, TaskStatus::Cancelled).unwrap());
         assert!(!db.change_task_status_if("t1", TaskStatus::Pending, TaskStatus::Running).unwrap());
         assert_eq!(db.get_task_status("t1").unwrap(), Some(TaskStatus::Cancelled));
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
     fn task(id: &str, path: &str) -> NewTaskRecord {
         NewTaskRecord::new(id, "d", "upload", path)
     }

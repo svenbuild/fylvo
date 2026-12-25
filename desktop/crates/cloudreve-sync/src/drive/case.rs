@@ -81,7 +81,7 @@ pub fn ntfs_fold(name: &str) -> String {
         )
     };
     if written <= 0 {
-        // Not expected; compare exactly then, as before this module.
+        // Not expected; compare exactly then.
         return name.to_string();
     }
     String::from_utf16_lossy(&upper[..written as usize])
@@ -244,13 +244,7 @@ pub(crate) fn plan_case(
     }
     // Fylvo: on Linux two spellings are two files on disk, so every name is its own group and
     // is planned under its own path (the server refuses the second one with 40905).
-    let group_key = |path: &Path| {
-        if cfg!(windows) {
-            ntfs_fold(&path.to_string_lossy())
-        } else {
-            path.to_string_lossy().to_string()
-        }
-    };
+    let group_key = |path: &Path| disk_key(&path.to_string_lossy());
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
     for path in requested {
         let group = groups.entry(group_key(path)).or_default();

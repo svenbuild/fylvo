@@ -10,6 +10,12 @@ use uuid::Uuid;
 
 use crate::inventory::schema::file_metadata::{self, dsl as file_metadata_dsl};
 
+#[derive(QueryableByName)]
+struct CountRow {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    n: i64,
+}
+
 impl InventoryDb {
     pub fn batch_insert(&self, entries: &[MetadataEntry]) -> Result<()> {
         if entries.is_empty() {
@@ -212,12 +218,6 @@ impl InventoryDb {
     /// Fylvo: number of distinct entries of one drive at or under any of the paths. A path
     /// without an entry counts as one, so a deletion is never counted as zero.
     pub fn count_under_paths(&self, drive_id: &str, paths: &[&str]) -> Result<i64> {
-        #[derive(QueryableByName)]
-        struct CountRow {
-            #[diesel(sql_type = diesel::sql_types::BigInt)]
-            n: i64,
-        }
-
         let mut conn = self.connection()?;
         let mut total = 0;
         for path in outermost_paths(paths) {
@@ -245,12 +245,6 @@ impl InventoryDb {
 
     /// Fylvo: whether any entry is stored at `path` or under it, spelled exactly like that.
     pub fn has_rows_at_or_under(&self, path: &str) -> Result<bool> {
-        #[derive(QueryableByName)]
-        struct CountRow {
-            #[diesel(sql_type = diesel::sql_types::BigInt)]
-            n: i64,
-        }
-
         let mut conn = self.connection()?;
         let prefix = descendant_prefix(path);
         let row: CountRow = diesel::sql_query(

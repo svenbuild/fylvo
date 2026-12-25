@@ -20,7 +20,7 @@ use cloudreve_api::{
     error::ErrorCode,
     api::ExplorerApi,
     boolset::Boolset,
-    models::explorer::{GetFileInfoService, ListFileService, navigator_capability},
+    models::explorer::{GetFileInfoService, ListFileService, ListResponse, navigator_capability},
 };
 use serde::Serialize;
 use std::{
@@ -476,22 +476,25 @@ impl Mount {
         }
     }
 
-    /// Whether the synced folder exists on the server. `Err` if it cannot tell. Lists it, since
-    /// the server gives no file info for the root of a drive.
-    pub(crate) async fn sync_root_exists(&self) -> Result<bool> {
-        let remote_path = self.config.read().await.remote_path.to_string();
-        let result = self
-            .cr_client
+    /// The start of the synced folder on the server.
+    async fn list_root(&self) -> cloudreve_api::ApiResult<ListResponse> {
+        let uri = self.config.read().await.remote_path.clone();
+        self.cr_client
             .list_files(&ListFileService {
-                uri: remote_path,
+                uri,
                 page: None,
                 page_size: Some(10),
                 order_by: None,
                 order_direction: None,
                 next_page_token: None,
             })
-            .await;
-        match result {
+            .await
+    }
+
+    /// Whether the synced folder exists on the server. `Err` if it cannot tell. Lists it, since
+    /// the server gives no file info for the root of a drive.
+    pub(crate) async fn sync_root_exists(&self) -> Result<bool> {
+        match self.list_root().await {
             Ok(_) => Ok(true),
             Err(e) if is_not_found(&e) => Ok(false),
             Err(e) => Err(e.into()),
@@ -708,19 +711,7 @@ impl Mount {
     /// Ask the server what the user may do in this drive. Keeps the last known state if the
     /// server cannot be reached.
     pub async fn refresh_capabilities(&self) {
-        let remote_path = self.config.read().await.remote_path.clone();
-        let result = self
-            .cr_client
-            .list_files(&ListFileService {
-                uri: remote_path,
-                page: None,
-                page_size: Some(10),
-                order_by: None,
-                order_direction: None,
-                next_page_token: None,
-            })
-            .await;
-        match result {
+        match self.list_root().await {
             Ok(list) => {
                 if let Some(read_only) = is_read_only_capability(list.props.capability.as_deref()) {
                     let was = self.read_only.swap(read_only, Ordering::SeqCst);

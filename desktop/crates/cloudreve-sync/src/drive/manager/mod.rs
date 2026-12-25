@@ -1255,8 +1255,7 @@ mod tests {
         let mut config = config(&FakeServer::start().await, &root);
         let away = dir.path().join("away");
         std::fs::rename(&root, &away).unwrap();
-        let state = DriveState { drives: vec![config.clone()] };
-        std::fs::write(dir.path().join("drives.json"), serde_json::to_string(&state).unwrap()).unwrap();
+        save(dir.path(), &config);
 
         manager.load().await.unwrap();
         assert!(manager.drives.read().await.is_empty());
