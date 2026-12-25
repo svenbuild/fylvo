@@ -577,6 +577,7 @@ func (f *DBFS) CancelUploadSession(ctx context.Context, path *fs.URI, sessionID 
 	// Delete place holder entity (it removes the upload marks as well)
 	// Fylvo: the thumbnail setting stays. No new version came, so nothing changed for it, and
 	// a failed upload by a member must not undo a setting of the owner.
+	defer inventory.BeginStorageChange()()
 	storageDiff, err := f.deleteEntity(ctx, filePrivate, entity.ID())
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to delete placeholder entity: %w", err)

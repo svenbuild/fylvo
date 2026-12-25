@@ -335,17 +335,23 @@ func (c *userClient) ReleaseStorage(ctx context.Context, uid int, size int64) er
 }
 
 func (c *userClient) CalculateStorage(ctx context.Context, uid int) (int64, error) {
-	// Fylvo: added up in the database instead of loading all files with their versions.
-	sum, err := storedOf(ctx, c.client, file.OwnerID(uid), file.Type(int(types.FileTypeFile)))
-	if err != nil {
-		return 0, fmt.Errorf("failed to add up user files: %w", err)
-	}
-
-	if _, err := c.client.User.UpdateOneID(uid).SetStorage(sum).Save(ctx); err != nil {
-		return 0, err
-	}
-
-	return sum, nil
+	var before int64
+	return recountStorage(ctx, func() (int64, error) {
+		u, err := c.client.User.Get(ctx, uid)
+		if err != nil {
+			return 0, err
+		}
+		before = u.Storage
+		// Fylvo: added up in the database instead of loading all files with their versions.
+		sum, err := storedOf(ctx, c.client, file.OwnerID(uid), file.Type(int(types.FileTypeFile)))
+		if err != nil {
+			return 0, fmt.Errorf("failed to add up user files: %w", err)
+		}
+		return sum, nil
+	}, func(sum int64) (bool, error) {
+		n, err := c.client.User.Update().Where(user.ID(uid), user.Storage(before)).SetStorage(sum).Save(ctx)
+		return n > 0, err
+	})
 }
 
 func (c *userClient) SetStatus(ctx context.Context, u *ent.User, status user.Status) (*ent.User, error) {

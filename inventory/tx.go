@@ -182,6 +182,9 @@ func Commit(tx *Tx) error {
 // AFTER commit via ApplyStorageDiff (auto-commit, safe to retry on
 // deadlock).
 func CommitWithStorageDiff(ctx context.Context, tx *Tx, l logging.Logger, uc UserClient) error {
+	if !tx.inherited {
+		defer BeginStorageChange()()
+	}
 	committed, err := commit(tx)
 	if err != nil {
 		return err

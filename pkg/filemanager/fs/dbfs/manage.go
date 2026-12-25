@@ -546,6 +546,7 @@ func (f *DBFS) VersionControl(ctx context.Context, path *fs.URI, versionId int, 
 		finished := lo.ContainsBy(target.Entities(), func(e fs.Entity) bool {
 			return e.ID() == versionId && e.Type() == types.EntityTypeVersion && e.UploadSessionID() == nil
 		})
+		defer inventory.BeginStorageChange()()
 		storageDiff, err := f.deleteEntity(ctx, target, versionId)
 		if err != nil {
 			return nil, err
