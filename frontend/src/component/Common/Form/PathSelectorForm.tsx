@@ -31,7 +31,7 @@ export const PathSelectorForm = ({ path, onChange, label, variant, textFieldProp
     dispatch(selectPath(variant ?? "saveTo", path)).then((path) => {
       onChange(path);
     });
-  }, [dispatch]);
+  }, [dispatch, variant, path, onChange]);
   return (
     <StyledTextField
       onClick={onClick}

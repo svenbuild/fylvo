@@ -759,3 +759,27 @@ check("the menu of a drawing closes with Save as", async ({ open, dir }) => {
       ![...document.querySelectorAll("[role=menuitem]")].some((e) => e.checkVisibility({ visibilityProperty: true })),
   );
 });
+
+check("choosing a folder starts at the one chosen before", async ({ open, dir }) => {
+  await other.folder(dir);
+  await other.folder(dir + "/target");
+  const tab = await open(other, "/connect");
+  await tab.click("Create new account", "button");
+  const choose = async () => {
+    const field = await tab.page.waitForSelector(".MuiDialog-root input[readonly]", { visible: true });
+    await field.click();
+  };
+  const list = ".MuiDialogContent-root .MuiGrid2-root > .MuiGrid2-root:last-child";
+  await choose();
+  await tab.click(dir, list);
+  await tab.at("target", list);
+  await tab.page.evaluate(() =>
+    [...document.querySelectorAll(".MuiDialog-root button")]
+      .filter((b) => b.textContent == "OK")
+      .at(-1)
+      .click(),
+  );
+  await tab.gone("target", list);
+  await choose();
+  await tab.at("target", list);
+});
