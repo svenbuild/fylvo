@@ -62,7 +62,8 @@ const MusicPlayer = () => {
           );
           audio.current.src = res.urls[0].url;
           audio.current.currentTime = 0;
-          audio.current.play();
+          // Fylvo: not waited for. It fails when the next song is chosen before this one began.
+          audio.current.play().catch((e) => console.error(e));
           audio.current.volume = latestVolume ?? volume;
           audio.current.playbackRate = playbackSpeed;
         } catch (e) {
