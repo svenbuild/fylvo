@@ -28,6 +28,7 @@ class FileKindAndCategoryTest {
         assertEquals(PreviewKind.VIDEO, previewKindOf(file("clip.mkv")))
         assertEquals(PreviewKind.PDF, previewKindOf(file("doc.pdf")))
         assertEquals(PreviewKind.TEXT, previewKindOf(file("notes.md")))
+        assertEquals(PreviewKind.TEXT, previewKindOf(file("server.log")))
         assertNull(previewKindOf(file("notes.md", size = 3L * 1024 * 1024)))  // too big for inline text
         assertNull(previewKindOf(file("slides.pptx")))
     }

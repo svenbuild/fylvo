@@ -45,7 +45,7 @@ enum class FileKind(val icon: ImageVector) {
             put(VIDEO, "mp4", "mkv", "mov", "avi", "webm", "m4v", "wmv", "flv", "mpg", "mpeg", "3gp", "ts", "m3u8", "ogv")
             put(AUDIO, "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "aiff", "ape")
             put(PDF, "pdf")
-            put(DOCUMENT, "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "pages", "epub", "tex")
+            put(DOCUMENT, "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "pages", "epub", "tex", "log")
             put(SPREADSHEET, "xls", "xlsx", "ods", "csv", "tsv", "numbers")
             put(PRESENTATION, "ppt", "pptx", "odp", "key")
             put(ARCHIVE, "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "iso", "dmg", "img")
