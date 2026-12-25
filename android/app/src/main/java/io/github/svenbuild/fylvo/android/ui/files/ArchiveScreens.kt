@@ -176,7 +176,7 @@ private fun ArchivePasswordDialog(name: String, wrong: Boolean, onOpen: (String)
  * (the server has no way for that).
  */
 @Composable
-fun TasksPage(onBack: () -> Unit, bottomBar: @Composable () -> Unit, onOpenFolder: (String) -> Unit) {
+fun TasksPage(onBack: () -> Unit, bottomBar: @Composable () -> Unit, onOpenFolder: (String) -> Unit, onMessage: (String) -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as FylvoApp
     val scope = rememberCoroutineScope()
@@ -251,7 +251,7 @@ fun TasksPage(onBack: () -> Unit, bottomBar: @Composable () -> Unit, onOpenFolde
                     scope.launch {
                         disconnectStorage(context, s)
                             .onSuccess { reloadStorages() }
-                            .onFailure { error = userError(it).resolve(context) }
+                            .onFailure { onMessage(userError(it).resolve(context)) }
                     }
                 }) { Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error) }
             },

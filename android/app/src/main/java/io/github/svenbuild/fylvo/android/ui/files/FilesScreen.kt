@@ -2014,7 +2014,7 @@ fun FilesScreen(
             accountPage = null
             accountOpen = false
             viewModel.openPlace(uri)
-        })
+        }, onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } })
     }
     if (accountOpen && accountPage == ACCOUNT_SECURITY) {
         io.github.svenbuild.fylvo.android.ui.settings.SecurityPage(onBack = { accountPage = null }, bottomBar = { BottomTabs(tabs, currentTab, ::selectTab) })
