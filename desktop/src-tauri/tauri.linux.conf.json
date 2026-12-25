@@ -5,6 +5,10 @@
     "beforeBuildCommand": {
       "script": "yarn run build",
       "cwd": "../ui"
+    },
+    "beforeBundleCommand": {
+      "script": "rm -rf target/xkb && if [ -d /usr/share/X11/xkb ]; then mkdir -p target && cp -rL /usr/share/X11/xkb target/xkb; fi",
+      "cwd": ".."
     }
   },
   "bundle": {
@@ -38,7 +42,10 @@
         "desktopTemplate": "linux/fylvo-desktop.desktop"
       },
       "appimage": {
-        "bundleMediaFramework": false
+        "bundleMediaFramework": false,
+        "files": {
+          "/usr/share/X11/xkb": "../target/xkb"
+        }
       }
     }
   },

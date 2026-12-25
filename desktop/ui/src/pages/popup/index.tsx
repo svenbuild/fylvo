@@ -101,7 +101,7 @@ export default function Popup() {
   const visibleDrives = selected ? [selected] : drives;
   const signIn = visibleDrives.find((drive) => drive.status === "credential_expired");
   const held = visibleDrives.some((drive) => drive.held_deletions.length > 0);
-  const unavailable = visibleDrives.some((drive) => drive.status === "unavailable");
+  const unavailable = visibleDrives.find((drive) => drive.status === "unavailable");
   const reconnecting = visibleDrives.some((drive) => drive.status === "event_push_lost" || drive.vfs?.online === false);
   const failed = summary?.failed_task;
   const finishedTasks = summary?.finished_tasks ?? [];
@@ -130,7 +130,10 @@ export default function Popup() {
   } else if (virtualFailed) {
     problem = { label: t("popup.someFilesFailed"), resolve: handleSettings };
   } else if (unavailable) {
-    problem = { label: t("settings.driveStatus.unavailable"), resolve: handleSettings };
+    problem = {
+      label: t(unavailable.mode === "drive" ? "settings.driveStatus.notMounted" : "settings.driveStatus.unavailable"),
+      resolve: handleSettings,
+    };
   } else if (reconnecting) {
     problem = { label: t("popup.reconnecting"), resolve: handleSettings };
   } else if (!summary && !loading) {

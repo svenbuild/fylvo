@@ -9,6 +9,8 @@ export interface DriveInfo {
   user_id: string;
   remote_path: string
   status: DriveStatus;
+  // Fylvo: why the drive could not be started, when it is unavailable.
+  start_error: string | null;
   capacity?: CapacitySummary;
   // Fylvo: shared folder the user may only read.
   read_only: boolean;

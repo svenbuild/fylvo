@@ -242,6 +242,9 @@ vfsUnpinEntry:
 vfsNotInDrive:
   en-US: "This works only in a Fylvo drive (\"Load files when opened\")."
   de: "Das geht nur in einem Fylvo-Laufwerk (\"Dateien beim Öffnen laden\")."
+vfsMountSandboxed:
+  en-US: "Linux does not let Fylvo mount the drive: the app runs in a sandbox that forbids it (for example appimage-run on NixOS). Start the AppImage directly or use the Nix package."
+  de: "Linux lässt Fylvo das Laufwerk nicht einbinden: Die App läuft in einer Sandbox, die das verbietet (zum Beispiel appimage-run unter NixOS). Starten Sie das AppImage direkt oder nutzen Sie das Nix-Paket."
 pathOverlapsDrive:
   en-US: "This folder is inside another Fylvo folder or contains one. Please choose another folder."
   de: "Dieser Ordner liegt in einem anderen Fylvo-Ordner oder enthält einen. Bitte wählen Sie einen anderen Ordner."

@@ -1,6 +1,6 @@
 [package]
 name = "fylvo-desktop"
-version = "0.6.0"
+version = "0.6.1"
 description = "Fylvo Desktop sync client (based on Cloudreve Desktop)"
 authors = ["cloudreve"]
 license = ""

@@ -53,6 +53,7 @@ interface DriveInfoResponse {
   enabled: boolean;
   user_id: string;
   status: string;
+  start_error: string | null;
   capacity?: {
     total: number;
     used: number;
@@ -283,8 +284,12 @@ export default function DrivesSection() {
     return parts[parts.length - 1] || path;
   };
 
-  const getStatusLabel = (status: DriveInfo["status"]) => {
-    switch (status) {
+  const getStatusLabel = (drive: DriveInfo) => {
+    // Fylvo: a virtual drive has no sync folder; it could not be mounted.
+    if (drive.status === "unavailable" && drive.mode === "drive") {
+      return t("settings.driveStatus.notMounted");
+    }
+    switch (drive.status) {
       case "active":
         return t("settings.driveStatus.active");
       case "event_push_lost":
@@ -294,7 +299,7 @@ export default function DrivesSection() {
       case "unavailable":
         return t("settings.driveStatus.unavailable");
       default:
-        return status;
+        return drive.status;
     }
   };
 
@@ -381,7 +386,7 @@ export default function DrivesSection() {
                           }}
                         />
                         <Typography variant="caption" color="text.secondary">
-                          {getStatusLabel(drive.status)}
+                          {getStatusLabel(drive)}
                         </Typography>
                       </Box>
                     </Box>
@@ -484,6 +489,11 @@ export default function DrivesSection() {
                     {drive.mode !== "drive" && drive.status === "unavailable" && (
                       <Typography variant="caption" color="text.secondary" component="p">
                         {t("settings.driveStatus.unavailableHint")}
+                      </Typography>
+                    )}
+                    {drive.mode === "drive" && drive.status === "unavailable" && drive.start_error && (
+                      <Typography variant="caption" color="error" component="p">
+                        {drive.start_error}
                       </Typography>
                     )}
 

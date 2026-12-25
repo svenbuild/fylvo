@@ -15,6 +15,7 @@
   openssl,
   glib-networking,
   libayatana-appindicator,
+  sqlite,
   xdg-utils,
 }:
 
@@ -59,6 +60,7 @@ rustPlatform.buildRustPackage {
     openssl
     glib-networking
     libayatana-appindicator
+    sqlite
   ];
 
   # The tests that need a server or FUSE are ignored anyway; the rest ran in the repository.

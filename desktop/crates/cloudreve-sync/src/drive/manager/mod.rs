@@ -24,6 +24,8 @@ pub struct DriveManager {
     config_dir: PathBuf,
     /// Fylvo: drives that could not be started, tried again (`retry_unavailable`).
     unavailable: Mutex<HashMap<String, DriveConfig>>,
+    /// Fylvo: why each of them could not be started the last time (shown in the settings).
+    start_errors: Mutex<HashMap<String, String>>,
     /// Fylvo: one drive at a time is started again or removed.
     changing: Mutex<()>,
     pub(super) inventory: Arc<InventoryDb>,
@@ -53,6 +55,7 @@ impl DriveManager {
         Ok(Self {
             config_dir,
             unavailable: Mutex::new(HashMap::new()),
+            start_errors: Mutex::new(HashMap::new()),
             changing: Mutex::new(()),
             drives: Arc::new(RwLock::new(HashMap::new())),
             inventory,
@@ -140,9 +143,11 @@ impl DriveManager {
             match self.start_drive(config.clone()).await {
                 Ok(_) => {
                     self.unavailable.lock().await.remove(&config.id);
+                    self.start_errors.lock().await.remove(&config.id);
                 }
                 Err(e) => {
                     tracing::warn!(target: "drive", drive_id = %config.id, error = ?e, "Drive unavailable");
+                    self.start_errors.lock().await.insert(config.id.clone(), format!("{e:#}"));
                     if at_start {
                         crate::utils::toast::send_warning_toast(
                             &t!("driveLoadFailed"),
@@ -397,6 +402,7 @@ impl DriveManager {
                 return Ok(open);
             }
             self.unavailable.lock().await.remove(id);
+            self.start_errors.lock().await.remove(id);
         } else if let Some(mount) = self.get_drive(id).await {
             #[cfg(target_os = "linux")]
             if let Some(vfs) = &mount.vfs {
@@ -922,6 +928,7 @@ impl DriveManager {
     /// Get all drives with their status information for the settings UI.
     pub async fn get_drives_info(&self) -> Result<Vec<DriveInfo>> {
         let not_started = self.not_started().await;
+        let start_errors = self.start_errors.lock().await.clone();
         let read_guard = self.drives.read().await;
         let mut drives_info = Vec::with_capacity(read_guard.len());
 
@@ -958,6 +965,7 @@ impl DriveManager {
                 enabled: config.enabled,
                 user_id: config.user_id.clone(),
                 status,
+                start_error: None,
                 capacity,
                 read_only: mount.is_read_only(),
                 held_deletions: mount.held_deletions(),
@@ -985,6 +993,7 @@ impl DriveManager {
                 enabled: config.enabled,
                 user_id: config.user_id.clone(),
                 status: DriveInfoStatus::Unavailable,
+                start_error: start_errors.get(&config.id).cloned(),
                 capacity: None,
                 read_only: false,
                 held_deletions: Vec::new(),
@@ -1174,6 +1183,7 @@ mod tests {
         Arc::new(DriveManager {
             config_dir: dir.to_path_buf(),
             unavailable: Default::default(),
+            start_errors: Default::default(),
             changing: Default::default(),
             inventory: inventory(),
             drives: Default::default(),
