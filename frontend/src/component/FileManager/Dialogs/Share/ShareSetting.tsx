@@ -126,7 +126,7 @@ const RowSelect = (props: SelectProps) => (
   <DenseSelect
     variant="outlined"
     size="small"
-    SelectDisplayProps={{ id: props.labelId + "-control" } as object}
+    SelectDisplayProps={{ id: props.labelId + "-control" }}
     {...props}
     sx={{ width: controlWidth, fontSize: (theme) => theme.typography.body2.fontSize }}
   />

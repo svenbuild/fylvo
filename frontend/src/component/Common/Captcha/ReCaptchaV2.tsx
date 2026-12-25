@@ -1,4 +1,4 @@
-import { useEffect, RefObject, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useAppSelector } from "../../../redux/hooks.ts";
 import { CaptchaParams } from "./Captcha.tsx";
 import ReCAPTCHA from "react-google-recaptcha";
@@ -25,7 +25,7 @@ window.recaptchaOptions = {
 const ReCaptchaV2 = ({ onStateChange, generation, ...rest }: ReCaptchaV2Props) => {
   const theme = useTheme();
 
-  const captchaRef = useRef<ReCAPTCHA>() as RefObject<ReCAPTCHA>;
+  const captchaRef = useRef<ReCAPTCHA>(null);
   const reCaptchaKey = useAppSelector((state) => state.siteConfig.basic.config.captcha_ReCaptchaKey);
 
   const refreshCaptcha = async () => {

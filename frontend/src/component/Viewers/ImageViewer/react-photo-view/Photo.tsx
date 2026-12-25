@@ -189,7 +189,7 @@ export default function Photo({
 
       const imgElement = document.getElementById(file.id);
       if (imgElement) {
-        const player = LivePhotosKit.Player(imgElement as HTMLElement);
+        const player = LivePhotosKit.Player(imgElement);
         playerRef.current = player;
         player.photoSrc = imgUrl;
         player.videoSrc = livePhotoEntityUrl.urls[0].url;
