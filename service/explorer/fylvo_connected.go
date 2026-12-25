@@ -131,6 +131,7 @@ type connectedRequest struct {
 // openConnected admits the request to the connection its address names. The caller must
 // call done. Addresses with search parameters are refused here; listing handles them.
 func openConnected(c context.Context, uri *fs.URI) (*connectedRequest, error) {
+	c = inventory.WithoutReaders(c) // using a connection can store a new token
 	dep := dependency.FromContext(c)
 	user := inventory.UserFromContext(c)
 	if !inventory.MayUseConnected(user) {

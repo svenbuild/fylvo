@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	_ "github.com/cloudreve/Cloudreve/v4/ent/runtime"
@@ -170,6 +171,7 @@ func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client,
 	db := client.DB()
 	db.SetMaxIdleConns(50)
 	if confDBType == "sqlite" || confDBType == "UNSET" {
+		// Fylvo: for everything but the reads of a request marked with WithReaders.
 		db.SetMaxOpenConns(1)
 		// Fylvo: a new SQLite connection starts with an empty cache and reads the schema
 		// again, which the first request after it waits for.
@@ -184,12 +186,19 @@ func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client,
 		return nil, err
 	}
 
-	driverOpt := ent.Driver(client)
+	var drv dialect.Driver = client
+	if confDBType == conf.SQLiteDB && dbConfig.DatabaseURL == "" {
+		if drv, err = withReaders(context.Background(), client); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("failed to open database: %w", err)
+		}
+	}
+	driverOpt := ent.Driver(drv)
 
 	// Enable verbose logging for debug mode.
 	if config.System().Debug {
 		l.Debug("Debug mode is enabled for DB client.")
-		driverOpt = ent.Driver(debug.DebugWithContext(client, func(ctx context.Context, i ...any) {
+		driverOpt = ent.Driver(debug.DebugWithContext(drv, func(ctx context.Context, i ...any) {
 			logging.FromContext(ctx).Debug(i[0].(string), i[1:]...)
 		}))
 	}

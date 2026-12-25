@@ -50,7 +50,8 @@ func (c *settingClient) GetClient() *ent.Client {
 }
 
 func (c *settingClient) Get(ctx context.Context, name string) (string, error) {
-	s, err := c.client.Setting.Query().Where(setting.Name(name)).Only(ctx)
+	// Fylvo: the settings cache keeps the value for good.
+	s, err := c.client.Setting.Query().Where(setting.Name(name)).Only(WithoutReaders(ctx))
 	if err != nil {
 		return "", fmt.Errorf("failed to query setting %q from DB: %w", name, err)
 	}

@@ -167,6 +167,7 @@ func (c *storagePolicyClient) GetPolicyByID(ctx context.Context, id int) (*ent.S
 		}
 	}
 
+	ctx = WithoutReaders(ctx) // Fylvo: the cache keeps the policy for good
 	res, err := withStoragePolicyEagerLoading(ctx, c.client.StoragePolicy.Query().Where(storagepolicy.ID(id))).WithNode().First(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get storage policy: %w", err)

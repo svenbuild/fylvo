@@ -55,7 +55,6 @@ type sharedFolderEnv struct {
 
 func newSharedFolderEnv(t *testing.T) *sharedFolderEnv {
 	logger := logging.NewConsoleLogger(logging.LevelError)
-	ctx := context.WithValue(context.Background(), logging.LoggerCtx{}, logger)
 	kv := cache.NewMemoStore("", logger)
 
 	// One connection, as the server runs SQLite (inventory/client.go): a query outside of an
@@ -67,7 +66,11 @@ func newSharedFolderEnv(t *testing.T) *sharedFolderEnv {
 	t.Cleanup(func() { _ = client.Close() })
 	client, err = inventory.InitializeDBClient(logger, client, kv, "4.19.1")
 	require.NoError(t, err)
+	return sharedFolderEnvOn(t, client, kv, logger)
+}
 
+func sharedFolderEnvOn(t *testing.T, client *ent.Client, kv cache.Driver, logger logging.Logger) *sharedFolderEnv {
+	ctx := context.WithValue(context.Background(), logging.LoggerCtx{}, logger)
 	hasher, err := hashid.New("fylvo-test")
 	require.NoError(t, err)
 

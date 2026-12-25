@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
@@ -692,4 +693,31 @@ func TestConnectedLinkMarks(t *testing.T) {
 	// An address with a second slash at its end is none of a connected storage.
 	_, err = e.info(e.alex, e.root+"/Docs//")
 	require.Equal(t, serializer.CodeParamErr, connectedCode(err))
+}
+
+// A request that only reads does not wait for what is being stored (middleware.OnlyReads). With a connected
+// storage it does, as using one can store a new token.
+func TestConnectedListingWaitsForATransaction(t *testing.T) {
+	e := newConnectedEnv(t)
+	list := func() error {
+		c := e.as(e.alex)
+		c.Request = c.Request.WithContext(inventory.WithReaders(c.Request.Context()))
+		_, err := (&ListFileService{Uri: e.root, PageSize: 10, OrderBy: "name"}).List(c)
+		return err
+	}
+	require.NoError(t, list()) // the settings are in the cache now
+
+	tx, err := e.client.Tx(e.ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	require.NoError(t, tx.User.Update().Where(user.ID(e.sam.ID)).SetNick("new").Exec(e.ctx))
+	answer := make(chan error, 1)
+	go func() { answer <- list() }()
+	select {
+	case err := <-answer:
+		t.Fatalf("it did not wait: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	require.NoError(t, tx.Commit())
+	require.NoError(t, <-answer)
 }

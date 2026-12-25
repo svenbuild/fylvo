@@ -23,7 +23,8 @@ func newLog(t *testing.T) (*ent.Client, *Recorder) {
 }
 
 func count(t *testing.T, client *ent.Client) int {
-	n, err := client.Activity.Query().Count(context.Background())
+	// Also beside a transaction of the test, which would wait for itself without the mark.
+	n, err := client.Activity.Query().Count(inventory.WithReaders(context.Background()))
 	require.NoError(t, err)
 	return n
 }

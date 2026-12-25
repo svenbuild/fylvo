@@ -697,6 +697,11 @@ func (f *DBFS) getPreferredPolicy(ctx context.Context, file *File) (*ent.Storage
 func (f *DBFS) getFileByPath(ctx context.Context, navigator Navigator, path *fs.URI) (*File, error) {
 	file, err := navigator.To(ctx, path)
 	if err != nil && errors.Is(err, ErrFsNotInitialized) {
+		// Fylvo: another request may be making the root folder right now.
+		if inventory.OnReaders(ctx) {
+			return f.getFileByPath(inventory.WithoutReaders(ctx), navigator, path)
+		}
+
 		// Initialize file system for user if root folder does not exist.
 		uid := path.ID(hashid.EncodeUserID(f.hasher, f.user.ID))
 		uidInt, err := f.hasher.Decode(uid, hashid.UserID)

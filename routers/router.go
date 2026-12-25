@@ -27,6 +27,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// readRoutes only read, and a person looks at what they answer: the listing of a folder, a search and a
+// shared folder, the details of a file, the used space.
+var readRoutes = []string{
+	constants.APIPrefix + "/file",
+	constants.APIPrefix + "/file/info",
+	constants.APIPrefix + "/user/capacity",
+}
+
 func newGinEngine(dep dependency.Dep) *gin.Engine {
 	r := gin.New()
 	r.ContextWithFallback = true
@@ -119,6 +127,8 @@ func InitRouter(dep dependency.Dep) *gin.Engine {
 	/*
 		middleware
 	*/
+	// Fylvo: before the account is loaded, which would wait otherwise.
+	v4.Use(middleware.OnlyReads(readRoutes...))
 	v4.Use(middleware.Session(dep)) // Done
 
 	// user session

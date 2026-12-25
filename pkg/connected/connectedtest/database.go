@@ -9,6 +9,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
+	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/stretchr/testify/require"
 )
@@ -25,6 +26,20 @@ var installed struct {
 	err   error
 }
 
+// config is the configuration of a server with its database in this file.
+type config struct {
+	conf.ConfigProvider
+	database conf.Database
+}
+
+func (c config) Database() *conf.Database { return &c.database }
+func (c config) System() *conf.System     { return &conf.System{} }
+
+// open opens the database as the server does, with the same connections.
+func open(logger logging.Logger, path string) (*ent.Client, error) {
+	return inventory.NewRawEntClient(logger, config{database: conf.Database{Type: conf.SQLiteDB, DBFile: path}})
+}
+
 func install(logger logging.Logger) ([]byte, error) {
 	dir, err := os.MkdirTemp("", "fylvo-test-db")
 	if err != nil {
@@ -32,7 +47,7 @@ func install(logger logging.Logger) ([]byte, error) {
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "fylvo.db")
-	client, err := ent.Open("sqlite3", path)
+	client, err := open(logger, path)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +71,7 @@ func Database(t *testing.T, logger logging.Logger, kv cache.Driver) *ent.Client 
 
 	path := filepath.Join(t.TempDir(), "fylvo.db")
 	require.NoError(t, os.WriteFile(path, installed.bytes, 0o600))
-	client, err := ent.Open("sqlite3", path)
+	client, err := open(logger, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
 	// On an installed database this only runs the checks every start runs.

@@ -3,10 +3,8 @@ package inventory
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
-	"entgo.io/ent/dialect/sql"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/entity"
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
@@ -23,35 +21,15 @@ const SpaceReaderStep = 100
 // does not hold up the requests, which all share the one connection of client. With the write-ahead
 // log it reads beside them. Nil, without an error, when client is no SQLite file.
 func SpaceReader(ctx context.Context, client *ent.Client) (*ent.Client, error) {
-	rows, err := client.QueryContext(ctx, "PRAGMA database_list")
-	if err != nil {
-		return nil, nil // not SQLite
+	file, err := sqliteFile(ctx, client)
+	if err != nil || file == "" {
+		return nil, nil // not SQLite, or in memory
 	}
-	defer rows.Close()
-	file := ""
-	for rows.Next() {
-		var seq int
-		var name, path string
-		if err := rows.Scan(&seq, &name, &path); err != nil {
-			return nil, err
-		}
-		if name == "main" {
-			file = path
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if file == "" { // in memory
-		return nil, nil
-	}
-	escape := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
-	driver, err := sql.Open("sqlite3", "file:"+escape.Replace(file)+"?mode=ro")
+	driver, err := openSQLiteReader(file, "mode=ro", 1)
 	if err != nil {
 		return nil, err
 	}
 	db := driver.DB()
-	db.SetMaxOpenConns(1)
 	// Closed when idle, so that it rarely is open when the server stops: the last connection to
 	// close writes the log back into the database file, and a read-only one cannot.
 	db.SetConnMaxIdleTime(time.Minute)
