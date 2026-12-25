@@ -1,18 +1,28 @@
 package io.github.svenbuild.fylvo.android.data
 
 import android.content.pm.Signature
+import android.os.Looper
 import kotlinx.serialization.json.Json
+import io.github.svenbuild.fylvo.android.FakeServer
 import io.github.svenbuild.fylvo.android.api.AndroidRelease
+import io.github.svenbuild.fylvo.android.api.ApiClient
 import io.github.svenbuild.fylvo.android.api.ApiResponse
+import io.github.svenbuild.fylvo.android.waitUntil
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.security.MessageDigest
+import java.time.Duration
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35]) // Robolectric 4.14 tops out below targetSdk 36
@@ -75,5 +85,30 @@ class AppUpdaterTest {
         assertFalse(AppUpdater.sameSigners(arrayOf(a), arrayOf(b)))
         assertFalse(AppUpdater.sameSigners(arrayOf(a, b), arrayOf(a)))
         assertFalse(AppUpdater.sameSigners(emptyArray(), emptyArray()))
+    }
+
+    /** The release changes during the download, and the sign-out comes while the app asks for the new one. */
+    @Test
+    fun `a sign-out during the second check leaves no update behind`() {
+        val answered = java.util.concurrent.CountDownLatch(1)
+        var checks = 0
+        val server = FakeServer { request, _ ->
+            if ("android/latest" in request && ++checks == 2) answered.await()
+            """{"code":0,"data":{"version_code":2000000000,"version_name":"9","sha256":"$sha","size":10}}"""
+        }
+        server.use {
+            val context = RuntimeEnvironment.getApplication()
+            val session = SessionManager(context)
+            runBlocking { session.saveServerUrl(server.url) }
+            val updater = AppUpdater(context, ApiClient(session))
+            updater.checkNow()
+            waitUntil("the update") { updater.state.value is AppUpdater.State.Available }
+            updater.downloadAndInstall()
+            waitUntil("the second check") { checks == 2 }
+            thread { updater.reset() }.join() // A sign-out runs off the main thread.
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            answered.countDown()
+            assertEquals(AppUpdater.State.Idle, updater.state.value)
+        }
     }
 }

@@ -108,7 +108,8 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
                         // Look again; the user retries with what the server offers now.
                         try {
                             check()?.let { State.Available(it, R.string.update_changed) } ?: State.UpToDate
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
                             State.Available(release, R.string.update_download_failed)
                         }
                     }
