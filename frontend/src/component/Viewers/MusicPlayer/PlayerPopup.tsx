@@ -35,6 +35,7 @@ import MusicNote1 from "../../Icons/MusicNote1.tsx";
 import { LoopMode } from "./MusicPlayer.tsx";
 import Playlist from "./Playlist.tsx";
 import RepeatModePopover from "./RepeatModePopover.tsx";
+import { SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 
 const WallPaper = styled("div")({
   position: "absolute",
@@ -79,7 +80,7 @@ const Widget = styled("div")(({ theme }) => ({
   zIndex: 1,
   backgroundColor: theme.palette.background.paper,
   "& .MuiIconButton-root.Mui-focusVisible": { outline: `1px solid ${theme.palette.primary.main}` },
-  "@media (max-width: 599.95px), (pointer: coarse)": {
+  [SMALL_OR_TOUCH]: {
     "& .MuiIconButton-root": { minWidth: 40, minHeight: 40 },
   },
 }));

@@ -4,7 +4,7 @@ import { bindMenu, bindTrigger, usePopupState } from "material-ui-popup-state/ho
 import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppSelector } from "../../../redux/hooks.ts";
-import { hoverSurface } from "../../../fylvoTheme.ts";
+import { hoverSurface, SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 import ArrowSort from "../../Icons/ArrowSort.tsx";
 import TableSettingsOutlined from "../../Icons/TableSettings.tsx";
 import SortMethodMenu from "./SortMethodMenu.tsx";
@@ -24,7 +24,7 @@ export const ActionButton = styled(Button)(({ theme }) => ({
     outline: `1px solid ${theme.palette.primary.main}`,
     outlineOffset: -1,
   },
-  "@media (max-width: 599.95px), (pointer: coarse)": { minWidth: 40, minHeight: 40 },
+  [SMALL_OR_TOUCH]: { minWidth: 40, minHeight: 40 },
 }));
 
 export const ActionButtonGroup = styled(ButtonGroup)(({ theme }) => ({

@@ -2,7 +2,7 @@ import CustomizeSetting from "./CustomizeSetting.tsx";
 import Color from "../../Icons/Color.tsx";
 import { PersonOutline } from "@mui/icons-material";
 import { Box, Container, Paper } from "@mui/material";
-import { selectedSurface } from "../../../fylvoTheme.ts";
+import { selectedSurface, SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 import { useQueryState } from "nuqs";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -141,7 +141,7 @@ const Setting = () => {
                         bgcolor: selectedSurface,
                       },
                     },
-                    "@media (max-width: 599.95px), (pointer: coarse)": {
+                    [SMALL_OR_TOUCH]: {
                       "& .MuiToggleButton-root, & .MuiFormControlLabel-root": { minHeight: 40 },
                     },
                   }}

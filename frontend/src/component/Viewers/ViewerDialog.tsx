@@ -1,5 +1,5 @@
 import { Box, Chip, Dialog, DialogProps, Divider, IconButton, styled, useMediaQuery, useTheme } from "@mui/material";
-import { hoverSurface, shellSurface } from "../../fylvoTheme.ts";
+import { hoverSurface, shellSurface, SMALL_OR_TOUCH } from "../../fylvoTheme.ts";
 import React, { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileResponse } from "../../api/explorer.ts";
@@ -96,7 +96,7 @@ const ViewerDialog = (props: ViewerDialogProps) => {
               outline: (theme) => `1px solid ${theme.palette.primary.main}`,
               outlineOffset: -1,
             },
-            "@media (max-width: 599.95px), (pointer: coarse)": {
+            [SMALL_OR_TOUCH]: {
               px: "6px",
               gap: "4px",
               "& .MuiIconButton-root": { minWidth: 40, minHeight: 40 },

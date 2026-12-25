@@ -1,5 +1,5 @@
 import { Box, Container, Grid, Paper } from "@mui/material";
-import { shellSurface } from "../../fylvoTheme.ts";
+import { shellSurface, SMALL_OR_TOUCH } from "../../fylvoTheme.ts";
 import { Outlet, useNavigation } from "react-router-dom";
 import { useAppSelector } from "../../redux/hooks.ts";
 import AutoHeight from "../Common/AutoHeight.tsx";
@@ -67,7 +67,7 @@ const HeadlessFrame = () => {
                 justifyContent: "space-between",
                 mb: 1,
                 "& .MuiIconButton-root": { color: "text.secondary" },
-                "@media (max-width: 599.95px), (pointer: coarse)": {
+                [SMALL_OR_TOUCH]: {
                   "& .MuiIconButton-root": { minWidth: 40, minHeight: 40 },
                 },
               }}
@@ -88,7 +88,7 @@ const HeadlessFrame = () => {
                   outline: (theme) => `1px solid ${theme.palette.primary.main}`,
                   outlineOffset: -2,
                 },
-                "@media (max-width: 599.95px), (pointer: coarse)": {
+                [SMALL_OR_TOUCH]: {
                   "& .MuiButton-root, & .MuiOutlinedInput-root": { minHeight: 40 },
                 },
               }}

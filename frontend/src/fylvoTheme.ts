@@ -10,6 +10,7 @@ const FONT = '"Inter Variable", Inter, "Segoe UI", system-ui, -apple-system, san
 const RADIUS = 8;
 // Fingers need bigger targets than a mouse pointer.
 const TOUCH = "@media (pointer: coarse)";
+export const SMALL_OR_TOUCH = "@media (max-width: 599.95px), (pointer: coarse)";
 
 const isDark = (theme: Theme) => theme.palette.mode === "dark";
 const hairline = (theme: Theme) => `1px solid ${theme.palette.divider}`;
@@ -17,7 +18,6 @@ const hairline = (theme: Theme) => `1px solid ${theme.palette.divider}`;
 const raised = (theme: Theme) => (isDark(theme) ? "#141416" : "#ffffff");
 const floating = (theme: Theme) => ({
   backgroundColor: raised(theme),
-  backgroundImage: "none",
   border: hairline(theme),
   boxShadow: isDark(theme) ? "0 12px 32px rgba(0, 0, 0, 0.6)" : "0 12px 32px rgba(0, 0, 0, 0.12)",
   // Rows on a raised surface go one step further up, otherwise hover has the color of the surface.
@@ -112,14 +112,15 @@ const fylvoOptions: ThemeOptions = {
       },
     },
     MuiAppBar: {
-      styleOverrides: { root: { boxShadow: "none", backgroundImage: "none" } },
+      styleOverrides: { root: { boxShadow: "none" } },
     },
     MuiPopover: {
       styleOverrides: { paper: ({ theme }) => ({ ...floating(theme), borderRadius: 10 }) },
     },
     MuiMenu: {
       styleOverrides: {
-        paper: ({ theme }) => ({ ...floating(theme), borderRadius: "10px" }),
+        // The rest comes from MuiPopover.
+        paper: { borderRadius: "10px" },
         list: { padding: "4px 0" },
       },
     },
@@ -301,7 +302,7 @@ const fylvoOptions: ThemeOptions = {
     },
     MuiCard: {
       styleOverrides: {
-        root: ({ theme }) => ({ backgroundImage: "none", boxShadow: "none", border: hairline(theme) }),
+        root: ({ theme }) => ({ boxShadow: "none", border: hairline(theme) }),
       },
     },
     MuiCardContent: {
@@ -309,7 +310,7 @@ const fylvoOptions: ThemeOptions = {
     },
     MuiAccordion: {
       styleOverrides: {
-        root: ({ theme }) => ({ boxShadow: "none", border: hairline(theme), backgroundImage: "none" }),
+        root: ({ theme }) => ({ boxShadow: "none", border: hairline(theme) }),
       },
     },
     MuiPagination: { defaultProps: { size: "small" } },

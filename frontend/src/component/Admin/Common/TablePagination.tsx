@@ -11,6 +11,7 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { DenseSelect } from "../../Common/StyledComponents";
 import { SquareMenuItem } from "../../FileManager/ContextMenu/ContextMenu";
+import { SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 
 export interface TablePaginationProps extends PaginationProps {
   rowsPerPageOptions?: number[];
@@ -66,7 +67,7 @@ export const TablePagination = ({
             height: 26,
             mx: 0.25,
           },
-          "@media (max-width: 599.95px), (pointer: coarse)": {
+          [SMALL_OR_TOUCH]: {
             "& .MuiPaginationItem-root": { minWidth: 40, height: 40, mx: 0 },
           },
         }}

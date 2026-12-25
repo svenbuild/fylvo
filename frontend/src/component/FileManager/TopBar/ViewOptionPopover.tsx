@@ -19,7 +19,7 @@ import {
   setLayoutSetting,
   setThumbToggle,
 } from "../../../redux/thunks/filemanager.ts";
-import { raisedHoverSurface, raisedSelectedSurface } from "../../../fylvoTheme.ts";
+import { raisedHoverSurface, raisedSelectedSurface, SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 import NavIconTransition from "../../Frame/NavBar/NavIconTransition.tsx";
 import AppsList from "../../Icons/AppsList.tsx";
 import AppsListOutlined from "../../Icons/AppsListOutlined.tsx";
@@ -150,7 +150,7 @@ const ViewOptionPopover = ({ ...rest }: PopoverProps) => {
             },
             "&:hover": { bgcolor: raisedHoverSurface },
             "&.Mui-focusVisible": { outline: "1px solid", outlineColor: "primary.main", outlineOffset: -1 },
-            "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+            [SMALL_OR_TOUCH]: { minHeight: 40 },
           },
           "& .MuiToggleButton-root svg": { flexShrink: 0 },
           "& .MuiToggleButton-root .MuiBox-root": { flexShrink: 0 },

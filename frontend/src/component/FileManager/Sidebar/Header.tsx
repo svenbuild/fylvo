@@ -4,6 +4,7 @@ import { closeShareReadme, closeSidebar } from "../../../redux/globalStateSlice.
 import { useAppDispatch } from "../../../redux/hooks.ts";
 import Dismiss from "../../Icons/Dismiss.tsx";
 import FileIcon from "../Explorer/FileIcon.tsx";
+import { SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 
 export interface HeaderProps {
   target: FileResponse | undefined | null;
@@ -23,7 +24,7 @@ const Header = ({ target, variant }: HeaderProps) => {
         flexShrink: 0,
         borderBottom: 1,
         borderColor: "divider",
-        "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+        [SMALL_OR_TOUCH]: { minHeight: 40 },
       }}
     >
       {target !== null && <FileIcon sx={{ p: 0, display: "flex" }} loading={target == undefined} file={target} type={target?.type} />}
@@ -43,7 +44,7 @@ const Header = ({ target, variant }: HeaderProps) => {
           ml: "auto",
           alignSelf: "start",
           "&.Mui-focusVisible": { outline: "1px solid", outlineColor: "primary.main", outlineOffset: -1 },
-          "@media (max-width: 599.95px), (pointer: coarse)": { minWidth: 40, minHeight: 40 },
+          [SMALL_OR_TOUCH]: { minWidth: 40, minHeight: 40 },
         }}
         size={"small"}
       >

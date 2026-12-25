@@ -26,6 +26,7 @@ import Keyboard from "../../Icons/Keyboard.tsx";
 import PinOutlined from "../../Icons/PinOutlined.tsx";
 import { DenseDivider, SquareMenu, SquareMenuItem } from "../ContextMenu/ContextMenu.tsx";
 import { FmIndexContext } from "../FmIndexContext.tsx";
+import { SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 
 const MoreActionMenu = ({ onClose, ...rest }: MenuProps) => {
   const { t } = useTranslation();
@@ -106,7 +107,7 @@ const MoreActionMenu = ({ onClose, ...rest }: MenuProps) => {
 
   return (
     <SquareMenu
-      sx={{ "& .MuiMenuItem-root": { "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 } } }}
+      sx={{ "& .MuiMenuItem-root": { [SMALL_OR_TOUCH]: { minHeight: 40 } } }}
       MenuListProps={{
         dense: true,
       }}

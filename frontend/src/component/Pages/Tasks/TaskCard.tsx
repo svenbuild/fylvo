@@ -17,7 +17,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useInView } from "react-intersection-observer";
 import { FileType } from "../../../api/explorer.ts";
-import { hoverSurface, selectedSurface } from "../../../fylvoTheme.ts";
+import { hoverSurface, selectedSurface, SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 import { TaskResponse, TaskType } from "../../../api/workflow.ts";
 import { useAppDispatch } from "../../../redux/hooks.ts";
 import { DefaultButton } from "../../Common/StyledComponents.tsx";
@@ -79,7 +79,7 @@ export const SummaryButton = styled(DefaultButton)<{
     backgroundColor: theme.palette.primary.main,
     pointerEvents: "none",
   },
-  "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+  [SMALL_OR_TOUCH]: { minHeight: 40 },
 }));
 
 export interface TaskCardProps {

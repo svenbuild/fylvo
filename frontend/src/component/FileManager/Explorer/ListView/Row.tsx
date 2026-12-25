@@ -1,6 +1,6 @@
 import { Box, Skeleton, styled, useTheme } from "@mui/material";
 import { memo, useCallback } from "react";
-import { hoverSurface, selectedSurface } from "../../../../fylvoTheme.ts";
+import { hoverSurface, selectedSurface, SMALL_OR_TOUCH } from "../../../../fylvoTheme.ts";
 import { NoWrapTypography } from "../../../Common/StyledComponents.tsx";
 import useActionDisplayOpt from "../../ContextMenu/useActionDisplayOpt.ts";
 import { FileBlockProps } from "../Explorer.tsx";
@@ -19,7 +19,7 @@ const RowContainer = styled(Box, {
   return {
     // Fylvo: the row height follows the density of the account (see applyDensity).
     minHeight: "var(--fylvo-row-height, 32px)",
-    "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: "max(40px, var(--fylvo-row-height, 32px))" },
+    [SMALL_OR_TOUCH]: { minHeight: "max(40px, var(--fylvo-row-height, 32px))" },
     paddingRight: 32,
     borderBottom: `1px solid ${theme.palette.divider}`,
     display: "flex",

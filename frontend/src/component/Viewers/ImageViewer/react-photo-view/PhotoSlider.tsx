@@ -1,5 +1,5 @@
 import { Box, IconButton, Tooltip, useMediaQuery, useTheme } from "@mui/material";
-import { hoverSurface, shellSurface } from "../../../../fylvoTheme.ts";
+import { hoverSurface, shellSurface, SMALL_OR_TOUCH } from "../../../../fylvoTheme.ts";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setSidebar } from "../../../../redux/globalStateSlice.ts";
@@ -439,7 +439,7 @@ export default function PhotoSlider(props: IPhotoSliderProps) {
               "& .MuiIconButton-root.Mui-focusVisible": {
                 outline: (theme) => `1px solid ${theme.palette.primary.main}`,
               },
-              "@media (max-width: 599.95px), (pointer: coarse)": {
+              [SMALL_OR_TOUCH]: {
                 "& .MuiIconButton-root": { minWidth: 40, minHeight: 40 },
               },
             }}

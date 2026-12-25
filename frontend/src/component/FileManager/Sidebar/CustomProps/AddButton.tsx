@@ -7,6 +7,7 @@ import { CustomProps } from "../../../../api/explorer.ts";
 import Add from "../../../Icons/Add.tsx";
 import { SquareMenuItem } from "../../ContextMenu/ContextMenu.tsx";
 import { CustomPropsItem } from "./CustomProps.tsx";
+import { SMALL_OR_TOUCH } from "../../../../fylvoTheme.ts";
 
 const BorderedCard = styled(Box)(({ theme }) => ({
   border: `1px solid ${theme.palette.divider}`,
@@ -22,7 +23,7 @@ const BorderedCardClickable = styled(BorderedCard)<{ disabled?: boolean }>(({ th
   },
   transition: "background-color 0.3s ease",
   minHeight: 30,
-  "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+  [SMALL_OR_TOUCH]: { minHeight: 40 },
   borderStyle: "dashed",
   display: "flex",
   alignItems: "center",

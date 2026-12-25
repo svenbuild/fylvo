@@ -32,6 +32,7 @@ import MoreHorizontal from "../../Icons/MoreHorizontal.tsx";
 import Add from "../../Icons/Add.tsx";
 import { ExpandMoreRounded } from "@mui/icons-material";
 import { UploadProgressTotal } from "../../../redux/globalStateSlice.ts";
+import { SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 
 const Transition = React.forwardRef(function Transition(props: SlideProps, ref) {
   return <Slide direction="up" ref={ref} {...props} />;
@@ -274,7 +275,7 @@ export default function TaskList({
               sx={{
                 px: 1,
                 "&&": { minHeight: 40 },
-                "@media (max-width: 599.95px), (pointer: coarse)": {
+                [SMALL_OR_TOUCH]: {
                   "& .MuiIconButton-root": { minWidth: 40, minHeight: 40 },
                 },
               }}

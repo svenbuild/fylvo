@@ -64,6 +64,7 @@ import TagMenuItems from "./TagMenuItems.tsx";
 import useActionDisplayOpt from "./useActionDisplayOpt.ts";
 import { deleteLabel } from "../Connected/ConnectedMark.tsx";
 import { exportFormats } from "../../../api/connected.ts";
+import { SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 
 export const SquareMenu = styled(Menu)(() => ({
   "& .MuiPaper-root": {
@@ -73,7 +74,6 @@ export const SquareMenu = styled(Menu)(() => ({
 }));
 
 export const SquareMenuItem = styled(MenuItem)<{ hoverColor?: string }>(({ theme, hoverColor }) => ({
-  minHeight: 30,
   "& .MuiListItemIcon-root": {
     minWidth: 26,
     color: theme.palette.text.secondary,
@@ -82,7 +82,7 @@ export const SquareMenuItem = styled(MenuItem)<{ hoverColor?: string }>(({ theme
   "& .MuiListItemText-root": { margin: 0 },
   "& .MuiTypography-caption": { color: theme.palette.text.secondary },
   "&:hover .MuiListItemIcon-root": { color: hoverColor ?? theme.palette.text.primary },
-  "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+  [SMALL_OR_TOUCH]: { minHeight: 40 },
 }));
 
 export const DenseDivider = styled(Divider)(() => ({

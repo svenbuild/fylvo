@@ -17,7 +17,7 @@ import React, { memo, useCallback, useContext, useEffect, useMemo, useState } fr
 import { useInView } from "react-intersection-observer";
 import { TransitionGroup } from "react-transition-group";
 import { FileType, Metadata } from "../../../../api/explorer.ts";
-import { hoverSurface, selectedSurface } from "../../../../fylvoTheme.ts";
+import { hoverSurface, selectedSurface, SMALL_OR_TOUCH } from "../../../../fylvoTheme.ts";
 import { bindDelayedHover } from "../../../../hooks/delayedHover.tsx";
 import { useAppDispatch, useAppSelector } from "../../../../redux/hooks.ts";
 import {
@@ -79,7 +79,7 @@ export const Header = styled(Box)(() => ({
   minHeight: 36,
   padding: "0 8px",
   gap: 8,
-  "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+  [SMALL_OR_TOUCH]: { minHeight: 40 },
   display: "flex",
   justifyContent: "left",
   alignItems: "center",

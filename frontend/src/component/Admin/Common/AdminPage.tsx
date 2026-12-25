@@ -1,9 +1,7 @@
 import { Popover, styled } from "@mui/material";
 import type { BoxProps, Theme } from "@mui/material";
-import { hoverSurface } from "../../../fylvoTheme.ts";
+import { hoverSurface, SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 import PageContainer from "../../Pages/PageContainer.tsx";
-
-const touch = "@media (max-width: 599.95px), (pointer: coarse)";
 
 export const adminControlSx = (theme: Theme) => ({
   "& .MuiOutlinedInput-root:not(.MuiInputBase-multiline)": { minHeight: 32 },
@@ -15,7 +13,7 @@ export const adminControlSx = (theme: Theme) => ({
     outline: `1px solid ${theme.palette.primary.main}`,
     outlineOffset: -2,
   },
-  [touch]: {
+  [SMALL_OR_TOUCH]: {
     "& .MuiButton-root, & .MuiOutlinedInput-root:not(.MuiInputBase-multiline)": { minHeight: 40 },
   },
 });
@@ -53,8 +51,8 @@ const AdminPage = styled((props: BoxProps) => <PageContainer {...props} compact 
   "& .MuiTableRow-root:last-of-type > .MuiTableCell-body": { borderBottom: 0 },
   // Tighter than on the user pages, so the eleven settings tabs fit a 1536 px wide window.
   "& .MuiTabs-root .MuiTabs-flexContainer": { gap: theme.spacing(2) },
-  [touch]: {
-    ...adminControlSx(theme)[touch],
+  [SMALL_OR_TOUCH]: {
+    ...adminControlSx(theme)[SMALL_OR_TOUCH],
     "& .MuiTableRow-root": { height: 40 },
     "& .MuiTableCell-root .MuiIconButton-root": { minWidth: 40, minHeight: 40 },
     "& .MuiTableCell-paddingCheckbox .MuiCheckbox-root": { minHeight: 40 },

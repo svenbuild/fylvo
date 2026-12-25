@@ -9,6 +9,7 @@ import DavAccountRow from "./DavAccountRow.tsx";
 import { NoWrapTableCell } from "../../Common/StyledComponents.tsx";
 import CreateDAVAccountDialog from "./CreateDAVAccountDialog.tsx";
 import ConnectionInfoDialog from "./ConnectionInfoDialog.tsx";
+import { SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 
 const defaultPageSize = 50;
 
@@ -103,7 +104,7 @@ const DavAccountList = ({ creatAccountDialog, setCreateAccountDialog }: DavAccou
             tableLayout: "fixed",
             "& .MuiTableCell-root": { height: 32, py: 0.5, px: 1.5, overflow: "hidden", textOverflow: "ellipsis" },
             "& .MuiTableBody-root > tr:last-child > :is(td, th)": { borderBottom: 0 },
-            "@media (max-width: 599.95px), (pointer: coarse)": {
+            [SMALL_OR_TOUCH]: {
               "& .MuiTableCell-root": { height: 40, py: 0 },
               "& .MuiTableCell-root:last-child": {
                 position: "sticky",

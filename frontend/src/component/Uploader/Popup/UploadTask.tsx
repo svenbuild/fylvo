@@ -22,6 +22,7 @@ import { SelectType } from "../core";
 import { isCaseConflict, isConflict as isConflictError, UploaderError } from "../core/errors";
 import Base, { Status } from "../core/uploader/base";
 import TaskDetail from "./TaskDetail.js";
+import { SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 
 const Accordion = styled(MuiAccordion)(() => ({
   maxWidth: "100%",
@@ -366,7 +367,7 @@ export default function UploadTask({
                 py: 0,
                 gap: "8px",
                 "& .MuiIconButton-root": { p: "4px" },
-                "@media (max-width: 599.95px), (pointer: coarse)": {
+                [SMALL_OR_TOUCH]: {
                   minHeight: 43,
                   "& .MuiIconButton-root": { minWidth: 40, minHeight: 40 },
                 },

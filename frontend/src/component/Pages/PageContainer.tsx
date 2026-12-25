@@ -1,5 +1,5 @@
 import { BoxProps, Typography, useMediaQuery, useTheme } from "@mui/material";
-import { hoverSurface } from "../../fylvoTheme.ts";
+import { hoverSurface, SMALL_OR_TOUCH } from "../../fylvoTheme.ts";
 import { RadiusFrame } from "../Frame/RadiusFrame.tsx";
 
 export const PageEmpty = ({ children }: { children: React.ReactNode }) => (
@@ -30,7 +30,6 @@ const PageContainer = ({ compact, contentWidth = 1000, ...props }: BoxProps & { 
           "& [data-page-title]": { fontSize: 17, overflowWrap: "anywhere" },
           "& .MuiTabs-flexContainer": { gap: 3 },
           "& .MuiTab-root": {
-            textTransform: "none",
             borderBottom: "1px solid transparent",
             "&.Mui-selected": { color: "text.primary", borderColor: "text.secondary", fontWeight: 600 },
             "&:hover::after, &.Mui-selected:hover::after": { bgcolor: hoverSurface(theme) },
@@ -38,7 +37,7 @@ const PageContainer = ({ compact, contentWidth = 1000, ...props }: BoxProps & { 
           },
           "& .MuiTabs-indicator": { display: "none" },
           "& .MuiButtonBase-root.Mui-focusVisible": { outline: `1px solid ${theme.palette.primary.main}`, outlineOffset: -2 },
-          "@media (max-width: 599.95px), (pointer: coarse)": {
+          [SMALL_OR_TOUCH]: {
             "& .MuiButton-root, & .MuiIconButton-root, & .MuiTab-root, & .MuiOutlinedInput-root": {
               minHeight: 40,
             },

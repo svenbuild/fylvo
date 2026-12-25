@@ -28,7 +28,7 @@ import PeopleTeam from "../../Icons/PeopleTeam.tsx";
 import PeopleTeamOutlined from "../../Icons/PeopleTeamOutlined.tsx";
 import Video from "../../Icons/Video.tsx";
 import VideoOutlined from "../../Icons/VideoOutlined.tsx";
-import { hoverSurface, selectedSurface } from "../../../fylvoTheme.ts";
+import { hoverSurface, selectedSurface, SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 import { useFileDrag } from "../Dnd/DndWrappedFile.tsx";
 import { FileManagerIndex } from "../FileManager.tsx";
 import { FmIndexContext } from "../FmIndexContext.tsx";
@@ -46,7 +46,7 @@ export const BreadcrumbButtonBase = styled(Button, {
   "&:hover": { backgroundColor: hoverSurface(theme) },
   "&.Mui-focusVisible": { outline: `1px solid ${theme.palette.primary.main}`, outlineOffset: -1 },
   ...(isDropOver && { outline: `1px solid ${theme.palette.primary.main}`, outlineOffset: -1 }),
-  "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+  [SMALL_OR_TOUCH]: { minHeight: 40 },
 }));
 
 export interface BreadcrumbButtonProps {

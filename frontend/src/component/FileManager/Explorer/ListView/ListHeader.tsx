@@ -8,6 +8,7 @@ import SessionManager, { UserSettings } from "../../../../session";
 import { Add } from "@mui/icons-material";
 import { useTranslation } from "react-i18next";
 import { setListViewColumnSettingDialog } from "../../../../redux/globalStateSlice.ts";
+import { SMALL_OR_TOUCH } from "../../../../fylvoTheme.ts";
 
 export interface ListHeaderProps {
   columns: ListViewColumn[];
@@ -93,7 +94,7 @@ const ListHeader = ({ setColumns, commitColumnSetting, columns }: ListHeaderProp
         flexShrink: 0,
         minHeight: 30,
         "& .Mui-focusVisible": { outline: "1px solid", outlineColor: "primary.main", outlineOffset: -1 },
-        "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+        [SMALL_OR_TOUCH]: { minHeight: 40 },
         borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
       }}
     >

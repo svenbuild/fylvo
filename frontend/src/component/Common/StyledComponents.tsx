@@ -22,14 +22,19 @@ import {
   Typography,
 } from "@mui/material";
 
-import { hoverSurface, raisedHoverSurface, raisedSelectedSurface, selectedSurface } from "../../fylvoTheme.ts";
+import {
+  hoverSurface,
+  raisedHoverSurface,
+  raisedSelectedSurface,
+  selectedSurface,
+  SMALL_OR_TOUCH,
+} from "../../fylvoTheme.ts";
 
 export const DefaultButton = styled(({ variant, ...rest }: ButtonProps) => <Button variant={variant} {...rest} />)(
   ({ variant, theme }) => ({
     color: theme.palette.text.primary,
-    minHeight: 30,
     "&.Mui-focusVisible": { outline: `1px solid ${theme.palette.primary.main}`, outlineOffset: -1 },
-    "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+    [SMALL_OR_TOUCH]: { minHeight: 40 },
     "& .MuiButton-startIcon": {
       marginLeft: 0,
     },
@@ -213,7 +218,7 @@ export const NoWrapBox = styled(Box)({
 
 export const DenseSelect = styled(Select)({
   minHeight: 32,
-  "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+  [SMALL_OR_TOUCH]: { minHeight: 40 },
   "& .MuiOutlinedInput-input": {
     display: "flex",
     alignItems: "center",

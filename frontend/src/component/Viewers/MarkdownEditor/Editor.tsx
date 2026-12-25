@@ -45,6 +45,7 @@ import i18next from "i18next";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import "./editor.css";
+import { SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 
 export interface MarkdownEditorProps {
   value: string;
@@ -111,7 +112,7 @@ const MarkdownEditor = (props: MarkdownEditorProps) => {
           overflowX: "auto",
           "& [role=group]": { flexShrink: 0 },
           "& button > svg": { width: 16, height: 16 },
-          "@media (max-width: 599.95px), (pointer: coarse)": {
+          [SMALL_OR_TOUCH]: {
             paddingBlock: "2px",
             "& button": { minHeight: 40, minWidth: 40 },
           },

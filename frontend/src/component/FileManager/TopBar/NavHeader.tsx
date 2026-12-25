@@ -9,6 +9,7 @@ import { useContext } from "react";
 import { useAppSelector } from "../../../redux/hooks.ts";
 import { Filesystem } from "../../../util/uri.ts";
 import { FmIndexContext } from "../FmIndexContext.tsx";
+import { SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 
 const NavHeader = () => {
   const theme = useTheme();
@@ -22,7 +23,7 @@ const NavHeader = () => {
         px: { xs: 1.5, sm: 1 },
         gap: { xs: "4px", sm: "6px" },
         minHeight: 36,
-        "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+        [SMALL_OR_TOUCH]: { minHeight: 40 },
         alignItems: "center",
         flexShrink: 0,
         borderBottom: 1,

@@ -21,6 +21,7 @@ import ArrowShuffle from "../../../Icons/ArrowShuffle.tsx";
 import LinkOutlined from "../../../Icons/LinkOutlined.tsx";
 import People from "../../../Icons/People.tsx";
 import ShareMembers from "./ShareMembers.tsx";
+import { SMALL_OR_TOUCH } from "../../../../fylvoTheme.ts";
 
 export interface ShareSetting {
   is_private?: boolean;
@@ -89,10 +90,8 @@ const Row = styled("div")(({ theme }) => ({
   padding: "0 4px",
   "& > .MuiTypography-root": { flexGrow: 1, minWidth: 0 },
   "& > :last-child": { flexShrink: 0 },
-  "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 44 },
+  [SMALL_OR_TOUCH]: { minHeight: 44 },
   "&[aria-disabled=true] > .MuiTypography-root": { color: theme.palette.text.disabled },
-  // A disabled field must look quieter than an active one, not brighter.
-  "& .MuiOutlinedInput-root.Mui-disabled .MuiOutlinedInput-notchedOutline": { borderColor: theme.palette.divider },
 }));
 
 interface OptionRowProps {

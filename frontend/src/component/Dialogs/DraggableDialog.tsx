@@ -19,6 +19,7 @@ import { useCallback } from "react";
 import Draggable from "react-draggable";
 import { useTranslation } from "react-i18next";
 import Dismiss from "../Icons/Dismiss.tsx";
+import { SMALL_OR_TOUCH } from "../../fylvoTheme.ts";
 
 function PaperComponent(props: PaperProps) {
   return (
@@ -58,7 +59,7 @@ const CompactDialog = styled(Dialog)(({ theme }) => ({
     outline: `1px solid ${theme.palette.primary.main}`,
     outlineOffset: -1,
   },
-  "@media (max-width: 599.95px), (pointer: coarse)": {
+  [SMALL_OR_TOUCH]: {
     "& .MuiDialogContent-root .MuiInputBase-root, & .MuiDialogContent-root .MuiListItemButton-root, & .MuiDialogActions-root .MuiButton-root, & .MuiDialogTitle-root .MuiIconButton-root": {
       minHeight: 40,
     },

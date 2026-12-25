@@ -3,7 +3,7 @@ import { useContext, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks.ts";
 import { changeSortOption } from "../../../redux/thunks/filemanager.ts";
-import { raisedSelectedSurface } from "../../../fylvoTheme.ts";
+import { raisedSelectedSurface, SMALL_OR_TOUCH } from "../../../fylvoTheme.ts";
 import Checkmark from "../../Icons/Checkmark.tsx";
 
 import { FmIndexContext } from "../FmIndexContext.tsx";
@@ -110,8 +110,7 @@ const SortMethodMenu = ({ onClose, ...rest }: MenuProps) => {
           onClick={() => selectOption(option)}
           sx={{
             ...(option.selected && { "&, &:hover, &.Mui-focusVisible": { bgcolor: raisedSelectedSurface } }),
-            "&.Mui-focusVisible": { outline: "1px solid", outlineColor: "primary.main", outlineOffset: -1 },
-            "@media (max-width: 599.95px), (pointer: coarse)": { minHeight: 40 },
+            [SMALL_OR_TOUCH]: { minHeight: 40 },
           }}
         >
           {!option.selected && <ListItemText inset>{t(option.label)}</ListItemText>}

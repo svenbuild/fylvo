@@ -45,7 +45,6 @@ const StyledActionButton = styled(ActionButton)(({ theme }) => ({
 }));
 
 const StyledActionButtonGroup = styled(ActionButtonGroup)(({ theme }) => ({
-  flexShrink: 0,
   backgroundColor: theme.palette.grey[theme.palette.mode === "light" ? 50 : 900],
   "& .MuiButtonGroup-grouped": {
     minWidth: 32,
@@ -53,7 +52,6 @@ const StyledActionButtonGroup = styled(ActionButtonGroup)(({ theme }) => ({
     color: theme.palette.text.secondary,
     whiteSpace: "nowrap",
     "&:hover": {
-      borderColor: theme.palette.divider,
       backgroundColor: hoverSurface(theme),
       color: theme.palette.text.primary,
     },
