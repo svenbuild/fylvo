@@ -6,7 +6,6 @@ import (
 	"os"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/file"
 )
 
 // ChecksumsSetting switches the checksums of files on (Fylvo, see pkg/checksums).
@@ -23,21 +22,9 @@ func ensureChecksumsSetting(client *ent.Client, ctx context.Context) error {
 
 // FolderNames returns the names of the folders that files are in, from the top.
 func FolderNames(ctx context.Context, client *ent.Client, files []int) (map[int][]string, error) {
-	known := map[int]*ent.File{}
-	for ids := files; len(ids) > 0; {
-		found, err := client.File.Query().Where(file.IDIn(ids...)).Select(file.FieldName, file.FieldFileChildren).All(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list folders: %w", err)
-		}
-		ids = nil
-		for _, f := range found {
-			known[f.ID] = f
-		}
-		for _, f := range found {
-			if f.FileChildren != 0 && known[f.FileChildren] == nil {
-				ids = append(ids, f.FileChildren)
-			}
-		}
+	known, err := WithFoldersAbove(ctx, client, files)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list folders: %w", err)
 	}
 
 	res := map[int][]string{}

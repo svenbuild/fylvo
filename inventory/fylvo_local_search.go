@@ -70,22 +70,11 @@ func (f *fileClient) SearchableFilesByID(ctx context.Context, ownerID int, ids [
 // withoutTrash returns the files whose folders lead up to the one of their owner. Those of what is in
 // the trash end before.
 func (f *fileClient) withoutTrash(ctx context.Context, files []*ent.File) ([]*ent.File, error) {
-	above := map[int]*ent.File{}
-	level := files
-	for len(level) > 0 {
-		ids := lo.Uniq(lo.FilterMap(level, func(item *ent.File, _ int) (int, bool) {
-			return item.FileChildren, item.FileChildren != 0 && above[item.FileChildren] == nil
-		}))
-		if len(ids) == 0 {
-			break
-		}
-		var err error
-		if level, err = f.client.File.Query().Where(file.IDIn(ids...)).All(ctx); err != nil {
-			return nil, err
-		}
-		for _, folder := range level {
-			above[folder.ID] = folder
-		}
+	above, err := WithFoldersAbove(ctx, f.client, lo.FilterMap(files, func(item *ent.File, _ int) (int, bool) {
+		return item.FileChildren, item.FileChildren != 0
+	}))
+	if err != nil {
+		return nil, err
 	}
 
 	return lo.Filter(files, func(item *ent.File, _ int) bool {
@@ -97,6 +86,30 @@ func (f *fileClient) withoutTrash(ctx context.Context, files []*ent.File) ([]*en
 		}
 		return top != item && top.FileChildren == 0 && top.Name == RootFolderName
 	}), nil
+}
+
+// filesPerStatement is how many files WithFoldersAbove reads with one statement.
+const filesPerStatement = 1000
+
+// WithFoldersAbove returns the files with the given ids and all folders above them by id, with only their
+// name and folder. It reads them level by level.
+func WithFoldersAbove(ctx context.Context, client *ent.Client, ids []int) (map[int]*ent.File, error) {
+	known := make(map[int]*ent.File)
+	for level := lo.Uniq(ids); len(level) > 0; {
+		var parents []int
+		for _, chunk := range lo.Chunk(level, filesPerStatement) {
+			found, err := client.File.Query().Where(file.IDIn(chunk...)).Select(file.FieldName, file.FieldFileChildren).All(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range found {
+				known[item.ID] = item
+				parents = append(parents, item.FileChildren)
+			}
+		}
+		level = lo.Filter(lo.Uniq(parents), func(id int, _ int) bool { return id != 0 && known[id] == nil })
+	}
+	return known, nil
 }
 
 func (f *fileClient) searchable(ctx context.Context, files []*ent.File) ([]SearchableFile, error) {
