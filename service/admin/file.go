@@ -190,6 +190,7 @@ func (s *UpsertFileService) Update(c *gin.Context) (*GetFileResponse, error) {
 	}
 
 	manager.TouchLocalSearch(newFile.ID)
+	dbfs.ThumbsMissing.Store(true) // Fylvo: perhaps another name, or the mark for no thumbnail is gone
 	if old.Name != newFile.Name {
 		e := adminFileEntry(c, activity.FileRename, newFile)
 		e.Content.OldName = old.Name
@@ -427,6 +428,7 @@ func (s *BatchEntityService) Delete(c *gin.Context) error {
 	defer m.Recycle()
 
 	err := m.RecycleEntities(c.Request.Context(), s.Force, s.IDs...)
+	dbfs.ThumbsMissing.Store(true) // Fylvo: also after an error, some may be deleted
 	if err != nil {
 		return serializer.NewError(serializer.CodeDBError, "Failed to recycle entities", err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/application/constants"
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
@@ -291,6 +292,8 @@ func (s *SetSettingService) SetSetting(c *gin.Context) (map[string]string, error
 	if err := kv.Delete(setting.KvSettingPrefix, lo.Keys(s.Settings)...); err != nil {
 		return nil, serializer.NewError(serializer.CodeInternalSetting, "Failed to clear cache", err)
 	}
+
+	dbfs.ThumbsMissing.Store(true) // Fylvo: more files may get a thumbnail now
 
 	// Execute post preprocessors
 	for _, postprocessor := range reloadSteps(s.Settings) {

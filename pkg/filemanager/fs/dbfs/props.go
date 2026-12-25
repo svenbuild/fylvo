@@ -139,6 +139,9 @@ func (f *DBFS) PatchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.Me
 	if err := inventory.Commit(tx); err != nil {
 		return serializer.NewError(serializer.CodeDBError, "Failed to commit metadata change", err)
 	}
+	if lo.Contains(deleted, ThumbDisabledKey) {
+		ThumbsMissing.Store(true) // Fylvo: "Reset thumbnails"
+	}
 
 	return ae.Aggregate()
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"strings"
+	"sync/atomic"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth/requestinfo"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/eventhub"
@@ -12,7 +13,15 @@ import (
 	"github.com/samber/lo"
 )
 
+// ThumbsMissing is set when files may be without a thumbnail that can have one: new files and
+// copies, another current version, another file extension (Fylvo, see manager/fylvo_thumb_pregen.go).
+// Set here because every such write is reported here, once it is stored. Not reported here, so set
+// where they are stored: a removed mark ThumbDisabledKey (PatchMetadata), and in service/admin saved
+// settings, an edited file and deleted entities.
+var ThumbsMissing atomic.Bool
+
 func (f *DBFS) emitFileCreated(ctx context.Context, file *File) {
+	ThumbsMissing.Store(true)
 	subscribers := f.getEligibleSubscriber(ctx, file, true)
 	for _, subscriber := range subscribers {
 		subscriber.Publish(eventhub.Event{
@@ -24,6 +33,7 @@ func (f *DBFS) emitFileCreated(ctx context.Context, file *File) {
 }
 
 func (f *DBFS) emitFileModified(ctx context.Context, file *File) {
+	ThumbsMissing.Store(true)
 	subscribers := f.getEligibleSubscriber(ctx, file, true)
 	for _, subscriber := range subscribers {
 		subscriber.Publish(eventhub.Event{
@@ -35,6 +45,9 @@ func (f *DBFS) emitFileModified(ctx context.Context, file *File) {
 }
 
 func (f *DBFS) emitFileRenamed(ctx context.Context, file *File, newName string) {
+	if !strings.EqualFold(path.Ext(file.Name()), path.Ext(newName)) {
+		ThumbsMissing.Store(true)
+	}
 	subscribers := f.getEligibleSubscriber(ctx, file, true)
 	for _, subscriber := range subscribers {
 		from := subscriber.relativePath(file)

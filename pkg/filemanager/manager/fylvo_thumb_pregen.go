@@ -24,15 +24,17 @@ import (
 // so at most one of its tasks is queued or running. After each thumbnail it pauses as long as
 // making it took.
 //
-// A full pass walks all files without a thumbnail, newest first; it runs shortly after the start
-// and then every hour, and so also catches files that got a new version. In between, a wake-up
-// after an upload only looks at files newer than any it has seen. Nothing is kept between
+// A full pass walks all files without a thumbnail, newest first; it runs shortly after the start,
+// and so also catches files that got a new version. After that it runs every hour if something
+// changed (dbfs.ThumbsMissing), otherwise once a day: it reads much of the database. In between, a
+// wake-up after an upload only looks at files newer than any it has seen. Nothing is kept between
 // restarts except what is in the database.
 
 const (
 	thumbPregenBatch      = 100
 	thumbPregenFirstDelay = time.Minute
 	thumbPregenFullEvery  = time.Hour
+	thumbPregenIdleEvery  = 24 * time.Hour
 	thumbPregenMinPause   = 200 * time.Millisecond
 	// thumbPregenItemTimeout ends the wait for one thumbnail (the queue's own limit is shorter).
 	thumbPregenItemTimeout = 15 * time.Minute
@@ -73,6 +75,8 @@ type thumbPregen struct {
 	skip map[[2]int]struct{}
 	// top is the highest file id seen; a wake-up looks only above it. -1: no pass yet.
 	top int
+	// nextFull is when a full pass is considered next, lastFull when one ran last.
+	nextFull, lastFull time.Time
 	// Per batch.
 	owners map[int]*ent.User
 	// Per walk, for the log.
@@ -80,36 +84,54 @@ type thumbPregen struct {
 }
 
 func (p *thumbPregen) run(ctx context.Context) {
-	nextFull := time.Now().Add(thumbPregenFirstDelay)
+	p.nextFull = time.Now().Add(thumbPregenFirstDelay)
 	for {
-		full := !time.Now().Before(nextFull)
-		if full {
-			nextFull = time.Now().Add(thumbPregenFullEvery)
-		}
-		if p.dep.SettingProvider().ThumbPregenEnabled(ctx) && (full || p.top >= 0) {
-			after := p.top
-			if full {
-				after = 0
-			}
-			p.made, p.failed, p.lastLogged = 0, 0, 0
-			completed := p.walk(ctx, after)
-			if completed && full && p.top < 0 {
-				// Nothing to do: from now on a wake-up looks at files newer than all there are.
-				if top, err := p.dep.FileClient().MaxFileID(ctx); err == nil {
-					p.top = top
-				}
-			}
-			if completed && (p.made > 0 || p.failed > 0) {
-				p.l.Info("Done: %d thumbnails made, %d failed.", p.made, p.failed)
-			}
-		}
+		p.step(ctx, time.Now())
 
 		select {
 		case <-ctx.Done():
 			return
 		case <-thumbPregenWake:
-		case <-time.After(time.Until(nextFull)):
+		case <-time.After(time.Until(p.nextFull)):
 		}
+	}
+}
+
+// step does what is due at the time now.
+func (p *thumbPregen) step(ctx context.Context, now time.Time) {
+	full := !now.Before(p.nextFull)
+	if full {
+		p.nextFull = now.Add(thumbPregenFullEvery)
+		full = dbfs.ThumbsMissing.Load() || now.Sub(p.lastFull) >= thumbPregenIdleEvery
+		if !full {
+			// Nobody woke it for newer files. Looking for them can cost as much as a full pass.
+			return
+		}
+	}
+	if !p.dep.SettingProvider().ThumbPregenEnabled(ctx) || (!full && p.top < 0) {
+		return
+	}
+
+	after := p.top
+	if full {
+		after = 0
+		p.lastFull = now
+		// Before the pass: a change during it may be behind it already.
+		dbfs.ThumbsMissing.Store(false)
+	}
+	p.made, p.failed, p.lastLogged = 0, 0, 0
+	if !p.walk(ctx, after) {
+		dbfs.ThumbsMissing.Store(true)
+		return
+	}
+	if full && p.top < 0 {
+		// Nothing to do: from now on a wake-up looks at files newer than all there are.
+		if top, err := p.dep.FileClient().MaxFileID(ctx); err == nil {
+			p.top = top
+		}
+	}
+	if p.made > 0 || p.failed > 0 {
+		p.l.Info("Done: %d thumbnails made, %d failed.", p.made, p.failed)
 	}
 }
 
