@@ -6,6 +6,7 @@ import (
 	rawsql "database/sql"
 	"database/sql/driver"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,14 +90,19 @@ func InitializeDBClient(l logging.Logger,
 	return client, nil
 }
 
-// NewRawEntClient returns a new ent.Client without additional configurations.
 // postgresSource is the address of a Postgres database. Fylvo: with the SSLMode of the config, without one
-// the connection is not encrypted, as before.
+// the connection is not encrypted, as before. The driver does not know "allow" and "prefer", which also work
+// without encryption.
 func postgresSource(db *conf.Database) string {
+	mode := cmp.Or(db.SSLMode, "disable")
+	if strings.HasPrefix(mode, "allow") || strings.HasPrefix(mode, "prefer") {
+		mode = "disable"
+	}
 	return fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%d sslmode=%s",
-		db.Host, db.User, db.Password, db.Name, db.Port, cmp.Or(db.SSLMode, "disable"))
+		db.Host, db.User, db.Password, db.Name, db.Port, mode)
 }
 
+// NewRawEntClient returns a new ent.Client without additional configurations.
 func NewRawEntClient(l logging.Logger, config conf.ConfigProvider) (*ent.Client, error) {
 	l.Info("Initializing database connection...")
 	dbConfig := config.Database()

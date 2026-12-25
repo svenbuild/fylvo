@@ -12,4 +12,9 @@ func TestPostgresUsesTheSSLModeOfTheConfig(t *testing.T) {
 	require.Equal(t, "host=db user=u password=p dbname=n port=5432 sslmode=disable", postgresSource(db))
 	db.SSLMode = "verify-full sslrootcert=/ca.pem"
 	require.Equal(t, "host=db user=u password=p dbname=n port=5432 sslmode=verify-full sslrootcert=/ca.pem", postgresSource(db))
+	// The driver refuses these two, and the server would not start.
+	for _, mode := range []string{"allow", "prefer"} {
+		db.SSLMode = mode
+		require.Equal(t, "host=db user=u password=p dbname=n port=5432 sslmode=disable", postgresSource(db))
+	}
 }
