@@ -112,7 +112,8 @@ jobs:
           folder="$(mktemp -d)"
           cp release/fylvo-linux-amd64 "$folder/fylvo"
           (cd "$folder" && exec ./fylvo) > server.log 2>&1 &
-          page="$(curl -fsS --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:5212/)" || { cat server.log; exit 1; }
+          # While it starts, only a browser gets an answer (503, asked again); others are cut off.
+          page="$(curl -fsS --retry 30 --retry-delay 1 --retry-connrefused -H 'Accept: text/html' http://127.0.0.1:5212/)" || { cat server.log; exit 1; }
           script="$(grep -oE '/assets/index-[^"]+\.js' <<< "$page" | head -n 1)"
           # For a file it does not have, the server sends the page.
           [ -n "$script" ] && curl -fsS -o /dev/null -w '%{content_type}' "http://127.0.0.1:5212$script" | grep javascript ||
