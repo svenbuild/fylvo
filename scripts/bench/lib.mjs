@@ -95,7 +95,6 @@ async function startServer(program, dir) {
   return {
     startMs: performance.now() - start,
     stop: () => (child.kill(), exit),
-    child,
   };
 }
 

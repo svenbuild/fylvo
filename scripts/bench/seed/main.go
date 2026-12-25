@@ -36,7 +36,6 @@ const (
 var start = time.Date(2019, 1, 1, 8, 0, 0, 0, time.UTC)
 
 type seeder struct {
-	tx                                 *sql.Tx
 	random                             *rand.Rand
 	owner, policy                      int
 	nextFile, nextEntity               int
@@ -76,7 +75,7 @@ func seed(dbFile, data string, files, trash int) error {
 	if err != nil {
 		return err
 	}
-	s := &seeder{tx: tx, random: rand.New(rand.NewSource(1))}
+	s := &seeder{random: rand.New(rand.NewSource(1))}
 	count := func(query string, args ...any) (n int) {
 		if err := tx.QueryRow(query, args...).Scan(&n); err != nil {
 			log.Fatalf("%s: %s", query, err)
@@ -94,10 +93,10 @@ func seed(dbFile, data string, files, trash int) error {
 	s.activity = must(tx.Prepare("INSERT INTO activities (created_at, type, user_id, owner_id, file_id, parent_id, content) VALUES (?, ?, ?, ?, ?, ?, '{}')"))
 
 	var root any
-	if n := count("SELECT COUNT(*) FROM files WHERE file_children IS NULL AND name = '' AND owner_id = ?", s.owner); n == 0 {
+	if n := count("SELECT COALESCE(MIN(id), 0) FROM files WHERE file_children IS NULL AND name = '' AND owner_id = ?", s.owner); n == 0 {
 		root = s.folder(nil, inventory.RootFolderName)
 	} else {
-		root = count("SELECT id FROM files WHERE file_children IS NULL AND name = '' AND owner_id = ?", s.owner)
+		root = n
 	}
 
 	// 30 % photos in a folder per month and 10 % in one folder, 20 % in one large folder, 40 % documents in a deep tree.

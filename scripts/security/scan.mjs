@@ -98,7 +98,7 @@ export function parseGradle(text) {
   return [...found];
 }
 
-export async function askOsv(packages) {
+async function askOsv(packages) {
   const get = async (address, body) => {
     const res = await fetch(
       "https://api.osv.dev/v1/" + address,

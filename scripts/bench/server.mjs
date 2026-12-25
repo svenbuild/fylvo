@@ -31,55 +31,30 @@ const timed = async (s, versions, remove) => {
 };
 const firstOf = async (folder, n) => (await list(uri(folder), { page_size: n })).files.map((f) => f.path);
 
+// Lists the last page. Its token is looked up before and kept in the state under key.
+const lastPage = (label, order_by, key) => {
+  const large = (more) => list(uri("Large"), { order_by, order_direction: "asc", ...more });
+  return [
+    label,
+    5,
+    (i, s) => large({ next_page_token: s[key] }),
+    async (i, s) => {
+      for (let next = ""; !s[key]; ) {
+        const res = await large({ page_size: 1900, ...(next && { next_page_token: next }) });
+        if (!res.pagination.next_token) s[key] = next;
+        next = res.pagination.next_token;
+      }
+    },
+  ];
+};
+
 // [name, how often per round, action(i, state), before(i, state)]: only the action is timed.
 const steps = [
   ["list 20 000 entries by name", 5, () => list(uri("Large"), { order_by: "name", order_direction: "asc" })],
   ["list 20 000 entries by date", 5, () => list(uri("Large"), { order_by: "updated_at", order_direction: "desc" })],
   ["list 20 000 entries by size", 5, () => list(uri("Large"), { order_by: "size", order_direction: "desc" })],
-  [
-    "last page of 20 000 entries by name",
-    5,
-    (i, s) =>
-      list(uri("Large"), {
-        order_by: "name",
-        order_direction: "asc",
-        next_page_token: s.last,
-      }),
-    async (i, s) => {
-      for (let next = ""; !s.last; ) {
-        const res = await list(uri("Large"), {
-          order_by: "name",
-          order_direction: "asc",
-          page_size: 1900,
-          ...(next && { next_page_token: next }),
-        });
-        if (!res.pagination.next_token) s.last = next;
-        next = res.pagination.next_token;
-      }
-    },
-  ],
-  [
-    "last page of 20 000 entries by date",
-    5,
-    (i, s) =>
-      list(uri("Large"), {
-        order_by: "created_at",
-        order_direction: "asc",
-        next_page_token: s.lastDate,
-      }),
-    async (i, s) => {
-      for (let next = ""; !s.lastDate; ) {
-        const res = await list(uri("Large"), {
-          order_by: "created_at",
-          order_direction: "asc",
-          page_size: 1900,
-          ...(next && { next_page_token: next }),
-        });
-        if (!res.pagination.next_token) s.lastDate = next;
-        next = res.pagination.next_token;
-      }
-    },
-  ],
+  lastPage("last page of 20 000 entries by name", "name", "last"),
+  lastPage("last page of 20 000 entries by date", "created_at", "lastDate"),
   ["list a folder of photos", 5, () => list(uri("Photos/2021-05"), { order_by: "name", order_direction: "asc" })],
   ["list the trash", 5, () => list("cloudreve://trash")],
   ["search a name, 100 results", 3, () => list(uri() + "?name=" + encodeURIComponent("Invoice"))],
