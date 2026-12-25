@@ -260,20 +260,17 @@ func (m *MeilisearchIndexer) CopyByFileID(ctx context.Context, srcFileID, dstFil
 		}
 	}
 
-	if len(allDocs) == 0 {
-		return fmt.Errorf("no source documents found for file %d", srcFileID)
-	}
-
-	for i := range allDocs {
-		if allDocs[i].EntityID != dstEntityID {
-			m.l.Warning("Entity id mismatch for file %d, original: %d, destination: %d", srcFileID, allDocs[i].EntityID, dstEntityID)
-			continue
+	// Fylvo: text of another version is not of the copy. Without any the caller indexes the file itself.
+	allDocs = slices.DeleteFunc(allDocs, func(doc searcher.SearchDocument) bool {
+		if doc.EntityID != dstEntityID {
+			m.l.Warning("Entity id mismatch for file %d, original: %d, destination: %d", srcFileID, doc.EntityID, dstEntityID)
 		}
-
+		return doc.EntityID != dstEntityID
+	})
+	for i := range allDocs {
 		allDocs[i].ID = fmt.Sprintf("%d_%d", dstFileID, allDocs[i].ChunkIdx)
 		allDocs[i].FileID = dstFileID
 		allDocs[i].OwnerID = dstOwnerID
-		allDocs[i].EntityID = dstEntityID
 	}
 
 	if len(allDocs) == 0 {
