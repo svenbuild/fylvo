@@ -106,7 +106,11 @@
   },
   "codeBlock": {
     "language": "Codeblock-Sprache",
-    "selectLanguage": "Codeblock-Sprache auswählen"
+    "selectLanguage": "Codeblock-Sprache auswählen",
+    "inlineLanguage": "Sprache"
+  },
+  "codeblock": {
+    "delete": "Codeblock löschen"
   },
   "contentArea": {
     "editableMarkdown": "bearbeitbares Markdown"

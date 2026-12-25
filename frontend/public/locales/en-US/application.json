@@ -464,6 +464,7 @@
     "ftsNotIndexed": "Not indexed"
   },
   "modals": {
+    "anonymous": "Anonymous visitors",
     "connectedCopyStarted": "The copy runs in the background. Its progress and report are in the background tasks.",
     "shareWithPeople": "Share folder with people",
     "shareModeLink": "Link",
@@ -878,6 +879,7 @@
     "revokeOAuthGrantConfirm": "Are you sure you want to revoke this app's authorization? Once revoked, this app will no longer be able to access your account.",
     "nickNameDes": "This is your public display name. It can be your real name or a pseudonym.",
     "cropAvatar": "Crop avatar",
+    "finance": "Finance",
     "preference": "Preference",
     "accountCreatedAt": "Created at <0></0>",
     "deviceNothing": "WebDAV is not supported in your user group.",

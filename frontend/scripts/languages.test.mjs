@@ -1,7 +1,7 @@
 // A browser or an account that still has a language Fylvo no longer has gets English.
 // Run by scripts/test.sh, needs the packages of the web app.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
@@ -60,4 +60,42 @@ test("German stays German, also of another country", () => {
     assert.equal(detected(language), "de-DE");
     assert.deepEqual(preloaded(language), ["de-DE", "en-US"]);
   }
+});
+
+test("every text the code asks for is there, in both languages", () => {
+  const folder = new URL("../", import.meta.url).pathname;
+  // Asked for by code that never runs, so nobody sees them.
+  const unseen = ["setting.relocatedEntities", "file.selectUser", "task.allTaskTypes", "task.allTaskStatuses"];
+  // Built from parts, or asked for by a package.
+  const wanted = new Map([
+    ["dashboard:task.connected_copy", "TaskTypeSelector.tsx"],
+    ["application:setting.finance", "PhaseConsent.tsx"],
+    ["markdown_editor:codeblock.delete", "@mdxeditor/editor"],
+    ["markdown_editor:codeBlock.inlineLanguage", "@mdxeditor/editor"],
+  ]);
+  for (const file of readdirSync(folder + "src", { recursive: true }).filter((f) => /\.tsx?$/.test(f))) {
+    const code = readFileSync(folder + "src/" + file, "utf8");
+    const prefix = code.match(/keyPrefix: "(\w+)"/)?.[1];
+    for (const [, key] of code.matchAll(/(?:\bt\(\s*|i18nKey=\{?)["'`]((?:\w+:)?\w[\w.-]*\w)["'`]/g)) {
+      wanted.set(prefix && !key.includes(":") ? `${prefix}.${key}` : key, file);
+    }
+  }
+  const missing = [];
+  for (const language of ["en-US", "de-DE"]) {
+    const texts = {};
+    for (const file of readdirSync(`${folder}public/locales/${language}`)) {
+      texts[file.replace(".json", "")] = JSON.parse(
+        readFileSync(`${folder}public/locales/${language}/${file}`, "utf8"),
+      );
+    }
+    const has = (name, key) =>
+      ["", "_other"].some((form) => (key + form).split(".").reduce((o, part) => o?.[part], texts[name]) !== undefined);
+    for (const [full, file] of wanted) {
+      const [key, name] = full.split(":").reverse();
+      if (!unseen.includes(key) && !(name ? [name] : Object.keys(texts)).some((n) => has(n, key))) {
+        missing.push(`${language} ${full} (${file})`);
+      }
+    }
+  }
+  assert.deepEqual(missing, []);
 });
