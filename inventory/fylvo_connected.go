@@ -250,14 +250,8 @@ func ensureConnectedStorages(l logging.Logger, client *ent.Client, ctx context.C
 	// The settings of the providers start empty. They exist as rows so they can be updated.
 	for _, provider := range ConnectedProviders {
 		for _, name := range []string{ConnectedClientIDSetting(provider), ConnectedClientSecretSetting(provider)} {
-			n, err := client.Setting.Query().Where(setting.Name(name)).Count(schema.SkipSoftDelete(ctx))
-			if err != nil {
-				return fmt.Errorf("failed to query setting %q: %w", name, err)
-			}
-			if n == 0 {
-				if err := client.Setting.Create().SetName(name).SetValue("").Exec(ctx); err != nil {
-					return fmt.Errorf("failed to add setting %q: %w", name, err)
-				}
+			if err := ensureSetting(client, ctx, name, ""); err != nil {
+				return err
 			}
 		}
 	}
@@ -290,5 +284,5 @@ func ensureConnectedStorages(l logging.Logger, client *ent.Client, ctx context.C
 		l.Info("Group %q may use connected storages.", g.Name)
 	}
 
-	return client.Setting.Create().SetName(connectedGroupsSetting).SetValue("1").Exec(ctx)
+	return ensureSetting(client, ctx, connectedGroupsSetting, "1")
 }

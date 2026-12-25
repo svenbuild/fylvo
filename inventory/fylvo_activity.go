@@ -209,7 +209,8 @@ func ensureActivityLog(l logging.Logger, client *ent.Client, ctx context.Context
 		return fmt.Errorf("failed to create activity table: %w", err)
 	}
 
-	// A soft-deleted row still takes the name (unique index): it counts as present.
+	// A soft-deleted row still takes the name (unique index): it counts as present. So does one that
+	// another instance with the same database added just now.
 	n, err := client.Setting.Query().Where(setting.Name(ActivityRetentionSetting)).Count(schema.SkipSoftDelete(ctx))
 	if err != nil {
 		return fmt.Errorf("failed to query activity retention setting: %w", err)
@@ -219,7 +220,7 @@ func ensureActivityLog(l logging.Logger, client *ent.Client, ctx context.Context
 		if err := client.Setting.Create().
 			SetName(ActivityRetentionSetting).
 			SetValue(ActivityRetentionDefault).
-			Exec(ctx); err != nil {
+			Exec(ctx); err != nil && !ent.IsConstraintError(err) {
 			return fmt.Errorf("failed to add activity retention setting: %w", err)
 		}
 	}
