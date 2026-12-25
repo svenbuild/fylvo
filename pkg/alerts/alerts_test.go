@@ -263,6 +263,13 @@ func TestRefusedMailsAreSentLater(t *testing.T) {
 	}
 }
 
+func (b *book) isOpen(kind Kind) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e := b.entries[kind]
+	return e != nil && e.Open
+}
+
 func TestARestartSolvesNoDatabaseError(t *testing.T) {
 	w, _, _ := newTestWatcher(t)
 	ctx, now := context.Background(), time.Now()
@@ -301,7 +308,7 @@ func TestSwitchedOffTheAlertEndsWithOneWrite(t *testing.T) {
 }
 
 func TestMails(t *testing.T) {
-	for _, kind := range []Kind{Disk, Queue, Database, Mail} {
+	for _, kind := range []Kind{Disk, Queue, Database} {
 		for _, german := range []bool{true, false} {
 			title, body := mailFor(kind, german, "A & B", "https://cloud.fylvo.test/?a=1&b=2")
 			require.True(t, strings.HasPrefix(title, "A & B: ") && len(title) > 12, title)

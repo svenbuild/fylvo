@@ -159,13 +159,6 @@ func (b *book) open() []Alert {
 	return res
 }
 
-func (b *book) isOpen(kind Kind) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	e := b.entries[kind]
-	return e != nil && e.Open
-}
-
 // diskState says when the disk is nearly full: less than 5 percent and less than 20 GB are free.
 // It is fine again only with half as much more, so that it does not go back and forth.
 func diskState(free, total uint64) State {

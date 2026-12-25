@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
@@ -128,7 +129,7 @@ func Record(ctx context.Context, e Entry) {
 		r.userAgent = strings.Clone(truncate(info.UserAgent, 256))
 	}
 
-	inventory.AfterCommit(ctx, func() { current().push(r) })
+	inventory.AfterCommit(ctx, func() { current.Load().push(r) })
 }
 
 func truncate(s string, max int) string {
@@ -136,7 +137,7 @@ func truncate(s string, max int) string {
 		return s
 	}
 	// Do not cut a UTF-8 sequence in half.
-	for max > 0 && s[max]&0xC0 == 0x80 {
+	for max > 0 && !utf8.RuneStart(s[max]) {
 		max--
 	}
 	return s[:max]
@@ -168,16 +169,7 @@ type Recorder struct {
 	dropped atomic.Int64
 }
 
-var (
-	defaultMu       sync.RWMutex
-	defaultRecorder *Recorder
-)
-
-func current() *Recorder {
-	defaultMu.RLock()
-	defer defaultMu.RUnlock()
-	return defaultRecorder
-}
+var current atomic.Pointer[Recorder]
 
 // Start starts the writer and makes it the one Record uses. It replaces an earlier one, which
 // is closed first.
@@ -191,11 +183,7 @@ func Start(client inventory.ActivityClient, l logging.Logger) *Recorder {
 	}
 	go r.run()
 
-	defaultMu.Lock()
-	old := defaultRecorder
-	defaultRecorder = r
-	defaultMu.Unlock()
-	old.Close()
+	current.Swap(r).Close()
 	return r
 }
 

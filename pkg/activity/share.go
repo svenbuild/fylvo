@@ -18,9 +18,9 @@ const (
 func RecordShare(ctx context.Context, typ Type, actor int, share *ent.Share, file *ent.File) {
 	e := Entry{Type: typ, UserID: actor, ShareID: share.ID}
 	switch {
-	case share.Props != nil && share.Props.MemberOnly:
+	case share.Props.IsMemberOnly():
 		e.Content.Target = ShareKindMembers
-	case share.Props != nil && share.Props.AllowUpload:
+	case share.Props.AllowsUpload():
 		e.Content.Target = ShareKindUpload
 	default:
 		e.Content.Target = ShareKindLink

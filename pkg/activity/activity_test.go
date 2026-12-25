@@ -38,9 +38,8 @@ func TestRecordWritesWithAddressAndAfterCommit(t *testing.T) {
 		&requestinfo.RequestInfo{IP: "192.0.2.9", UserAgent: "Mozilla/5.0"})
 
 	// Inside a transaction: only once it is committed.
-	fc, tx, txCtx, err := inventory.WithTx(ctx, inventory.NewActivityClient(client))
+	_, tx, txCtx, err := inventory.WithTx(ctx, inventory.NewActivityClient(client))
 	require.NoError(t, err)
-	_ = fc
 	Record(txCtx, Entry{Type: FileUpload, UserID: 7, FileID: 3})
 	r.Flush()
 	require.Zero(t, count(t, client))

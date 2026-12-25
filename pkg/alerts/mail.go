@@ -21,10 +21,8 @@ var mailTexts = map[Kind]struct{ en, de mailText }{
 		mailText{"A stored file is damaged", "The content of a file changed, but not its size and date. The log of the server names it. Nothing was changed: please check the disk and take the file from a backup."},
 		mailText{"Eine gespeicherte Datei ist beschädigt", "Der Inhalt einer Datei hat sich geändert, ihre Grösse und ihr Datum aber nicht. Das Protokoll des Servers nennt sie. Es wurde nichts verändert: Bitte prüfe die Festplatte und hole die Datei aus einer Sicherung."},
 	},
-	Mail: {
-		mailText{"E-mails cannot be sent", ""},
-		mailText{"E-Mails können nicht verschickt werden", ""},
-	},
+	// Only for the log.
+	Mail: {en: mailText{title: "E-mails cannot be sent"}},
 }
 
 func mailFor(kind Kind, german bool, site, url string) (title, body string) {
