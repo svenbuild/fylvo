@@ -9,5 +9,7 @@ node --test frontend/scripts/file-state.test.mjs
 node --test frontend/scripts/encrypt.test.mjs
 node --test frontend/scripts/drop.test.mjs
 node --test frontend/scripts/drawio.test.mjs
+# The windows of the desktop app.
+node --experimental-strip-types --test desktop/ui/scripts/utils.test.mjs
 # Every language has every text.
 python3 scripts/check_languages.py
