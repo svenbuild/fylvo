@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import io.github.svenbuild.fylvo.android.R
+import io.github.svenbuild.fylvo.android.data.LinkOptions
 
 /** Fylvo 1.6: a share link waits for its password; [wrong] after a password that did not fit. */
 data class LinkPasswordAsk(val id: String, val name: String, val wrong: Boolean)
@@ -32,7 +33,7 @@ fun LinkPasswordDialog(ask: LinkPasswordAsk, busy: Boolean, onOpen: (String) -> 
                 Text(stringResource(if (ask.wrong) R.string.link_password_wrong else R.string.link_password_needed))
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { v -> text = v.filter { it.isLetterOrDigit() && it.code < 128 }.take(32) },
+                    onValueChange = { v -> text = LinkOptions.passwordInput(v) },
                     label = { Text(stringResource(R.string.password)) },
                     singleLine = true,
                     isError = ask.wrong,

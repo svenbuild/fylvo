@@ -77,9 +77,8 @@ fun placeLabel(place: Place): String = when (place) {
  */
 @Composable
 fun PlaceIcon(place: Place, modifier: Modifier = Modifier, active: Boolean = false, tint: Color = androidx.compose.material3.LocalContentColor.current) {
-    val logo = (place as? Place.Storage)?.let { ProviderLogos.of(Connected.providerOf(it.id)) }
-    if (logo != null) Icon(logo, contentDescription = null, modifier = modifier, tint = Color.Unspecified)
-    else placeIcons(place).let { (outline, filled) -> Icon(if (active) filled else outline, contentDescription = null, modifier = modifier, tint = tint) }
+    val icon = placeIcons(place).let { (outline, filled) -> if (active) filled else outline }
+    StorageIcon((place as? Place.Storage)?.let { Connected.providerOf(it.id) }, icon, modifier, tint)
 }
 
 /** Fylvo: outline and filled icon of a place (filled when it is the active tab). */

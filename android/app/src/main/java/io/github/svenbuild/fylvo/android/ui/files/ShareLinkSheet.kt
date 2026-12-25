@@ -203,8 +203,7 @@ fun ShareLinkSheet(
                     if (usePassword) {
                         OutlinedTextField(
                             value = options.password,
-                            // Only letters and digits, at most 32 (the server's rule).
-                            onValueChange = { v -> options = options.copy(password = v.filter { it.isLetterOrDigit() && it.code < 128 }.take(32)) },
+                            onValueChange = { v -> options = options.copy(password = LinkOptions.passwordInput(v)) },
                             label = { Text(stringResource(R.string.password)) },
                             supportingText = { Text(stringResource(R.string.share_password_rule)) },
                             singleLine = true,

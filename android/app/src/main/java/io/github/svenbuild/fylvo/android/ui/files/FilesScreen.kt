@@ -245,6 +245,10 @@ fun FilesScreen(
     var linkBusy by remember { mutableStateOf(false) }
 
 
+    /** Fylvo: [file] is an archive whose contents the app can show. */
+    fun viewableArchive(file: FileObject): Boolean =
+        !file.isFolder && io.github.svenbuild.fylvo.android.data.ArchiveRepository.viewable(file.name) && Permissions.canArchiveFrom(listOf(file), groupArchive)
+
     /**
      * Fylvo 1.6: the further actions of one file, the same in its sheet and in the selection menu
      * (design/android-parity-plan.md). Each one follows its own rule (util/Permissions).
@@ -259,9 +263,7 @@ fun FilesScreen(
             SelectionAction.SHARE_PEOPLE.takeIf { file.isFolder && Permissions.canShare(file, groupShare) },
             // Not while an offline working copy is open (its base would go stale unnoticed).
             SelectionAction.VERSIONS.takeIf { Permissions.canManageVersions(file) && state.editOf(file) == null },
-            SelectionAction.VIEW_ARCHIVE.takeIf {
-                !file.isFolder && io.github.svenbuild.fylvo.android.data.ArchiveRepository.viewable(file.name) && Permissions.canArchiveFrom(listOf(file), groupArchive)
-            },
+            SelectionAction.VIEW_ARCHIVE.takeIf { viewableArchive(file) },
             SelectionAction.EXTRACT.takeIf {
                 !file.isFolder && io.github.svenbuild.fylvo.android.data.ArchiveRepository.extractable(file.name) && Permissions.canArchiveFrom(listOf(file), groupArchive)
             },
@@ -490,9 +492,7 @@ fun FilesScreen(
             return
         }
         // Fylvo 1.6.5: a zip or 7z opens its contents (asks for a password when encrypted).
-        if (!file.isFolder && io.github.svenbuild.fylvo.android.data.ArchiveRepository.viewable(file.name) &&
-            Permissions.canArchiveFrom(listOf(file), groupArchive)
-        ) {
+        if (viewableArchive(file)) {
             archiveView = file
             return
         }
@@ -1733,6 +1733,9 @@ fun FilesScreen(
         .filter { it.isFolder && io.github.svenbuild.fylvo.android.data.prefs.FylvoActions.openAllowed(it.path) }
         .map { ShareTarget(it.path, it.id, io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs.folderColor(it)) }
 
+    /** Fylvo: the favourite folders that are not among the recent targets. */
+    fun otherFavorites(): List<ShareTarget> = favoriteTargets().filter { f -> recentTargets.none { it.uri == f.uri } }
+
     var lastPick by remember { mutableStateOf(movePick) }
     if (movePick != null) lastPick = movePick
     AnimatedVisibility(
@@ -1754,7 +1757,7 @@ fun FilesScreen(
             canCreateIn = { viewModel.pickerAllowsMoveInto(it) },
             // Only between own folders: a move stays in its share or storage.
             recent = if (paths.all { hasOwnTrash(it) }) recentTargets else emptyList(),
-            favorites = if (paths.all { hasOwnTrash(it) }) favoriteTargets().filter { f -> recentTargets.none { it.uri == f.uri } } else emptyList(),
+            favorites = if (paths.all { hasOwnTrash(it) }) otherFavorites() else emptyList(),
             folderId = viewModel::pickerFolderId,
             onPick = { dst ->
                 movePick = null
@@ -1919,7 +1922,7 @@ fun FilesScreen(
     if (accountOpen) {
         AccountScreen(
             viewModel = viewModel,
-            targets = recentTargets to favoriteTargets().filter { f -> recentTargets.none { it.uri == f.uri } },
+            targets = recentTargets to otherFavorites(),
             offlineCount = state.offlineRoots.size,
             onOpenOffline = { offlineOpen = true },
             onOpenShares = { page = PAGE_SHARES },

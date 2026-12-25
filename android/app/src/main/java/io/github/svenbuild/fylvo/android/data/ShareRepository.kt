@@ -57,6 +57,9 @@ data class LinkOptions(
         /** Only letters and digits, at most 32 (the server's rule). */
         fun passwordValid(password: String): Boolean = password.length in 1..32 && password.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
 
+        /** What a password field keeps of [typed], by the same rule. */
+        fun passwordInput(typed: String): String = typed.filter { it.isLetterOrDigit() && it.code < 128 }.take(32)
+
         /** The settings of an existing link at [now]: remaining time rounded up, never 0. */
         fun of(share: ShareInfo, now: Instant = Instant.now()): LinkOptions {
             val end = share.expires?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }

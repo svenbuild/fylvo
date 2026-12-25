@@ -48,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -442,41 +441,30 @@ fun ConnectedFileSheet(
                 )
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            if (Connected.canEnter(file)) SheetRow(Icons.Outlined.FolderOpen, stringResource(R.string.open_folder), onEnter)
+            if (Connected.canEnter(file)) SheetAction(Icons.Outlined.FolderOpen, stringResource(R.string.open_folder), onEnter)
             Connected.externalUrl(file)?.takeIf { !Connected.isUnusable(file) }?.let { url ->
-                SheetRow(Icons.Outlined.Language, stringResource(R.string.connected_open_at_provider), onClick = { onOpenExternal(url) })
+                SheetAction(Icons.Outlined.Language, stringResource(R.string.connected_open_at_provider), onClick = { onOpenExternal(url) })
             }
             if (Connected.canDownload(file)) {
                 val export = Connected.exportExt(file)
-                SheetRow(
+                SheetAction(
                     Icons.AutoMirrored.Filled.OpenInNew,
                     if (export != null) stringResource(R.string.connected_open_office, export) else stringResource(R.string.open),
                     onOpen,
                 )
-                SheetRow(Icons.AutoMirrored.Outlined.Send, stringResource(R.string.send_file), onSend)
-                SheetRow(Icons.Default.Download, stringResource(R.string.download), onDownload)
+                SheetAction(Icons.AutoMirrored.Outlined.Send, stringResource(R.string.send_file), onSend)
+                SheetAction(Icons.Default.Download, stringResource(R.string.download), onDownload)
             }
             // Writing as the row's bits allow (move stays inside the storage, delete goes to the provider's trash).
             if (Connected.canRename(file)) {
-                SheetRow(Icons.AutoMirrored.Filled.DriveFileMove, stringResource(R.string.move_to), onMove)
-                SheetRow(Icons.Default.DriveFileRenameOutline, stringResource(R.string.rename), onRename)
+                SheetAction(Icons.AutoMirrored.Filled.DriveFileMove, stringResource(R.string.move_to), onMove)
+                SheetAction(Icons.Default.DriveFileRenameOutline, stringResource(R.string.rename), onRename)
             }
-            if (Connected.canInfo(file)) SheetRow(Icons.Outlined.Info, stringResource(R.string.details), onDetails)
-            if (Connected.canDelete(file)) SheetRow(Icons.Default.Delete, stringResource(R.string.connected_delete), onDelete, error = true)
+            if (Connected.canInfo(file)) SheetAction(Icons.Outlined.Info, stringResource(R.string.details), onDetails)
+            if (Connected.canDelete(file)) SheetAction(Icons.Default.Delete, stringResource(R.string.connected_delete), onDelete, tint = MaterialTheme.colorScheme.error)
             Spacer(Modifier.height(24.dp))
         }
     }
-}
-
-@Composable
-private fun SheetRow(icon: ImageVector, label: String, onClick: () -> Unit, error: Boolean = false) {
-    val tint = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-    ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
-        headlineContent = { Text(label, color = if (error) tint else Color.Unspecified) },
-        leadingContent = { Icon(icon, contentDescription = null, tint = tint) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    )
 }
 
 /**

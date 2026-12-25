@@ -353,7 +353,7 @@ private fun PasswordDialog(onDone: () -> Unit, onDismiss: () -> Unit) {
     var repeat by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val ok = current.length >= 4 && new.length in 6..128 && new == repeat
+    val ok = current.length >= 4 && new.length in LoginViewModel.MIN_PASSWORD_LENGTH..LoginViewModel.MAX_PASSWORD_LENGTH && new == repeat
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(stringResource(R.string.password_change)) },
@@ -388,7 +388,7 @@ private fun PasswordDialog(onDone: () -> Unit, onDismiss: () -> Unit) {
 private fun SecretField(value: String, onChange: (String) -> Unit, label: String, hint: String? = null) {
     OutlinedTextField(
         value = value,
-        onValueChange = { onChange(it.take(128)) },
+        onValueChange = { onChange(it.take(LoginViewModel.MAX_PASSWORD_LENGTH)) },
         label = { Text(label) },
         singleLine = true,
         isError = hint == stringResource(R.string.password_mismatch),

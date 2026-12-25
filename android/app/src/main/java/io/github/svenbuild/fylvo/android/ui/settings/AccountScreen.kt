@@ -448,7 +448,7 @@ fun AccountScreen(
             text = {
                 Column {
                     uploads.first.forEach { u ->
-                        Text(if (u.waitingForNetwork) stringResource(R.string.waiting_for_connection) else uploadHeadline(u))
+                        Text(uploadHeadline(u))
                         val fraction = u.fraction
                         if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
                         else LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))

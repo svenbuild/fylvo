@@ -844,7 +844,7 @@ class FilesViewModel(
         // Fylvo: the name is taken at once (createNewFile is atomic), so two saves of files with the
         // same name running at the same time never write into the same file.
         while (!dest.createNewFile()) {
-            dest = File(dir, if (archive) "${file.name} ($n).zip" else numberedName(displayName, n))
+            dest = File(dir, numberedName(displayName, n))
             n++
         }
         try {
@@ -1310,17 +1310,18 @@ class FilesViewModel(
         }
     }
 
+    /** Fylvo: the rows on screen: Recent on the home page, else the listing or the search. */
+    private fun rowsOnScreen(): List<FileObject> = _state.value.let { s -> if (s.home && s.searchQuery == null) s.recent else s.shownFiles }
+
     /** Fylvo: the ids of rows on screen, to their addresses; null unless all are known. */
     private fun rowIds(paths: List<String>): Map<String, String>? {
-        val s = _state.value
-        val known = (if (s.home && s.searchQuery == null) s.recent else s.shownFiles).associate { it.path to it.id }
+        val known = rowsOnScreen().associate { it.path to it.id }
         return paths.associateBy { known[it].orEmpty() }.takeIf { "" !in it && it.size == paths.size }
     }
 
     /** Fylvo: the ids to send for [paths]: those taken when the action started ([taken]), else those of the rows on screen. */
     private fun idsFor(paths: List<String>, taken: Map<String, String>?): Map<String, String> {
-        val s = _state.value
-        val ids = taken ?: Connected.idsOf(if (s.home && s.searchQuery == null) s.recent else s.shownFiles)
+        val ids = taken ?: Connected.idsOf(rowsOnScreen())
         val wanted = paths.toSet()
         return ids.filterKeys { it in wanted }
     }
@@ -1355,13 +1356,13 @@ class FilesViewModel(
 
     /** Fylvo: the picker may move into (and create in) [uri]: always outside connected storages. */
     fun pickerAllowsMoveInto(uri: String): Boolean =
-        !Connected.isConnected(uri) || Connected.canCreateIn(pickerFolders[CrUri.canonical(uri)])
+        !Connected.isConnected(uri) || Connected.canCreateIn(pickerFolder(uri))
 
     /** Fylvo 1.6: the folder [uri] as the picker listed it (its rights decide archive targets). */
     fun pickerFolder(uri: String): FileObject? = pickerFolders[CrUri.canonical(uri)]
 
     /** Fylvo: the id of the folder [uri] as the picker listed it (sent with a move), or null. */
-    fun pickerFolderId(uri: String): String? = pickerFolders[CrUri.canonical(uri)]?.id?.takeIf { it.isNotEmpty() }
+    fun pickerFolderId(uri: String): String? = pickerFolder(uri)?.id?.takeIf { it.isNotEmpty() }
 
     // ---- search -----------------------------------------------------------
     //
