@@ -3,6 +3,19 @@ use super::*;
 impl Drive {
     // ---------------------------------------------------------------- listings
 
+    /// Whether a listing of folder `ino` need not be asked for again yet. The top folder also
+    /// tells whether the drive is read-only, no event does.
+    fn is_fresh(&self, ino: u64, listing: &Listing) -> bool {
+        let limit = if ino != ROOT && self.hears_events() { FRESH_WITH_EVENTS } else { FRESH };
+        listing.fresh_at.is_some_and(|at| at.elapsed() < limit)
+    }
+
+    /// Whether a name that is not in this listing may still be on the server: also with events
+    /// that is asked for after a minute (a rename onto such a name would replace the file).
+    fn may_miss_names(listing: &Listing) -> bool {
+        listing.fresh_at.is_none_or(|at| at.elapsed() >= FRESH)
+    }
+
     /// Make sure folder `ino` has a listing: the one in memory, else the stored one (both
     /// refreshed in the background when old), else from the server. Scanners get no folder
     /// that was never listed.
@@ -13,7 +26,7 @@ impl Drive {
             if !node.is_dir {
                 return Err(Errno::ENOTDIR);
             }
-            let state = node.listing.as_ref().map(|l| (l.complete, l.fresh_at.is_some_and(|at| at.elapsed() < FRESH)));
+            let state = node.listing.as_ref().map(|l| (l.complete, self.is_fresh(ino, l)));
             (state, tree.path(ino).ok_or(Errno::ENOENT)?)
         };
         match state {
@@ -142,7 +155,7 @@ impl Drive {
 
     /// Ask the server for a listing. False if something changed before it came: not applied.
     async fn list(self: &Arc<Self>, ino: u64, force: bool) -> Result<bool, Errno> {
-        let asked = Instant::now();
+        let asked = BootTime::now();
         let lock = self.list_lock(ino);
         let _one = lock.lock().await;
         let (path, generation) = {
@@ -164,10 +177,11 @@ impl Drive {
         let _slot = self.meta_slots.acquire().await.map_err(|_| Errno::EIO)?;
         // A listing counts from when it was asked for (a forced refresh never takes one that
         // was asked before it).
-        let sent = Instant::now();
+        let sent = BootTime::now();
         let mut files = Vec::new();
         let mut previous = None;
         let mut capability = None;
+        let mut id = None;
         loop {
             let page = match self.client.list_files_all(previous.as_ref(), &uri, 1000).await {
                 Ok(page) => page,
@@ -182,6 +196,9 @@ impl Drive {
             if capability.is_none() {
                 capability = page.res.props.capability.clone();
             }
+            if id.is_none() {
+                id = page.res.parent.as_ref().map(|folder| folder.id.clone()).filter(|id| !id.is_empty());
+            }
             files.extend(page.res.files.iter().map(Listed::from_response));
             let more = page.more;
             previous = Some(page);
@@ -195,7 +212,17 @@ impl Drive {
             }
         }
         let mut rows: Vec<EntryRow> = files.iter().map(Listed::to_row).collect();
-        if !self.apply_listing(ino, files, Some(sent), Some(generation)) {
+        let applied = self.apply_listing(ino, files, Some(sent), Some(generation));
+        if let Some(id) = id.filter(|_| ino == ROOT) {
+            let before = self.top_id.lock().unwrap_or_else(|e| e.into_inner()).replace(id.clone());
+            if before.is_some_and(|before| before != id) {
+                tracing::info!(target: "vfs", "Another folder has the place of the top folder");
+                self.mark_all_stale();
+                *self.events_heard.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                self.top_replaced.notify_one();
+            }
+        }
+        if !applied {
             tracing::debug!(target: "vfs", path = %path, "A listing came after a change, asked again later");
             return Ok(false);
         }
@@ -231,17 +258,17 @@ impl Drive {
     }
 
     /// Something at `path` changed on the server: the listings that show it are old, also those
-    /// on their way here.
+    /// on their way here and those below it (another folder may have taken its place).
     pub(crate) fn changed_at(&self, path: &str) {
-        {
-            let mut tree = self.tree();
-            for folder in [path, names::parent_of(path)] {
-                if let Some(ino) = Self::find(&tree, folder) {
-                    tree.changed_in(ino);
-                }
+        let mut tree = self.tree();
+        let mut folders = Self::find(&tree, path).map(|ino| tree.subtree(ino)).unwrap_or_default();
+        folders.extend(Self::find(&tree, names::parent_of(path)));
+        for ino in folders {
+            tree.changed_in(ino);
+            if let Some(listing) = tree.nodes.get_mut(&ino).and_then(|n| n.listing.as_mut()) {
+                listing.fresh_at = None;
             }
         }
-        self.mark_stale(path);
     }
 
     pub(crate) fn mark_all_stale(&self) {
@@ -271,10 +298,14 @@ impl Drive {
     /// generation when the listing was asked for (`None`: a stored one, only for a folder
     /// without a listing). If something changed in between, nothing is applied and `false`
     /// returned; a folder without a listing takes it, but not as new.
-    fn apply_listing(&self, ino: u64, files: Vec<Listed>, asked: Option<Instant>, generation: Option<u64>) -> bool {
+    fn apply_listing(&self, ino: u64, files: Vec<Listed>, asked: Option<BootTime>, generation: Option<u64>) -> bool {
         let mut fresh_at = asked;
         let mut changed_versions = Vec::new();
         let mut tree = self.tree();
+        // Listed by the server while the stored one was read.
+        if asked.is_none() && tree.nodes.get(&ino).is_some_and(|n| n.listing.is_some()) {
+            return false;
+        }
         // Newer than an upload that ended meanwhile: which one counts shows the next listing.
         let newer = tree.nodes.get(&ino).and_then(|n| n.listing.as_ref()).is_some_and(|listing| {
             listing.children.iter().any(|(name, child)| {
@@ -396,13 +427,19 @@ impl Drive {
                     .nodes
                     .get(&parent)
                     .and_then(|n| n.listing.as_ref())
-                    .is_some_and(|l| l.fresh_at.is_none_or(|at| at.elapsed() >= FRESH))
+                    .is_some_and(Self::may_miss_names)
         };
+        let mut missing = Errno::ENOENT;
         if missing_from_old && !scanner && self.is_online() {
-            let _ = self.list(parent, true).await;
+            match self.refresh_one(parent, true).await {
+                // No connection: what is known counts, as offline.
+                Ok(()) | Err(Errno::ENETUNREACH) => {}
+                // Not known whether it is there.
+                Err(e) => missing = e,
+            }
         }
         let tree = self.tree();
-        let ino = tree.child(parent, name).ok_or(Errno::ENOENT)?;
+        let ino = tree.child(parent, name).ok_or(missing)?;
         let node = tree.nodes.get(&ino).ok_or(Errno::ENOENT)?;
         if !self.visible(node) {
             return Err(Errno::ENOENT);
@@ -425,7 +462,7 @@ impl Drive {
                     .nodes
                     .get(&parent)
                     .and_then(|n| n.listing.as_ref())
-                    .is_some_and(|l| l.fresh_at.is_none_or(|at| at.elapsed() >= FRESH));
+                    .is_some_and(Self::may_miss_names);
                 if old && self.is_online() {
                     return None;
                 }
@@ -467,7 +504,7 @@ impl Drive {
             if !listing.complete {
                 return false;
             }
-            listing.fresh_at.is_none_or(|at| at.elapsed() >= FRESH)
+            !self.is_fresh(ino, listing)
         };
         if stale {
             self.refresh_in_background(ino);

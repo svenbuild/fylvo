@@ -36,12 +36,42 @@ use listing::Listed;
 pub(crate) const ROOT: u64 = 1;
 /// A listing younger than this is not asked again.
 const FRESH: Duration = Duration::from_secs(60);
+/// The same while the server tells of changes. Not for ever: a few come without an event (an
+/// admin who deletes or renames a file).
+const FRESH_WITH_EVENTS: Duration = Duration::from_secs(15 * 60);
+/// So long after the last sign of the event stream events surely come (the server sends a
+/// keep-alive every 30 seconds).
+const EVENTS_COME: Duration = Duration::from_secs(35);
 /// Free space the drive always leaves on the disk of its store.
 const DISK_RESERVE: u64 = 2 * 1024 * 1024 * 1024;
 /// Without a byte for this long a download counts as stuck.
 const STALL: Duration = Duration::from_secs(30);
 /// Wait after the last close before an upload starts.
 pub(crate) const UPLOAD_DELAY: Duration = Duration::from_secs(2);
+
+/// A point in time like `Instant`, but standby counts too. Nanoseconds since the PC started.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub(crate) struct BootTime(i64);
+
+impl BootTime {
+    pub(crate) fn now() -> Self {
+        let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+        unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut now) };
+        Self(now.tv_sec as i64 * 1_000_000_000 + now.tv_nsec as i64)
+    }
+
+    pub(crate) fn elapsed(self) -> Duration {
+        Duration::from_nanos((Self::now().0 - self.0).max(0) as u64)
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Sub<Duration> for BootTime {
+    type Output = Self;
+    fn sub(self, earlier: Duration) -> Self {
+        Self(self.0 - earlier.as_nanos() as i64)
+    }
+}
 
 pub(crate) struct Handle {
     pub ino: u64,
@@ -70,6 +100,12 @@ pub(crate) struct Drive {
     pub handles: Mutex<HashMap<u64, Handle>>,
     next_fh: AtomicU64,
     pub online: AtomicBool,
+    /// When the event stream last sent something, `None` without a stream.
+    pub events_heard: Mutex<Option<BootTime>>,
+    /// The server's id of the top folder.
+    top_id: Mutex<Option<String>>,
+    /// Another folder has its place: the event stream, which belongs to the old one, has to end.
+    pub top_replaced: tokio::sync::Notify,
     probing: AtomicBool,
     pub read_only: AtomicBool,
     pub stopping: AtomicBool,
@@ -90,7 +126,7 @@ pub(crate) struct Drive {
     /// Records of changes are written one at a time (an older picture never after a newer).
     pub(crate) persist_lock: Mutex<()>,
     /// Folders with a background refresh queued or running (one at a time per folder).
-    refreshing: Mutex<std::collections::HashSet<u64>>,
+    pub refreshing: Mutex<std::collections::HashSet<u64>>,
     http: reqwest::Client,
     /// Tells this run from others (counts of writes start again with each).
     pub(crate) run: uuid::Uuid,
@@ -154,6 +190,9 @@ impl Drive {
             handles: Mutex::new(HashMap::new()),
             next_fh: AtomicU64::new(1),
             online: AtomicBool::new(true),
+            events_heard: Mutex::new(None),
+            top_id: Mutex::new(None),
+            top_replaced: tokio::sync::Notify::new(),
             probing: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
@@ -192,6 +231,11 @@ impl Drive {
 
     pub(crate) fn is_online(&self) -> bool {
         self.online.load(Ordering::SeqCst)
+    }
+
+    /// Whether the server surely tells of changes right now.
+    pub(crate) fn hears_events(&self) -> bool {
+        self.events_heard.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < EVENTS_COME)
     }
 
     pub(crate) fn uri_of(&self, path: &str) -> Result<String, Errno> {

@@ -1,6 +1,6 @@
 //! Write back: closed changes are uploaded from a snapshot, conflicts become conflict copies.
 
-use super::drive::{unix, Change, Drive, Node, Remote, ROOT};
+use super::drive::{unix, BootTime, Change, Drive, Node, Remote, ROOT};
 use super::names;
 use crate::tasks::upload::{
     is_conflict_error, is_same_file, is_temporary, own_upload, same_content, sent_version, upload_is_current,
@@ -479,7 +479,7 @@ fn commit(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: Option<u64>
         match cleaned {
             Ok(Some(old_key)) => {
                 node.change = None;
-                node.settled = Some((Instant::now(), node.remote.replace(remote)));
+                node.settled = Some((BootTime::now(), node.remote.replace(remote)));
                 node.last_key = None;
                 (path, old_key, cell)
             }
@@ -552,7 +552,7 @@ fn reverted(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: u64) -> b
             id: info.id.clone(),
             version: info.primary_entity.clone().unwrap_or_default(),
         });
-        node.settled = Some((Instant::now(), before));
+        node.settled = Some((BootTime::now(), before));
         node.size = info.size.max(0) as u64;
         node.last_key = None;
         // A folder took the file's place on the server: the next listing shows it.
@@ -772,6 +772,29 @@ pub(super) mod tests {
         assert_eq!(server.lock().files["b.txt"].id, "id-b.txt");
         assert!(server.lock().trash.is_empty());
         assert_eq!(server.lock().log.iter().filter(|line| line.starts_with("restore")).count(), 1);
+    }
+
+    /// The program got its answer after b.txt went to the trash and before a.txt was renamed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_target_of_a_replace_that_ran_out_of_time_comes_back() {
+        let _working = crate::activity::WORKING_TESTS.read().await;
+        for restored in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let server = FakeServer::start().await;
+            server.put("a.txt", "a", "v1");
+            server.put("b.txt", "b", "v1");
+            let drive = drive(&server.url, dir.path()).await;
+            drive.refresh_now(ROOT).await.unwrap();
+            if !restored {
+                server.lock().down.insert("restore");
+            }
+            let late = drive.rename(ROOT, "a.txt", ROOT, "b.txt", false, || server.count("delete") > 0).await;
+            assert_eq!(late, Err(Errno::EIO));
+            assert_eq!(server.count("rename"), 0);
+            assert_eq!(server.content("a.txt").as_deref(), Some("a"));
+            assert_eq!(server.content("b.txt").is_some(), restored);
+            assert!(drive.tree().nodes[&ROOT].listing.as_ref().unwrap().fresh_at.is_none());
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

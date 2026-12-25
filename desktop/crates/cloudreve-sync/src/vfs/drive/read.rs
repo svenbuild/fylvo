@@ -199,12 +199,12 @@ impl Drive {
         urls.get(key).filter(|(_, until)| Instant::now() < *until).map(|(url, _)| url.clone())
     }
 
-    async fn download_url(self: &Arc<Self>, key: &str, uri: &str, version: &str) -> Result<String, Errno> {
+    async fn download_url(self: &Arc<Self>, key: &str, path: &str, version: &str) -> Result<String, Errno> {
         if let Some(url) = self.download_url_cached(key) {
             return Ok(url);
         }
         let mut request = FileURLService::default();
-        request.uris.push(uri.to_string());
+        request.uris.push(self.uri_of(path)?);
         if !version.is_empty() {
             request.entity = Some(version.to_string());
         }
@@ -214,7 +214,13 @@ impl Drive {
                 self.note_failure(Errno::ENETUNREACH);
                 Errno::EIO
             })?
-            .map_err(|e| self.api_failed(&e))?;
+            .map_err(|e| {
+                // The file is not what the listing says.
+                if e.is_not_found() {
+                    self.changed_at(path);
+                }
+                self.api_failed(&e)
+            })?;
         let url = answer.urls.first().map(|u| u.url.clone()).ok_or(Errno::EIO)?;
         let until = chrono::DateTime::parse_from_rfc3339(&answer.expires)
             .ok()
@@ -267,13 +273,12 @@ impl Drive {
             return Err(Errno::ENOSPC);
         }
         let _slot = self.fetch_slots.acquire().await.map_err(|_| Errno::EIO)?;
-        let uri = self.uri_of(path)?;
         for (first, last) in runs {
             let from = first * CHUNK;
             let to = (last * CHUNK).min(remote_len);
             let mut result = Err(Errno::EIO);
             for _ in 0..tries {
-                result = self.fetch_range(cell, &key, &uri, &version, from, to, remote_len).await;
+                result = self.fetch_range(cell, &key, path, &version, from, to, remote_len).await;
                 if result.is_ok() {
                     break;
                 }
@@ -298,14 +303,14 @@ impl Drive {
         self: &Arc<Self>,
         cell: &Arc<Cell>,
         key: &str,
-        uri: &str,
+        path: &str,
         version: &str,
         from: u64,
         to: u64,
         total: u64,
     ) -> Result<(), Errno> {
         use futures::StreamExt;
-        let url = self.download_url(key, uri, version).await?;
+        let url = self.download_url(key, path, version).await?;
         let request = self.http.get(&url).header("Range", format!("bytes={}-{}", from, to - 1));
         let response = match tokio::time::timeout(STALL, request.send()).await {
             Ok(Ok(response)) => response,

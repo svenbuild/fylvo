@@ -16,7 +16,7 @@ mod e2e;
 
 use anyhow::{Context, Result, bail};
 use cloudreve_api::Client;
-use drive::{Drive, DriveInfo};
+use drive::{BootTime, Drive, DriveInfo};
 use fuser::{Errno, INodeNo, MountOption};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::process::CommandExt;
@@ -758,38 +758,60 @@ fn start_invalidation_thread(drive: &Arc<Drive>, notifier: fuser::Notifier) {
 /// At least this long between two listings of a folder because of events.
 const RELOAD_PAUSE: Duration = Duration::from_secs(2);
 
+/// Before the event stream is asked for again.
+const RECONNECT_PAUSE: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(10) };
+
 /// Server events mark folders as old and have those that were shown listed again; files below
 /// pinned folders are loaded again.
 async fn events(drive: Arc<Drive>, changed: UnboundedSender<u64>) {
+    while !drive.stopping.load(Ordering::SeqCst) {
+        listen(&drive, &changed).await;
+        *drive.events_heard.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tokio::time::sleep(RECONNECT_PAUSE).await;
+    }
+}
+
+/// After this long without a sign the event stream counts as dead. Longer than one keep-alive that
+/// comes late: every new stream makes all listings old.
+const SILENCE: Duration = Duration::from_secs(75);
+
+/// One event stream, until it ends or nothing comes any more.
+async fn listen(drive: &Arc<Drive>, changed: &UnboundedSender<u64>) {
     use cloudreve_api::api::explorer::FileEventsApi;
     use cloudreve_api::models::explorer::FileEvent;
+    let subscribing = drive.client.subscribe_file_events(&drive.info.remote_base);
+    let mut subscription = match tokio::time::timeout(Duration::from_secs(10), subscribing).await {
+        Ok(Ok(subscription)) => subscription,
+        Ok(Err(e)) => return drive.note_failure(drive::errno_of(&e)),
+        Err(_) => return drive.note_failure(Errno::ENETUNREACH),
+    };
+    drive.mark_all_stale();
+    drive.pin_wake.notify_one();
+    let limit = if cfg!(test) { Duration::from_secs(5) } else { SILENCE };
     loop {
-        if drive.stopping.load(Ordering::SeqCst) {
+        let next = tokio::select! {
+            biased;
+            _ = drive.top_replaced.notified() => return,
+            next = tokio::time::timeout(limit, subscription.next_event()) => next,
+        };
+        let Ok(Ok(Some(event))) = next else { return };
+        match event {
+            FileEvent::Event(events) => {
+                for folder in changed_on_server(drive, &events) {
+                    let _ = changed.send(folder);
+                }
+                drive.pin_wake.notify_one();
+            }
+            FileEvent::ReconnectRequired => return,
+            _ => {}
+        }
+        // After standby something can still be there of a stream that is dead (the timeout does
+        // not count standby).
+        let mut heard = drive.events_heard.lock().unwrap_or_else(|e| e.into_inner());
+        if heard.is_some_and(|at| at.elapsed() >= SILENCE) {
             return;
         }
-        match drive.client.subscribe_file_events(&drive.info.remote_base).await {
-            Ok(mut subscription) => {
-                drive.mark_all_stale();
-                drive.pin_wake.notify_one();
-                loop {
-                    match subscription.next_event().await {
-                        Ok(Some(FileEvent::Event(events))) => {
-                            for folder in changed_on_server(&drive, &events) {
-                                let _ = changed.send(folder);
-                            }
-                            drive.pin_wake.notify_one();
-                        }
-                        Ok(Some(FileEvent::ReconnectRequired)) | Ok(None) => break,
-                        Ok(Some(_)) => {}
-                        Err(_) => break,
-                    }
-                }
-            }
-            Err(e) => {
-                drive.note_failure(drive::errno_of(&e));
-            }
-        }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        *heard = Some(BootTime::now());
     }
 }
 
@@ -894,8 +916,9 @@ async fn load_pinned(drive: &Arc<Drive>, path: &str) -> Result<(), Errno> {
 async fn load_file(drive: &Arc<Drive>, ino: u64) -> Result<(), Errno> {
     let (remote, size, path, changed) = {
         let tree = drive.tree();
-        let node = tree.nodes.get(&ino).ok_or(Errno::ENOENT)?;
-        (node.remote.clone(), node.size, tree.path(ino).unwrap_or_default(), node.change.is_some())
+        // Gone since its folder was listed: nothing to load.
+        let (Some(node), Some(path)) = (tree.nodes.get(&ino), tree.path(ino)) else { return Ok(()) };
+        (node.remote.clone(), node.size, path, node.change.is_some())
     };
     let Some(remote) = remote.filter(|_| !changed) else {
         return Ok(());

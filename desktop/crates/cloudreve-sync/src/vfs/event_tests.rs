@@ -222,9 +222,9 @@ async fn who_needs_the_current_state_gets_no_old_one() {
     server.lock().on_list = Some(Box::new(move || told(&changing, "/a.txt")));
     assert_eq!(drive.refresh_now(ROOT).await, Err(Errno::EBUSY));
     assert_eq!(server.count("list"), 4);
-    // Looking for a name that is not there asks once (and an old folder in the background), as ever.
-    assert_eq!(drive.lookup(ROOT, "none.txt", false).await.unwrap_err(), Errno::ENOENT);
-    assert!(server.count("list") <= 6);
+    // Nor is a name said to be missing (an old folder is also asked for in the background).
+    assert_eq!(drive.lookup(ROOT, "none.txt", false).await.unwrap_err(), Errno::EBUSY);
+    assert!(server.count("list") <= 8);
     server.lock().on_list = None;
     drive.refresh_now(ROOT).await.unwrap();
 }
@@ -280,7 +280,7 @@ async fn a_listing_asked_for_after_an_upload_ended_counts() {
     let ino = shown(&drive, "a.txt").unwrap();
     if let Some(node) = drive.tree().nodes.get_mut(&ino) {
         node.uploading = true;
-        node.settled = Some((Instant::now(), None));
+        node.settled = Some((BootTime::now(), None));
     }
     server.put("a.txt", "theirs", "v3");
     drive.refresh_now(ROOT).await.unwrap();
@@ -399,4 +399,326 @@ async fn what_the_server_changed_of_a_local_change_waits() {
     let tree = drive.tree();
     assert_eq!(tree.child(ROOT, "a.txt"), Some(ino));
     assert_eq!(tree.nodes[&ino].remote.as_ref().unwrap().version, "v1");
+}
+
+/// As if `age` had passed since every listing.
+fn age(drive: &Drive, age: Duration) {
+    for listing in drive.tree().nodes.values_mut().filter_map(|node| node.listing.as_mut()) {
+        listing.fresh_at = listing.fresh_at.map(|at| at - age);
+    }
+}
+
+/// All that was asked for in the background is there.
+async fn settled(drive: &Drive) {
+    until("rest", || drive.refreshing.lock().unwrap().is_empty()).await;
+}
+
+/// What a program does that scans the whole drive, and looks for `names` in every folder.
+/// Returns the listings it made.
+async fn walk_for(server: &FakeServer, drive: &Arc<Drive>, names: &[&str]) -> usize {
+    let before = server.count("list");
+    let mut folders = vec![ROOT];
+    while let Some(folder) = folders.pop() {
+        for name in names {
+            assert_eq!(drive.lookup(folder, name, false).await.unwrap_err(), Errno::ENOENT);
+        }
+        for (ino, kind, _) in drive.readdir(folder, false).await.unwrap() {
+            if kind == fuser::FileType::Directory {
+                folders.push(ino);
+            }
+        }
+    }
+    settled(drive).await;
+    server.count("list") - before
+}
+
+async fn walk(server: &FakeServer, drive: &Arc<Drive>) -> usize {
+    walk_for(server, drive, &[]).await
+}
+
+/// 10 folders of 10 folders each: with the top folder this many listings.
+const ALL: usize = 111;
+
+async fn server_with_folders() -> FakeServer {
+    let server = FakeServer::start().await;
+    for a in 0..10 {
+        server.put_folder(&a.to_string());
+        for b in 0..10 {
+            server.put_folder(&format!("{a}/{b}"));
+        }
+    }
+    server
+}
+
+/// A drive that hears events, walked once.
+async fn walked_drive(dir: &std::path::Path) -> (FakeServer, Arc<Drive>) {
+    let server = server_with_folders().await;
+    server.lock().top_id = Some("top".into());
+    let drive = drive(&server.url, dir).await;
+    let (changed, _) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(crate::vfs::events(drive.clone(), changed));
+    until("stream", || drive.hears_events()).await;
+    walk(&server, &drive).await;
+    (server, drive)
+}
+
+fn send(server: &FakeServer, kind: &str, from: &str) {
+    let data = serde_json::json!({ "type": kind, "file_id": "x", "from": from, "to": "" });
+    let event = axum::response::sse::Event::default().event("event").data(data.to_string());
+    server.lock().streams.last().unwrap().send(event).unwrap();
+}
+
+fn is_old(drive: &Drive, ino: u64) -> bool {
+    drive.tree().nodes[&ino].listing.as_ref().unwrap().fresh_at.is_none()
+}
+
+/// As if the last sign of the event stream was `age` ago. The next comes when `silent` ends.
+/// Only for tests with one thread: there the drive is done with an event once its effect shows.
+async fn silent_for(server: &FakeServer, drive: &Drive, age: Duration) {
+    server.lock().silent = true;
+    // Nothing comes after this one.
+    assert!(!is_old(drive, ROOT));
+    send(server, "modify", "/last");
+    until("last event", || is_old(drive, ROOT)).await;
+    *drive.events_heard.lock().unwrap() = Some(BootTime::now() - age);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_did_not_change_is_not_listed_again_while_events_come() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, drive) = walked_drive(dir.path()).await;
+    age(&drive, Duration::from_secs(120));
+    assert_eq!(walk(&server, &drive).await, 1);
+    assert_eq!(server.lock().log.last().unwrap(), "list ", "the top folder tells whether the drive is read-only");
+    age(&drive, Duration::from_secs(15 * 60));
+    assert_eq!(walk(&server, &drive).await, ALL);
+}
+
+/// Before "not found" the server is asked, once a minute per folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_is_not_there_is_asked_for_after_a_minute() {
+    const NAMES: [&str; 5] = [".git", ".hidden", ".directory", "desktop.ini", "HEAD"];
+    let dir = tempfile::tempdir().unwrap();
+    let (server, drive) = walked_drive(dir.path()).await;
+    let folder = shown(&drive, "3").unwrap();
+    age(&drive, Duration::from_secs(30));
+    assert!(matches!(drive.lookup_now(folder, "new.txt"), Some(Err(_))));
+    age(&drive, Duration::from_secs(90));
+    // Its event did not come yet.
+    server.put("3/new.txt", "x", "v1");
+    assert!(drive.lookup_now(folder, "new.txt").is_none());
+    drive.lookup(folder, "new.txt", false).await.unwrap();
+
+    age(&drive, Duration::from_secs(120));
+    let listings = walk_for(&server, &drive, &NAMES).await;
+    // The top folder is also refreshed in the background.
+    assert!((ALL..=ALL + 1).contains(&listings), "{listings}");
+    assert_eq!(walk_for(&server, &drive, &NAMES).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_events_a_folder_is_listed_again_after_a_minute() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = server_with_folders().await;
+    let drive = drive(&server.url, dir.path()).await;
+    walk(&server, &drive).await;
+    age(&drive, Duration::from_secs(30));
+    assert_eq!(walk(&server, &drive).await, 0);
+    age(&drive, Duration::from_secs(30));
+    assert_eq!(walk(&server, &drive).await, ALL);
+}
+
+/// Until a late keep-alive comes a minute counts, but the stream goes on.
+#[tokio::test]
+async fn a_late_keep_alive_starts_no_new_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, drive) = walked_drive(dir.path()).await;
+    silent_for(&server, &drive, Duration::from_secs(40)).await;
+    assert!(!drive.hears_events());
+    age(&drive, Duration::from_secs(120));
+    assert_eq!(walk(&server, &drive).await, ALL);
+    server.lock().silent = false;
+    until("keep-alive", || drive.hears_events()).await;
+    assert_eq!(server.count("events"), 1);
+    assert!(!is_old(&drive, shown(&drive, "3").unwrap()));
+}
+
+/// What the server sent into a dead line is lost: nothing listed before counts.
+#[tokio::test]
+async fn a_silent_stream_does_not_count() {
+    for standby in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, drive) = walked_drive(dir.path()).await;
+        if standby {
+            // Something still comes after it.
+            silent_for(&server, &drive, Duration::from_secs(80)).await;
+        } else {
+            server.lock().silent = true;
+            until("end of the stream", || drive.events_heard.lock().unwrap().is_none()).await;
+        }
+        server.lock().silent = false;
+        requests(&server, "events", 2).await;
+        until("stream", || drive.hears_events()).await;
+        assert_eq!(walk(&server, &drive).await, ALL);
+    }
+}
+
+/// The stream belongs to the folder that was there when it began.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_top_folder_gets_its_own_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, drive) = walked_drive(dir.path()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    assert_eq!(server.count("events"), 1);
+    server.lock().top_id = Some("another".into());
+    drive.refresh_now(ROOT).await.unwrap();
+    assert!(is_old(&drive, shown(&drive, "3/4").unwrap()));
+    requests(&server, "events", 2).await;
+    until("stream", || drive.hears_events()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    assert!(drive.hears_events());
+    assert_eq!(server.count("events"), 2);
+}
+
+/// Also what is below a folder: another one may have taken its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_another_device_did_is_found_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, drive) = walked_drive(dir.path()).await;
+    let (folder, below) = (shown(&drive, "3").unwrap(), shown(&drive, "3/4").unwrap());
+    server.put("3/new.txt", "x", "v1");
+    let before = server.count("list");
+    assert_eq!(drive.lookup(folder, "new.txt", false).await.unwrap_err(), Errno::ENOENT);
+    assert_eq!(server.count("list"), before);
+    send(&server, "create", "/3/new.txt");
+    until("event", || is_old(&drive, folder)).await;
+    drive.lookup(folder, "new.txt", false).await.unwrap();
+    assert!(!is_old(&drive, below));
+    send(&server, "modify", "/3");
+    until("event", || is_old(&drive, below)).await;
+    assert!(!is_old(&drive, shown(&drive, "5/4").unwrap()));
+}
+
+/// An event that names a folder by the path it had before this drive renamed it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_for_the_old_path_of_a_renamed_folder_is_not_missed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, drive) = walked_drive(dir.path()).await;
+    server.put("3/4/new.txt", "x", "v1");
+    drive.rename(ROOT, "3", ROOT, "moved", false, || false).await.unwrap();
+    told(&drive, "/3/4/new.txt");
+    let below = shown(&drive, "moved/4").unwrap();
+    assert!(is_old(&drive, below));
+    drive.lookup(below, "new.txt", false).await.unwrap();
+}
+
+/// The server does not tell the drive what it did itself, so an answer that got lost counts as
+/// a change, also for a listing that is on its way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_whose_creation_failed_is_looked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let drive = drive(&server.url, dir.path()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    server.lock().lost.insert("mkdir");
+    during_a_listing(&server, &drive, async {
+        drive.mkdir(ROOT, "new", || false).await.unwrap_err();
+    })
+    .await;
+    assert!(shown(&drive, "new").is_some());
+
+    server.lock().lost.clear();
+    // The stand-in answers no ping.
+    until("probe", || !drive.is_online()).await;
+    drive.online.store(true, Ordering::SeqCst);
+    drive.mkdir(ROOT, "other", || false).await.unwrap();
+    assert!(is_old(&drive, shown(&drive, "other").unwrap()), "an event can have come before the answer");
+}
+
+/// A file that the server no longer has at its place: its folder is old.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_not_found_makes_its_folder_old() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    server.put("a.txt", "text", "v1");
+    let drive = drive(&server.url, dir.path()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    server.lock().files.clear();
+    drive.unlink(ROOT, "a.txt", false, || false).await.unwrap_err();
+    assert!(is_old(&drive, ROOT));
+
+    server.put("a.txt", "text", "v1");
+    drive.refresh_now(ROOT).await.unwrap();
+    assert!(!is_old(&drive, ROOT));
+    server.lock().files.clear();
+    let cell = drive.contents.clean("id-a.txt", "v1", 4, "a.txt", true).unwrap();
+    drive.ensure_range(&cell, "a.txt", 0, 4).await.unwrap_err();
+    assert_eq!(server.count("raw"), 0);
+    assert!(is_old(&drive, ROOT));
+}
+
+/// "Not found" is only said if the server was asked and nothing changed meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_is_not_said_to_be_missing_when_the_server_could_not_be_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let drive = drive(&server.url, dir.path()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    server.put("new.txt", "x", "v1");
+    age(&drive, Duration::from_secs(120));
+    // A change during the first two listings (one can be that in the background).
+    let (changing, listings) = (drive.clone(), std::sync::atomic::AtomicU64::new(0));
+    server.lock().on_list = Some(Box::new(move || {
+        if listings.fetch_add(1, Ordering::SeqCst) < 2 {
+            told(&changing, "/other.txt");
+        }
+    }));
+    drive.lookup(ROOT, "new.txt", false).await.unwrap();
+    settled(&drive).await;
+
+    server.lock().refuse_list = Some(403);
+    age(&drive, Duration::from_secs(120));
+    assert_eq!(drive.lookup(ROOT, "none.txt", false).await.unwrap_err(), Errno::EACCES);
+    drive.lookup(ROOT, "new.txt", false).await.unwrap();
+    settled(&drive).await;
+
+    // No connection: as offline.
+    server.lock().down.insert("list");
+    assert_eq!(drive.lookup(ROOT, "none.txt", false).await.unwrap_err(), Errno::ENOENT);
+}
+
+/// Only a file that is not there says something about its folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_download_does_not_make_the_folder_old() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    server.put("a.txt", "text", "v1");
+    let drive = drive(&server.url, dir.path()).await;
+    let one = |code: i32| serde_json::json!({ "code": code, "msg": "refused" });
+    let batch = |code: i32| serde_json::json!({ "code": 40081, "msg": "", "aggregated_error": { "a.txt": one(code) } });
+    for (code, not_found) in [(404, true), (40016, true), (40077, true), (403, false), (50001, false)] {
+        for answer in [one(code), batch(code)] {
+            drive.refresh_now(ROOT).await.unwrap();
+            server.lock().no_url = Some(answer.clone());
+            let cell = drive.contents.clean("id-a.txt", "v1", 4, "a.txt", true).unwrap();
+            drive.ensure_range(&cell, "a.txt", 0, 4).await.unwrap_err();
+            assert_eq!(is_old(&drive, ROOT), not_found, "{answer}");
+        }
+    }
+}
+
+/// A file of an offline folder that goes while the folder is loaded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_file_that_is_gone_is_passed_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    server.put("a.txt", "text", "v1");
+    let drive = drive(&server.url, dir.path()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    let ino = shown(&drive, "a.txt").unwrap();
+    server.lock().files.clear();
+    drive.refresh_now(ROOT).await.unwrap();
+    assert_eq!(crate::vfs::load_file(&drive, ino).await, Ok(()));
+    assert_eq!(server.count("url"), 0);
+    assert!(!is_old(&drive, ROOT));
 }

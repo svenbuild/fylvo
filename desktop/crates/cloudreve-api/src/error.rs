@@ -46,6 +46,7 @@ pub enum ErrorCode {
     IncorrectPassword = 40069,
     LockConflict = 40073,
     StaleVersion = 40076,
+    EntityNotExist = 40077,
     BatchOperationNotFullyCompleted = 40081,
     DomainNotLicensed = 40087,
     AnonymousAccessDenied = 40088,
@@ -213,6 +214,17 @@ impl ApiError {
         match self {
             ApiError::ApiError { code, .. } => *code == CODE,
             ApiError::BatchError { codes, .. } => codes.contains(&CODE),
+            _ => false,
+        }
+    }
+
+    /// Fylvo: whether the server has no such file, or not in the version asked for.
+    pub fn is_not_found(&self) -> bool {
+        const CODES: [i32; 3] =
+            [ErrorCode::NotFound as i32, ErrorCode::ParentNotExist as i32, ErrorCode::EntityNotExist as i32];
+        match self {
+            ApiError::ApiError { code, .. } => CODES.contains(code),
+            ApiError::BatchError { codes, .. } => codes.iter().any(|code| CODES.contains(code)),
             _ => false,
         }
     }

@@ -39,7 +39,7 @@ pub(crate) struct Inner {
     pub streams: Vec<UnboundedSender<Event>>,
     /// No keep-alive goes out: a dead line.
     pub silent: bool,
-    /// By name.
+    /// By name, those in a folder by path (`sub/a.txt`).
     pub files: BTreeMap<String, FakeFile>,
     /// Deleted files, by name.
     pub trash: BTreeMap<String, FakeFile>,
@@ -47,7 +47,7 @@ pub(crate) struct Inner {
     pub log: Vec<String>,
     /// Kinds of requests (as in the log) answered with 503.
     pub down: HashSet<&'static str>,
-    /// Kinds of requests that are carried out, but answered with 503 (`chunk` and `create`).
+    /// Kinds of requests that are carried out, but answered with 503 (`chunk`, `create`, `mkdir`).
     pub lost: HashSet<&'static str>,
     /// Clients may choose the ids of their upload sessions, each once (older servers: not).
     pub named: bool,
@@ -58,10 +58,16 @@ pub(crate) struct Inner {
     pub stuck: HashSet<&'static str>,
     /// Kinds of requests whose answer waits until they are taken out (`list` as it was when asked).
     pub held: HashSet<&'static str>,
+    /// The id of the listed top folder.
+    pub top_id: Option<String>,
     /// Runs after a listing was made, before it is answered.
     pub on_list: Option<Box<dyn Fn() + Send>>,
     /// The clients that sent content, as they named themselves.
     pub uploaders: Vec<Option<String>>,
+    /// Listings are refused with this code.
+    pub refuse_list: Option<i32>,
+    /// The answer to who asks for a download link.
+    pub no_url: Option<Value>,
     /// Uploads are refused with this code.
     pub refuse: Option<i32>,
     /// A program writes to this file while it uploads.
@@ -155,6 +161,7 @@ impl FakeServer {
         let app = Router::new()
             .route("/api/v4/file/events", get(events))
             .route("/api/v4/file", get(list).delete(delete))
+            .route("/api/v4/file/create", post(create_folder))
             .route("/api/v4/file/rename", post(rename))
             .route("/api/v4/file/restore", post(restore))
             .route("/api/v4/file/info", get(info))
@@ -241,20 +248,47 @@ impl FakeServer {
     }
 }
 
-async fn list(State(server): Shared) -> Response {
-    if let Some(down) = server.note("list", "") {
+async fn list(State(server): Shared, Query(params): Params) -> Response {
+    let folder = name_of(&params["uri"]);
+    if let Some(down) = server.note("list", &folder) {
         return down;
     }
-    let files: Vec<Value> = server.lock().files.iter().map(|(name, file)| file_json(name, file)).collect();
+    if let Some(code) = server.lock().refuse_list {
+        return error(code);
+    }
+    let files: Vec<Value> = server.lock().files.iter()
+        .filter_map(|(path, file)| {
+            let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+            (parent == folder).then(|| file_json(name, file))
+        })
+        .collect();
+    let top = server.lock().top_id.clone().filter(|_| folder.is_empty());
+    let top = top.map(|id| {
+        json!({ "type": 1, "id": id, "name": "T", "created_at": DATE, "updated_at": DATE, "size": 0, "path": ROOT })
+    });
     server.wait_if_stuck("list").await;
     if let Some(run) = &server.lock().on_list {
         run();
     }
     ok(json!({
         "files": files,
+        "parent": top,
         "pagination": { "page": 0, "page_size": 1000 },
         "props": { "max_page_size": 1000, "order_by_options": [], "order_direction_options": [] },
     }))
+}
+
+async fn create_folder(State(server): Shared, Json(request): Json<Value>) -> Response {
+    let name = name_of(request["uri"].as_str().unwrap());
+    if let Some(down) = server.note("mkdir", &name) {
+        return down;
+    }
+    server.put_folder(&name);
+    let inner = server.lock();
+    match inner.lost.contains("mkdir") {
+        true => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        false => ok(file_json(&name, &inner.files[&name])),
+    }
 }
 
 async fn events(State(server): Shared) -> Response {
@@ -266,8 +300,12 @@ async fn events(State(server): Shared) -> Response {
     let (keep_alive, shared) = (stream.downgrade(), server.clone());
     tokio::spawn(async move {
         while let Some(stream) = keep_alive.upgrade() {
-            if !shared.lock().silent {
-                let _ = stream.send(Event::default().event("keep-alive").data("x"));
+            {
+                // Sent under the lock: none comes after `silent` was set.
+                let inner = shared.lock();
+                if !inner.silent {
+                    let _ = stream.send(Event::default().event("keep-alive").data("x"));
+                }
             }
             drop(stream);
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -346,10 +384,16 @@ async fn rename(State(server): Shared, Json(request): Json<Value>) -> Response {
     if let Some(code) = inner.refusal(uri, &request) {
         return error(code);
     }
-    let name = request["new_name"].as_str().unwrap().to_string();
-    let file = inner.files.remove(&name_of(uri)).unwrap();
-    let answer = ok(file_json(&name, &file));
-    inner.files.insert(name, file);
+    let name = request["new_name"].as_str().unwrap();
+    let old = name_of(uri);
+    let new = old.rsplit_once('/').map_or(name.to_string(), |(parent, _)| format!("{parent}/{name}"));
+    let answer = ok(file_json(name, &inner.files[&old]));
+    // With what is below a folder.
+    let files = std::mem::take(&mut inner.files);
+    inner.files = files.into_iter().map(|(path, file)| match path.strip_prefix(&old) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => (format!("{new}{rest}"), file),
+        _ => (path, file),
+    }).collect();
     answer
 }
 
@@ -369,7 +413,13 @@ async fn restore(State(server): Shared, Json(request): Json<Value>) -> Response 
 async fn file_url(State(server): Shared, Json(request): Json<Value>) -> Response {
     server.note("url", "");
     server.wait_if_stuck("url").await;
+    if let Some(answer) = &server.lock().no_url {
+        return Json(answer.clone()).into_response();
+    }
     let name = name_of(request["uris"][0].as_str().unwrap());
+    if server.content(&name).is_none() {
+        return error(404);
+    }
     ok(json!({ "urls": [{ "url": format!("{}/raw/{name}", server.url) }], "expires": DATE }))
 }
 

@@ -73,8 +73,10 @@ until it continues; kernels from 6.14 can set a FUSE request timeout).
 ## Reading
 
 - **Listing:** `list_files_all` (all pages) of a folder, with one shared request per folder
-  (single flight). Kept in memory and in `index.db`. A listing older than 60 s is answered at
-  once and refreshed in the background. Server events mark folders stale.
+  (single flight). Kept in memory and in `index.db`. A listing older than 60 s (15 minutes while
+  the event stream is alive, except the top folder) is answered at once and refreshed in the
+  background. Server events mark folders stale. A name that is not in a listing older than 60 s is
+  always asked for.
 - **Lookup** (`cd`, `stat`, `open` may come before `readdir`): answered from the parent's
   listing; a parent never listed is listed first (single flight, same deadline). A name missing
   from a fresh listing is `ENOENT` at once (programs probe many names). Offline with an unknown

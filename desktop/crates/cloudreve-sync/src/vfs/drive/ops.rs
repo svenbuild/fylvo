@@ -25,16 +25,22 @@ impl Drive {
             .client
             .get_file_info(&GetFileInfoService { uri: Some(uri.clone()), id: None, extended: None, folder_summary: None })
             .await
-            .map_err(|e| self.api_failed(&e))?;
+            .map_err(|e| {
+                let errno = self.api_failed(&e);
+                if errno == Errno::ENOENT {
+                    self.changed_at(path);
+                }
+                errno
+            })?;
         if info.id != remote.id {
             tracing::info!(target: "vfs", path = %path, "The server has another file at this path now");
-            self.mark_stale(names::parent_of(path));
+            self.changed_at(path);
             return Err(Errno::ENOENT);
         }
         Ok(uri)
     }
 
-    /// The file at `path` went to the trash for a rename the server then refused: exactly that
+    /// The file at `path` went to the trash for a rename that then did not happen: exactly that
     /// file comes back. In a shared folder it is in the owner's trash and stays there.
     async fn put_back(self: &Arc<Self>, path: &str, remote: &Remote) {
         if !self.info.remote_base.starts_with("cloudreve://my") || remote.id.is_empty() {
@@ -54,7 +60,7 @@ impl Drive {
             tracing::warn!(target: "vfs", path = %path, error = %e, "A replaced file could not be restored from the trash");
             crate::utils::toast::send_warning_toast(&t!("vfsNotRestoredTitle"), &t!("vfsNotRestoredMessage", "name" => path));
         }
-        self.mark_stale(names::parent_of(path));
+        self.changed_at(path);
     }
 
     /// Wait (up to `limit`) until no upload of `ino` or a node below it runs.
@@ -97,14 +103,19 @@ impl Drive {
             .client
             .create_file(&CreateFileService { uri, file_type: "folder".into(), err_on_conflict: Some(true), metadata: None })
             .await
-            .map_err(|e| self.api_failed(&e))?;
+            .map_err(|e| {
+                // The answer can be lost: the server does not tell this drive what it did itself.
+                self.changed_at(&path);
+                self.api_failed(&e)
+            })?;
         let ino = {
             let mut tree = self.tree();
             let mut node = Node::new(parent, name, true);
             node.remote = Some(Remote { id: file.id.clone(), version: String::new() });
             node.mtime = parse_time(&file.updated_at);
             node.listing = Some(Listing {
-                fresh_at: Some(Instant::now()),
+                // An event about it can have come before the answer: asked for at the next look.
+                fresh_at: None,
                 children: BTreeMap::new(),
                 complete: true,
             });
@@ -153,7 +164,7 @@ impl Drive {
                 .delete_files(&DeleteFileService { ids: remote.ids(&uri), uris: vec![uri], unlink: None, skip_soft_delete: None })
                 .await
             {
-                self.mark_stale(names::parent_of(&path));
+                self.changed_at(&path);
                 return Err(self.api_failed(&e));
             }
         }
@@ -282,11 +293,15 @@ impl Drive {
                 .delete_files(&DeleteFileService { ids: target_remote.ids(&target_uri), uris: vec![target_uri], unlink: None, skip_soft_delete: None })
                 .await
             {
-                self.mark_stale(names::parent_of(&new_path));
+                self.changed_at(&new_path);
                 return Err(self.api_failed(&e));
             }
         }
         if expired() {
+            if let Some(target_remote) = target_remote {
+                self.changed_at(&new_path);
+                self.put_back(&new_path, target_remote).await;
+            }
             return Err(Errno::EIO);
         }
         let result = if same_folder {
@@ -302,8 +317,8 @@ impl Drive {
         };
         if let Err(e) = result {
             // Unknown outcome after a lost answer: both folders are listed again.
-            self.mark_stale(names::parent_of(&old_path));
-            self.mark_stale(names::parent_of(&new_path));
+            self.changed_at(&old_path);
+            self.changed_at(&new_path);
             let errno = self.api_failed(&e);
             if let (Some(target_remote), true) = (target_remote, e.is_other_file()) {
                 self.put_back(&new_path, target_remote).await;
@@ -345,7 +360,8 @@ impl Drive {
         }
         let _ = self.store.forget_tree(&old_path);
         self.mark_stale(names::parent_of(&old_path));
-        self.mark_stale(names::parent_of(&new_path));
+        // Also what is below: an event can have named it by its old path.
+        self.changed_at(&new_path);
         if self.is_pinned(&new_path) && !self.is_pinned(&old_path) {
             self.pin_wake.notify_one();
         }

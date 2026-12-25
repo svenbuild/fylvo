@@ -32,7 +32,7 @@ pub(crate) struct Change {
 
 pub(crate) struct Listing {
     /// When the server last listed it (`None`: from the store, stale).
-    pub fresh_at: Option<Instant>,
+    pub fresh_at: Option<BootTime>,
     pub children: BTreeMap<String, u64>,
     /// False for a folder made up at start to hold a recorded change (never listed): it is
     /// listed before it is answered when the server can be reached.
@@ -57,7 +57,7 @@ pub(crate) struct Node {
     pub uploading: bool,
     /// When an upload of it ended, and what the server had before: a listing asked for before
     /// that may show either.
-    pub settled: Option<(Instant, Option<Remote>)>,
+    pub settled: Option<(BootTime, Option<Remote>)>,
     /// A rename or deletion of this node (or a folder above it) runs: no upload starts.
     pub busy: u32,
     /// The content key of the last open (the kernel may keep its page cache if unchanged).
@@ -85,7 +85,7 @@ impl Node {
     }
 
     /// Changed here, or was when a listing was asked for: the listing does not touch it.
-    pub(super) fn is_ours(&self, asked: Option<Instant>) -> bool {
+    pub(super) fn is_ours(&self, asked: Option<BootTime>) -> bool {
         match &self.settled {
             _ if self.change.is_some() => true,
             None => self.uploading,
@@ -95,7 +95,7 @@ impl Node {
 
     /// Whether a listing asked for before an upload of it ended shows what came after that
     /// (`row`: what it has at this name).
-    pub(super) fn is_outdated<'a>(&self, asked: Option<Instant>, row: impl FnOnce() -> Option<&'a Listed>) -> bool {
+    pub(super) fn is_outdated<'a>(&self, asked: Option<BootTime>, row: impl FnOnce() -> Option<&'a Listed>) -> bool {
         let Some((_, before)) = self.settled.as_ref().filter(|_| self.change.is_none() && self.is_ours(asked)) else {
             return false;
         };
