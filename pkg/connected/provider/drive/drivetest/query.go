@@ -12,8 +12,7 @@ var errQuery = errors.New("drivetest: query not understood")
 //
 //	'<id>' in parents
 //	trashed = true|false
-//	name = '<name>'        name != '<name>'
-//	mimeType = '<type>'    mimeType != '<type>'
+//	name = '<name>'
 //	sharedWithMe = true
 //
 // Strings escape a backslash and a single quote with a backslash, as at Drive. An empty
@@ -55,20 +54,18 @@ func parseTerm(left, op, right token) (func(*entry) bool, error) {
 	if left.quoted && op == (token{word: "in"}) && right == (token{word: "parents"}) {
 		return func(e *entry) bool { return e.parent == left.word }, nil
 	}
-	if left.quoted || (op.word != "=" && op.word != "!=") {
+	if left.quoted || op.word != "=" {
 		return nil, errQuery
 	}
-	equal := op.word == "="
-
 	switch left.word {
 	case "trashed":
 		if right.quoted || (right.word != "true" && right.word != "false") {
 			return nil, errQuery
 		}
 		want := right.word == "true"
-		return func(e *entry) bool { return (e.trashed == want) == equal }, nil
+		return func(e *entry) bool { return e.trashed == want }, nil
 	case "sharedWithMe":
-		if right != (token{word: "true"}) || !equal {
+		if right != (token{word: "true"}) {
 			return nil, errQuery
 		}
 		return func(e *entry) bool { return e.shared }, nil
@@ -77,12 +74,7 @@ func parseTerm(left, op, right token) (func(*entry) bool, error) {
 			return nil, errQuery
 		}
 		// Without regard to case, so that callers must check names themselves.
-		return func(e *entry) bool { return strings.EqualFold(e.name, right.word) == equal }, nil
-	case "mimeType":
-		if !right.quoted {
-			return nil, errQuery
-		}
-		return func(e *entry) bool { return (e.mimeType == right.word) == equal }, nil
+		return func(e *entry) bool { return strings.EqualFold(e.name, right.word) }, nil
 	}
 	return nil, errQuery
 }
@@ -123,9 +115,6 @@ func tokenize(q string) ([]token, error) {
 		case c == '=':
 			tokens = append(tokens, token{word: "="})
 			i++
-		case c == '!' && i+1 < len(q) && q[i+1] == '=':
-			tokens = append(tokens, token{word: "!="})
-			i += 2
 		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
 			j := i
 			for j < len(q) && (q[j] >= 'a' && q[j] <= 'z' || q[j] >= 'A' && q[j] <= 'Z') {

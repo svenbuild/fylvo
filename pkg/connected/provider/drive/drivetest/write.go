@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // The calls that change the store. All of them run with s.mu held.
@@ -212,17 +211,11 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, id string, status b
 func (s *Server) complete(u *session) {
 	if u.target != "" {
 		e := s.items[u.target]
-		s.clock = s.clock.Add(time.Second)
-		e.modTime = s.clock
-		e.version++
-		s.setContent(e, u.data)
+		s.replace(e, u.data)
 		u.done = e.id
 		return
 	}
-	e := s.add(u.parent, u.name, "application/octet-stream")
-	e.revisions = map[string][]byte{}
-	s.setContent(e, u.data)
-	u.done = e.id
+	u.done = s.addBinary(u.parent, u.name, u.data).id
 }
 
 // progress answers with where an upload stands: 308 with the bytes that are there in

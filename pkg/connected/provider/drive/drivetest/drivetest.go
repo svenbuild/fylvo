@@ -3,13 +3,12 @@
 //
 // It answers the part of the Drive API v3 the drive package uses, the way Drive does:
 // listings by a query of the form "'<id>' in parents and trashed = false" (with "and
-// name = '...'", "and mimeType = '...'" added), paging, metadata, downloads with ranges,
-// downloads of revisions, exports, the storage quota and errors in Drive's JSON shape.
+// name = '...'" added), paging, metadata, downloads with ranges, downloads of revisions, exports, the storage quota and errors in Drive's JSON shape.
 // It also takes changes: new folders and empty files, renames, moves and trashing, and
 // resumable uploads of new files and of new content for a file (start, ranges answered
 // with 308 and Range, completion with the stored file, status queries, cancel). Every
-// new content is a new revision with a new checksum. The fields parameter is ignored:
-// every answer carries all fields the drive package asks for.
+// new content is a new revision with a new checksum. The fields parameter is ignored, except
+// for thumbnailLink: every answer carries all other fields the drive package asks for.
 //
 // Like Drive it allows several entries with one name in a folder. Unlike Drive, which
 // may or may not, its name filter ignores case, so that callers have to check names
@@ -259,10 +258,15 @@ func (s *Server) AddFolder(parentID, name string) string {
 func (s *Server) AddFile(parentID, name string, content []byte) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.addBinary(parentID, name, content).id
+}
+
+// addBinary adds a binary file with its first revision. The caller holds s.mu.
+func (s *Server) addBinary(parentID, name string, content []byte) *entry {
 	e := s.add(parentID, name, "application/octet-stream")
 	e.revisions = map[string][]byte{}
 	s.setContent(e, content)
-	return e.id
+	return e
 }
 
 // AddNative adds a native document of a kind as in Item.Native ("gdoc", ...).
@@ -306,7 +310,11 @@ func (s *Server) Touch(id string, at time.Time) {
 func (s *Server) SetContent(id string, content []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.must(id)
+	s.replace(s.must(id), content)
+}
+
+// replace is SetContent for a caller that holds s.mu.
+func (s *Server) replace(e *entry, content []byte) {
 	s.clock = s.clock.Add(time.Second)
 	e.modTime = s.clock
 	e.version++
@@ -1008,6 +1016,15 @@ func writeError(w http.ResponseWriter, status int, reason, message string) {
 		"errors":  []any{map[string]string{"domain": "global", "reason": reason, "message": message}},
 		"status":  name,
 	}})
+}
+
+// Payload returns n bytes that differ from place to place.
+func Payload(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i*7 + i/4099)
+	}
+	return b
 }
 
 // Auth hands out the tokens "token-1", "token-2", ...: a new one each time the current

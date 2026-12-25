@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider"
+	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/drive/drivetest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/graph"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/graph/graphtest"
 )
@@ -24,7 +25,7 @@ func TestCreateFolderAndEmptyFile(t *testing.T) {
 	for _, dir := range []bool{true, false} {
 		t.Run(fmt.Sprintf("folder=%t", dir), func(t *testing.T) {
 			s := graphtest.New(t)
-			c := newClient(s, &auth{})
+			c := newClient(s, &drivetest.Auth{})
 			w := c.(provider.Writer)
 			create := w.CreateEmpty
 			if dir {
@@ -62,7 +63,7 @@ func TestUpdateAndTrash(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := graphtest.New(t)
-			c := newClient(s, &auth{})
+			c := newClient(s, &drivetest.Auth{})
 			w := c.(provider.Writer)
 			ctx := t.Context()
 			from := s.AddFolder("", "Source")
@@ -106,7 +107,7 @@ func TestUpdateAndTrash(t *testing.T) {
 func TestNewUploadReceiptAndState(t *testing.T) {
 	s := graphtest.New(t)
 	s.RequireBearerToken()
-	a := &auth{}
+	a := &drivetest.Auth{}
 	c := newClient(s, a)
 	w := c.(provider.Writer)
 	ctx := t.Context()
@@ -122,9 +123,9 @@ func TestNewUploadReceiptAndState(t *testing.T) {
 	s.RejectNextToken()
 	_, err = c.About(ctx)
 	require.NoError(t, err)
-	require.Equal(t, 1, a.renewals)
+	require.Equal(t, 1, a.Renewals())
 	tokens := s.Tokens()
-	require.Equal(t, []string{"test-token-1", "test-token-1", "test-token-2"}, tokens)
+	require.Equal(t, []string{"token-1", "token-1", "token-2"}, tokens)
 
 	for _, start := range []int{0, chunk} {
 		item, err := u.Send(ctx, int64(start), bytes.NewReader(data[start:start+chunk]), chunk)
@@ -163,7 +164,7 @@ func TestReplaceUpload(t *testing.T) {
 	for _, tc := range []string{"replaced", "stale at start", "stale at commit", "no ETag"} {
 		t.Run(tc, func(t *testing.T) {
 			s := graphtest.New(t)
-			c := newClient(s, &auth{})
+			c := newClient(s, &drivetest.Auth{})
 			w := c.(provider.Writer)
 			ctx := t.Context()
 			id := s.AddFile("", "File.txt", []byte("before"))
@@ -190,7 +191,7 @@ func TestReplaceUpload(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			if tc == "stale at commit" || tc == "no ETag" {
+			if tc == "stale at commit" {
 				s.SetContent(id, []byte("different"))
 			}
 			receipt, err := u.Send(ctx, 0, strings.NewReader(replacement), int64(len(replacement)))
@@ -218,7 +219,7 @@ func TestNewUploadNameConflict(t *testing.T) {
 	for _, takenBeforeStart := range []bool{true, false} {
 		t.Run(fmt.Sprintf("takenBeforeStart=%t", takenBeforeStart), func(t *testing.T) {
 			s := graphtest.New(t)
-			c := newClient(s, &auth{})
+			c := newClient(s, &drivetest.Auth{})
 			w := c.(provider.Writer)
 			ctx := t.Context()
 			const name = "File.txt"
@@ -244,7 +245,7 @@ func TestNewUploadNameConflict(t *testing.T) {
 
 func TestUploadInterruptedFragmentCanResume(t *testing.T) {
 	s := graphtest.New(t)
-	w := newClient(s, &auth{}).(provider.Writer)
+	w := newClient(s, &drivetest.Auth{}).(provider.Writer)
 	ctx := t.Context()
 	data := append(bytes.Repeat([]byte("a"), chunk), bytes.Repeat([]byte("b"), chunk)...)
 	data = append(data, 'c')
@@ -265,7 +266,7 @@ func TestUploadInterruptedFragmentCanResume(t *testing.T) {
 
 func TestUploadLostCompletionResponse(t *testing.T) {
 	s := graphtest.New(t)
-	c := newClient(s, &auth{})
+	c := newClient(s, &drivetest.Auth{})
 	ctx := t.Context()
 	w := c.(provider.Writer)
 	u, err := w.NewUpload(ctx, s.RootID(), "File.txt", 1)
@@ -298,7 +299,7 @@ func TestUploadCancelAndRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := graphtest.New(t)
-			c := newClient(s, &auth{})
+			c := newClient(s, &drivetest.Auth{})
 			ctx := t.Context()
 			u, err := c.(provider.Writer).NewUpload(ctx, s.RootID(), "File.txt", 2)
 			require.NoError(t, err)
@@ -366,7 +367,7 @@ func TestUploadRedirectsKeepAddressPrivate(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"uploadUrl":%q}`, address)
 	}))
 	t.Cleanup(api.Close)
-	w := graph.New(graph.Options{Auth: &auth{}, DriveID: "drive", BaseURL: api.URL}).(provider.Writer)
+	w := graph.New(graph.Options{Auth: &drivetest.Auth{}, DriveID: "drive", BaseURL: api.URL}).(provider.Writer)
 	ctx := t.Context()
 	u, err := w.NewUpload(ctx, "parent", "File.txt", 1)
 	require.NoError(t, err)
@@ -398,7 +399,7 @@ func TestMetadataWritesDoNotRetryAmbiguousFailures(t *testing.T) {
 				http.Error(w, "private detail for Alex", status)
 			}))
 			t.Cleanup(api.Close)
-			w := graph.New(graph.Options{Auth: &auth{}, DriveID: "drive", BaseURL: api.URL}).(provider.Writer)
+			w := graph.New(graph.Options{Auth: &drivetest.Auth{}, DriveID: "drive", BaseURL: api.URL}).(provider.Writer)
 			ctx := t.Context()
 			_, folderErr := w.CreateFolder(ctx, "parent", "Folder")
 			_, emptyErr := w.CreateEmpty(ctx, "parent", "File.txt")

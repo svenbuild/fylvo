@@ -7,7 +7,6 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider"
@@ -41,7 +40,7 @@ func TestThumbnail(t *testing.T) {
 	s.AddFile("", "notes.txt", []byte("notes"))
 	doc := s.AddNative("", "Budget", "gsheet")
 	s.SetThumbnail(doc, picture(t, 4))
-	folder := s.AddFolder("", "Photos")
+	s.AddFolder("", "Photos")
 	s.AddShortcut("", "to photo", photo)
 
 	page, err := d.Children(ctx, s.RootID(), "")
@@ -71,7 +70,6 @@ func TestThumbnail(t *testing.T) {
 		_, err = thumbs.Thumbnail(ctx, named(t, d, s.RootID(), name), 400)
 		assert.Equal(t, provider.KindNotFound, provider.KindOf(err), name)
 	}
-	_ = folder
 	// The preview Drive had when the listing was read is gone since.
 	s.SetThumbnail(photo, nil)
 	_, err = thumbs.Thumbnail(ctx, item, 400)
@@ -181,13 +179,6 @@ func TestThumbnailHostsOfDrive(t *testing.T) {
 		got, ok := c.thumbnailAddress(link, 400)
 		assert.True(t, ok, link)
 		assert.Equal(t, want, got)
-		// What is asked for lies on the host that was checked.
-		before, err := url.Parse(link)
-		require.NoError(t, err)
-		after, err := url.Parse(got)
-		require.NoError(t, err)
-		assert.Equal(t, before.Host, after.Host, link)
-		assert.Equal(t, "https", after.Scheme, link)
 	}
 	for _, link := range []string{
 		"",

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,24 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider"
+	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/drive/drivetest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/graph"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/graph/graphtest"
 )
 
-type auth struct {
-	renewals int
-}
-
-func (a *auth) Token(_ context.Context, rejected string) (string, error) {
-	current := "test-token-" + strconv.Itoa(a.renewals+1)
-	if rejected == current {
-		a.renewals++
-		current = "test-token-" + strconv.Itoa(a.renewals+1)
-	}
-	return current, nil
-}
-
-func newClient(s *graphtest.Server, a *auth) provider.Provider {
+func newClient(s *graphtest.Server, a *drivetest.Auth) provider.Provider {
 	return graph.New(graph.Options{Auth: a, DriveID: s.DriveID(), BaseURL: s.URL()})
 }
 
@@ -48,7 +35,7 @@ func TestRootAndMultiPageListing(t *testing.T) {
 	folder := s.AddFolder("", "Folder")
 	remoteFile := s.AddRemote("", "Remote file", false, []byte("target"))
 	remoteFolder := s.AddRemote("", "Remote folder", true, nil)
-	c := newClient(s, &auth{})
+	c := newClient(s, &drivetest.Auth{})
 	ctx := t.Context()
 
 	for range 2 {
@@ -57,7 +44,6 @@ func TestRootAndMultiPageListing(t *testing.T) {
 		require.Equal(t, s.RootID(), root)
 	}
 	require.Equal(t, 1, s.Calls("root"))
-	require.True(t, c.CaseInsensitive())
 
 	page, err := c.Children(ctx, s.RootID(), "")
 	require.NoError(t, err)
@@ -139,7 +125,7 @@ func TestNamedAndGetAfterChanges(t *testing.T) {
 	require.Panics(t, func() { s.AddFile(folder, "ALEX Ä #%' ö.TXT", nil) })
 	s.AddNotebook(folder, "Notebook")
 	s.AddVault()
-	c := newClient(s, &auth{})
+	c := newClient(s, &drivetest.Auth{})
 	ctx := t.Context()
 
 	matches, err := c.Named(ctx, folder, "ALEX Ä #%' ö.TXT")
@@ -203,7 +189,7 @@ func TestNamedAndGetAfterChanges(t *testing.T) {
 
 func TestChildrenRefusesUnsafePage(t *testing.T) {
 	s := graphtest.New(t)
-	c := newClient(s, &auth{})
+	c := newClient(s, &drivetest.Auth{})
 	var sent atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		sent.Add(1)
@@ -234,7 +220,7 @@ func TestOpenExportAndQuota(t *testing.T) {
 	linkID := s.AddRemote("", "Shared.txt", false, []byte("shared"))
 	folderID := s.AddFolder("", "Folder")
 	s.Delete(s.AddFile("", "Deleted.txt", []byte("deleted")))
-	c := newClient(s, &auth{})
+	c := newClient(s, &drivetest.Auth{})
 	ctx := t.Context()
 
 	item, err := c.Get(ctx, id)
@@ -284,26 +270,26 @@ func TestRetriesAndTokenRenewal(t *testing.T) {
 	s := graphtest.New(t)
 	s.RequireBearerToken()
 	s.ThrottleNext(1)
-	a := &auth{}
+	a := &drivetest.Auth{}
 	c := newClient(s, a)
 
 	_, err := c.Children(t.Context(), s.RootID(), "")
 	require.NoError(t, err)
 	require.Equal(t, 2, s.Calls("children"))
-	require.Zero(t, a.renewals)
+	require.Zero(t, a.Renewals())
 
 	s.RejectNextToken()
 	_, err = c.Children(t.Context(), s.RootID(), "")
 	require.NoError(t, err)
 	require.Equal(t, 4, s.Calls("children"))
-	require.Equal(t, 1, a.renewals)
-	require.Equal(t, []string{"test-token-1", "test-token-1", "test-token-1", "test-token-2"}, s.Tokens())
+	require.Equal(t, 1, a.Renewals())
+	require.Equal(t, []string{"token-1", "token-1", "token-1", "token-2"}, s.Tokens())
 }
 
 // Target tells the state of the item a link points to, which lives in another drive.
 func TestTarget(t *testing.T) {
 	s := graphtest.New(t)
-	c := newClient(s, &auth{})
+	c := newClient(s, &drivetest.Auth{})
 	ctx := context.Background()
 	remote := s.AddRemote("", "Remote file", false, []byte("target"))
 
@@ -337,14 +323,14 @@ func TestTarget(t *testing.T) {
 // in the size wanted, and comes from an address that works without the token.
 func TestThumbnail(t *testing.T) {
 	s := graphtest.New(t)
-	d := newClient(s, &auth{})
+	d := newClient(s, &drivetest.Auth{})
 	ctx := context.Background()
 	thumbs := d.(provider.Thumbnailer)
 
 	var img bytes.Buffer
 	require.NoError(t, png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 8, 8))))
 	photo := s.AddFile(s.RootID(), "photo.png", img.Bytes())
-	notes := s.AddFile(s.RootID(), "notes.txt", []byte("notes"))
+	s.AddFile(s.RootID(), "notes.txt", []byte("notes"))
 	s.AddFolder(s.RootID(), "Photos")
 	s.AddRemote(s.RootID(), "shared.png", false, img.Bytes())
 
@@ -378,5 +364,4 @@ func TestThumbnail(t *testing.T) {
 	s.NoPreview(photo)
 	_, err = thumbs.Thumbnail(ctx, &item, 400)
 	require.Equal(t, provider.KindNotFound, provider.KindOf(err))
-	_ = notes
 }

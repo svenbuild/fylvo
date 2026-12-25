@@ -23,15 +23,6 @@ func setupWriter(t *testing.T) (*drivetest.Server, provider.Provider, provider.W
 	return s, d, w, auth
 }
 
-// pattern returns n bytes that differ from place to place.
-func pattern(n int) []byte {
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = byte(i * 7 % 251)
-	}
-	return b
-}
-
 func md5Hex(b []byte) string {
 	sum := md5.Sum(b)
 	return hex.EncodeToString(sum[:])
@@ -60,20 +51,20 @@ func TestUpdate(t *testing.T) {
 
 	cases := []struct {
 		label  string
-		change func(id string) provider.Change
+		change provider.Change
 		name   string
 		parent string
 	}{
-		{"rename", func(string) provider.Change { return provider.Change{Name: "b.txt"} }, "b.txt", from},
-		{"move", func(string) provider.Change { return provider.Change{Parent: to, OldParent: from} }, "a.txt", to},
-		{"both", func(string) provider.Change { return provider.Change{Name: "c.txt", Parent: to, OldParent: from} }, "c.txt", to},
-		{"same parent", func(string) provider.Change { return provider.Change{Name: "d.txt", Parent: from, OldParent: from} }, "d.txt", from},
+		{"rename", provider.Change{Name: "b.txt"}, "b.txt", from},
+		{"move", provider.Change{Parent: to, OldParent: from}, "a.txt", to},
+		{"both", provider.Change{Name: "c.txt", Parent: to, OldParent: from}, "c.txt", to},
+		{"same parent", provider.Change{Name: "d.txt", Parent: from, OldParent: from}, "d.txt", from},
 	}
 	for _, tc := range cases {
 		id := s.AddFile(from, "a.txt", []byte("abc"))
 		before, err := d.Get(ctx, id)
 		require.NoError(t, err)
-		item, err := w.Update(ctx, id, tc.change(id))
+		item, err := w.Update(ctx, id, tc.change)
 		require.NoError(t, err, tc.label)
 		assert.Equal(t, id, item.ID, tc.label)
 		assert.Equal(t, tc.name, item.Name, tc.label)
@@ -157,7 +148,7 @@ func TestNewUploadInRanges(t *testing.T) {
 	ctx := context.Background()
 	s.CheckRanges(true)
 	parent := s.AddFolder("", "Backup")
-	content := pattern(2*drivetest.Granularity + 1000)
+	content := drivetest.Payload(2*drivetest.Granularity + 1000)
 	size := int64(len(content))
 
 	u, err := w.NewUpload(ctx, parent, "archive.bin", size)
@@ -249,7 +240,7 @@ func TestReplaceUpload(t *testing.T) {
 func TestRangeRefusals(t *testing.T) {
 	s, _, w, _ := setupWriter(t)
 	ctx := context.Background()
-	content := pattern(drivetest.Granularity + 10)
+	content := drivetest.Payload(drivetest.Granularity + 10)
 	size := int64(len(content))
 
 	// Size 0 is no session.
@@ -298,7 +289,7 @@ func TestRangeRefusals(t *testing.T) {
 func TestRangeBreaksOff(t *testing.T) {
 	s, d, w, _ := setupWriter(t)
 	ctx := context.Background()
-	content := pattern(16)
+	content := drivetest.Payload(16)
 
 	u, err := w.NewUpload(ctx, s.RootID(), "part.bin", 16)
 	require.NoError(t, err)
@@ -326,7 +317,7 @@ func TestRangeBreaksOff(t *testing.T) {
 func TestLostAnswerToLastRange(t *testing.T) {
 	s, d, w, _ := setupWriter(t)
 	ctx := context.Background()
-	content := pattern(20)
+	content := drivetest.Payload(20)
 
 	u, err := w.NewUpload(ctx, s.RootID(), "last.bin", 20)
 	require.NoError(t, err)
@@ -354,7 +345,7 @@ func TestLostAnswerToLastRange(t *testing.T) {
 func TestCancelAndForgottenSession(t *testing.T) {
 	s, d, w, _ := setupWriter(t)
 	ctx := context.Background()
-	content := pattern(10)
+	content := drivetest.Payload(10)
 
 	u, err := w.NewUpload(ctx, s.RootID(), "cancelled.bin", 10)
 	require.NoError(t, err)
@@ -385,7 +376,7 @@ func TestCancelAndForgottenSession(t *testing.T) {
 func TestStorageFull(t *testing.T) {
 	s, d, w, _ := setupWriter(t)
 	ctx := context.Background()
-	content := pattern(10)
+	content := drivetest.Payload(10)
 
 	u, err := w.NewUpload(ctx, s.RootID(), "big.bin", 10)
 	require.NoError(t, err)
@@ -417,7 +408,7 @@ func TestStorageFull(t *testing.T) {
 func TestRangeTokenRenewal(t *testing.T) {
 	s, _, w, auth := setupWriter(t)
 	ctx := context.Background()
-	content := pattern(10)
+	content := drivetest.Payload(10)
 
 	u, err := w.NewUpload(ctx, s.RootID(), "token.bin", 10)
 	require.NoError(t, err)

@@ -127,7 +127,7 @@ func parseRoute(u *url.URL) apiRoute {
 }
 
 func (s *Server) named(parent *item, name string) *item {
-	if parent == nil || !parent.isFolder() || parent.deleted {
+	if !parent.isFolder() || parent.deleted {
 		return nil
 	}
 	return s.findChild(parent.id, name, "")
