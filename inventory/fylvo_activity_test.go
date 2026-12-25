@@ -2,16 +2,13 @@ package inventory
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAfterCommitWaitsForTheOutermostTransaction(t *testing.T) {
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { _ = client.Close() })
+	client := openTestDB(t)
 	ctx := context.Background()
 	ran := 0
 

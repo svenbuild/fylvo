@@ -2,11 +2,9 @@ package inventory
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/ent/setting"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
@@ -18,8 +16,7 @@ func TestRaiseSessionTTL(t *testing.T) {
 	logger := logging.NewConsoleLogger(logging.LevelError)
 	start := func(stored string) (*ent.Client, cache.Driver, func() string) {
 		kv := cache.NewMemoStore("", logger)
-		client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-		t.Cleanup(func() { _ = client.Close() })
+		client := openTestDB(t)
 		require.NoError(t, client.Setting.Create().SetName(refreshTTLSetting).SetValue(stored).Exec(ctx))
 		require.NoError(t, kv.Set("setting_"+refreshTTLSetting, stored, 0))
 		return client, kv, func() string {

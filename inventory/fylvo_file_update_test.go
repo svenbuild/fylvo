@@ -3,11 +3,9 @@ package inventory
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
@@ -17,8 +15,7 @@ import (
 // A change in the admin area that the database refused is not reported as saved.
 func TestUpdateReportsAFailedMetadataWrite(t *testing.T) {
 	ctx := context.Background()
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	client := openTestDB(t)
 	g := client.Group.Create().SetName("User").SetPermissions(&boolset.BooleanSet{}).SaveX(ctx)
 	u := client.User.Create().SetEmail("a@fylvo.test").SetNick("a").SetGroup(g).SaveX(ctx)
 	policy := client.StoragePolicy.Create().SetName("local").SetType("local").SaveX(ctx)

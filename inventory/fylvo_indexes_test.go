@@ -2,10 +2,8 @@ package inventory
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/stretchr/testify/require"
 )
@@ -14,8 +12,7 @@ import (
 // database without statistics. This is what makes them fast; what they find is tested elsewhere.
 func TestQueriesTakeTheIndexes(t *testing.T) {
 	ctx := context.Background()
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "plan.db"))
-	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	client := openTestDB(t)
 	l := logging.NewConsoleLogger(logging.LevelError)
 	require.NoError(t, ensureIndexes(l, client, ctx))
 	require.NoError(t, ensureIndexes(l, client, ctx)) // nothing to do on the next start
@@ -50,8 +47,7 @@ func TestQueriesTakeTheIndexes(t *testing.T) {
 // The schema migration of a later version leaves the indexes as they are, or they are made again after it.
 func TestIndexesAndTheSchemaMigrationGetAlong(t *testing.T) {
 	ctx := context.Background()
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "migrate.db"))
-	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	client := openTestDB(t)
 	l := logging.NewConsoleLogger(logging.LevelError)
 	require.NoError(t, ensureIndexes(l, client, ctx))
 	require.NoError(t, client.Schema.Create(ctx))

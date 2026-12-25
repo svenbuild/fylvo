@@ -2,11 +2,9 @@ package inventory
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/stretchr/testify/require"
 )
@@ -16,8 +14,7 @@ import (
 func TestSettingsAddedByAnotherInstance(t *testing.T) {
 	ctx := context.Background()
 	logger := logging.NewConsoleLogger(logging.LevelError)
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	client := openTestDB(t)
 	other := false
 	client.Setting.Use(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {

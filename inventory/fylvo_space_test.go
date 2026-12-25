@@ -3,10 +3,8 @@ package inventory
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"testing"
 
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/stretchr/testify/require"
@@ -14,8 +12,7 @@ import (
 
 func TestSpaceRows(t *testing.T) {
 	ctx := context.Background()
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "space.db"))
-	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	client := openTestDB(t)
 	group := client.Group.Create().SetName("G").SetPermissions(&boolset.BooleanSet{}).SaveX(ctx)
 	user := client.User.Create().SetEmail("a@example.com").SetNick("a").SetGroupUsers(group.ID).SaveX(ctx)
 	root := client.File.Create().SetName("").SetOwnerID(user.ID).SetType(int(types.FileTypeFolder)).SaveX(ctx)

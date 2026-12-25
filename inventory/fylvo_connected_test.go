@@ -2,11 +2,9 @@ package inventory
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
@@ -16,8 +14,7 @@ import (
 func connectedTestDB(t *testing.T) *ent.Client {
 	logger := logging.NewConsoleLogger(logging.LevelError)
 	kv := cache.NewMemoStore("", logger)
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { _ = client.Close() })
+	client := openTestDB(t)
 	client, err := InitializeDBClient(logger, client, kv, "4.19.1")
 	require.NoError(t, err)
 	return client

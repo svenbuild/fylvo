@@ -2,11 +2,9 @@ package inventory
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
@@ -14,8 +12,7 @@ import (
 )
 
 func newPasswordChangeTestClient(t *testing.T) (*ent.Client, UserClient, int) {
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	client := openTestDB(t)
 	g, err := client.Group.Create().SetName("User").SetPermissions(&boolset.BooleanSet{}).Save(context.Background())
 	require.NoError(t, err)
 	return client, NewUserClient(client), g.ID

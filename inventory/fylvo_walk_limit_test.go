@@ -2,10 +2,8 @@ package inventory
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
@@ -14,8 +12,7 @@ import (
 
 func TestRaiseWalkLimit(t *testing.T) {
 	ctx := context.Background()
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "walk-limit.db"))
-	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	client := openTestDB(t)
 	logger := logging.NewConsoleLogger(logging.LevelError)
 
 	old, err := client.Group.Create().SetName("Old").SetPermissions(&boolset.BooleanSet{}).

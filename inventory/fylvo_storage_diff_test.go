@@ -2,11 +2,9 @@ package inventory
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/stretchr/testify/require"
@@ -15,8 +13,7 @@ import (
 // An upload reserves its size first, so nothing is left to apply: that must not cost a commit.
 func TestApplyStorageDiffWritesNothingForZero(t *testing.T) {
 	ctx := context.Background()
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { _ = client.Close() })
+	client := openTestDB(t)
 	group := client.Group.Create().SetName("group").SetPermissions(&boolset.BooleanSet{}).SetSettings(&types.GroupSetting{}).SaveX(ctx)
 	a := client.User.Create().SetEmail("a@example.com").SetNick("a").SetGroup(group).SetStorage(5).SaveX(ctx)
 	b := client.User.Create().SetEmail("b@example.com").SetNick("b").SetGroup(group).SetStorage(5).SaveX(ctx)

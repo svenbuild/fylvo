@@ -3,13 +3,11 @@ package inventory
 import (
 	"context"
 	"math/rand"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"unicode"
 
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/conf"
@@ -21,8 +19,7 @@ import (
 // CaseTwins finds the names a look at every name of the folder finds, whatever characters they have.
 func TestCaseTwinsFindsWhatACompleteLookFinds(t *testing.T) {
 	ctx := context.Background()
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "twins.db"))
-	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	client := openTestDB(t)
 	require.NoError(t, ensureIndexes(logging.NewConsoleLogger(logging.LevelError), client, ctx))
 	hasher, err := hashid.New("salt")
 	require.NoError(t, err)
