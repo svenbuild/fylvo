@@ -400,6 +400,13 @@ pub struct GetFileInfoService {
     pub folder_summary: Option<bool>,
 }
 
+impl GetFileInfoService {
+    /// Fylvo: asks for the entry at an address, without extras.
+    pub fn at(uri: impl Into<String>) -> Self {
+        Self { uri: Some(uri.into()), ..Default::default() }
+    }
+}
+
 /// Version control service
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionControlService {

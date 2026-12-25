@@ -192,12 +192,7 @@ impl Server {
     /// Whether the server has `relative` (a missing file is an error answer).
     async fn exists(&self, relative: &str) -> bool {
         self.client
-            .get_file_info(&cloudreve_api::models::explorer::GetFileInfoService {
-                uri: Some(self.uri(relative)),
-                id: None,
-                extended: None,
-                folder_summary: None,
-            })
+            .get_file_info(&cloudreve_api::models::explorer::GetFileInfoService::at(self.uri(relative)))
             .await
             .is_ok()
     }

@@ -54,10 +54,6 @@ use windows::Win32::UI::Shell::SHCNE_ATTRIBUTES;
 #[cfg(windows)]
 const PAGE_SIZE: i32 = 1000;
 
-/// Fylvo: whether local changes go to the server. Was off on Linux while only the server side
-/// existed (stage 3 of `desktop/docs/linux-plan.md`); kept as a switch for tests.
-pub(crate) const LOCAL_CHANGES_TO_SERVER: bool = true;
-
 #[derive(Debug, Clone)]
 #[cfg(windows)]
 pub struct GetPlacehodlerResult {
@@ -624,10 +620,6 @@ impl Mount {
     }
 
     pub async fn process_fs_events(&self, events: GroupedFsEvents) -> Result<()> {
-        if !LOCAL_CHANGES_TO_SERVER {
-            tracing::debug!(target: "drive::commands", "Local changes are not sent to the server on this platform yet");
-            return Ok(());
-        }
         if !self.sync_folder_available() {
             return Ok(());
         }

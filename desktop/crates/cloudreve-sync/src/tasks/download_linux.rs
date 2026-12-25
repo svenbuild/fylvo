@@ -151,12 +151,7 @@ impl DownloadTask<'_> {
         };
         match self
             .cr_client
-            .get_file_info(&cloudreve_api::models::explorer::GetFileInfoService {
-                uri: Some(uri.to_string()),
-                id: None,
-                extended: None,
-                folder_summary: None,
-            })
+            .get_file_info(&cloudreve_api::models::explorer::GetFileInfoService::at(uri))
             .await
         {
             Ok(now) => now.id == fetched.id && now.primary_entity == fetched.primary_entity,

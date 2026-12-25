@@ -148,23 +148,13 @@ impl CrPlaceholder {
 mod tests {
     use super::*;
     use crate::drive::local::LocalFileInfo;
-    use std::collections::HashMap;
 
     fn row(path: &std::path::Path, etag: &str, is_folder: bool) -> FileMetadata {
         FileMetadata {
-            id: 0,
-            drive_id: uuid::Uuid::nil(),
             local_path: path.to_string_lossy().to_string(),
             is_folder,
-            created_at: 0,
-            updated_at: 0,
-            size: 0,
             etag: etag.into(),
-            metadata: HashMap::new(),
-            props: None,
-            permissions: String::new(),
-            shared: false,
-            conflict_state: None,
+            ..Default::default()
         }
     }
 

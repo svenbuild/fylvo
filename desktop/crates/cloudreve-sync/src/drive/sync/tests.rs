@@ -53,18 +53,10 @@ fn remote(is_folder: bool, etag: &str) -> FileResponse {
 fn inventory(etag: &str) -> FileMetadata {
     FileMetadata {
         id: 1,
-        drive_id: Uuid::nil(),
-        is_folder: false,
-        local_path: String::new(),
-        created_at: 0,
         updated_at: UPDATED.parse::<DateTime<Utc>>().unwrap().timestamp(),
         etag: etag.to_string(),
-        metadata: HashMap::new(),
-        props: None,
-        permissions: String::new(),
-        shared: false,
         size: 10,
-        conflict_state: None,
+        ..Default::default()
     }
 }
 

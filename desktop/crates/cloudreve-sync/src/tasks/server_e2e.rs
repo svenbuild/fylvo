@@ -10,7 +10,7 @@
 use crate::drive::case::is_name_case_taken;
 use crate::inventory::InventoryDb;
 use crate::tasks::upload::{is_conflict_error, upload_is_current};
-use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, Uploader, UploaderConfig};
+use crate::uploader::{NoOpProgress, UploadParams, Uploader, UploaderConfig};
 use anyhow::Result;
 use cloudreve_api::{
     Client, ClientConfig,
@@ -18,12 +18,6 @@ use cloudreve_api::{
     models::explorer::{CreateFileService, FileResponse, GetFileInfoService, RenameFileService},
 };
 use std::sync::Arc;
-
-struct NoProgress;
-
-impl ProgressCallback for NoProgress {
-    fn on_progress(&self, _update: ProgressUpdate) {}
-}
 
 pub(crate) struct Server {
     pub(crate) client: Arc<Client>,
@@ -179,18 +173,13 @@ impl Server {
             self.inventory.clone(),
             UploaderConfig::default(),
         );
-        let session = uploader.upload(params, NoProgress).await?;
+        let session = uploader.upload(params, NoOpProgress).await?;
         Ok(session.credential().entity_id.clone())
     }
 
     pub(crate) async fn info(&self, relative: &str) -> FileResponse {
         self.client
-            .get_file_info(&GetFileInfoService {
-                uri: Some(self.uri(relative)),
-                id: None,
-                extended: None,
-                folder_summary: None,
-            })
+            .get_file_info(&GetFileInfoService::at(self.uri(relative)))
             .await
             .expect("file info")
     }

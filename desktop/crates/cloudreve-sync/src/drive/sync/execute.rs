@@ -143,7 +143,7 @@ impl Mount {
                     aggregate_error.push(path.clone(), err);
                 }
             }
-            SyncAction::QueueDownload { path, remote:_ } => {
+            SyncAction::QueueDownload { path } => {
                 tracing::info!(
                     target: "drive::sync",
                     id = %self.id,
@@ -151,7 +151,6 @@ impl Mount {
                     "Queueing download task"
                 );
 
-                // Cancel ongoing tasks
                 let _ = self.task_queue.cancel_by_path(path.clone()).await;
 
                 if let Err(err) = self
@@ -174,14 +173,13 @@ impl Mount {
                 skip_if_not_empty,
             } => {
                 if *skip_if_not_empty {
-                    // Check if folder is not empty
                     if let Ok(entries) = std::fs::read_dir(path) {
                         if entries.count() > 0 {
                             tracing::info!(
                                 target: "drive::sync",
                                 id = %self.id,
                                 path = %path.display(),
-                                "Folder is empty, skipping deletion"
+                                "Folder is not empty, skipping deletion"
                             );
                             return;
                         }

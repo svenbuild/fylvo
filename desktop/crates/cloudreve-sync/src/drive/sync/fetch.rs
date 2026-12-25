@@ -13,18 +13,10 @@ impl Mount {
         &self,
         paths: &[PathBuf],
     ) -> Result<HashMap<PathBuf, LocalFileInfo>> {
-        if paths.is_empty() {
-            return Ok(HashMap::new());
-        }
-
-        let targets: Vec<PathBuf> = paths.to_vec();
-        let mut entries = HashMap::with_capacity(targets.len());
-        for path in targets {
-            let info = LocalFileInfo::from_path(&path)?;
-            entries.insert(path, info);
-        }
-
-        Ok(entries)
+        paths
+            .iter()
+            .map(|path| Ok((path.clone(), LocalFileInfo::from_path(path)?)))
+            .collect()
     }
 
     pub(super) async fn fetch_remote_file_infos(
@@ -169,10 +161,6 @@ impl Mount {
         &self,
         paths: &[PathBuf],
     ) -> Result<HashMap<PathBuf, FileMetadata>> {
-        if paths.is_empty() {
-            return Ok(HashMap::new());
-        }
-
         let mut targets: Vec<String> = Vec::with_capacity(paths.len());
         for path in paths {
             match path.to_str() {
@@ -207,9 +195,8 @@ impl Mount {
     }
 
     pub(super) async fn collect_child_targets(&self, directory: &PathBuf) -> Result<CollectChildResult> {
-        let dir_clone = directory.clone();
         let mut children = Vec::new();
-        match fs::read_dir(&dir_clone) {
+        match fs::read_dir(directory) {
             Ok(entries) => {
                 for entry in entries.flatten() {
                     children.push(entry.path());
@@ -219,16 +206,16 @@ impl Mount {
             Err(err) => {
                 return Err(err).context(format!(
                     "failed to enumerate local directory {}",
-                    dir_clone.display()
+                    directory.display()
                 ));
             }
         };
 
-        let (remote_children, remote_files) = self.list_remote_children(directory).await?;
+        let remote_files = self.list_remote_children(directory).await?;
 
         let matcher = self.ignore_matcher.read().await;
         let mut dedup: HashSet<PathBuf> = HashSet::new();
-        for child in children.into_iter().chain(remote_children.into_iter()) {
+        for child in children.into_iter().chain(remote_files.keys().cloned()) {
             // Fylvo: a symlink or another file system here is never followed or synced, also not
             // a server entry of the same name (it would replace the link).
             #[cfg(target_os = "linux")]
@@ -261,11 +248,11 @@ impl Mount {
         })
     }
 
-    /// Lists remote children and returns both the local paths and the file info map.
+    /// Lists remote children, keyed by their local path.
     async fn list_remote_children(
         &self,
         directory: &PathBuf,
-    ) -> Result<(Vec<PathBuf>, HashMap<PathBuf, FileResponse>)> {
+    ) -> Result<HashMap<PathBuf, FileResponse>> {
         let (remote_base, sync_root) = {
             let config = self.config.read().await;
             (config.remote_path.clone(), config.sync_path.clone())
@@ -282,7 +269,7 @@ impl Mount {
                         error = %err,
                         "Failed to map local directory to remote URI while walking"
                     );
-                    return Ok((Vec::new(), HashMap::new()));
+                    return Ok(HashMap::new());
                 }
             };
         let remote_dir_uri_str = remote_dir_uri.to_string();
@@ -297,12 +284,11 @@ impl Mount {
                     error = %err,
                     "Failed to parse remote base URI while walking"
                 );
-                return Ok((Vec::new(), HashMap::new()));
+                return Ok(HashMap::new());
             }
         };
 
         let mut previous_response = None;
-        let mut children = Vec::new();
         let mut remote_files: HashMap<PathBuf, FileResponse> = HashMap::new();
 
         loop {
@@ -332,7 +318,7 @@ impl Mount {
                         directory = %directory.display(),
                         "Remote directory missing during walk"
                     );
-                    return Ok((Vec::new(), HashMap::new()));
+                    return Ok(HashMap::new());
                 }
                 Err(err) => {
                     return Err(err.into());
@@ -355,7 +341,6 @@ impl Mount {
                             .map(|p| p == directory.as_path())
                             .unwrap_or(false)
                         {
-                            children.push(local_path.clone());
                             remote_files.insert(local_path, file.clone());
                         }
                     }
@@ -378,6 +363,6 @@ impl Mount {
             previous_response = Some(response);
         }
 
-        Ok((children, remote_files))
+        Ok(remote_files)
     }
 }

@@ -684,10 +684,6 @@ impl TaskQueue {
     /// Fylvo: queue an upload of `path` after `delay` (at once for none). A task for the path
     /// that is queued by then takes its place.
     fn upload_later(self: &Arc<Self>, path: PathBuf, delay: Duration, busy: crate::activity::Busy) {
-        if !crate::drive::commands::LOCAL_CHANGES_TO_SERVER {
-            info!(target: "tasks::queue", drive = %self.drive_id, path = %path.display(), "Upload skipped, local changes are not sent to the server on this platform");
-            return;
-        }
         if delay.is_zero() {
             let closed = self.closed_to_uploads.lock().unwrap();
             self.enqueue_again(path, *closed);

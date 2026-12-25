@@ -31,7 +31,7 @@ impl ConflictState {
 }
 
 /// Represents a file metadata entry in the inventory
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FileMetadata {
     pub id: i64,
     pub drive_id: Uuid,

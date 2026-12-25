@@ -1,6 +1,7 @@
+//! Fylvo: the decisions of a sync pass, kept free of I/O so they can be tested.
+
 use super::*;
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(super) enum SyncAction {
     CreatePlaceholderAndInventory {
@@ -19,7 +20,6 @@ pub(super) enum SyncAction {
     },
     QueueDownload {
         path: PathBuf,
-        remote: FileResponse,
     },
     DeleteLocalAndInventory {
         path: PathBuf,
@@ -72,7 +72,6 @@ pub(super) struct SyncPlan {
     pub(super) walk_requests: Vec<WalkRequest>,
 }
 
-// Debug print for SyncPlan
 impl fmt::Debug for SyncPlan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
@@ -94,7 +93,6 @@ impl fmt::Debug for SyncPlan {
     }
 }
 
-/// Fylvo: the decisions of a sync pass, kept free of I/O so they can be tested.
 /// Fylvo: on Linux every file is local and a download replaces the whole file, so a server
 /// change of the date alone (same content, same etag) only updates the row. Windows keeps its
 /// behavior (a pinned file is downloaded again).
@@ -220,7 +218,7 @@ fn plan_entry_with_remote_and_local(
                 invalidate_all: false,
             });
         }
-        maybe_enqueue_walk_for_directory(path, mode, local, false, false, plan);
+        maybe_enqueue_walk_for_directory(path, mode, local, false, plan);
         return;
     }
 
@@ -240,8 +238,8 @@ fn plan_entry_with_remote_and_local(
         plan_file_actions(path, remote, local, read_only, both_changed, plan);
     } else if local_change_not_uploaded(local, inventory, read_only) {
         // Fylvo: the server has the version this file was changed from, so the change is
-        // still to be uploaded. Before, a failed upload (for example refused for a moment
-        // during a case rename on the server) stayed undone until the file changed again.
+        // still to be uploaded (an upload can be refused for a moment, for example during a
+        // case rename on the server).
         plan.actions.push(SyncAction::QueueUpload {
             path: path.clone(),
             reason: UploadReason::NotUploaded,
@@ -291,7 +289,7 @@ fn plan_entry_with_local_only(
             return;
         }
 
-        maybe_enqueue_walk_for_directory(path, mode, local, true, true, plan);
+        maybe_enqueue_walk_for_directory(path, mode, local, true, plan);
         if local.is_placeholder() {
             plan.actions.push(SyncAction::DeleteLocalAndInventory {
                 path: path.clone(),
@@ -357,10 +355,7 @@ fn plan_file_actions(
 
     let pinned = local.pinned();
     if pinned == PinState::Pinned {
-        plan.actions.push(SyncAction::QueueDownload {
-            path: path.clone(),
-            remote: remote.clone(),
-        });
+        plan.actions.push(SyncAction::QueueDownload { path: path.clone() });
     } else {
         plan.actions.push(SyncAction::UpdateInventoryFromRemote {
             path: path.clone(),
@@ -374,15 +369,14 @@ fn maybe_enqueue_walk_for_directory(
     path: &PathBuf,
     parent_mode: SyncMode,
     local: &LocalFileInfo,
-    force_diff: bool,
-    immediate: bool,
+    only_here: bool,
     plan: &mut SyncPlan,
 ) {
     if !local.is_directory {
         return;
     }
 
-    let timing = if immediate {
+    let timing = if only_here {
         WalkTiming::Immediate
     } else {
         WalkTiming::Deferred
@@ -398,7 +392,7 @@ fn maybe_enqueue_walk_for_directory(
         return;
     }
 
-    if force_diff && parent_mode == SyncMode::PathOnly {
+    if only_here && parent_mode == SyncMode::PathOnly {
         insert_walk_request(
             path.clone(),
             SyncMode::PathOnly,

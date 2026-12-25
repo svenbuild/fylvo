@@ -315,8 +315,8 @@ fn is_same_object(
     if row.is_folder != remote_is_folder {
         return false;
     }
-    if let Some(id) = &row.file_id {
-        return !id.is_empty() && *id == remote.id;
+    if row.file_id.is_some() {
+        return crate::tasks::upload::is_same_file(row.file_id.as_ref(), remote);
     }
     let created = remote
         .created_at

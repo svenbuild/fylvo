@@ -13,7 +13,7 @@ use crate::drive::mounts::{Credentials, DriveConfig, Mount};
 use crate::drive::sync::SyncMode;
 use crate::drive::sync_folder::SYNC_FOLDER_ID;
 use crate::inventory::{InventoryDb, MetadataEntry, NewTaskRecord, TaskStatus, TaskUpdate};
-use crate::uploader::{ProgressCallback, ProgressUpdate, UploadParams, Uploader, UploaderConfig};
+use crate::uploader::{NoOpProgress, UploadParams, Uploader, UploaderConfig};
 use cloudreve_api::models::explorer::FileResponse;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -165,12 +165,6 @@ fn refusal() -> anyhow::Error {
     })
 }
 
-struct NoProgress;
-
-impl ProgressCallback for NoProgress {
-    fn on_progress(&self, _update: ProgressUpdate) {}
-}
-
 async fn a_moment() {
     tokio::time::sleep(Duration::from_millis(600)).await;
 }
@@ -229,11 +223,11 @@ async fn an_upload_of_this_pc_that_was_never_finished_is_taken_up_again() {
         task_id: "t".into(),
         drive_id: d.mount.id.clone(),
     };
-    assert!(uploader.upload(params.clone(), NoProgress).await.is_err());
+    assert!(uploader.upload(params.clone(), NoOpProgress).await.is_err());
     let session = || inventory().get_upload_session_by_path(a.to_str().unwrap()).unwrap();
     assert_eq!(session().unwrap().session_id(), d.server.session(1));
     // Still no answer to the cancel: no second session either.
-    assert!(uploader.upload(params, NoProgress).await.is_err());
+    assert!(uploader.upload(params, NoOpProgress).await.is_err());
     assert_eq!(session().unwrap().session_id(), d.server.session(1));
     assert_eq!(d.server.lock().log.iter().filter(|l| l.starts_with("create")).count(), 1);
 
@@ -254,10 +248,10 @@ async fn an_upload_of_another_device_is_not_taken_back() {
     let a = d.write("a.txt", "mine");
     d.server.lock().down.insert("create");
     let uploader = Uploader::new(d.mount.cr_client.clone(), inventory(), UploaderConfig::default());
-    assert!(uploader.upload(d.params(&a), NoProgress).await.is_err());
+    assert!(uploader.upload(d.params(&a), NoOpProgress).await.is_err());
     d.server.lock().down.clear();
     d.server.put_unfinished("a.txt", "other", 5);
-    assert!(uploader.upload(d.params(&a), NoProgress).await.is_err());
+    assert!(uploader.upload(d.params(&a), NoOpProgress).await.is_err());
     assert!(!d.server.lock().log.contains(&"cancel other".to_string()));
     assert_eq!(d.server.lock().files["a.txt"].session.as_deref(), Some("other"));
     assert!(inventory().get_upload_session_by_path(a.to_str().unwrap()).unwrap().is_none());
@@ -343,7 +337,7 @@ async fn nothing_is_uploaded_from_a_folder_that_took_the_place_of_the_sync_folde
         task_id: "t".into(),
         drive_id: d.mount.id.clone(),
     };
-    let err = uploader.upload(params, NoProgress).await.unwrap_err();
+    let err = uploader.upload(params, NoOpProgress).await.unwrap_err();
     assert!(super::upload::is_temporary(&err), "{err:?}");
     assert!(!d.server.lock().log.iter().any(|l| l.starts_with("chunk")));
 
@@ -478,14 +472,14 @@ async fn a_finished_upload_whose_answer_got_lost_is_asked_for() {
     d.server.lock().lost.insert("chunk");
     let config = UploaderConfig { max_retries: 0, ..Default::default() };
     let uploader = Uploader::new(d.mount.cr_client.clone(), inventory(), config);
-    let session = uploader.upload(d.params(&a), NoProgress).await.unwrap();
+    let session = uploader.upload(d.params(&a), NoOpProgress).await.unwrap();
     assert_eq!(session.credential().entity_id, Some(format!("v-{}", d.server.session(1))));
     assert_eq!(d.requests("cancel"), 0);
     // Not while the server cannot be asked: the session stays until it can.
     let b = d.write("b.txt", &big("b"));
     d.server.lock().down.insert("info");
-    assert!(uploader.upload(d.params(&b), NoProgress).await.is_err());
-    assert!(uploader.upload(d.params(&b), NoProgress).await.is_err());
+    assert!(uploader.upload(d.params(&b), NoOpProgress).await.is_err());
+    assert!(uploader.upload(d.params(&b), NoOpProgress).await.is_err());
     assert_eq!(d.requests("create b.txt"), 1);
     assert_eq!(d.requests("cancel"), 0);
     // Found at the next upload: in sync, without sending it again.

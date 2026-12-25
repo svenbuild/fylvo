@@ -13,7 +13,7 @@ mod session;
 use anyhow::{Context, Result};
 pub use chunk::{ChunkProgress, ChunkUploader};
 pub use error::{UploadError, UploadResult};
-pub use progress::{ProgressCallback, ProgressUpdate};
+pub use progress::{NoOpProgress, ProgressCallback, ProgressUpdate};
 pub use session::UploadSession;
 
 use crate::drive::sync_folder::SyncFolder;
@@ -265,12 +265,7 @@ impl Uploader {
         let Some(entity) = session.credential().entity_id.as_deref() else {
             return Ok(false);
         };
-        let request = cloudreve_api::models::explorer::GetFileInfoService {
-            uri: Some(session.remote_uri.clone()),
-            id: None,
-            extended: None,
-            folder_summary: None,
-        };
+        let request = cloudreve_api::models::explorer::GetFileInfoService::at(&session.remote_uri);
         match self.cr_client.get_file_info(&request).await.map_err(anyhow::Error::from) {
             Ok(file) => Ok(file.primary_entity.as_deref() == Some(entity)
                 && !crate::tasks::upload::upload_unfinished(&file)),

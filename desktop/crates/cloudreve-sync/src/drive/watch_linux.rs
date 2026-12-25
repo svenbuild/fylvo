@@ -144,6 +144,11 @@ fn in_pending_rename(path: &Path) -> bool {
 /// new files, not one each).
 static RESYNC: Mutex<Vec<(PathBuf, Instant, UnboundedSender<MountCommand>)>> = Mutex::new(Vec::new());
 
+/// Asks for a sync of the paths, not on behalf of the user.
+fn send_sync(commands: &UnboundedSender<MountCommand>, local_paths: Vec<PathBuf>, mode: SyncMode) {
+    let _ = commands.send(MountCommand::Sync { local_paths, mode, user_initiated: false });
+}
+
 /// Sends the put-off paths of one drive whose wait is over, until none is left.
 async fn resync_loop(commands: UnboundedSender<MountCommand>) {
     loop {
@@ -157,11 +162,7 @@ async fn resync_loop(commands: UnboundedSender<MountCommand>) {
             ready.into_iter().map(|(path, _, _)| path).collect()
         };
         if !ready.is_empty() {
-            let _ = commands.send(MountCommand::Sync {
-                local_paths: ready,
-                mode: SyncMode::PathOnly,
-                user_initiated: false,
-            });
+            send_sync(&commands, ready, SyncMode::PathOnly);
         }
         let resync = RESYNC.lock().unwrap_or_else(|e| e.into_inner());
         if !resync.iter().any(|(_, _, tx)| tx.same_channel(&commands)) {
@@ -328,11 +329,7 @@ fn dispatch(result: DebounceEventResult) {
     for (route, batch) in routes.iter().zip(batches) {
         if rescan {
             // Events were lost: compare the whole folder again.
-            let _ = route.commands.send(MountCommand::Sync {
-                local_paths: vec![route.root.clone()],
-                mode: SyncMode::FullHierarchy,
-                user_initiated: false,
-            });
+            send_sync(&route.commands, vec![route.root.clone()], SyncMode::FullHierarchy);
         }
         if !batch.is_empty() {
             let _ = route.commands.send(MountCommand::ProcessFsEvents {
@@ -489,15 +486,10 @@ impl Mount {
         };
         match self
             .cr_client
-            .get_file_info(&GetFileInfoService {
-                uri: Some(uri.to_string()),
-                id: None,
-                extended: None,
-                folder_summary: None,
-            })
+            .get_file_info(&GetFileInfoService::at(uri.to_string()))
             .await
         {
-            Ok(file) => Some(!id.is_empty() && file.id == *id),
+            Ok(file) => Some(crate::tasks::upload::is_same_file(Some(id), &file)),
             Err(err) => match classify(err.into()) {
                 ServerAnswer::Failed(_) => None,
                 _ => Some(false),
@@ -633,11 +625,7 @@ impl Mount {
             Err(err) => {
                 forget_own_move(to, from);
                 tracing::warn!(target: "drive::watch", from = %to.display(), to = %from.display(), error = ?err, "Could not undo the rename");
-                let _ = self.command_tx.send(MountCommand::Sync {
-                    local_paths: vec![from.to_path_buf(), to.to_path_buf()],
-                    mode: SyncMode::PathOnly,
-                    user_initiated: false,
-                });
+                send_sync(&self.command_tx, vec![from.to_path_buf(), to.to_path_buf()], SyncMode::PathOnly);
                 false
             }
         }
@@ -646,11 +634,7 @@ impl Mount {
     /// A change of `path` to send: an upload, or for a folder a full sync (uploads its tree).
     pub(crate) async fn upload_path(&self, path: &Path) {
         if path.is_dir() {
-            let _ = self.command_tx.send(MountCommand::Sync {
-                local_paths: vec![path.to_path_buf()],
-                mode: SyncMode::FullHierarchy,
-                user_initiated: false,
-            });
+            send_sync(&self.command_tx, vec![path.to_path_buf()], SyncMode::FullHierarchy);
         } else if let Err(err) = self.enqueue_upload(TaskPayload::upload(path.to_path_buf())).await {
             tracing::warn!(target: "drive::watch", path = %path.display(), error = ?err, "Failed to enqueue upload task");
         }
@@ -664,11 +648,7 @@ impl Mount {
         if let Some(inode) = finish_pending_rename(&from, &to) {
             let now = crate::drive::local_linux::LocalStamp::of_path(&to).map(|s| s.inode);
             if inode.is_none() || now != inode || std::fs::symlink_metadata(&from).is_ok() {
-                let _ = self.command_tx.send(MountCommand::Sync {
-                    local_paths: vec![from, to],
-                    mode: SyncMode::PathOnly,
-                    user_initiated: false,
-                });
+                send_sync(&self.command_tx, vec![from, to], SyncMode::PathOnly);
                 return Ok(());
             }
         }
@@ -755,11 +735,7 @@ impl Mount {
                 // file comes down with the next sync.
                 self.move_back(&from, &to);
                 toast::send_warning_toast(&t!("renameRefusedTitle"), &t!("renameRefusedMessage"));
-                let _ = self.command_tx.send(MountCommand::Sync {
-                    local_paths: vec![to.clone()],
-                    mode: SyncMode::PathOnly,
-                    user_initiated: false,
-                });
+                send_sync(&self.command_tx, vec![to.clone()], SyncMode::PathOnly);
             }
             ServerAnswer::Refused(err) => {
                 tracing::info!(target: "drive::watch", from = %from.display(), to = %to.display(), error = ?err, "Server refused the rename, undoing it here");
@@ -794,11 +770,7 @@ impl Mount {
 pub(crate) fn sync_path_anywhere(path: &Path) {
     let routes = ROUTES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(index) = route_of(&routes, path) {
-        let _ = routes[index].commands.send(MountCommand::Sync {
-            local_paths: vec![path.to_path_buf()],
-            mode: SyncMode::FullHierarchy,
-            user_initiated: false,
-        });
+        send_sync(&routes[index].commands, vec![path.to_path_buf()], SyncMode::FullHierarchy);
     }
 }
 

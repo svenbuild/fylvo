@@ -259,8 +259,7 @@ pub(crate) fn generate_conflict_path(path: &Path) -> PathBuf {
         while !new_name.is_char_boundary(cut) {
             cut -= 1;
         }
-        new_name = format!("{}{ext}", &new_name[..cut.min(new_name.len())]);
-        new_name.truncate(255);
+        new_name = format!("{}{ext}", &new_name[..cut]);
     }
     let mut conflict_path = path.to_path_buf();
     conflict_path.set_file_name(new_name);
@@ -551,7 +550,6 @@ impl Mount {
         Ok(())
     }
 
-    /// Fylvo: the path changed here after it was planned: plan it again.
     /// Fylvo: whether the folder of `path` is the sync folder or has a row.
     #[cfg(target_os = "linux")]
     fn parent_tracked(&self, path: &Path) -> bool {
@@ -569,6 +567,7 @@ impl Mount {
             .is_some_and(|text| self.inventory.query_by_path(text).ok().flatten().is_some())
     }
 
+    /// Fylvo: the path changed here after it was planned: plan it again.
     fn plan_again(&self, path: &PathBuf) {
         tracing::info!(target: "drive::sync", id = %self.id, path = %path.display(), "Changed here meanwhile, planned again");
         let _ = self.command_tx.send(MountCommand::Sync {

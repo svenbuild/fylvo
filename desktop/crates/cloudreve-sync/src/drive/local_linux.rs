@@ -281,21 +281,7 @@ mod tests {
         if let Some(stamp) = stamp {
             metadata.insert(LOCAL_STATE_KEY.to_string(), stamp.encode());
         }
-        FileMetadata {
-            id: 1,
-            drive_id: uuid::Uuid::nil(),
-            local_path: String::new(),
-            is_folder: false,
-            created_at: 0,
-            updated_at: 0,
-            size: 0,
-            etag: "e".into(),
-            metadata,
-            props: None,
-            permissions: String::new(),
-            shared: false,
-            conflict_state: None,
-        }
+        FileMetadata { id: 1, etag: "e".into(), metadata, ..Default::default() }
     }
 
     #[test]
