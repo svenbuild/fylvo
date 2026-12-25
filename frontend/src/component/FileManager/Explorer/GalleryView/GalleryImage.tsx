@@ -6,7 +6,6 @@ import { FileType, Metadata } from "../../../../api/explorer.ts";
 import { hoverSurface, selectedSurface } from "../../../../fylvoTheme.ts";
 import { useAppDispatch } from "../../../../redux/hooks.ts";
 import { fileIconClicked, loadFileThumb } from "../../../../redux/thunks/file.ts";
-import { navigateReconcile } from "../../../../redux/thunks/filemanager.ts";
 import CheckUnchecked from "../../../Icons/CheckUnchecked.tsx";
 import { FileBlockProps } from "../Explorer.tsx";
 import FileIcon from "../FileIcon.tsx";
@@ -87,14 +86,7 @@ const GalleryImage = memo((props: FileBlockProps) => {
       return;
     }
 
-    if (isLoadingIndicator) {
-      if (file.first) {
-        dispatch(navigateReconcile(fmIndex, { next_page: true }));
-      }
-      return;
-    }
-
-    if (file.type == FileType.folder) {
+    if (isLoadingIndicator || file.type == FileType.folder) {
       return;
     }
 

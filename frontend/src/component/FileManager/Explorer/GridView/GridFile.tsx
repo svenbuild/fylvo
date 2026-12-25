@@ -180,6 +180,15 @@ export const useFileBlockState = (props: FileBlockProps) => {
   });
   const fileTag = useMemo(() => getFileTags(file), [file]);
 
+  // The first placeholder asks for the next page. Fylvo: again after a refresh, which stays in the same list
+  // and makes an answer still on its way invalid.
+  const page = useAppSelector((state) => (file.first ? state.fileManager[fmIndex].list?.pagination : undefined));
+  useEffect(() => {
+    if (inView && file.first) {
+      dispatch(navigateReconcile(fmIndex, { next_page: true }));
+    }
+  }, [inView, page]);
+
   const onClick = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
       e.stopPropagation();
@@ -334,14 +343,7 @@ const GridFile = memo((props: FileBlockProps) => {
       return;
     }
 
-    if (isLoadingIndicator) {
-      if (file.first) {
-        dispatch(navigateReconcile(fmIndex, { next_page: true }));
-      }
-      return;
-    }
-
-    if (!showThumb || file.type == FileType.folder) {
+    if (isLoadingIndicator || !showThumb || file.type == FileType.folder) {
       return;
     }
 

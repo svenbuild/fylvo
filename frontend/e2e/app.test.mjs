@@ -435,3 +435,30 @@ check("a preview that is switched on again comes back", async ({ open, dir }) =>
     await shown(2);
   }
 });
+
+check("a long folder loads on after a refresh", async ({ open, dir }) => {
+  const names = Array.from({ length: 60 }, (_, i) => `${i + 10}.txt`);
+  await Promise.all(names.map((name) => admin.put(`${dir}/${name}`, "x")));
+  for (const layout of ["list", "grid", "gallery"]) {
+    await view(dir, layout, 50);
+    const tab = await open(admin);
+    const asked = [];
+    // The first answer is held back. The refresh gets its answer at once, as from a fast server.
+    const first = JSON.stringify(await admin.call("GET", `/file?uri=${encodeURIComponent(uri(dir))}`));
+    await intercept(tab, "GET", /\/api\/v4\/file\?/, (r) => {
+      if (!r.url().includes("next_page_token=")) r.respond({ contentType: "application/json", body: first });
+      else if (asked.push(r) > 1) r.continue();
+    });
+    await tab.wait(() => document.querySelector("[aria-label=Refresh]"));
+    const toEnd = () =>
+      tab.page.evaluate(() => document.querySelectorAll("body *").forEach((e) => (e.scrollTop = e.scrollHeight)));
+    await until(`${layout}: asking for the next page`, () => toEnd().then(() => asked.length > 0));
+    assert.equal(asked.length, 1, layout);
+    await tab.page.click("[aria-label=Refresh]");
+    await until(`${layout}: asking again`, () => asked.length > 1);
+    await asked[0].continue().catch(() => {});
+    // The gallery shows no names.
+    if (layout == "gallery") continue;
+    await until(`${layout}: the last file`, () => toEnd().then(() => tab.has("69.txt")));
+  }
+});

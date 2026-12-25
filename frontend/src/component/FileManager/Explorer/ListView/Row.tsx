@@ -1,8 +1,6 @@
 import { Box, Skeleton, styled, useTheme } from "@mui/material";
-import { memo, useCallback, useEffect } from "react";
+import { memo, useCallback } from "react";
 import { hoverSurface, selectedSurface } from "../../../../fylvoTheme.ts";
-import { useAppDispatch } from "../../../../redux/hooks.ts";
-import { navigateReconcile } from "../../../../redux/thunks/filemanager.ts";
 import { NoWrapTypography } from "../../../Common/StyledComponents.tsx";
 import useActionDisplayOpt from "../../ContextMenu/useActionDisplayOpt.ts";
 import { FileBlockProps } from "../Explorer.tsx";
@@ -46,17 +44,14 @@ const RowCell = styled("div")(({ theme }) => ({
 
 const Row = memo((props: FileBlockProps) => {
   const { file, columns, search, isDragging, isDropOver, showThumb } = props;
-  const dispatch = useAppDispatch();
   const theme = useTheme();
 
   const {
-    fmIndex,
     isSelected,
     isLoadingIndicator,
     noThumb,
     uploading,
     ref,
-    inView,
     fileTag,
     onClick,
     onDoubleClicked,
@@ -76,19 +71,6 @@ const Row = memo((props: FileBlockProps) => {
     size: !columns?.some((column) => column.type === ColumType.size),
     modified: !columns?.some((column) => column.type === ColumType.date_modified),
   };
-
-  useEffect(() => {
-    if (!inView) {
-      return;
-    }
-
-    if (isLoadingIndicator) {
-      if (file.first) {
-        dispatch(navigateReconcile(fmIndex, { next_page: true }));
-      }
-      return;
-    }
-  }, [inView]);
 
   const stopPop = useCallback((e: React.MouseEvent<HTMLElement>) => {
     e.stopPropagation();
