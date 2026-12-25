@@ -52,7 +52,7 @@ const task = (id: string, path: string, status: string, progress: number, total:
 });
 
 const summary = {
-  drives: drives.map(({ id, name, instance_url, sync_path }) => ({ id, name, instance_url, sync_path })),
+  drives,
   active_tasks: [
     {
       ...task("u1", "C:\\Users\\Alex\\Fylvo\\Projects\\Quote Kitchen.pdf", "Running", 0.42, 18_400_000, 5),
@@ -85,6 +85,8 @@ const generalSettings = {
   log_max_files: 5,
   log_dir: "C:\\Users\\Alex\\.fylvo\\logs",
   language: null,
+  auto_update: true,
+  drive_cache_gb: 10,
 };
 
 const answers: Record<string, unknown> = {
@@ -97,8 +99,6 @@ const answers: Record<string, unknown> = {
   get_free_drive_letters: ["G", "H", "K", "M"],
   set_drive_letter: "active",
   "plugin:app|version": "0.1.0",
-  "plugin:app|name": "Fylvo Desktop",
-  "plugin:app|tauri_version": "2.0.0",
 };
 
 let nextCallback = 1;
