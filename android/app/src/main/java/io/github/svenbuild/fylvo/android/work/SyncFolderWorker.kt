@@ -9,8 +9,12 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.database.Cursor
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.documentfile.provider.DocumentFile
@@ -27,6 +31,8 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -66,7 +72,7 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
 
         createChannel()
         val files = try {
-            walk(treeUri)
+            walkFolder(applicationContext, treeUri)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -104,26 +110,6 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
             notifyProblem(applicationContext.localized().resources.getQuantityString(R.plurals.backup_failed, failed.size, failed.size))
         }
         return Result.success()
-    }
-
-    /** Flattens the tree into uploadable file entries with relative dirs; fails when the folder cannot be read. */
-    private fun walk(treeUri: Uri): List<PhoneFile> {
-        val root = DocumentFile.fromTreeUri(applicationContext, treeUri)
-        if (root == null || !root.isDirectory || !root.canRead()) throw java.io.IOException("folder not readable")
-        val out = mutableListOf<PhoneFile>()
-        val stack = ArrayDeque<Pair<DocumentFile, String>>()
-        stack.add(root to "")
-        while (stack.isNotEmpty()) {
-            val (dir, rel) = stack.removeLast()
-            dir.listFiles().forEach { child ->
-                val name = child.name ?: return@forEach
-                when {
-                    child.isDirectory -> stack.add(child to if (rel.isEmpty()) name else "$rel/$name")
-                    child.isFile -> out.add(PhoneFile(child.uri.toString(), name, rel, child.lastModified(), child.length()))
-                }
-            }
-        }
-        return out
     }
 
     private suspend fun stageToCache(file: PhoneFile): File = withContext(Dispatchers.IO) {
@@ -245,4 +231,92 @@ class SyncFolderWorker(context: Context, params: WorkerParameters) :
             )
         }
     }
+}
+
+private const val LOG_TAG = "SyncFolderWorker"
+
+private val ID_ONLY = arrayOf(Document.COLUMN_DOCUMENT_ID)
+private val COLUMNS = ID_ONLY + arrayOf(
+    Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_SIZE,
+)
+
+/** A folder of the walk; [path] is its place below the picked one, [parent] the folder it was found in. */
+private class Folder(val uri: Uri, val path: String, val parent: Folder?) {
+    fun below(name: String) = if (path.isEmpty()) name else "$path/$name"
+    fun isInside(folder: Uri) = generateSequence(this) { it.parent }.any { it.uri == folder }
+}
+
+/**
+ * Flattens the tree into uploadable file entries with relative dirs; fails when the folder cannot be read.
+ * One query for each folder: DocumentFile asks the system five more times for every file. It is still asked for what
+ * a listing leaves out, as the address, date and size are the file's signature: another one uploads the file again.
+ */
+internal suspend fun walkFolder(context: Context, treeUri: Uri): List<PhoneFile> {
+    val root = DocumentFile.fromTreeUri(context, treeUri)
+    if (root == null || !root.isDirectory || !root.canRead()) throw java.io.IOException("folder not readable")
+    val out = mutableListOf<PhoneFile>()
+    val stack = ArrayDeque(listOf(Folder(root.uri, "", null)))
+    while (stack.isNotEmpty()) {
+        val folder = stack.removeLast()
+        val files = out.size
+        val folders = stack.size
+        // Refused or broken off: read once more by the ids alone. What that gives counts, as with DocumentFile.
+        if (!readFolder(context, folder, COLUMNS, out, stack)) {
+            out.subList(files, out.size).clear()
+            stack.subList(folders, stack.size).clear()
+            readFolder(context, folder, ID_ONLY, out, stack)
+        }
+    }
+    return out
+}
+
+/** Adds what is in [folder] to [files] and [folders]; false when it could not be read to its end. */
+private suspend fun readFolder(
+    context: Context, folder: Folder, columns: Array<String>, files: MutableList<PhoneFile>, folders: MutableList<Folder>,
+): Boolean {
+    val job = currentCoroutineContext()
+    job.ensureActive()
+    try {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(folder.uri, DocumentsContract.getDocumentId(folder.uri))
+        context.contentResolver.query(children, columns, null, null, null)?.use { c ->
+            val (id, name, type, modified, size) = COLUMNS.map { c.getColumnIndex(it) }
+            if (id < 0) return false
+            while (c.moveToNext()) {
+                job.ensureActive()
+                // Without its id a row could be a whole folder: only the reading by ids may leave it out.
+                val childId = c.value(id) { getString(it) } ?: if (columns === ID_ONLY) continue else return false
+                val uri = DocumentsContract.buildDocumentUriUsingTree(folder.uri, childId)
+                val single by lazy { DocumentFile.fromSingleUri(context, uri)!! }
+                val childName = c.value(name) { getString(it) } ?: single.name ?: continue
+                val childType = c.value(type) { getString(it) }
+                if (childType?.equals(Document.MIME_TYPE_DIR) ?: single.isDirectory) {
+                    // A provider with a folder inside itself would never end.
+                    if (!folder.isInside(uri)) folders.add(Folder(uri, folder.below(childName), folder))
+                } else if (childType?.isNotEmpty() ?: single.isFile) {
+                    files.add(
+                        PhoneFile(
+                            uri.toString(), childName, folder.path,
+                            c.value(modified) { getLong(it) } ?: single.lastModified(),
+                            c.value(size) { getLong(it) } ?: single.length(),
+                        ),
+                    )
+                }
+            }
+            return true
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(LOG_TAG, "Cannot read a folder with ${columns.size} columns: ${e.javaClass.simpleName}")
+    }
+    return false
+}
+
+/** One value of the row; null when it is missing or cannot be read. */
+private fun <T> Cursor.value(column: Int, read: Cursor.(Int) -> T): T? = try {
+    if (column < 0 || isNull(column)) null else read(column)
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    null
 }
