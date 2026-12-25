@@ -85,8 +85,9 @@ func CaptchaRequired(enabled func(c *gin.Context) bool) gin.HandlerFunc {
 				reCAPTCHA, err := recaptcha.NewReCAPTCHA(captchaSetting.Secret, recaptcha.V2, 10*time.Second)
 				if err != nil {
 					l.Warning("reCAPTCHA verification failed, %s", err)
+					c.JSON(200, serializer.ErrWithDetails(c, serializer.CodeCaptchaError, "Captcha configuration error", err))
 					c.Abort()
-					break
+					return
 				}
 
 				err = reCAPTCHA.Verify(service.Captcha)
