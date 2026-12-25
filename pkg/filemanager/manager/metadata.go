@@ -2,9 +2,9 @@ package manager
 
 import (
 	"context"
-	"crypto/sha1"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,9 +36,6 @@ const (
 
 var (
 	validate = validator.New()
-
-	lastEmojiHash = ""
-	emojiPresets  = map[string]struct{}{}
 
 	// validateColor validates a color value
 	validateColor = func(optional bool) metadataValidator {
@@ -110,26 +107,17 @@ var (
 				}
 
 				// Validate if patched emoji is within preset list.
-				emojis := m.settings.EmojiPresets(ctx)
-				current := fmt.Sprintf("%x", (sha1.Sum([]byte(emojis))))
-				if current != lastEmojiHash {
-					presets := make(map[string][]string)
-					if err := json.Unmarshal([]byte(emojis), &presets); err != nil {
-						return fmt.Errorf("failed to read emoji setting: %w", err)
-					}
-
-					emojiPresets = make(map[string]struct{})
-					for _, v := range presets {
-						for _, emoji := range v {
-							emojiPresets[emoji] = struct{}{}
-						}
-					}
+				presets := make(map[string][]string)
+				if err := json.Unmarshal([]byte(m.settings.EmojiPresets(ctx)), &presets); err != nil {
+					return fmt.Errorf("failed to read emoji setting: %w", err)
 				}
 
-				if _, ok := emojiPresets[patch.Value]; !ok {
-					return fmt.Errorf("unsupported emoji")
+				for _, emojis := range presets {
+					if slices.Contains(emojis, patch.Value) {
+						return nil
+					}
 				}
-				return nil
+				return fmt.Errorf("unsupported emoji")
 			},
 		},
 		tagMetadataSuffix: {
