@@ -100,8 +100,7 @@ func (n *myNavigator) To(ctx context.Context, path *fs.URI) (*File, error) {
 
 		rootFile, err := n.fileClient.Root(ctx, targetUser)
 		if err != nil {
-			n.l.Info("User's root folder not found: %s, will initialize it.", err)
-			return nil, ErrFsNotInitialized
+			return nil, noRoot(n.l, err)
 		}
 
 		n.root = newFile(nil, rootFile)

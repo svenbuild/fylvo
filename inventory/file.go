@@ -1163,6 +1163,8 @@ func (f *fileClient) Root(ctx context.Context, user *ent.User) (*ent.File, error
 		// is NOT (... IS NOT NULL), for which SQLite reads the files one after the other.
 		Where(file.FileChildrenIsNil()).
 		Where(file.Name(RootFolderName)).
+		// Fylvo: of two (up to 1.4.2 an account could get a second one) always the same, the one with the files.
+		Order(ent.Asc(file.FieldID)).
 		First(ctx)
 }
 

@@ -721,16 +721,21 @@ func (f *DBFS) getFileByPath(ctx context.Context, navigator Navigator, path *fs.
 // initFs initializes the file system for the user.
 func (f *DBFS) initFs(ctx context.Context, uid int) error {
 	f.l.Info("Initialize database file system for user %q", f.user.Email)
-	_, err := f.fileClient.CreateFolder(ctx, nil,
-		&inventory.CreateFolderParameters{
-			Owner: uid,
-			Name:  inventory.RootFolderName,
-		})
-	if err != nil {
+	if err := inventory.CreateRootOnce(ctx, f.fileClient, uid); err != nil {
 		return fmt.Errorf("failed to create root folder: %w", err)
 	}
 
 	return nil
+}
+
+// noRoot tells a user without a root folder from a database that could not answer (Fylvo): that one says
+// nothing about the folder, and making one then would give the user a second.
+func noRoot(l logging.Logger, err error) error {
+	if !ent.IsNotFound(err) {
+		return fmt.Errorf("failed to look for the root folder: %w", err)
+	}
+	l.Info("User's root folder not found, will initialize it.")
+	return ErrFsNotInitialized
 }
 
 func (f *DBFS) getNavigator(ctx context.Context, path *fs.URI, requiredCapabilities ...NavigatorCapability) (Navigator, error) {

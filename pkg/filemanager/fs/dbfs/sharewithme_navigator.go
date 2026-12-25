@@ -73,8 +73,7 @@ func (t *sharedWithMeNavigator) To(ctx context.Context, path *fs.URI) (*File, er
 	if t.root == nil {
 		rootFile, err := t.fileClient.Root(ctx, t.user)
 		if err != nil {
-			t.l.Info("User's root folder not found: %s, will initialize it.", err)
-			return nil, ErrFsNotInitialized
+			return nil, noRoot(t.l, err)
 		}
 
 		t.root = newFile(nil, rootFile)
