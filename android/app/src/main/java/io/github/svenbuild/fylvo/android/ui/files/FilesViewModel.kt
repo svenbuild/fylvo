@@ -844,7 +844,7 @@ class FilesViewModel(
         // Fylvo: the name is taken at once (createNewFile is atomic), so two saves of files with the
         // same name running at the same time never write into the same file.
         while (!dest.createNewFile()) {
-            dest = File(dir, numberedName(displayName, n))
+            dest = File(dir, if (archive) "${file.name} ($n).zip" else numberedName(displayName, n))
             n++
         }
         try {

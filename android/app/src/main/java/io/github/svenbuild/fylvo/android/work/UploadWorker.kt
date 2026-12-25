@@ -818,7 +818,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val batch = queue.load(batchId) ?: return // already cleaned up by the worker
             val app = context.applicationContext as FylvoApp
             batch.items.forEach { cancelSession(app, it) }
-            finish(context, queue, batch)
+            finish(context, queue, batch, batchId)
             runCatching { FolderUpload.releaseFinished(context) }
             stagingFiles(context, workId).forEach { it.delete() }
         }
@@ -897,8 +897,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
 
         /** The batch is over: forget its list and give back read permissions no other upload needs. */
-        private fun finish(context: Context, queue: UploadQueue, batch: UploadBatch) {
-            queue.delete(batch.id)
+        private fun finish(context: Context, queue: UploadQueue, batch: UploadBatch, id: String = batch.id) {
+            queue.delete(id)
             releasePhotos(context, batch)
             releaseUnused(context, queue, batch.items.map { it.uri })
         }
@@ -928,7 +928,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 .toSet()
             queue.idsOlderThan(TimeUnit.DAYS.toMillis(7)).filter { it !in live }.forEach { id ->
                 val batch = queue.load(id)
-                if (batch != null) finish(context, queue, batch) else queue.delete(id)
+                if (batch != null) finish(context, queue, batch, id) else queue.delete(id)
             }
         }
 

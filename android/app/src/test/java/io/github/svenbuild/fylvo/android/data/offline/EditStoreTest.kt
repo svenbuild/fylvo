@@ -121,6 +121,22 @@ class EditStoreTest {
         assertFalse(File(tmp.root, "offline-edit/done/acc/${a.id}").exists())
     }
 
+    /** Else the discarded text would go up as a conflict copy once the folder can be read again. */
+    @Test fun deleteFilesRemovesTheSnapshotAlsoFromAFolderThatCannotBeListed() {
+        val store = EditStore(tmp.root, "acc")
+        val a = entry()
+        store.tmpFolder()
+        val snapshot = store.snapshotOf(a).apply { writeText("s") }
+        val folder = snapshot.parentFile!!
+        folder.setReadable(false, false)
+        try {
+            store.deleteFiles(a)
+        } finally {
+            folder.setReadable(true)
+        }
+        assertFalse(snapshot.exists())
+    }
+
     /** Two working copies "A" and "B" in [store]. */
     private fun twoEntries(store: EditStore): Pair<EditEntry, EditEntry> {
         val a = entry()
