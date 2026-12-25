@@ -69,10 +69,9 @@ func TestCraftFilesRefuses(t *testing.T) {
 	} {
 		rec := craftRequest(handler, http.MethodGet, target, "")
 		// Never the web app, never a file outside the folder.
-		assert.NotEqual(t, http.StatusTeapot, rec.Code, target)
+		assert.Equal(t, http.StatusNotFound, rec.Code, target)
 		assert.NotEqual(t, "outside", rec.Body.String(), target)
 	}
-	assert.Equal(t, http.StatusNotFound, craftRequest(handler, http.MethodGet, "/craft/wordcraft/missing.js", "").Code)
 	assert.Equal(t, http.StatusMethodNotAllowed, craftRequest(handler, http.MethodPost, "/craft/wordcraft/", "").Code)
 
 	// Other paths go on to the web app.
