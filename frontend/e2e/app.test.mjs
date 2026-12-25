@@ -1,7 +1,7 @@
 // Browser tests of the web app, each against one fresh server on an empty data folder.
 // Usage, after scripts/build.sh: cd frontend && yarn test:e2e
 // Settings: E2E_BROWSER (chrome or firefox), CHROME or FIREFOX (the program), E2E_PORT, E2E_SERVER (the server
-// program), E2E_OUT (folder for the picture of a failed test).
+// program), E2E_OUT (folder for the picture of a failed test), E2E_SHARD (2/3: the second of three parts of the tests).
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -12,7 +12,10 @@ import { Account, APP, BROWSER, launch, png, sleep, startServer, Tab, uri } from
 
 const OUT = process.env.E2E_OUT || "e2e-out";
 const MB = 1 << 20;
+const [shard, shards] = (process.env.E2E_SHARD || "1/1").split("/").map(Number);
+assert.ok(shard >= 1 && shard <= shards, "E2E_SHARD is not like 1/3");
 let server, browser;
+let checks = 0;
 const admin = new Account("admin@example.com", "password-of-admin");
 const other = new Account("other@example.com", "password-of-other");
 
@@ -38,6 +41,7 @@ after(async () => {
 
 // A test in a folder of its own. Its tabs are closed at the end; if it fails, there is a picture of each.
 function check(name, run) {
+  if (checks++ % shards != shard - 1) return;
   test(name, { timeout: 120000 }, async () => {
     const dir = name.replace(/[^a-z]+/gi, "-");
     const tabs = [];

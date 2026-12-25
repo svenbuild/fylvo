@@ -16,6 +16,45 @@ permissions:
   contents: read
 
 jobs:
+  # The tests of the server, the type check of the web app, and the small tests of the web app, the desktop
+  # app and the languages. None looks into the built web app: one page of it is enough for the server packages.
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Go version and toolchain come from go.mod. The script is part of the key, so that the jobs do not share
+      # a cache: the tests are compiled in another way than the server.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            scripts/test.sh
+
+      - uses: ./.github/actions/node-packages
+        with:
+          folder: frontend
+
+      - name: Tests of the security scan
+        run: node --test scripts/security/scan.test.mjs
+
+      - name: Type check of the web app
+        run: cd frontend && corepack yarn tsc --noEmit
+
+      - name: Page in place of the web app
+        run: |
+          stage="$(mktemp -d)"
+          mkdir -p "$stage/assets/build"
+          cp frontend/index.html "$stage/assets/build/"
+          (cd "$stage" && zip -q -r "$GITHUB_WORKSPACE/application/statics/assets.zip" assets)
+
+      - name: Go tests
+        run: scripts/test.sh
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -26,32 +65,20 @@ jobs:
         with:
           persist-credentials: false
 
-      # Go version and toolchain come from go.mod.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            scripts/build.sh
 
-      # Node 22 is the version the upstream release pipeline used; the frontend declares none.
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/node-packages
         with:
-          node-version: 22
-          cache: yarn
-          cache-dependency-path: frontend/yarn.lock
+          folder: frontend
 
       # Builds the web app, embeds it (application/statics/assets.zip) and builds release/fylvo-linux-amd64.
-      # Must run before the tests: the server packages embed assets.zip and do not compile without it.
       - name: Build release
         run: scripts/build.sh
-
-      - name: Type check of the web app
-        run: cd frontend && corepack yarn tsc --noEmit
-
-      - name: Tests of the security scan
-        run: node --test scripts/security/scan.test.mjs
-
-      - name: Go tests
-        run: scripts/test.sh
 
       - name: Short commit
         id: commit
@@ -81,26 +108,32 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/node-packages
         with:
-          node-version: 22
-          cache: yarn
-          cache-dependency-path: frontend/yarn.lock
+          folder: frontend
 
       - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.build.outputs.artifact }}
           path: release
 
-      - name: Dependencies
-        run: corepack yarn install --frozen-lockfile --ignore-scripts --network-timeout 1000000
-
+      # In three parts at the same time, each with a server and a browser of its own. The tests mostly wait.
       - name: Browser tests
         env:
           E2E_BROWSER: ${{ matrix.browser }}
         run: |
           chmod +x ../release/fylvo-linux-amd64
-          corepack yarn test:e2e
+          parts=()
+          for part in 1 2 3; do
+            E2E_SHARD=$part/3 E2E_PORT=540$part E2E_OUT=e2e-out/$part corepack yarn test:e2e > "$RUNNER_TEMP/$part.log" 2>&1 &
+            parts+=($!)
+          done
+          failed=0
+          for part in 1 2 3; do
+            wait "${parts[part - 1]}" || failed=1
+            cat "$RUNNER_TEMP/$part.log"
+          done
+          exit $failed
 
       - name: Pictures of the failed tests
         if: failure()

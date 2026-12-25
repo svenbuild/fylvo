@@ -1,0 +1,28 @@
+name: Node packages
+description: Node.js and the installed packages of a folder, from the cache as long as no package changes.
+
+inputs:
+  folder:
+    description: The folder with package.json and yarn.lock
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Node 22 is the version the upstream release pipeline used; the frontend declares none.
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+
+    # The installed packages, not the downloads of Yarn: those would have to be installed again each time.
+    - uses: actions/cache@v5
+      id: packages
+      with:
+        path: ${{ inputs.folder }}/node_modules
+        key: node-packages-${{ inputs.folder }}-${{ runner.os }}-${{ runner.arch }}-node22-${{ hashFiles(format('{0}/package.json', inputs.folder), format('{0}/yarn.lock', inputs.folder)) }}
+
+    - name: Install
+      if: steps.packages.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ inputs.folder }}
+      run: corepack yarn install --frozen-lockfile --network-timeout 1000000
