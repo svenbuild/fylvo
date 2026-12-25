@@ -107,6 +107,7 @@ jobs:
           retention-days: 30
 
   # The browser tests (frontend/e2e) with the server of the job above. Chrome and Firefox are part of the runner.
+  # Each part has a machine of its own: beside another one, tests that depend on the order of events fail at times.
   browser:
     needs: build
     runs-on: ubuntu-latest
@@ -115,6 +116,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chrome, firefox]
+        part: [1/2, 2/2]
     defaults:
       run:
         working-directory: frontend
@@ -132,29 +134,19 @@ jobs:
           name: ${{ needs.build.outputs.artifact }}
           path: release
 
-      # In three parts at the same time, each with a server and a browser of its own. The tests mostly wait.
       - name: Browser tests
         env:
           E2E_BROWSER: ${{ matrix.browser }}
+          E2E_SHARD: ${{ matrix.part }}
         run: |
           chmod +x ../release/fylvo-linux-amd64
-          parts=()
-          for part in 1 2 3; do
-            E2E_SHARD=$part/3 E2E_PORT=540$part E2E_OUT=e2e-out/$part corepack yarn test:e2e > "$RUNNER_TEMP/$part.log" 2>&1 &
-            parts+=($!)
-          done
-          failed=0
-          for part in 1 2 3; do
-            wait "${parts[part - 1]}" || failed=1
-            cat "$RUNNER_TEMP/$part.log"
-          done
-          exit $failed
+          corepack yarn test:e2e
 
       - name: Pictures of the failed tests
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: browser-tests-${{ matrix.browser }}
+          name: browser-tests-${{ matrix.browser }}-${{ strategy.job-index }}
           path: frontend/e2e-out/
           if-no-files-found: ignore
           retention-days: 7
