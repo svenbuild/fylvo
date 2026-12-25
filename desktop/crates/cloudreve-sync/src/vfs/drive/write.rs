@@ -312,7 +312,12 @@ impl Drive {
             cell.lose();
             Errno::from(e)
         })?;
-        self.persist_change(ino)
+        self.persist_change(ino)?;
+        // Without its record the file would be removed at the next start.
+        self.store.sync().map_err(|e| {
+            tracing::error!(target: "vfs", error = %e, "A local change is not safe on the disk");
+            Errno::EIO
+        })
     }
 
     /// A new file (only local until it is closed and uploaded).

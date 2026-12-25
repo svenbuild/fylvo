@@ -125,6 +125,12 @@ struct OneBig {
     value: i64,
 }
 
+#[derive(QueryableByName)]
+struct Checkpoint {
+    #[diesel(sql_type = Integer)]
+    busy: i32,
+}
+
 pub(crate) struct Store {
     conn: Mutex<SqliteConnection>,
 }
@@ -161,6 +167,13 @@ impl Store {
     pub(crate) fn hold(&self, during: impl FnOnce()) {
         let _conn = self.conn.lock().unwrap();
         during();
+    }
+
+    /// Bring what was recorded to the disk (a commit alone does not, see `synchronous`).
+    pub(crate) fn sync(&self) -> Result<()> {
+        let done: Checkpoint = self.with(|c| diesel::sql_query("PRAGMA wal_checkpoint(FULL)").get_result(c))?;
+        anyhow::ensure!(done.busy == 0, "the drive index is busy");
+        Ok(())
     }
 
     // ---- known tree ----

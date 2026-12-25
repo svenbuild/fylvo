@@ -207,3 +207,24 @@ async fn an_uploaded_file_the_disk_did_not_take_is_loaded_again() {
     assert!(read(&next, ino, 0).await.unwrap() == text().as_bytes()[..1000]);
     assert_eq!(server.count("raw"), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_was_synced_survives_a_power_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let first = drive(&server.url, dir.path()).await;
+    first.refresh_now(ROOT).await.unwrap();
+    let (_, fh) = first.create(ROOT, "a.txt").await.unwrap();
+    let (ino, cell, _) = first.handle_cell(fh).unwrap();
+    first.write(ino, cell, 0, b"mine".to_vec(), || false).await.unwrap();
+    first.fsync(ino, fh).unwrap();
+    // What sqlite did not bring to the disk is gone: its log.
+    let after = tempfile::tempdir().unwrap();
+    std::fs::copy(dir.path().join("index.db"), after.path().join("index.db")).unwrap();
+    std::fs::create_dir(after.path().join("content")).unwrap();
+    for file in std::fs::read_dir(dir.path().join("content")).unwrap().flatten() {
+        std::fs::copy(file.path(), after.path().join("content").join(file.file_name())).unwrap();
+    }
+    let (next, ino) = again(&server, after.path()).await;
+    assert!(read(&next, ino, 0).await.unwrap() == b"mine");
+}
