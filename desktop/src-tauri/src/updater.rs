@@ -38,8 +38,6 @@ pub struct UpdateStatus {
     pub target: Option<String>,
     /// Why the last run failed.
     pub error: Option<String>,
-    /// Unix seconds of the last finished check.
-    pub last_check: Option<u64>,
 }
 
 struct Updater {
@@ -133,7 +131,6 @@ pub fn start(app: AppHandle, drives: Arc<DriveManager>) {
                     s.error = Some(e.to_string());
                 });
             }
-            set_status(|s| s.last_check = Some(now()));
             fylvo_update::clean_downloads(&updater.dir);
         }
     });

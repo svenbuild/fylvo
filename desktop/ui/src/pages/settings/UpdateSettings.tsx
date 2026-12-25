@@ -10,7 +10,6 @@ interface UpdateStatus {
   phase: string;
   target: string | null;
   error: string | null;
-  last_check: number | null;
 }
 
 interface GeneralSettings {
