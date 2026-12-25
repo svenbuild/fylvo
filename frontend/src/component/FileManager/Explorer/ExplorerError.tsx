@@ -150,12 +150,7 @@ const ExplorerError = memo(
                   variant={"contained"}
                   color={"inherit"}
                   sx={{ mt: 1.5 }}
-                  onClick={() =>
-                    navigate(
-                      "/settings?tab=connected" +
-                        (fs == Filesystem.connected && path ? "&reconnect=" + new CrUri(path).id() : ""),
-                    )
-                  }
+                  onClick={() => navigate("/settings?tab=connected" + (connectedId ? "&reconnect=" + connectedId : ""))}
                 >
                   {t("application:connected.reconnect")}
                 </SecondaryButton>

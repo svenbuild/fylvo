@@ -6,9 +6,6 @@ import { fileExtension } from "../../../util";
 // imported here because that module imports the action rules, which use this one).
 const archiveViewer = "archive";
 
-// Fylvo: in a connected storage only viewers that read the file through its address work, and
-// the Office editor of the server (it opens its own session for the file); the archive viewer
-// needs a file of this server.
 // The type an Office viewer has to handle: for a file its extension ("" for a name without a
 // dot, as the server sees it), undefined for a folder or the place of a new document from a
 // template, which take any Office viewer ("show all" lists every viewer).
@@ -39,6 +36,9 @@ export const officeViewOf = (file: FileResponse, viewers: Viewer[]) => {
   return format ? viewers.find((v) => v.type == ViewerType.wopi && v.exts.includes(format)) : undefined;
 };
 
+// Fylvo: in a connected storage only viewers that read the file through its address work, and
+// the Office editor of the server (it opens its own session for the file); the archive viewer
+// needs a file of this server.
 // The Office editor needs the file itself: not a shortcut, a document of the provider or a row
 // that cannot be used.
 export const usableViewers = (file: FileResponse, viewers?: Viewer[]) => {
