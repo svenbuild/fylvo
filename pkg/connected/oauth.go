@@ -1,10 +1,10 @@
 package connected
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -435,14 +435,13 @@ func (f *Flow) place(userID int) error {
 
 // consent is the address of the provider a sign-in starts at.
 func (f *Flow) consent(spec *Spec, client Client, state, verifier string, app bool) string {
-	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{
 		"response_type":         {"code"},
 		"client_id":             {client.ID},
 		"redirect_uri":          {client.Redirect},
 		"scope":                 {strings.Join(spec.Scopes, " ")},
 		"state":                 {state},
-		"code_challenge":        {base64.RawURLEncoding.EncodeToString(challenge[:])},
+		"code_challenge":        {challengeOf(verifier)},
 		"code_challenge_method": {"S256"},
 	}
 	for k, v := range spec.AuthParams {
@@ -531,8 +530,7 @@ func (f *Flow) Callback(ctx context.Context, state, cookie, code, providerError 
 		done()
 		f.mu.Unlock()
 	}()
-	sum := sha256.Sum256([]byte(cookie))
-	if cookie == "" || subtle.ConstantTimeCompare(sum[:], s.browser[:]) != 1 {
+	if !sameHash(cookie, s.browser) {
 		return out, ErrFlowBrowser
 	}
 	// From here on the browser is the one that started (or, for an app, confirmed).
@@ -550,34 +548,14 @@ func (f *Flow) Callback(ctx context.Context, state, cookie, code, providerError 
 		"client_secret": {s.clientAuth},
 		"code_verifier": {s.verifier},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, spec.TokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return out, ErrFlowProvider
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	res, err := f.http.Do(req)
-	if err != nil {
-		return out, ErrFlowProvider
-	}
-	defer res.Body.Close()
-
-	var tok struct {
-		AccessToken  string `json:"access_token"`
-		TokenType    string `json:"token_type"`
-		RefreshToken string `json:"refresh_token"`
-		ExpiresIn    int64  `json:"expires_in"`
-		Scope        string `json:"scope"`
-		Error        string `json:"error"`
-	}
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if json.Unmarshal(raw, &tok) != nil {
+	tok, err := f.askToken(ctx, spec, form)
+	if err != nil || !tok.readable {
 		return out, ErrFlowProvider
 	}
 	switch {
 	case tok.Error == "invalid_client" || tok.Error == "unauthorized_client":
 		return out, ErrFlowSetup
-	case res.StatusCode != http.StatusOK || tok.Error != "":
+	case tok.status != http.StatusOK || tok.Error != "":
 		return out, ErrFlowProvider
 	case tok.AccessToken == "" || tok.RefreshToken == "":
 		// Without a refresh token the connection would end within the hour.
@@ -589,16 +567,7 @@ func (f *Flow) Callback(ctx context.Context, state, cookie, code, providerError 
 		return out, ErrFlowProvider
 	}
 
-	tokenType := tok.TokenType
-	if tokenType == "" {
-		tokenType = "Bearer"
-	}
-	token, _ := json.Marshal(map[string]any{
-		"access_token":  tok.AccessToken,
-		"token_type":    tokenType,
-		"refresh_token": tok.RefreshToken,
-		"expiry":        f.now().Add(time.Duration(tok.ExpiresIn) * time.Second).UTC().Format(time.RFC3339),
-	})
+	token := tok.token(f.now().Truncate(time.Second))
 
 	out.Finish = randomToken(24)
 	f.mu.Lock()
@@ -612,12 +581,55 @@ func (f *Flow) Callback(ctx context.Context, state, cookie, code, providerError 
 	// counted twice.
 	f.granted[out.Finish] = &Granted{
 		UserID: s.userID, Provider: s.provider, Identity: identity, Reconnect: s.reconnect,
-		Token: string(token), Scopes: tok.Scope, expires: f.now().Add(finishLife), made: s.made,
+		Token: token.String(), Scopes: tok.Scope, expires: f.now().Add(finishLife), made: s.made,
 		App: s.app, Challenge: s.challenge,
 	}
 	done()
 	out.Account, out.AccountKind = identity.Shown, identity.Kind
 	return out, nil
+}
+
+// tokenAnswer is what the token endpoint of a provider answers.
+type tokenAnswer struct {
+	AccessToken  string `json:"access_token"`
+	TokenType    string `json:"token_type"`
+	RefreshToken string `json:"refresh_token"`
+	ExpiresIn    int64  `json:"expires_in"`
+	Scope        string `json:"scope"`
+	Error        string `json:"error"`
+
+	status int
+	// readable is false for an answer that is no JSON.
+	readable bool
+}
+
+// token is the token of the answer, which came at now.
+func (a *tokenAnswer) token(now time.Time) *Token {
+	return &Token{
+		AccessToken:  a.AccessToken,
+		TokenType:    cmp.Or(a.TokenType, "Bearer"),
+		RefreshToken: a.RefreshToken,
+		Expiry:       now.Add(time.Duration(a.ExpiresIn) * time.Second).UTC(),
+	}
+}
+
+// askToken sends a form to the token endpoint. It fails only when there is no answer.
+func (f *Flow) askToken(ctx context.Context, spec *Spec, form url.Values) (*tokenAnswer, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, spec.TokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	res, err := f.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	answer := &tokenAnswer{status: res.StatusCode}
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	answer.readable = json.Unmarshal(raw, answer) == nil
+	return answer, nil
 }
 
 // apiCall returns a function that reads JSON from the provider with the token.

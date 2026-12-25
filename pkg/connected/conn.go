@@ -2,9 +2,7 @@ package connected
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -233,7 +231,6 @@ func (l *liveConn) Token(ctx context.Context, rejected string) (string, error) {
 // refresh gets a new access token from the provider and stores it. The caller holds l.mu.
 func (l *liveConn) refresh(ctx context.Context, current *Token) (*Token, error) {
 	m := l.m
-	spec := m.specs[l.kind]
 	client, ok, err := m.client(ctx, l.kind)
 	if err != nil {
 		return nil, &provider.Error{Kind: provider.KindBusy}
@@ -250,52 +247,27 @@ func (l *liveConn) refresh(ctx context.Context, current *Token) (*Token, error) 
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, spec.TokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, &provider.Error{Kind: provider.KindOther}
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	res, err := m.flow.http.Do(req)
+	answer, err := m.flow.askToken(callCtx, m.specs[l.kind], form)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, &provider.Error{Kind: provider.KindBusy}
 	}
-	defer res.Body.Close()
-
-	var answer struct {
-		AccessToken  string `json:"access_token"`
-		TokenType    string `json:"token_type"`
-		RefreshToken string `json:"refresh_token"`
-		ExpiresIn    int64  `json:"expires_in"`
-		Error        string `json:"error"`
-	}
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	_ = json.Unmarshal(raw, &answer)
 
 	switch {
 	case answer.Error == "invalid_grant":
 		// The provider no longer accepts the stored access: revoked, expired or unused
 		// for too long. Only signing in again helps.
 		l.markReconnect(context.WithoutCancel(ctx))
-		return nil, &provider.Error{Kind: provider.KindReconnect, Status: res.StatusCode, Code: answer.Error}
+		return nil, &provider.Error{Kind: provider.KindReconnect, Status: answer.status, Code: answer.Error}
 	case answer.Error == "invalid_client" || answer.Error == "unauthorized_client":
-		return nil, &provider.Error{Kind: provider.KindSetup, Status: res.StatusCode, Code: answer.Error}
-	case res.StatusCode != http.StatusOK || answer.AccessToken == "":
-		return nil, &provider.Error{Kind: provider.KindBusy, Status: res.StatusCode, Code: answer.Error}
+		return nil, &provider.Error{Kind: provider.KindSetup, Status: answer.status, Code: answer.Error}
+	case answer.status != http.StatusOK || answer.AccessToken == "":
+		return nil, &provider.Error{Kind: provider.KindBusy, Status: answer.status, Code: answer.Error}
 	}
 
-	renewed := &Token{
-		AccessToken:  answer.AccessToken,
-		TokenType:    answer.TokenType,
-		RefreshToken: answer.RefreshToken,
-		Expiry:       time.Now().Add(time.Duration(answer.ExpiresIn) * time.Second).UTC(),
-	}
-	if renewed.TokenType == "" {
-		renewed.TokenType = "Bearer"
-	}
+	renewed := answer.token(time.Now())
 	if renewed.RefreshToken == "" {
 		// Google sends none on a refresh: the stored one stays.
 		renewed.RefreshToken = current.RefreshToken
