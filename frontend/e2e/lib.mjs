@@ -24,17 +24,16 @@ function program(variable, names) {
   throw new Error(`${names.join(" or ")} is not on the PATH, set ${variable}`);
 }
 
-export async function startServer({ binary = BINARY, port = PORT, dir } = {}) {
+export async function startServer({ binary = BINARY, dir } = {}) {
   dir ??= fs.mkdtempSync(path.join(os.tmpdir(), "fylvo-e2e-"));
-  const url = `http://127.0.0.1:${port}`;
   const answers = () =>
-    fetch(url + "/api/v4/site/ping").then(
+    fetch(APP + "/api/v4/site/ping").then(
       () => true,
       () => false,
     );
-  if (await answers()) throw new Error(`Something else listens on port ${port}`);
+  if (await answers()) throw new Error(`Something else listens on port ${PORT}`);
   fs.mkdirSync(path.join(dir, "data"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "data", "conf.ini"), `[System]\nMode = master\nListen = 127.0.0.1:${port}\n`);
+  fs.writeFileSync(path.join(dir, "data", "conf.ini"), `[System]\nMode = master\nListen = 127.0.0.1:${PORT}\n`);
   const logFile = path.join(dir, "server.log");
   const log = fs.openSync(logFile, "a");
   // The server keeps its data next to its program.
@@ -51,7 +50,7 @@ export async function startServer({ binary = BINARY, port = PORT, dir } = {}) {
     }
     await sleep(10);
   }
-  return { dir, url, startMs: performance.now() - start, stop: () => (child.kill(), exit) };
+  return { dir, startMs: performance.now() - start, stop: () => (child.kill(), exit) };
 }
 
 export const launch = () =>
