@@ -71,7 +71,11 @@ func New(ctx context.Context, policy *ent.StoragePolicy, settings setting.Provid
 func (handler *Driver) List(ctx context.Context, base string, onProgress driver.ListProgressFunc, recursive bool) ([]fs.PhysicalObject, error) {
 	base = strings.TrimPrefix(base, "/")
 	// list child items
-	objects, _ := handler.client.ListChildren(ctx, base)
+	// Fylvo: a source that cannot be read is an error, not an empty import.
+	objects, err := handler.client.ListChildren(ctx, base)
+	if err != nil {
+		return nil, err
+	}
 
 	// get the real root directory to start listing from
 	rootPath := base
@@ -105,7 +109,11 @@ func (handler *Driver) List(ctx context.Context, base string, onProgress driver.
 	if recursive {
 		for _, object := range objects {
 			if object.Folder != nil {
-				sub, _ := handler.List(ctx, path.Join(base, object.Name), onProgress, recursive)
+				sub, err := handler.List(ctx, path.Join(base, object.Name), onProgress, recursive)
+				if err != nil {
+					// Fylvo: as with local folders, left out and logged; the rest goes on.
+					handler.l.Warning("Failed to list %q: %s", path.Join(base, object.Name), err)
+				}
 				res = append(res, sub...)
 			}
 		}
@@ -140,6 +148,7 @@ func (handler *Driver) Thumb(ctx context.Context, expire *time.Time, ext string,
 			// OneDrive cannot generate thumbnail for this file
 			return "", fmt.Errorf("thumb not supported in OneDrive: %w", err)
 		}
+		return "", err
 	}
 
 	return res, nil

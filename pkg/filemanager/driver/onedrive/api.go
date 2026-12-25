@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -352,23 +353,19 @@ func (client *client) SimpleUpload(ctx context.Context, dst string, body io.Read
 // BatchDelete deletes the given files in parallel, returns the files that failed and the first error. This splits the files into
 // groups of 20 and calls Delete in parallel
 func (client *client) BatchDelete(ctx context.Context, dst []string) ([]string, error) {
-	groupNum := len(dst)/20 + 1
 	finalRes := make([]string, 0, len(dst))
-	res := make([]string, 0, 20)
-	var err error
+	var firstErr error
 
-	for i := 0; i < groupNum; i++ {
-		end := 20*i + 20
-		if i == groupNum-1 {
-			end = len(dst)
-		}
-
-		client.l.Debug("Delete file group: %v.", dst[20*i:end])
-		res, err = client.Delete(ctx, dst[20*i:end])
+	for group := range slices.Chunk(dst, 20) {
+		client.l.Debug("Delete file group: %v.", group)
+		res, err := client.Delete(ctx, group)
 		finalRes = append(finalRes, res...)
+		if firstErr == nil {
+			firstErr = err
+		}
 	}
 
-	return finalRes, err
+	return finalRes, firstErr
 }
 
 // Delete deletes files in parallel, returns the files that failed and the first error,
