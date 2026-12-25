@@ -90,7 +90,7 @@ export class EncryptedBlob implements Blob {
     for (let i = result.length - 1; i >= 0 && carry > 0; i--) {
       const sum = result[i] + carry;
       result[i] = sum & 0xff;
-      carry = sum >>> 8; // Shift right by 8 bits to propagate overflow as carry
+      carry = Math.floor(sum / 256); // Fylvo: not a shift, that keeps only 32 bits (slices from 64 GiB on)
     }
 
     return result;
@@ -124,89 +124,29 @@ export class EncryptedBlob implements Blob {
     const cryptoKey = await this.importKey();
     const iv = this.stringToUint8Array(this.metadata.iv);
 
-    // Create counter value (16 bytes IV) and apply offset for sliced blobs
-    let counter = new Uint8Array(16);
-    counter.set(iv.slice(0, 16));
-
-    // Apply counter offset based on byte position (each block is 16 bytes)
-    // For non-block-aligned offsets, we handle partial blocks correctly
-    if (this.counterOffset > 0) {
-      const blockOffset = Math.floor(this.counterOffset / 16);
-      counter = this.incrementCounter(counter, blockOffset);
-    }
-
     const that = this;
-    // Track bytes processed to handle partial blocks correctly
-    let totalBytesProcessed = this.counterOffset;
-    // Remember if we've processed the first chunk (which may be non-block-aligned)
-    let isFirstChunk = true;
+    // Fylvo: where in the file the next chunk starts. The counter comes from it for each chunk, as a chunk
+    // may start and end within a block.
+    let position = this.counterOffset;
 
     return new TransformStream<Uint8Array, Uint8Array>({
       async transform(chunk, controller) {
-        // Create a new ArrayBuffer copy to ensure proper type for crypto API
-        const buffer = new ArrayBuffer(chunk.byteLength);
-        const chunkData = new Uint8Array(buffer);
-        if (chunk instanceof Uint8Array) {
-          chunkData.set(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
-        } else {
-          chunkData.set(new Uint8Array(chunk));
-        }
+        // The bytes before the chunk in its first block are filled up, and cut off again.
+        const offsetInBlock = position % 16;
+        const padded = new Uint8Array(offsetInBlock + chunk.byteLength);
+        padded.set(chunk, offsetInBlock);
 
-        // Handle partial block at the start (only for the first chunk if offset is not block-aligned)
-        const offsetInBlock = totalBytesProcessed % 16;
-        if (isFirstChunk && offsetInBlock !== 0) {
-          // We're starting mid-block. Need to encrypt the partial block correctly.
-          // Pad to 16 bytes, encrypt, then extract only the bytes we need
-          const partialBlockSize = Math.min(16 - offsetInBlock, chunkData.byteLength);
-          const paddedBlock = new Uint8Array(16);
-          paddedBlock.set(chunkData.slice(0, partialBlockSize), offsetInBlock);
-
-          const encryptedBlock = await crypto.subtle.encrypt(
-            { name: "AES-CTR", counter, length: 128 },
-            cryptoKey,
-            paddedBlock,
-          );
-
-          const encryptedBytes = new Uint8Array(encryptedBlock);
-          controller.enqueue(encryptedBytes.slice(offsetInBlock, offsetInBlock + partialBlockSize));
-
-          // Increment counter by 1 block
-          counter = that.incrementCounter(counter, 1);
-          totalBytesProcessed += partialBlockSize;
-
-          // Process remaining bytes if any
-          if (partialBlockSize < chunkData.byteLength) {
-            const remaining = chunkData.slice(partialBlockSize);
-            const encryptedRemaining = await crypto.subtle.encrypt(
-              { name: "AES-CTR", counter, length: 128 },
-              cryptoKey,
-              remaining,
-            );
-            controller.enqueue(new Uint8Array(encryptedRemaining));
-
-            // Increment counter by number of blocks processed
-            const blocksProcessed = Math.ceil(remaining.byteLength / 16);
-            counter = that.incrementCounter(counter, blocksProcessed);
-            totalBytesProcessed += remaining.byteLength;
-          }
-          isFirstChunk = false;
-        } else {
-          // Normal case: block-aligned encryption
-          const encrypted = await crypto.subtle.encrypt(
-            { name: "AES-CTR", counter, length: 128 },
-            cryptoKey,
-            chunkData,
-          );
-
-          // Send encrypted chunk
-          controller.enqueue(new Uint8Array(encrypted));
-
-          // Update counter: increment by number of 16-byte blocks (rounded up for partial blocks)
-          const blocksProcessed = Math.ceil(chunkData.byteLength / 16);
-          counter = that.incrementCounter(counter, blocksProcessed);
-          totalBytesProcessed += chunkData.byteLength;
-          isFirstChunk = false;
-        }
+        const encrypted = await crypto.subtle.encrypt(
+          {
+            name: "AES-CTR",
+            counter: that.incrementCounter(iv.slice(0, 16), Math.floor(position / 16)),
+            length: 128,
+          },
+          cryptoKey,
+          padded,
+        );
+        controller.enqueue(new Uint8Array(encrypted, offsetInBlock));
+        position += chunk.byteLength;
       },
     });
   }
