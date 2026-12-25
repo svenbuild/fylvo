@@ -215,9 +215,10 @@ class AppLockScreensTest {
         listOf(true, false).forEach { cold ->
             server.requests.clear()
             reconnecting()
-            val activity = main(if (cold) back else Intent(Intent.ACTION_MAIN)).create()
+            val activity = main(if (cold) back else Intent(Intent.ACTION_MAIN))
+            // Before the start, or the link may be handled while the app is still open.
             lockOn()
-            activity.start()
+            activity.create().start()
             if (!cold) activity.newIntent(back)
             waitUntil("the code is kept") { attempts.load()?.code == code }
             idle()
