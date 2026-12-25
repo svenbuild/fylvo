@@ -567,7 +567,7 @@ func (s *settingProvider) MediaMetaFFProbeEnabled(ctx context.Context) bool {
 }
 
 func (s *settingProvider) MediaMetaMusicSizeLimit(ctx context.Context) (int64, int64) {
-	return s.getInt64(ctx, "media_meta_music_size_local", 0), s.getInt64(ctx, "media_meta_music_size_remote", 0)
+	return s.getInt64(ctx, "media_meta_music_size_local", 0), s.getInt64(ctx, "media_exif_music_size_remote", 0)
 }
 
 func (s *settingProvider) MediaMetaMusicEnabled(ctx context.Context) bool {
@@ -652,7 +652,7 @@ func (s *settingProvider) FTSTikaExtractor(ctx context.Context) *FTSTikaExtracto
 	return &FTSTikaExtractorSetting{
 		Endpoint:    s.getString(ctx, "fts_tika_endpoint", ""),
 		Exts:        s.getStringList(ctx, "fts_tika_exts", []string{}),
-		MaxFileSize: s.getInt64(ctx, "fts_tika_max_file_size_remote", 52428800),
+		MaxFileSize: s.getInt64(ctx, "fts_tika_max_file_size", 26214400),
 	}
 }
 
