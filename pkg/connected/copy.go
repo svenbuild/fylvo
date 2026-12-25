@@ -51,7 +51,6 @@ func splitName(name string) (base, ext string) {
 // has that version. If not, that last read answers ErrCopyChanged instead of the last
 // bytes, so whatever takes the bytes never ends up with a whole file.
 type CopyReader struct {
-	m       *Manager
 	c       *Conn
 	ctx     context.Context
 	body    io.ReadCloser
@@ -115,7 +114,7 @@ func (m *Manager) OpenCopy(ctx context.Context, c *Conn, row *Row) (*CopyReader,
 		return nil, Error(ctx, err)
 	}
 	r := &CopyReader{
-		m: m, c: c, ctx: parent, body: content.Body, release: release, stop: stop, watch: watch,
+		c: c, ctx: parent, body: content.Body, release: release, stop: stop, watch: watch,
 		id: item.ID, version: item.Version, want: item.Hash, size: item.Size,
 	}
 	if r.want != "" {
@@ -126,9 +125,6 @@ func (m *Manager) OpenCopy(ctx context.Context, c *Conn, row *Row) (*CopyReader,
 
 // Size is the length of the version that is read.
 func (r *CopyReader) Size() int64 { return r.size }
-
-// Hash is the checksum the provider tells for the version that is read, "" if none.
-func (r *CopyReader) Hash() string { return r.want }
 
 func (r *CopyReader) Read(p []byte) (int, error) {
 	if r.checked {

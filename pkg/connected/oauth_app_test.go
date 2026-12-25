@@ -86,7 +86,7 @@ func TestAppFlowHappyPath(t *testing.T) {
 	out, err := flow.Callback(ctx, state, signIn, code, "")
 	require.NoError(t, err)
 	require.Equal(t, Outcome{
-		Finish: out.Finish, App: true, Attempt: attempt, UserID: 7, Provider: ProviderDrive,
+		Finish: out.Finish, Attempt: attempt, UserID: 7, Provider: ProviderDrive,
 		Account: "user@example.com", AccountKind: AccountAddress,
 	}, out)
 	require.Len(t, out.Finish, 32)
@@ -100,7 +100,6 @@ func TestAppFlowHappyPath(t *testing.T) {
 	g, err := flow.Finish(7, out.Finish, appVerifier)
 	require.NoError(t, err)
 	require.True(t, g.App)
-	require.Equal(t, attempt, g.Attempt)
 	_, err = flow.Finish(7, out.Finish, appVerifier)
 	require.ErrorIs(t, err, ErrFlowExpired)
 }
@@ -218,19 +217,19 @@ func TestAppCallbackNeedsTheBrowserThatConfirmed(t *testing.T) {
 		out, err := flow.Callback(ctx, state, cookie, code, "")
 		require.ErrorIs(t, err, ErrFlowBrowser)
 		// Nothing about the attempt is told to a browser that proved nothing.
-		require.Equal(t, Outcome{App: true}, out)
+		require.Empty(t, out)
 	}
 
 	out, err := flow.Callback(ctx, state, "", code, "")
 	require.ErrorIs(t, err, ErrFlowBrowser)
-	require.Equal(t, Outcome{App: true}, out)
-	// The right browser comes too late. That it was a sign-in of an app still shows.
+	require.Empty(t, out)
+	// The right browser comes too late.
 	out, err = flow.Callback(ctx, state, signIn, code, "")
 	require.ErrorIs(t, err, ErrFlowExpired)
-	require.Equal(t, Outcome{App: true}, out)
+	require.Empty(t, out)
 	require.Zero(t, p.exchanges, "no code was exchanged")
 
-	// A state of the web flow that is gone is told apart.
+	// The same for a state nobody made.
 	out, err = flow.Callback(ctx, "made-up", "cookie", "code", "")
 	require.ErrorIs(t, err, ErrFlowExpired)
 	require.Equal(t, Outcome{}, out)
@@ -682,7 +681,6 @@ func TestManagerAppReconnect(t *testing.T) {
 	require.Equal(t, ReasonExpired, ReasonOf(err))
 
 	// Another account at the provider is refused, as in the web flow.
-	code = f.appSignIn(t, 7, storage.ID)
 	f.provider.account = "account-2"
 	code = f.appSignIn(t, 7, storage.ID)
 	_, err = f.Finish(ctx, 7, code, appVerifier)

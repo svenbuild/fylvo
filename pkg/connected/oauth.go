@@ -24,7 +24,6 @@ import (
 // Spec describes how a provider signs accounts in. The addresses are constants of
 // the provider, never taken from a request.
 type Spec struct {
-	Type     string
 	Name     string
 	AuthURL  string
 	TokenURL string
@@ -110,7 +109,6 @@ func shown(names ...[2]string) (name, kind string) {
 func Specs() map[string]*Spec {
 	return map[string]*Spec{
 		ProviderDrive: {
-			Type:     ProviderDrive,
 			Name:     "Google Drive",
 			AuthURL:  "https://accounts.google.com/o/oauth2/v2/auth",
 			TokenURL: "https://oauth2.googleapis.com/token",
@@ -128,7 +126,6 @@ func Specs() map[string]*Spec {
 			},
 		},
 		ProviderOneDrive: {
-			Type:     ProviderOneDrive,
 			Name:     "OneDrive",
 			AuthURL:  "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
 			TokenURL: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
@@ -297,18 +294,15 @@ type Granted struct {
 	expires time.Time
 	made    time.Time
 	// App marks the result of a sign-in an app started: it is handed out only with the
-	// verifier whose challenge this is. Attempt is the id the app knows it by.
+	// verifier whose challenge this is.
 	App       bool
 	Challenge string
-	Attempt   string
 }
 
 // Outcome is what a callback tells about its sign-in besides its error.
 type Outcome struct {
 	// Finish is the code the result waits under.
 	Finish string
-	// App: the sign-in was started by an app. Known also when the state is gone.
-	App bool
 	// Attempt is the id of the sign-in of an app, set once the browser that came back
 	// proved to be the one that confirmed. UserID and Provider are set with it.
 	Attempt  string
@@ -358,9 +352,7 @@ func NewFlow(specs map[string]*Spec, client *http.Client) *Flow {
 
 func randomToken(n int) string {
 	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
+	rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
@@ -515,10 +507,8 @@ func (f *Flow) Callback(ctx context.Context, state, cookie, code, providerError 
 	f.mu.Unlock()
 
 	if s == nil {
-		// The kind of the sign-in still shows in the state value.
-		return Outcome{App: IsAppState(state)}, ErrFlowExpired
+		return out, ErrFlowExpired
 	}
-	out.App = s.app
 	// A provider that stalls must not keep the sign-in under way for good.
 	ctx, cancel := context.WithTimeout(ctx, callbackTime)
 	defer cancel()
@@ -623,7 +613,7 @@ func (f *Flow) Callback(ctx context.Context, state, cookie, code, providerError 
 	f.granted[out.Finish] = &Granted{
 		UserID: s.userID, Provider: s.provider, Identity: identity, Reconnect: s.reconnect,
 		Token: string(token), Scopes: tok.Scope, expires: f.now().Add(finishLife), made: s.made,
-		App: s.app, Challenge: s.challenge, Attempt: s.attempt,
+		App: s.app, Challenge: s.challenge,
 	}
 	done()
 	out.Account, out.AccountKind = identity.Shown, identity.Kind
@@ -707,14 +697,6 @@ func (f *Flow) Forget(userID int) {
 	if f.talking[userID] > 0 {
 		f.dropped[userID] = true
 	}
-}
-
-// Busy tells whether a sign-in at this provider is under way (see busy).
-func (f *Flow) Busy(provider string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.sweep()
-	return f.busy(provider)
 }
 
 // busy tells whether a sign-in at this provider is under way: started, talking to the

@@ -195,22 +195,14 @@ func (t *thumbs) shrink() {
 
 // remove deletes one kept preview. A file that cannot be deleted stays counted: it
 // still takes its room. The caller holds t.mu.
-func (t *thumbs) remove(key string) bool {
+func (t *thumbs) remove(key string) {
 	if err := os.Remove(filepath.Join(t.dir, filepath.FromSlash(key))); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false
+		return
 	}
 	if f := t.files[key]; f != nil {
 		t.total -= f.size
 		delete(t.files, key)
 	}
-	return true
-}
-
-// get returns a kept preview.
-func (t *thumbs) get(conn, name string) ([]byte, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.kept(conn, name)
 }
 
 // thumbUsedStep is how far the time a kept preview was last used may lag on disk. It

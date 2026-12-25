@@ -188,10 +188,7 @@ type snapshot struct {
 	scan       string
 	folders    map[string]bool
 	incomplete bool
-	// missed: the walk did not see entries that are there (incomplete for any other
-	// reason than names that stand for several entries, which it shows).
-	missed bool
-	links  int
+	links      int
 }
 
 // Page is one page of a listing.
@@ -204,15 +201,10 @@ type Page struct {
 	Total int
 	// Omitted is the number of entries the provider has but the listing leaves out.
 	Omitted int
-	// Deep marks a page of a walk below the folder. Incomplete tells that the walk did
-	// not see everything, Links how many links it met and did not enter.
-	Deep       bool
+	// Incomplete tells that a walk below the folder did not see everything, Links how
+	// many links it met and did not enter.
 	Incomplete bool
-	// Missed tells that entries were not seen at all: a bound was reached, a folder
-	// could not be read whole, entries were left out, or something changed meanwhile.
-	// Names that stand for several entries are shown as rows and do not count here.
-	Missed bool
-	Links  int
+	Links      int
 }
 
 // Order of a listing.
@@ -669,10 +661,6 @@ func sortRows(rows []*Row, o Order) {
 // of a page continues it on exactly the rows the listing started with, for the same
 // account, connection, folder and order only.
 func (t *Tree) List(ctx context.Context, c *Conn, path string, o Order, size int, token string) (*Page, error) {
-	if size <= 0 {
-		size = 100
-	}
-
 	if token != "" {
 		snap, id, offset := t.snapshot(c, path, o, token)
 		if snap == nil || snap.deep {
@@ -772,7 +760,7 @@ func (s *snapshot) page(id string, offset, size int) *Page {
 	}
 	page := &Page{
 		Parent: s.parent, Rows: rows, Total: len(s.rows), Omitted: s.omitted,
-		Deep: s.deep, Incomplete: s.incomplete, Missed: s.missed, Links: s.links,
+		Incomplete: s.incomplete, Links: s.links,
 	}
 	if end < len(s.rows) {
 		page.Next = id + "." + strconv.Itoa(end)

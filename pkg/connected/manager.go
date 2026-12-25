@@ -356,9 +356,7 @@ const publicIDChars = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 func newPublicID() string {
 	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		panic(err)
-	}
+	rand.Read(raw)
 	for i, b := range raw {
 		// 256 is not a multiple of 36; the small skew does not matter for an id that
 		// is no secret.
@@ -635,9 +633,6 @@ func (m *Manager) Preview(userID int, code, verifier string) (*SignedIn, error) 
 		return nil, flowError(err)
 	}
 	res := &SignedIn{Provider: granted.Provider, Account: granted.Identity.Shown, AccountKind: granted.Identity.Kind}
-	if res.AccountKind == "" || res.Account == "" {
-		res.Account, res.AccountKind = "", AccountNone
-	}
 	if granted.Reconnect != nil {
 		res.Reconnect = granted.Reconnect.ID
 	}

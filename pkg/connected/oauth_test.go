@@ -124,6 +124,14 @@ func testFlow(t *testing.T) (*Flow, *fakeProvider, Client) {
 	return flow, p, client
 }
 
+// Busy is busy with the lock of the flow.
+func (f *Flow) Busy(provider string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sweep()
+	return f.busy(provider)
+}
+
 func TestFlowHappyPath(t *testing.T) {
 	flow, p, client := testFlow(t)
 	ctx := context.Background()

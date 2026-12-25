@@ -28,7 +28,6 @@ func walkAll(t *testing.T, tree *Tree, c *Conn, path string, scan Scan, size int
 	for {
 		page, err := tree.Walk(context.Background(), c, path, scan, Order{By: "name"}, size, token)
 		require.NoError(t, err)
-		require.True(t, page.Deep)
 		rows = append(rows, page.Rows...)
 		if last = page; page.Next == "" {
 			return rows, last

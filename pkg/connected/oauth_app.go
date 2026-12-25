@@ -211,10 +211,6 @@ func (f *Flow) Start(ticket, cookie string, client Client) (address, signIn stri
 		// sweep dropped the ticket if its state were over.
 		return t.address, t.signIn, nil
 	}
-	spec := f.specs[t.provider]
-	if spec == nil {
-		return "", "", ErrFlowExpired
-	}
 	if f.revoking[t.provider] > 0 {
 		return "", "", ErrFlowWait
 	}
@@ -225,7 +221,7 @@ func (f *Flow) Start(ticket, cookie string, client Client) (address, signIn stri
 		clientID: client.ID, clientAuth: client.Secret,
 		app: true, challenge: t.challenge, attempt: t.attempt, made: t.made,
 	}
-	t.state, t.address, t.signIn = state, f.consent(spec, client, state, verifier, true), signIn
+	t.state, t.address, t.signIn = state, f.consent(f.specs[t.provider], client, state, verifier, true), signIn
 	return t.address, t.signIn, nil
 }
 

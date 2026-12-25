@@ -47,18 +47,16 @@ const (
 	// callTimeout bounds a call to the provider that has to finish although the client
 	// went away.
 	callTimeout = time.Minute
-)
-
-var (
 	// uploadWait is how long a chunk request waits for one of the parallelUploads places.
 	uploadWait = 10 * time.Second
 	// uploadStall is how long a range may go without a byte moving before it ends,
 	// uploadRange how long it may take in all.
 	uploadStall = 2 * time.Minute
 	uploadRange = 30 * time.Minute
-	// chunkSize is UploadChunkSize; tests make it smaller.
-	chunkSize int64 = UploadChunkSize
 )
+
+// chunkSize is UploadChunkSize; tests make it smaller.
+var chunkSize int64 = UploadChunkSize
 
 // States of an upload, as the state route reports them.
 const (
@@ -124,11 +122,9 @@ type UploadStatus struct {
 	State string
 	// Received is the number of bytes taken from the client.
 	Received int64
-	// Conn is the connection the upload goes into, Generation the one it was started in,
-	// Provider its kind.
-	Conn       string
-	Generation int
-	Provider   string
+	// Conn is the connection the upload goes into, Provider its kind.
+	Conn     string
+	Provider string
 	// Row is the stored file, once the upload is done.
 	Row *Row
 	// Err says why an upload failed or what is unknown about it.
@@ -668,11 +664,7 @@ func (m *Manager) receive(ctx context.Context, u *upload, body io.Reader, start,
 	var sum hash.Hash
 	in := body
 	if u.sum != nil {
-		cloner, ok := u.sum.(hash.Cloner)
-		if !ok {
-			return Error(ctx, errors.New("checksum cannot be copied"))
-		}
-		cloned, err := cloner.Clone()
+		cloned, err := u.sum.(hash.Cloner).Clone()
 		if err != nil {
 			return Error(ctx, err)
 		}
@@ -734,9 +726,8 @@ func (m *Manager) receive(ctx context.Context, u *upload, body io.Reader, start,
 	}
 
 	rest := available - send - int64(len(held))
-	next := make([]byte, len(held), len(held)+int(rest))
+	next := make([]byte, len(held)+int(rest))
 	copy(next, held)
-	next = next[:len(held)+int(rest)]
 	if _, err := io.ReadFull(in, next[len(held):]); err != nil {
 		if errors.Is(err, ErrCopyChanged) {
 			// A copy on the server: its source changed while it was read.
@@ -1122,7 +1113,7 @@ func (m *Manager) UploadStatus(ctx context.Context, userID int, id string) (*Upl
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return &UploadStatus{State: u.state, Received: u.received, Conn: u.conn, Generation: u.generation, Provider: u.provider, Row: u.row, Err: u.err}, nil
+	return &UploadStatus{State: u.state, Received: u.received, Conn: u.conn, Provider: u.provider, Row: u.row, Err: u.err}, nil
 }
 
 // CancelUpload ends an upload. It waits for a chunk or a commit under way. Before the

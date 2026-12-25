@@ -85,6 +85,12 @@ func kept(t *testing.T, dir string) []string {
 	return names
 }
 
+func (t *thumbs) get(conn, name string) ([]byte, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.kept(conn, name)
+}
+
 func TestThumbnailIsFetchedOnceAndKept(t *testing.T) {
 	m, p, conn, dir := thumbFixture(t)
 	ctx := context.Background()
