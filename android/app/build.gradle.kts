@@ -82,6 +82,23 @@ android {
     }
 }
 
+// The Android versions the tests play: 9, 10, 14 and 15, as this version of Robolectric names them (its
+// DefaultSdkProvider; it needs the newest one for all tests). Gradle loads them before the tests and keeps them;
+// Robolectric would load them in the middle of a test, which then fails.
+val robolectricFolder by tasks.registering(Sync::class) {
+    listOf("9-robolectric-4913185-2", "10-robolectric-5803371", "14-robolectric-10818077", "15-robolectric-12650502").forEach {
+        // Each on its own: together only the newest would be loaded.
+        val android = dependencies.create("org.robolectric:android-all-instrumented:$it-i7")
+        from(configurations.detachedConfiguration(android).apply { isTransitive = false })
+    }
+    into(layout.buildDirectory.dir("robolectric"))
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(robolectricFolder)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric").get().asFile.path)
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
