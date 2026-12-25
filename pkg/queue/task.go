@@ -431,7 +431,7 @@ func init() {
 				return nil
 			},
 			task.StatusCanceled: func(ctx context.Context, task Task, newStatus task.Status, q *queue) error {
-				q.logger.Info("Execution canceled, clean up...", task.Executed(), task.Retried())
+				q.logger.Info("Execution canceled, clean up... executed: %s, retried: %d", task.Executed(), task.Retried())
 				q.metric.IncFailureTask()
 
 				if err := task.Cleanup(ctx); err != nil {

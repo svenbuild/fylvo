@@ -152,7 +152,7 @@ func (q *queue) Shutdown() {
 		}
 
 		if err := q.scheduler.Shutdown(); err != nil {
-			q.logger.Error("failed to shutdown scheduler in queue %q: %w", q.name, err)
+			q.logger.Error("failed to shutdown scheduler in queue %q: %s", q.name, err)
 		}
 		close(q.quit)
 	})
