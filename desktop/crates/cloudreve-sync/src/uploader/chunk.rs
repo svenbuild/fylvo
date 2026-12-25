@@ -11,16 +11,17 @@ use cloudreve_api::Client as CrClient;
 use futures::Stream;
 use reqwest::Client as HttpClient;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 use tokio::fs::File;
 use tokio::io::{AsyncRead, AsyncSeekExt, BufReader, ReadBuf, SeekFrom};
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::Mutex;
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
@@ -425,7 +426,6 @@ impl ChunkUploader {
 
         for _ in 0..concurrency {
             if let Some(chunk) = pool_state.next_chunk() {
-                pool_state.worker_started();
                 let handle = self.spawn_chunk_worker(
                     local_path.clone(),
                     chunk,
@@ -442,11 +442,12 @@ impl ChunkUploader {
 
         // Wait for all handles to complete
         for handle in handles {
-            let _ = handle.await;
+            if let Err(e) = handle.await {
+                // Fylvo: its chunk is missing, so the upload must not count as sent.
+                pool_state.set_error(anyhow::Error::from(e).context("a chunk worker stopped"));
+                cancel_token.cancel();
+            }
         }
-
-        // Wait for any dynamically spawned workers to complete
-        pool_state.wait_for_completion().await;
 
         // Update the session with final progress
         {
@@ -496,8 +497,12 @@ impl ChunkUploader {
 
             while let Some(chunk) = current_chunk.take() {
                 // Don't start new uploads if there's already an error or cancelled
-                if pool_state.has_error() || cancel_token.is_cancelled() {
-                    pool_state.worker_done();
+                if pool_state.has_error() {
+                    return;
+                }
+                if cancel_token.is_cancelled() {
+                    // Fylvo: chunks are missing, so the upload must not count as sent.
+                    pool_state.set_error(anyhow::anyhow!("Upload cancelled"));
                     return;
                 }
 
@@ -507,7 +512,6 @@ impl ChunkUploader {
                 debug!(
                     target: "uploader::chunk",
                     chunk = chunk_index,
-                    active = pool_state.active_count(),
                     "Starting chunk upload"
                 );
 
@@ -561,13 +565,10 @@ impl ChunkUploader {
                         // Mark error state to stop all uploads
                         pool_state.set_error(e);
                         cancel_token.cancel();
-                        pool_state.worker_done();
                         return;
                     }
                 }
             }
-
-            pool_state.worker_done();
         })
     }
 }
@@ -586,94 +587,37 @@ struct ChunkProgressState {
 /// State management for chunk uploads with dynamic worker pool
 struct UploadPoolState {
     /// Chunks waiting to be uploaded
-    pending_chunks: Mutex<Vec<ChunkInfo>>,
-    /// Error message if any upload failed
-    error: Mutex<Option<anyhow::Error>>,
-    /// Flag indicating an error occurred
-    has_error: AtomicBool,
-    /// Number of active workers
-    active_workers: AtomicUsize,
-    /// Notify when all workers are done
-    all_done: Notify,
+    pending_chunks: std::sync::Mutex<VecDeque<ChunkInfo>>,
+    /// The first error of a worker
+    error: std::sync::Mutex<Option<anyhow::Error>>,
 }
 
 impl UploadPoolState {
     fn new(chunks: Vec<ChunkInfo>) -> Self {
         Self {
-            pending_chunks: Mutex::new(chunks),
-            error: Mutex::new(None),
-            has_error: AtomicBool::new(false),
-            active_workers: AtomicUsize::new(0),
-            all_done: Notify::new(),
+            pending_chunks: std::sync::Mutex::new(chunks.into()),
+            error: std::sync::Mutex::new(None),
         }
-    }
-
-    /// Increment active worker count - call before spawning a worker
-    fn worker_started(&self) {
-        self.active_workers.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Get the next chunk to upload, if any
     fn next_chunk(&self) -> Option<ChunkInfo> {
-        // Use try_lock to avoid blocking in async context
-        // If we can't get the lock, another worker is getting a chunk
-        if let Ok(mut chunks) = self.pending_chunks.try_lock() {
-            if !chunks.is_empty() {
-                return Some(chunks.remove(0));
-            }
-        }
-        None
+        self.pending_chunks.lock().unwrap().pop_front()
     }
 
     /// Check if an error has occurred
     fn has_error(&self) -> bool {
-        self.has_error.load(Ordering::SeqCst)
+        self.error.lock().unwrap().is_some()
     }
 
-    /// Set error state
-    fn set_error(&self, msg: anyhow::Error) {
-        self.has_error.store(true, Ordering::SeqCst);
-        if let Ok(mut error) = self.error.try_lock() {
-            if error.is_none() {
-                *error = Some(msg);
-            }
-        }
+    /// Keep the first error
+    fn set_error(&self, error: anyhow::Error) {
+        self.error.lock().unwrap().get_or_insert(error);
     }
 
     /// Get the error message if any
     fn get_error(&self) -> Option<anyhow::Error> {
-        self.error.try_lock().ok().and_then(|mut e| e.take())
-    }
-
-    /// Get current active worker count
-    fn active_count(&self) -> usize {
-        self.active_workers.load(Ordering::SeqCst)
-    }
-
-    /// Mark a worker as done
-    fn worker_done(&self) {
-        let prev = self.active_workers.fetch_sub(1, Ordering::SeqCst);
-        if prev == 1 {
-            // Last worker, notify waiters
-            self.all_done.notify_waiters();
-        }
-    }
-
-    /// Wait for all workers to complete
-    async fn wait_for_completion(&self) {
-        loop {
-            // Register for notification BEFORE checking condition
-            // This prevents missing a notification that happens between check and await
-            let notified = self.all_done.notified();
-
-            if self.active_workers.load(Ordering::SeqCst) == 0 {
-                return;
-            }
-
-            // Now safe to await - if notification happened after our check,
-            // we'll still receive it since we registered first
-            notified.await;
-        }
+        self.error.lock().unwrap().take()
     }
 }
 
@@ -783,4 +727,35 @@ async fn upload_chunk_with_retry(
     }
 
     Err(anyhow::anyhow!("Chunk upload failed, max retries exceeded"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A worker that sees the cancel before its next chunk stops without a request. The upload
+    /// then lacks chunks and must not be reported as sent.
+    #[tokio::test]
+    async fn a_cancel_between_two_chunks_is_an_error() {
+        let config = cloudreve_api::ClientConfig::new("http://127.0.0.1:9");
+        let uploader = ChunkUploader::new(
+            HttpClient::new(),
+            Arc::new(CrClient::new(config)),
+            PolicyType::Local,
+            UploaderConfig::default(),
+        );
+        let credential = cloudreve_api::models::explorer::UploadCredential { chunk_size: 4, ..Default::default() };
+        let mut session = UploadSession::new("task".into(), "drive".into(), "file".into(), "cloudreve://my/file".into(), 12, credential);
+        let chunks = session.pending_chunks();
+        assert_eq!(chunks.len(), 3);
+        let tracker = ProgressTracker::new(12, chunks.len());
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+
+        let sent = uploader
+            .upload_chunks_with_pool(Path::new("file"), &mut session, &chunks, None, &tracker, &cancel, 1)
+            .await;
+
+        assert!(sent.is_err(), "nothing was sent, but the upload counts as sent");
+    }
 }
