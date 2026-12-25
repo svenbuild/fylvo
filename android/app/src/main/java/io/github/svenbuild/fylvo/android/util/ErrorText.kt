@@ -8,7 +8,7 @@ import java.io.IOException
 
 /**
  * Fylvo: a human sentence for a failed request, in the app's language. Server messages and parser
- * texts are never shown; [userError] writes them to the log instead.
+ * texts are never shown; [userError] logs only the code and the kind of error.
  */
 object ErrorText {
     // Envelope codes from pkg/serializer/error.go and fylvo_codes.go.

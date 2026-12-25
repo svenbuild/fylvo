@@ -420,7 +420,7 @@ class OfflineEdits(
      * server; [SignOutChoice.Discard] deletes exactly the copies [shown] in the question (when
      * another one changed meanwhile it asks again). Then [end] ends the session (revokes the
      * token), and the remaining copies are finished; they stay for the same account (done/,
-     * 7 days). When it does not sign out, the background work is set up again.
+     * 7 days, standalone copies 1 day). When it does not sign out, the background work is set up again.
      */
     suspend fun signOut(choice: SignOutChoice, shown: Set<String>, end: suspend () -> Unit): SignOutResult = withContext(Dispatchers.IO) {
         val stores = stores()
@@ -475,7 +475,7 @@ class OfflineEdits(
         }
     }
 
-    /** Moves the copy to done/ (kept 7 days, watched for late writes) after revoking the grant. */
+    /** Moves the copy to done/ (kept 7 days, a standalone one 1 day; watched for late writes) after revoking the grant. */
     private fun retireLocked(store: EditStore, entry: EditEntry) {
         revoke(store, entry)
         if (store.moveToDone(entry) || !store.activeFileOf(entry).exists()) {

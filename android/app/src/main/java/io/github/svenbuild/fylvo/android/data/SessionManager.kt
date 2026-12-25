@@ -80,8 +80,8 @@ class SessionManager(private val context: Context) {
 
     /**
      * Fylvo: the latest decrypted value per key (stored value and plain text; a new stored value
-     * replaces the old one). Every request reads the access token, which was a Keystore round trip
-     * each time. Cleared when the session ends or its tokens change; [secretsGeneration] is read before the stored value,
+     * replaces the old one). Every request reads the access token, and decrypting it is a Keystore
+     * round trip. Cleared when the session ends or its tokens change; [secretsGeneration] is read before the stored value,
      * so a read that began before the session ended never puts its value back.
      */
     private val secrets = HashMap<String, Pair<String, String>>()

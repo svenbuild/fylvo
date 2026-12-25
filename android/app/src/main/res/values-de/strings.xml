@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- German texts. Same keys as values/strings.xml. Style: short everyday German,
-     "du" where an address is needed, never the sharp s or the em dash (see StringsTest).
+     "du" where an address is needed, never the sharp s or the em dash.
      "Typos" is off because lint wants the sharp s ("Grösse", "schliessen"). -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="Typos">
     <!-- Common -->
@@ -456,7 +456,7 @@
     <string name="could_not_read_file">%s konnte nicht gelesen werden. Bitte erneut auswählen.</string>
     <string name="upload_waits_for_network">Warte auf die Verbindung, um den Rest hochzuladen.</string>
     <string name="could_not_upload">%s konnte nicht hochgeladen werden</string>
-    <!-- Fylvo: Offline-Dateien auf dem Handy bearbeiten (1.3) -->
+    <!-- Fylvo: Offline-Dateien auf dem Handy bearbeiten -->
     <string name="edit">Bearbeiten</string>
     <string name="edit_finish">Bearbeitung abschliessen</string>
     <string name="edit_discard">Änderungen verwerfen</string>

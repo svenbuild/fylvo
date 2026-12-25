@@ -169,7 +169,7 @@ class MainActivity : AppCompatActivity() {
     // or a folder. Only while signed in; the screen takes the request once (IncomingQueue).
     private fun handleShareIntent(intent: Intent?) {
         val app = application as FylvoApp
-        // Fylvo 1.6: the link back of a storage sign-in (fylvo://connected?...). Only exactly its
+        // Fylvo: the link back of a storage sign-in (fylvo://connected?...). Only exactly its
         // forms are taken (data/ConnectFlow), and only for the attempt of this account.
         if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "fylvo") {
             val link = intent.dataString?.let(io.github.svenbuild.fylvo.android.data.ConnectFlow::parseReturn)
@@ -202,7 +202,7 @@ class MainActivity : AppCompatActivity() {
                 intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
             else -> null
         }
-        // Fylvo 1.6: a shared text with a link (no file): a share link of the signed-in server opens
+        // Fylvo: a shared text with a link (no file): a share link of the signed-in server opens
         // in the app; any other link only gets a message. The intent is cleared once handled.
         if (intent?.action == Intent.ACTION_SEND && uris.isNullOrEmpty()) {
             val url = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(io.github.svenbuild.fylvo.android.util.ShareLinks::findUrl)

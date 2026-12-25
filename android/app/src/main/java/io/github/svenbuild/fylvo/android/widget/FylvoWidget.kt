@@ -55,8 +55,6 @@ class FylvoWidgetProvider : AppWidgetProvider() {
 object FylvoWidget {
     private const val FILE = "widget_favorites.json"
     private const val SLOTS = 4
-    /** From this height on the favourites are shown. */
-    private const val TALL_DP = 110
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Any()
 
@@ -111,10 +109,9 @@ object FylvoWidget {
         views.setOnClickPendingIntent(R.id.widget_upload, action(context, FylvoActions.UPLOAD, 2))
         views.setTextViewText(R.id.widget_fav_title, text.getString(R.string.favorites))
         val height = manager.getAppWidgetOptions(id)?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT) ?: 0
-        // As tall as at least one favourite row needs.
         // As many rows as fit below the search bar and the title (60 + 30 dp), 36 dp each.
         val rows = ((height - 90) / 36).coerceIn(0, SLOTS)
-        val tall = height >= TALL_DP && rows > 0
+        val tall = rows > 0
         val stored = read(context)
         val slots = listOf(
             Triple(R.id.widget_fav1, R.id.widget_fav1_icon, R.id.widget_fav1_name),

@@ -250,9 +250,8 @@ suspend fun connectStorage(context: Context, storages: ConnectedStorages, provid
 }
 
 /**
- * Fylvo: the section "Connected storages" (on Home today; the customisation work may place it
- * elsewhere, one row per storage). Reloads when the app comes back to the foreground, so a
- * storage connected again in the web app shows as usable.
+ * Fylvo: the section "Connected storages", one row per storage. Reloads when the app comes back
+ * to the foreground, so a storage connected again in the web app shows as usable.
  */
 @Composable
 fun ConnectedSection(

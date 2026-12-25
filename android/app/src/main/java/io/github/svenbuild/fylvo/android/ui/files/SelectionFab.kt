@@ -178,8 +178,7 @@ internal fun FilesFab(
                 } else {
                     stringResource(R.string.add)
                 }
-                // Brand primary, not M3's default tertiaryContainer purple:
-                // matches the web app's primary action colour.
+                // Matches the web app's primary action colour.
                 FloatingActionButton(
                     onClick = onClick,
                     containerColor = MaterialTheme.colorScheme.primary,

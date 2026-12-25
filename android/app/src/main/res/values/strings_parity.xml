@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Fylvo 1.6: more of the web app's functions (design/android-parity-plan.md). -->
+<!-- Fylvo: more of the web app's functions (design/android-parity-plan.md). -->
 <resources>
     <string name="save">Save</string>
 
@@ -341,13 +341,13 @@
     <string name="connect_link_denied">The sign-in was cancelled at the provider. You can start again.</string>
     <string name="connect_link_expired">The sign-in took too long. Start again.</string>
     <string name="connect_link_failed">The sign-in did not work. You can start again.</string>
-    <!-- 1.6.1: states of the connected storages page -->
+    <!-- Fylvo: states of the connected storages page -->
     <string name="connected_unavailable">Connected storages are not available on this server.</string>
     <string name="connected_not_allowed_with">Your account may no longer use connected storages. You can still disconnect them.</string>
     <string name="connected_no_provider">No provider is set up on this server yet. Please ask the administrator.</string>
     <string name="connected_empty">No storage connected yet.</string>
     <string name="connected_load_failed">The connected storages could not be loaded.</string>
-    <!-- 1.6.2: trademark notice for the provider logos (as in the web app) -->
+    <!-- Fylvo: trademark notice for the provider logos (as in the web app) -->
     <string name="connected_trademarks">Google Drive is a trademark of Google LLC. Use of this trademark is subject to Google Permissions. OneDrive is a trademark of the Microsoft group of companies.</string>
     <!-- Move everything of a connected storage to Fylvo, and its report -->
     <string name="move_in">Move everything to Fylvo</string>

@@ -212,7 +212,7 @@ class ApiClient(private val session: SessionManager) {
         /**
          * Fylvo: every client of the app is derived from this one (newBuilder), so they share its
          * connection pool and TLS setup and reuse each other's connections to the server. Each
-         * keeps its own dispatcher as before: a request waiting in the session interceptor for a
+         * keeps its own dispatcher: a request waiting in the session interceptor for a
          * token refresh must never wait for a free slot of the refresh call's dispatcher. Lazy: not
          * built on the main thread at app start.
          */

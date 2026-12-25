@@ -12,7 +12,7 @@ import java.util.UUID
  * sign-out) ever touches them:
  * - `offline-edit/files/<account>/<id>/<name>`: working copies in use (the only folder other apps
  *   reach, through the FileProvider, which refuses to delete there),
- * - `offline-edit/done/<account>/<id>/<name>`: finished copies, watched for late writes for 7 days,
+ * - `offline-edit/done/<account>/<id>/<name>`: finished copies, watched for late writes for 7 days (standalone copies: 1 day),
  * - `offline-edit/index/<account>.json`: the edit index, written to a temporary file first,
  * - `offline-edit/tmp/<account>/`: snapshots for uploads and copies being made.
  */

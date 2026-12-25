@@ -63,23 +63,23 @@ class FylvoApp : Application(), ImageLoaderFactory {
     /** Fylvo: the account's group rights and the server's explorer switches (memory only). */
     lateinit var account: io.github.svenbuild.fylvo.android.data.AccountRepository
         private set
-    /** Fylvo 1.6: connecting storages from the app. */
+    /** Fylvo: connecting storages from the app. */
     lateinit var connectRepo: io.github.svenbuild.fylvo.android.data.ConnectRepository
         private set
     lateinit var connect: io.github.svenbuild.fylvo.android.ui.files.ConnectController
         private set
-    /** Fylvo 1.6: the storages list to read again after a connection (set by the files screen). */
+    /** Fylvo: the storages list to read again after a connection (set by the files screen). */
     @Volatile var reloadConnected: (suspend () -> Unit)? = null
-    /** Fylvo 1.6: archives and tasks. */
+    /** Fylvo: archives and tasks. */
     lateinit var archives: io.github.svenbuild.fylvo.android.data.ArchiveRepository
         private set
-    /** Fylvo 1.6: profile and security of the account. */
+    /** Fylvo: profile and security of the account. */
     lateinit var security: io.github.svenbuild.fylvo.android.data.SecurityRepository
         private set
-    /** Fylvo 1.6: versions, details, history and the trash. */
+    /** Fylvo: versions, details, history and the trash. */
     lateinit var history: io.github.svenbuild.fylvo.android.data.HistoryRepository
         private set
-    /** Fylvo 1.6: text files edited in the app. */
+    /** Fylvo: text files edited in the app. */
     lateinit var texts: io.github.svenbuild.fylvo.android.data.TextRepository
         private set
     /** Fylvo: unsaved text of the editor, and where videos were left. */
@@ -89,7 +89,7 @@ class FylvoApp : Application(), ImageLoaderFactory {
     val appLock by lazy { io.github.svenbuild.fylvo.android.data.AppLock(this) }
     /** Fylvo: what others shared with the account or uploaded for it. */
     val inbox by lazy { io.github.svenbuild.fylvo.android.data.Inbox(this, apiClient, sessionManager) }
-    /** Fylvo 1.6: the account's own shares. */
+    /** Fylvo: the account's own shares. */
     lateinit var shares: io.github.svenbuild.fylvo.android.data.ShareRepository
         private set
 
@@ -124,12 +124,12 @@ class FylvoApp : Application(), ImageLoaderFactory {
         // Upload lists no job will finish any more; off the main thread.
         Thread {
             runCatching { io.github.svenbuild.fylvo.android.work.UploadWorker.cleanUpOldBatches(this) }
-            // Fylvo 1.6: read rights on uploaded phone folders that no batch needs any more.
+            // Fylvo: read rights on uploaded phone folders that no batch needs any more.
             runCatching { io.github.svenbuild.fylvo.android.work.FolderUpload.releaseFinished(this) }
         }.start()
     }
 
-    /** Fylvo 1.6: pictures of accounts; follows no redirect (never to a third-party service). */
+    /** Fylvo: pictures of accounts; follows no redirect (never to a third-party service). */
     val avatarLoader: ImageLoader by lazy {
         ImageLoader.Builder(this)
             .okHttpClient { ApiClient.baseClient.newBuilder().dispatcher(Dispatcher()).followRedirects(false).addInterceptor(ApiClient.userAgent).build() }
@@ -141,11 +141,11 @@ class FylvoApp : Application(), ImageLoaderFactory {
         .okHttpClient {
             ApiClient.baseClient.newBuilder().dispatcher(Dispatcher()).addInterceptor(ApiClient.userAgent)
                 .addInterceptor(io.github.svenbuild.fylvo.android.ui.preview.StoppableDownload.interceptor)
-                // Fylvo 1.6: pictures of connected storages are kept by version (30 days).
+                // Fylvo: pictures of connected storages are kept by version (30 days).
                 .addNetworkInterceptor(io.github.svenbuild.fylvo.android.data.ConnectedThumbs.keepLonger)
                 .build()
         }
-        // Fylvo 1.6: pictures of connected storages: noted, two at a time, retried when busy.
+        // Fylvo: pictures of connected storages: noted, two at a time, retried when busy.
         .components { add(io.github.svenbuild.fylvo.android.data.ConnectedThumbs.Pictures) }
         .build()
 

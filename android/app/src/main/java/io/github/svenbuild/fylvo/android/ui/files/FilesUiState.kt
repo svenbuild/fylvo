@@ -20,7 +20,7 @@ import io.github.svenbuild.fylvo.android.work.BackgroundSync
 import io.github.svenbuild.fylvo.android.work.UploadStatus
 import java.io.File
 
-/** Files-app style categories, each a server-side search over the whole drive. */
+/** Files-app style categories. Those with a [filter] are server-side searches over the whole drive. */
 enum class Category(val uri: String, @StringRes val label: Int, val filter: String? = null) {
     RECENT("${CrUri.MY_PREFIX}?type=file", R.string.category_recent, "type=file"),
     IMAGES("${CrUri.MY_PREFIX}?category=image", R.string.category_images, "category=image"),

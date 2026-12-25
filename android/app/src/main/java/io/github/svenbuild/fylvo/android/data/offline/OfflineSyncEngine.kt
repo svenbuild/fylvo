@@ -252,8 +252,6 @@ class OfflineSyncEngine(
                 if (dest.isDirectory && writer.current.entries.none { it.path.startsWith(file.path + "/") }) {
                     dest.deleteRecursively()
                 }
-                // Follow-up: this writes the whole index once per replaced file, which costs a lot
-                // for very large folders; a small journal of pending entries would avoid it.
                 // Replacing a copy: first record on disk that this path is being replaced, so a stop
                 // between the rename and the next index write never leaves new bytes under the old
                 // version (a pending entry counts as no copy and is fetched again).

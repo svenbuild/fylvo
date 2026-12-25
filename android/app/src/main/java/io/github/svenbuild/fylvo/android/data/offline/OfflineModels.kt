@@ -8,7 +8,7 @@ import java.security.MessageDigest
 /**
  * Fylvo: a folder or a single file kept on this phone ("offline root"), with its index of the
  * synced copies. One JSON file per root (see [OfflineStore]); unknown fields are ignored on
- * reading, so later versions can add fields (for example working copies) without a migration.
+ * reading, so later versions can add fields without a migration.
  */
 @Serializable
 data class OfflineIndex(

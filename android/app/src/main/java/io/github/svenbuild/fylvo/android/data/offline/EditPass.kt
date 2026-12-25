@@ -591,7 +591,6 @@ internal class EditPass(
         UploadKind.Conflict -> sendConflict(entry, marker.snapshot, private = marker.target == CrUri.MY_PREFIX)
     }
 
-    /** The server's view of [uri] before an upload. */
     /** Fylvo 1.6: [entry]'s file by id; a new address is taken over first. */
     private suspend fun preflightById(entry: EditEntry): Preflight = try {
         val found = server.lookupById(entry.fileId)
@@ -607,6 +606,7 @@ internal class EditPass(
         Preflight.Unclear
     }
 
+    /** The server's view of [uri] before an upload. */
     private suspend fun preflight(uri: String): Preflight = try {
         preflightOf(server.lookup(uri), null)
     } catch (e: CancellationException) {

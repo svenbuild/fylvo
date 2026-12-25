@@ -15,7 +15,7 @@
     <!-- In-app updates: hands the APK downloaded from the own server to the system installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- Fylvo 1.6.3: the apps that take a provider's web address (a document opens in the
+    <!-- Fylvo: the apps that take a provider's web address (a document opens in the
          provider's app, ui/files/ConnectedStorages.kt openAtProvider). Android 11 and later show
          an app only for the addresses named here: the providers' domains (no package names),
          plus any web address to tell browsers apart. A SharePoint host stands for every
@@ -86,7 +86,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
-            <!-- Fylvo 1.6: back from a storage sign-in in the browser (fylvo://connected?...). -->
+            <!-- Fylvo: back from a storage sign-in in the browser (fylvo://connected?...). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

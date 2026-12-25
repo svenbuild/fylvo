@@ -21,8 +21,6 @@ import io.github.svenbuild.fylvo.android.api.FileObject
  * the server ships in `site/config/explorer.icons`, hardcoded so the list
  * renders before (or without) that call.
  */
-// Fylvo: calm outline icons in the neutral text color, as in the web app. Color is kept
-// for meaning (accent), not for file types.
 enum class FileKind(val icon: ImageVector) {
     FOLDER(Icons.Outlined.Folder),
     IMAGE(Icons.Outlined.Image),

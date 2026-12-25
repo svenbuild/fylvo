@@ -109,9 +109,9 @@ dependencies {
     implementation("com.jakewharton.retrofit:retrofit2-kotlinx-serialization-converter:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 
-    // Fylvo 1.6: Markdown preview in the text editor (Apache 2.0; no image module, so no remote images).
+    // Fylvo: Markdown preview in the text editor (Apache 2.0; no image module, so no remote images).
     implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.28.0")
-    // Fylvo 1.6: storage sign-ins in a Custom Tab (never a WebView).
+    // Fylvo: storage sign-ins in a Custom Tab (never a WebView).
     implementation("androidx.browser:browser:1.8.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
 

@@ -39,13 +39,13 @@ enum class SelectionAction(
     MANAGE_SHARES,
     /** Fylvo 1.6: older versions of an own file. */
     VERSIONS,
-    /** Fylvo 1.6: archives: look inside, extract all, pack the selection as a ZIP. */
     /** Fylvo 1.6: share a folder with chosen people. */
     SHARE_PEOPLE,
     /** Fylvo: a link others upload into the folder with. */
     REQUEST_FILES,
     /** Fylvo: a folder somebody shared with the account is left. */
     LEAVE,
+    /** Fylvo: archives: look inside, extract all, pack the selection as a ZIP. */
     VIEW_ARCHIVE,
     EXTRACT,
     COMPRESS,

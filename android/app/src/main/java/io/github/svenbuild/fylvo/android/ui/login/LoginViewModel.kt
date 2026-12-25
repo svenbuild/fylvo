@@ -149,7 +149,7 @@ class LoginViewModel(
         }
     }
 
-    /** A sign-in failure of our own wording (server messages travel as plain exceptions). */
+    /** A sign-in failure of our own wording. */
     private class LoginError(val text: UiText) : Exception()
 
     /** Second step of a password login: submit the TOTP code for the pending 2FA session. */
@@ -257,7 +257,7 @@ class LoginViewModel(
 
         /**
          * The error to show for an answer of the password sign-in, or null when it goes on
-         * (signed in, or the 2FA step). Refusals such as a wrong password or the lock come
+         * (signed in, the 2FA step or a password change). Refusals such as a wrong password or the lock come
          * as HTTP 200 with a code and no data, so the code is checked before the data.
          */
         fun loginRefusal(httpOk: Boolean, httpCode: Int, code: Int?, hasData: Boolean): UiText? = when {

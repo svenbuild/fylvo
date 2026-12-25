@@ -84,7 +84,7 @@ class ArchiveRepository(private val api: ApiClient, private val session: Session
             }
         }
 
-        /** The folder an archive's task result lands in, to open from the task list. */
+        /** [uri] when the app can open it: an own file or folder, or a share. */
         fun openable(uri: String?): String? = uri?.takeIf { it.startsWith(CrUri.MY_PREFIX) || CrUri.isShare(it) }
     }
 }

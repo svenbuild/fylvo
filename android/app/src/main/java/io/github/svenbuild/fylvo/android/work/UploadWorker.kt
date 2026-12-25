@@ -463,7 +463,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     /**
      * Ends the server session of [item] before the file is given up. Fylvo: inside a connected
      * storage it is resolved first, so an upload that arrived counts as done and an unclear one
-     * as unknown; elsewhere it is cancelled as before.
+     * as unknown; elsewhere it is cancelled.
      */
     private suspend fun endSession(app: FylvoApp, item: UploadItem, parentUri: String): Resume {
         if (item.sessionId == null) return Resume.Resend

@@ -322,8 +322,8 @@ data class TaskItem(
     val type: String = "",
     val error: String? = null,
     @SerialName("updated_at") val updatedAt: String = "",
-    /** Fylvo 1.6: what the task works on (`props.src`, `props.src_multiple`, `props.dst`) and its phase. */
     @SerialName("created_at") val createdAt: String = "",
+    /** Fylvo: what the task works on (`props.src`, `props.src_multiple`, `props.dst`) and its phase. */
     val summary: TaskSummary? = null,
 )
 

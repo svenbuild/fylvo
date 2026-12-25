@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- English texts, also the fallback for every device language other than German.
-     German lives in values-de/strings.xml; both must hold the same keys (see StringsTest). -->
+     German lives in values-de/strings.xml; both must hold the same keys. -->
 <resources>
     <string name="app_name" translatable="false">Fylvo</string>
 
@@ -459,7 +459,7 @@
     <string name="could_not_read_file">Could not read %s. Please pick it again.</string>
     <string name="upload_waits_for_network">Waiting for the connection to upload the rest.</string>
     <string name="could_not_upload">Could not upload %s</string>
-    <!-- Fylvo: editing offline files on the phone (1.3) -->
+    <!-- Fylvo: editing offline files on the phone -->
     <string name="edit">Edit</string>
     <string name="edit_finish">Finish editing</string>
     <string name="edit_discard">Discard changes</string>

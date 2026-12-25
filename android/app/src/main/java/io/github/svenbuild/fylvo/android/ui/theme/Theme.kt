@@ -105,7 +105,7 @@ internal fun accentScheme(base: ColorScheme, accent: Accent, dark: Boolean): Col
     )
 }
 
-/** Fylvo: the colour scheme for [dark] and [accent] (null or the default key: today's colours). */
+/** Fylvo: the colour scheme for [dark] and [accent] (null or the default key: Fylvo's own colours). */
 fun fylvoColorScheme(dark: Boolean, accent: Accent?): ColorScheme {
     val base = if (dark) DarkColors else LightColors
     return if (accent == null || Accents.isDefault(accent.key)) base else accentScheme(base, accent, dark)
@@ -138,7 +138,7 @@ fun FylvoTheme(mode: ThemeMode = ThemeMode.SYSTEM, accent: Accent? = null, conte
     MaterialTheme(colorScheme = scheme, typography = FylvoTypography, content = content)
 }
 
-/** Fylvo: the account's list density, for rows and tiles (compact = the look before customisation). */
+/** Fylvo: the account's list density, for rows and tiles (compact = no extra row height). */
 val LocalListDensity = androidx.compose.runtime.staticCompositionLocalOf { io.github.svenbuild.fylvo.android.data.prefs.Density.COMPACT }
 
 /** Fylvo: extra vertical space of a list row per density. */

@@ -60,7 +60,7 @@ import androidx.compose.material.icons.filled.Folder
 import io.github.svenbuild.fylvo.android.ui.theme.rowExtra
 
 /**
- * Gestures a row or tile responds to. Fylvo: no menu button on rows any more; a long press
+ * Gestures a row or tile responds to. Fylvo: a long press
  * selects (folders) or opens the file's sheet (home, search).
  */
 data class FileActions(
@@ -326,7 +326,7 @@ fun FileListItem(
         if (selecting) {
             SelectionMark(selected, Modifier.padding(12.dp))
         } else {
-            // Fylvo: keeps the row as high as with the selection mark (the menu button is gone).
+            // Fylvo: keeps the row as high as with the selection mark.
             Box(Modifier.size(width = 12.dp, height = 48.dp))
         }
     }
