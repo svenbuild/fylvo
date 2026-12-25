@@ -32,14 +32,14 @@ fun TextPreview(file: FileObject, viewModel: FilesViewModel, active: Boolean, lo
         return
     }
     val truncated = stringResource(R.string.text_truncated)
-    val text by produceState<String?>(initialValue = null, local) {
-        value = withContext(Dispatchers.IO) { runCatching { readText(local, truncated) }.getOrNull() }
+    val text by produceState<Result<String>?>(initialValue = null, local) {
+        value = withContext(Dispatchers.IO) { runCatching { readText(local, truncated) } }
     }
     when (val t = text) {
         null -> LoadingOverlay(null)
-        else -> SelectionContainer {
+        else -> t.onFailure { FullWidthError(stringResource(R.string.download_failed)) }.onSuccess { SelectionContainer {
             Text(
-                t,
+                it,
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
@@ -48,7 +48,7 @@ fun TextPreview(file: FileObject, viewModel: FilesViewModel, active: Boolean, lo
                     .horizontalScroll(rememberScrollState())
                     .padding(start = 16.dp, end = 16.dp, top = chromeTopPadding(), bottom = 24.dp),
             )
-        }
+        } }
     }
 }
 
