@@ -1,5 +1,5 @@
 use win32_notif::{
-    NotificationBuilder, ToastsNotifier,
+    NotifError, NotificationBuilder, ToastsNotifier,
     notification::visual::{Image, Placement, Text, text::HintStyle},
 };
 
@@ -7,53 +7,63 @@ use crate::config::ConfigManager;
 
 const APP_NAME: &str = "Fylvo.Sync";
 
+/// Fylvo: a notification that cannot be shown is logged. It must not stop its caller, often a
+/// sync pass.
+fn or_log(shown: Result<(), NotifError>) {
+    if let Err(e) = shown {
+        tracing::warn!(target: "toast", error = ?e, "Failed to show a notification");
+    }
+}
+
 pub fn send_general_text_toast(title: &str, message: &str) {
-    let notifier = ToastsNotifier::new(APP_NAME).unwrap();
+    or_log((|| {
+        let notifier = ToastsNotifier::new(APP_NAME)?;
 
-    let notif = NotificationBuilder::new()
-        .visual(
-            Text::create(1, title)
-                .with_align_center(true)
-                .with_wrap(true)
-                .with_style(HintStyle::Title),
-        )
-        .visual(
-            Text::create(2, message)
-                .with_align_center(true)
-                .with_wrap(true)
-                .with_style(HintStyle::Body),
-        )
-        .build(0, &notifier, "01", "readme")
-        .unwrap();
+        let notif = NotificationBuilder::new()
+            .visual(
+                Text::create(1, title)
+                    .with_align_center(true)
+                    .with_wrap(true)
+                    .with_style(HintStyle::Title),
+            )
+            .visual(
+                Text::create(2, message)
+                    .with_align_center(true)
+                    .with_wrap(true)
+                    .with_style(HintStyle::Body),
+            )
+            .build(0, &notifier, "01", "readme")?;
 
-    notif.show().unwrap();
+        notif.show()
+    })());
 }
 
 /// Send a toast notification with a warning icon.
 pub fn send_warning_toast(title: &str, message: &str) {
-    let notifier = ToastsNotifier::new(APP_NAME).unwrap();
+    or_log((|| {
+        let notifier = ToastsNotifier::new(APP_NAME)?;
 
-    let notif = NotificationBuilder::new()
-        .visual(
-            Text::create(1, title)
-                .with_align_center(true)
-                .with_wrap(true)
-                .with_style(HintStyle::Title),
-        )
-        .visual(
-            Text::create(2, message)
-                .with_align_center(true)
-                .with_wrap(true)
-                .with_style(HintStyle::Body),
-        )
-        .visual(
-            Image::create(3, "ms-appx:///Images/warning.svg")
-                .with_placement(Placement::AppLogoOverride)
-        )
-        .build(0, &notifier, "01", "warning")
-        .unwrap();
+        let notif = NotificationBuilder::new()
+            .visual(
+                Text::create(1, title)
+                    .with_align_center(true)
+                    .with_wrap(true)
+                    .with_style(HintStyle::Title),
+            )
+            .visual(
+                Text::create(2, message)
+                    .with_align_center(true)
+                    .with_wrap(true)
+                    .with_style(HintStyle::Body),
+            )
+            .visual(
+                Image::create(3, "ms-appx:///Images/warning.svg")
+                    .with_placement(Placement::AppLogoOverride)
+            )
+            .build(0, &notifier, "01", "warning")?;
 
-    notif.show().unwrap();
+        notif.show()
+    })());
 }
 
 /// Fylvo: a mass deletion is held. Always shown (safety), a click opens the settings where
@@ -116,30 +126,31 @@ pub fn send_token_expiry_toast(drive_id: &str, title: &str, message: &str) {
         }
     }
 
-    let notifier = ToastsNotifier::new(APP_NAME).unwrap();
+    or_log((|| {
+        let notifier = ToastsNotifier::new(APP_NAME)?;
 
-    let notif = NotificationBuilder::new()
-        .visual(
-            Text::create(1, title)
-                .with_align_center(true)
-                .with_wrap(true)
-                .with_style(HintStyle::Title),
-        )
-        .visual(
-            Text::create(2, message)
-                .with_align_center(true)
-                .with_wrap(true)
-                .with_style(HintStyle::Body),
-        )
-        .visual(
-            Image::create(3, "ms-appx:///Images/warning.svg")
-                .with_placement(Placement::AppLogoOverride)
-        )
-        .with_launch("action=settings")
-        .build(0, &notifier, &format!("token_expiry_{}", drive_id), "token_expiry")
-        .unwrap();
+        let notif = NotificationBuilder::new()
+            .visual(
+                Text::create(1, title)
+                    .with_align_center(true)
+                    .with_wrap(true)
+                    .with_style(HintStyle::Title),
+            )
+            .visual(
+                Text::create(2, message)
+                    .with_align_center(true)
+                    .with_wrap(true)
+                    .with_style(HintStyle::Body),
+            )
+            .visual(
+                Image::create(3, "ms-appx:///Images/warning.svg")
+                    .with_placement(Placement::AppLogoOverride)
+            )
+            .with_launch("action=settings")
+            .build(0, &notifier, &format!("token_expiry_{}", drive_id), "token_expiry")?;
 
-    notif.show().unwrap();
+        notif.show()
+    })());
 }
 
 /// Send a toast notification for a file conflict. Respects the notify_file_conflict config setting.
