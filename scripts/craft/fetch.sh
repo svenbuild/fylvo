@@ -48,14 +48,16 @@ grep -v '^#' "$LOCK" | awk '$1 != "key" && NF == 3' | while read -r APP VERSION 
   [ -f "$SRC/index.html" ] || { echo "$APP: no index.html in $ZIP" >&2; exit 1; }
   # Only what the browser loads, and the licenses.
   find "$SRC" -type f \( -name '.htaccess' -o -name '_headers' -o -name 'HOSTING.md' -o -name 'README.md' \) -delete
-  # One file per core at a time: brotli -q 11 is slow and uses only one core.
-  find "$SRC" -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.onnx' \) -print0 \
-    | xargs -0 -r -n 1 -P "$(nproc)" sh -c 'gzip -9 -k -n "$1" && brotli -q 11 -k "$1" && rm "$1"' sh
   echo "$VERSION" > "$SRC/VERSION"
   rm -rf "${TARGET:?}/$APP"
   mv "$SRC" "$TARGET/$APP"
 done
 [ -n "${CRAFT_PRINT_SUMS:-}" ] && exit 0
+# brotli -q 11 is slow and uses one core: all files of all editors at once, the largest first.
+big() { find "$TARGET" -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.onnx' \) "$@"; }
+big -exec stat -c '%s %n' {} + | sort -rn | cut -d' ' -f2- | tr '\n' '\0' \
+  | xargs -0 -r -n 1 -P "$(nproc)" sh -c 'brotli -q 11 -k "$1" && gzip -9 -k -n "$1"' sh
+big -delete
 # Every app of the lock must be there.
 for APP in $(grep -v '^#' "$LOCK" | awk '$1 != "key" && NF == 3 {print $1}'); do
   [ -f "$TARGET/$APP/index.html" ] || { echo "$APP is missing in $TARGET" >&2; exit 1; }
