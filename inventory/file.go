@@ -207,6 +207,8 @@ type FileClient interface {
 	// StaleEntities returns stale entities of a given file. If ID is not provided, all entities
 	// will be examined.
 	StaleEntities(ctx context.Context, ids ...int) ([]*ent.Entity, error)
+	// HasStaleEntities tells whether StaleEntities finds any among all entities.
+	HasStaleEntities(ctx context.Context) (bool, error)
 	// QueryMetadata load metadata of a given file
 	QueryMetadata(ctx context.Context, root *ent.File) error
 	// SoftDelete soft-deletes a file, also renaming it to a random name
@@ -514,6 +516,10 @@ func (f *fileClient) StaleEntities(ctx context.Context, ids ...int) ([]*ent.Enti
 	}
 
 	return entities, nil
+}
+
+func (f *fileClient) HasStaleEntities(ctx context.Context) (bool, error) {
+	return f.client.Entity.Query().Where(isStale()).Exist(ctx)
 }
 
 func (f *fileClient) DeleteByUser(ctx context.Context, uid int) error {

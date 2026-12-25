@@ -57,8 +57,8 @@ var lastRoutine atomic.Pointer[EntityRecycleRoutineTask]
 func CronRecycleEntities(ctx context.Context) {
 	dep := dependency.FromContext(ctx)
 	l := dep.Logger()
-	if last := lastRoutine.Load(); last != nil && last.Status() == task.StatusCompleted {
-		if stale, err := dep.FileClient().StaleEntities(ctx); err == nil && len(stale) == 0 {
+	if last := lastRoutine.Load(); last != nil && last.completed.Load() {
+		if stale, err := dep.FileClient().HasStaleEntities(ctx); err == nil && !stale {
 			return
 		}
 	}
@@ -137,6 +137,8 @@ func (m *ExplicitEntityRecycleTask) Do(ctx context.Context) (task.Status, error)
 type (
 	EntityRecycleRoutineTask struct {
 		*queue.DBTask
+		// completed: it is, and that is stored.
+		completed atomic.Bool
 	}
 
 	EntityRecycleRoutineTaskState struct {
@@ -175,6 +177,12 @@ func NewEntityRecycleRoutineTask(ctx context.Context) (queue.Task, error) {
 		},
 	}
 	return t, nil
+}
+
+// OnPersisted is called when the state of the task was stored.
+func (m *EntityRecycleRoutineTask) OnPersisted(stored *ent.Task) {
+	m.DBTask.OnPersisted(stored)
+	m.completed.Store(stored.Status == task.StatusCompleted)
 }
 
 func (m *EntityRecycleRoutineTask) Do(ctx context.Context) (task.Status, error) {

@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/entity"
+	"github.com/cloudreve/Cloudreve/v4/ent/hook"
 	"github.com/cloudreve/Cloudreve/v4/ent/task"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
@@ -26,8 +28,8 @@ import (
 
 type brokenFileClient struct{ inventory.FileClient }
 
-func (brokenFileClient) StaleEntities(context.Context, ...int) ([]*ent.Entity, error) {
-	return nil, errors.New("no answer")
+func (brokenFileClient) HasStaleEntities(context.Context) (bool, error) {
+	return false, errors.New("no answer")
 }
 
 type brokenFilesDep struct{ dependency.Dep }
@@ -49,9 +51,18 @@ func newRecycleEnv(t *testing.T) (*staleEnv, context.Context) {
 	e := newStaleEnv(t)
 	ctx := context.WithValue(e.ctx, inventory.UserCtx{}, e.reload(e.owner))
 	ctx = context.WithValue(ctx, logging.CorrelationIDCtx{}, uuid.Must(uuid.NewV4()))
+
+	// The queue starts in the background and takes up what was left before. Only after that a new task
+	// is surely not taken twice.
+	left := e.client.Task.Create().SetType(queue.EntityRecycleRoutineTaskType).SetPrivateState("{}").
+		SetCorrelationID(uuid.Must(uuid.NewV4())).SetPublicState(&types.TaskPublicState{}).SaveX(ctx)
 	q := e.dep.EntityRecycleQueue(ctx)
 	q.Start()
 	t.Cleanup(q.Shutdown)
+	require.Eventually(t, func() bool {
+		return e.client.Task.GetX(e.ctx, left.ID).Status == task.StatusCompleted
+	}, 20*time.Second, 10*time.Millisecond)
+	e.client.Task.DeleteOne(left).ExecX(e.ctx)
 	return e, ctx
 }
 
@@ -66,7 +77,7 @@ func (e *staleEnv) recycle(ctx context.Context) (ended []task.Status) {
 			}
 			ended = append(ended, row.Status)
 		}
-		return lastRoutine.Load().Status() == ended[len(ended)-1]
+		return lastRoutine.Load().completed.Load() == (ended[len(ended)-1] == task.StatusCompleted)
 	}, 20*time.Second, 10*time.Millisecond)
 	return ended
 }
@@ -111,6 +122,28 @@ func TestRecycleRoutineRunsOnlyWhenNeeded(t *testing.T) {
 	e.client.Entity.UpdateOneID(stuck).SetReferenceCount(1).ExecX(e.ctx)
 	require.Equal(t, []task.Status{ok, ok, ok, failed, ok}, run(ctx))
 	require.Equal(t, []task.Status{ok, ok, ok, failed, ok}, run(ctx))
+}
+
+// A task whose end could not be stored did not complete: another one follows, with nothing stale.
+func TestRecycleRoutineRunsAgainWhenItsEndIsNotStored(t *testing.T) {
+	e, ctx := newRecycleEnv(t)
+	var refused atomic.Int32
+	e.client.Task.Use(func(next ent.Mutator) ent.Mutator {
+		return hook.TaskFunc(func(ctx context.Context, m *ent.TaskMutation) (ent.Value, error) {
+			if status, _ := m.Status(); status == task.StatusCompleted && refused.CompareAndSwap(0, 1) {
+				return nil, errors.New("disk full")
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+	CronRecycleEntities(ctx)
+	require.Eventually(t, func() bool { return refused.Load() == 1 }, 20*time.Second, 10*time.Millisecond)
+
+	CronRecycleEntities(ctx)
+	require.Eventually(t, func() bool {
+		return e.client.Task.Query().Where(task.StatusEQ(task.StatusCompleted)).CountX(e.ctx) == 1
+	}, 20*time.Second, 10*time.Millisecond)
+	require.Equal(t, 2, e.client.Task.Query().CountX(e.ctx))
 }
 
 // The alert about failed clean-ups ends when nothing is stale any more, also after a restart.
