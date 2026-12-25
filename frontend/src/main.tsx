@@ -10,10 +10,18 @@ import { reloadOnMissingChunk } from "./fylvoChunkReload.ts";
 
 reloadOnMissingChunk();
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <Provider store={store}>
-    <NuqsAdapter>
-      <RouterProvider router={router}></RouterProvider>
-    </NuqsAdapter>
-  </Provider>,
-);
+const start = () =>
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <Provider store={store}>
+      <NuqsAdapter>
+        <RouterProvider router={router}></RouterProvider>
+      </NuqsAdapter>
+    </Provider>,
+  );
+
+// This script is async: from the cache it can run before the rest of index.html has arrived.
+if (document.getElementById("root")) {
+  start();
+} else {
+  document.addEventListener("DOMContentLoaded", start);
+}
