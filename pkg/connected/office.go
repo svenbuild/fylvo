@@ -10,6 +10,7 @@ import (
 	"hash"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,7 +62,6 @@ var (
 	ErrOfficeGone = errors.New("the office session ended")
 )
 
-// OfficeRequest asks for a session.
 type OfficeRequest struct {
 	// Path of the file in the connection.
 	Path string
@@ -88,10 +88,8 @@ var OfficeViewFormats = []string{"docx", "xlsx", "pptx"}
 // OfficeViewFormat is the format a document of the provider is shown in, "" if none.
 func OfficeViewFormat(native string) string {
 	for _, f := range ExportFormats[native] {
-		for _, v := range OfficeViewFormats {
-			if f == v {
-				return f
-			}
+		if slices.Contains(OfficeViewFormats, f) {
+			return f
 		}
 	}
 	return ""
@@ -311,16 +309,8 @@ func (m *Manager) OpenOffice(ctx context.Context, c *Conn, r OfficeRequest) (*Of
 	_, writeErr := writer(c)
 	fresh := &Row{Item: *item, Path: row.Path, ViaLink: row.ViaLink}
 
-	s := &OfficeSession{
-		ID:   officePrefix + randomID() + randomID(),
-		User: c.UserID, Fingerprint: r.Fingerprint, Conn: c.ID, Generation: c.Generation,
-		ViewerID: r.ViewerID, Edit: r.Edit && writeErr == nil && c.Replaceable(fresh),
-		Expires: m.offices.now().Add(r.TTL),
-		Path:    row.Path, Name: row.Name,
-		itemID: row.ID, resourceKey: row.ResourceKey,
-		work: make(chan struct{}, 1),
-	}
-	s.Token = s.ID + "." + randomID() + randomID() + randomID() + randomID()
+	s := m.newOfficeSession(c, r, row)
+	s.Name, s.Edit = row.Name, r.Edit && writeErr == nil && c.Replaceable(fresh)
 	if s.Edit {
 		// The folder as it is now, by its id: a path can come to mean another folder.
 		// It is the folder of this session only if the file is in it: between the look
@@ -344,6 +334,18 @@ func (m *Manager) OpenOffice(ctx context.Context, c *Conn, r OfficeRequest) (*Of
 		return nil, ErrBusy
 	}
 	return s, nil
+}
+
+// newOfficeSession makes a session for the file of row that may only read.
+func (m *Manager) newOfficeSession(c *Conn, r OfficeRequest, row *Row) *OfficeSession {
+	id := officePrefix + randomID() + randomID()
+	return &OfficeSession{
+		ID: id, Token: id + "." + randomID() + randomID() + randomID() + randomID(),
+		User: c.UserID, Fingerprint: r.Fingerprint, Conn: c.ID, Generation: c.Generation,
+		ViewerID: r.ViewerID, Expires: m.offices.now().Add(r.TTL),
+		Path: row.Path, itemID: row.ID, resourceKey: row.ResourceKey,
+		work: make(chan struct{}, 1),
+	}
 }
 
 // openOfficeView opens a session that shows a document of the provider, read only: the
@@ -377,18 +379,9 @@ func (m *Manager) openOfficeView(ctx context.Context, c *Conn, r OfficeRequest, 
 		_ = os.Remove(tmp.Name())
 		return nil, err
 	}
-	name := ExportName(row.Name, row.Native, format)
-	s := &OfficeSession{
-		ID:   officePrefix + randomID() + randomID(),
-		User: c.UserID, Fingerprint: r.Fingerprint, Conn: c.ID, Generation: c.Generation,
-		ViewerID: r.ViewerID, Expires: m.offices.now().Add(r.TTL),
-		Path: row.Path, Name: name,
-		itemID: row.ID, resourceKey: row.ResourceKey,
-		work: make(chan struct{}, 1),
-		view: &officeView{path: tmp.Name(), size: n, modTime: row.ModTime,
-			version: "export:" + row.Version + ":" + format},
-	}
-	s.Token = s.ID + "." + randomID() + randomID() + randomID() + randomID()
+	s := m.newOfficeSession(c, r, row)
+	s.Name = ExportName(row.Name, row.Native, format)
+	s.view = &officeView{path: tmp.Name(), size: n, modTime: row.ModTime, version: "export:" + row.Version + ":" + format}
 	if !m.offices.add(s, c) {
 		s.end()
 		return nil, ErrBusy
@@ -402,7 +395,6 @@ func (s *OfficeSession) viewItem() *provider.Item {
 		Version: s.view.version}
 }
 
-// CloseOffice ends a session.
 func (m *Manager) CloseOffice(s *OfficeSession) {
 	m.offices.mu.Lock()
 	defer m.offices.mu.Unlock()
@@ -506,10 +498,15 @@ func (m *Manager) officeLook(ctx context.Context, c *Conn, id, resourceKey strin
 	return item, nil
 }
 
+// stale tells whether a session ended or belongs to another connection than c.
+func (s *OfficeSession) stale(c *Conn) bool {
+	return s.closed.Load() || s.Conn != c.ID || s.Generation != c.Generation
+}
+
 // officeItem is the file of a session as it is now at the provider. The caller entered
 // the session.
 func (m *Manager) officeItem(ctx context.Context, c *Conn, s *OfficeSession, toRead bool) (*provider.Item, error) {
-	if s.closed.Load() || s.Conn != c.ID || s.Generation != c.Generation {
+	if s.stale(c) {
 		return nil, ErrOfficeGone
 	}
 	return m.officeLook(ctx, c, s.itemID, s.resourceKey, toRead)
@@ -521,7 +518,7 @@ func (m *Manager) officeItem(ctx context.Context, c *Conn, s *OfficeSession, toR
 // session.
 func (m *Manager) OfficeInfo(ctx context.Context, c *Conn, s *OfficeSession) (item *provider.Item, edit bool, err error) {
 	if s.view != nil {
-		if s.closed.Load() || s.Conn != c.ID || s.Generation != c.Generation {
+		if s.stale(c) {
 			return nil, false, ErrOfficeGone
 		}
 		return s.viewItem(), false, nil
@@ -653,7 +650,7 @@ func (m *Manager) OfficeRead(ctx context.Context, c *Conn, s *OfficeSession, lim
 
 // officeReadView hands out the export a session shows.
 func (m *Manager) officeReadView(ctx context.Context, c *Conn, s *OfficeSession, begin func(*provider.Item), w io.Writer) error {
-	if s.closed.Load() || s.Conn != c.ID || s.Generation != c.Generation {
+	if s.stale(c) {
 		return ErrOfficeGone
 	}
 	f, err := os.Open(s.view.path)
@@ -687,7 +684,7 @@ func (m *Manager) OfficeSave(ctx context.Context, c *Conn, s *OfficeSession, bod
 	if !s.Edit {
 		return nil, ErrUnsupported
 	}
-	if s.closed.Load() || s.Conn != c.ID || s.Generation != c.Generation {
+	if s.stale(c) {
 		return nil, ErrOfficeGone
 	}
 	conflict := func() (*Row, error) {
@@ -763,7 +760,7 @@ func (m *Manager) OfficeKeepBeside(ctx context.Context, c *Conn, s *OfficeSessio
 		// state of anything its user saw.
 		return nil, ErrUnsupported
 	}
-	if s.closed.Load() || s.Conn != c.ID || s.Generation != c.Generation {
+	if s.stale(c) {
 		return nil, ErrOfficeGone
 	}
 	// The Office server may hang up while the copy is on its way (it does not wait for
@@ -862,12 +859,10 @@ func (m *Manager) OfficeKeepBeside(ctx context.Context, c *Conn, s *OfficeSessio
 		}
 		var row *Row
 		row, err = m.Save(ctx, c, UploadRequest{Path: path, Size: size, Folder: s.folderID}, body)
-		var app serializer.AppError
 		if err == nil {
 			return stored(row, path)
 		}
-		taken := errors.As(err, &app) && (app.Code == serializer.CodeObjectExist || app.Code == serializer.CodeNameCaseTaken)
-		if !taken && m.settled(c.AccountKey, s.folderID, besideName(base, mark, ext)) == nil {
+		if !IsNameTaken(err) && m.settled(c.AccountKey, s.folderID, besideName(base, mark, ext)) == nil {
 			// Also a provider that is busy: the next name would fare no better.
 			return nil, err
 		}
@@ -906,7 +901,7 @@ func unmarked(base, word string) string {
 // no new name may have become "_", and nothing is left that is not plain text.
 func legalNamePart(part string) string {
 	return strings.Map(func(r rune) rune {
-		if strings.ContainsRune(`:*?"<>|/\`, r) || r < 0x20 || r == 0x7f {
+		if strings.ContainsRune(forbiddenInNames+`/\`, r) || r < 0x20 || r == 0x7f {
 			return '_'
 		}
 		return r

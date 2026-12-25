@@ -792,17 +792,29 @@ func refusedOutright(err error) bool {
 	return err != nil && (provider.KindOf(err) == provider.KindRetry || !provider.Sent(err) || refused(err))
 }
 
-// sendFailed handles a range the provider did not take. The caller holds u.work.
-func (m *Manager) sendFailed(ctx context.Context, u *upload, err error) error {
+// notTaken is the answer to an error with which the provider refused before it took anything, nil
+// for any other. After a plain "no" the upload has failed, else the same can be tried again. The
+// caller holds u.work.
+func (m *Manager) notTaken(ctx context.Context, u *upload, err error) error {
+	kind := provider.KindOf(err)
 	switch {
 	case refused(err):
 		return m.fail(ctx, u, uploadError(ctx, err))
-	case provider.KindOf(err) == provider.KindReconnect || provider.KindOf(err) == provider.KindSetup:
-		// Refused before any byte was taken.
+	case kind == provider.KindReconnect || kind == provider.KindSetup:
 		return Error(ctx, err)
-	case provider.KindOf(err) == provider.KindRetry:
-		// Refused before any byte was taken, and the reason is gone.
+	case kind == provider.KindRetry:
+		// The reason is gone.
 		return ErrSendAgain
+	}
+	return nil
+}
+
+// sendFailed handles a range the provider did not take. The caller holds u.work.
+func (m *Manager) sendFailed(ctx context.Context, u *upload, err error) error {
+	if done := m.notTaken(ctx, u, err); done != nil {
+		return done
+	}
+	switch {
 	case !provider.Sent(err):
 		// Not carried out: no token could be had, or the provider refused the one it
 		// was shown. Nothing was taken.
@@ -926,15 +938,11 @@ func (m *Manager) commit(ctx context.Context, c *Conn, u *upload) (*Row, error) 
 		case provider.KindOf(err) == provider.KindNotFound:
 			// The folder is gone. Nothing was created.
 			return nil, m.fail(ctx, u, ErrNoStorage)
-		case refused(err):
-			return nil, m.fail(ctx, u, uploadError(ctx, err))
-		case provider.KindOf(err) == provider.KindReconnect || provider.KindOf(err) == provider.KindSetup:
-			// Refused before anything was asked of the storage: it can be tried again.
-			return nil, Error(ctx, err)
-		case provider.KindOf(err) == provider.KindRetry:
-			// Refused before anything was done, for a reason that is gone.
-			return nil, ErrSendAgain
-		case !unclear(err):
+		}
+		if done := m.notTaken(ctx, u, err); done != nil {
+			return nil, done
+		}
+		if !unclear(err) {
 			// A clear "no" of the provider: nothing was created, and the upload stays
 			// open for another try.
 			return nil, Error(ctx, err)
@@ -959,14 +967,11 @@ func (m *Manager) commit(ctx context.Context, c *Conn, u *upload) (*Row, error) 
 		return nil, ErrOutcomeUnknown
 	case err == nil && item != nil:
 		return m.finish(u, item, true)
-	case refused(err):
-		return nil, m.fail(ctx, u, uploadError(ctx, err))
-	case provider.KindOf(err) == provider.KindReconnect || provider.KindOf(err) == provider.KindSetup:
-		// Refused before the tail was taken: the commit can be tried again.
-		return nil, Error(ctx, err)
-	case provider.KindOf(err) == provider.KindRetry:
-		// Refused before the tail was taken, for a reason that is gone.
-		return nil, ErrSendAgain
+	}
+	if done := m.notTaken(ctx, u, err); done != nil {
+		return nil, done
+	}
+	switch {
 	case err != nil && !provider.Sent(err):
 		// Not carried out, however much of the tail was read on the way: the provider
 		// refused the token, or none could be had. The commit can be tried again.

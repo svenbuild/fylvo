@@ -32,6 +32,15 @@ var (
 	ErrIllegalName = serializer.NewError(serializer.CodeIllegalObjectName, "Invalid object name", nil)
 )
 
+// IsNameTaken tells whether a change failed because the name is in the folder, in this case or another.
+func IsNameTaken(err error) bool {
+	var app serializer.AppError
+	return errors.As(err, &app) && (app.Code == serializer.CodeObjectExist || app.Code == serializer.CodeNameCaseTaken)
+}
+
+// forbiddenInNames are the characters no new name may have, besides the ones plainName refuses.
+const forbiddenInNames = `:*?"<>|`
+
 // maxNameLength is the longest name an entry can get, in bytes, as for files of Fylvo.
 const maxNameLength = 255
 
@@ -50,7 +59,7 @@ type Source struct {
 // checkNewName applies the rules for names of Fylvo's own files to a name an entry is
 // to get. Entries that exist at the provider under other names stay usable.
 func checkNewName(name string) error {
-	if len(name) > maxNameLength || !plainName(name) || strings.ContainsAny(name, `:*?"<>|`) {
+	if len(name) > maxNameLength || !plainName(name) || strings.ContainsAny(name, forbiddenInNames) {
 		return ErrIllegalName
 	}
 	// OneDrive refuses these, and so do the file systems files end up on: a name that

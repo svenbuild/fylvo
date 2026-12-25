@@ -56,7 +56,6 @@ var thumbFetches = make(chan struct{}, maxThumbFetches)
 // thumbWait is how long a fetch waits for one of the places.
 var thumbWait = 10 * time.Second
 
-// thumbFile is one kept preview.
 type thumbFile struct {
 	size int64
 	// used is when it was last asked for, saved what the disk says about that.
@@ -241,7 +240,6 @@ func (t *thumbs) kept(conn, name string) ([]byte, bool) {
 // thumbStoredMax is the most a kept preview takes on disk: the picture and its checksum.
 const thumbStoredMax = thumbMaxBytes + sha256.Size
 
-// removeFolder removes a folder with all that is in it.
 var removeFolder = os.RemoveAll
 
 // readUpTo reads a file that may have at most limit bytes. A longer one is an error,
@@ -345,19 +343,14 @@ func (t *thumbs) end(conn string) {
 
 // drop removes everything kept for a connection that ended, and keeps nothing more for it.
 func (t *thumbs) drop(conn string) {
+	t.end(conn)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.gone[conn] = true
 	prefix := conn + "/"
 	for key := range t.files {
 		if strings.HasPrefix(key, prefix) {
 			// One that cannot be deleted stays counted (and is never served: see kept).
 			t.remove(key)
-		}
-	}
-	for key := range t.misses {
-		if strings.HasPrefix(key, prefix) {
-			delete(t.misses, key)
 		}
 	}
 	if t.dir != "" && validPublicID(conn) {
@@ -503,16 +496,11 @@ func (m *Manager) Thumbnail(ctx context.Context, c *Conn, item *provider.Item, s
 }
 
 func (m *Manager) fetchThumbnail(ctx context.Context, source provider.Thumbnailer, c *Conn, item *provider.Item, size int, name string) ([]byte, error) {
-	wait := time.NewTimer(thumbWait)
-	defer wait.Stop()
-	select {
-	case thumbFetches <- struct{}{}:
-		defer func() { <-thumbFetches }()
-	case <-wait.C:
-		return nil, ErrBusy
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	release, err := takePlace(ctx, thumbFetches, thumbWait, ErrBusy)
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 
 	ctx, cancel := context.WithTimeout(ctx, thumbFetchTime)
 	defer cancel()

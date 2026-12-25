@@ -98,16 +98,11 @@ func (t *Tree) Walk(ctx context.Context, c *Conn, path string, scan Scan, o Orde
 	// parallelWalks of them run at once, on the whole server: that bounds the memory
 	// they take together. The others wait for a place as long as a listing waits, and
 	// one whose client gave up frees its place at its next folder.
-	wait := time.NewTimer(listingWait)
-	defer wait.Stop()
-	select {
-	case t.walks <- struct{}{}:
-		defer func() { <-t.walks }()
-	case <-wait.C:
-		return nil, &provider.Error{Kind: provider.KindBusy}
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	release, err := takePlace(ctx, t.walks, listingWait, &provider.Error{Kind: provider.KindBusy})
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 
 	// The time of a walk runs from here: the way to its folder is part of it.
 	asked := ctx

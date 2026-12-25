@@ -1,10 +1,12 @@
 package connected
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,15 +95,6 @@ func displayName(it *provider.Item) string {
 	return it.Name
 }
 
-// nativeKinds are the extensions of entries that exist only at the provider.
-var nativeKinds = func() map[string]bool {
-	kinds := map[string]bool{}
-	for _, kind := range provider.NativeKinds {
-		kinds[kind] = true
-	}
-	return kinds
-}()
-
 // nativeKindOf tells whether a name ends in the extension of an entry that exists only
 // at the provider, and which. Where names are told apart without regard to case, so is
 // the extension.
@@ -114,7 +107,7 @@ func nativeKindOf(name string, fold bool) (string, bool) {
 	if fold {
 		kind = strings.ToLower(kind)
 	}
-	return kind, nativeKinds[kind]
+	return kind, slices.Contains(provider.NativeKinds, kind)
 }
 
 // hasNativeKind tells whether a name could be taken for an entry that exists only at the
@@ -160,11 +153,18 @@ func newListing(fold bool) *listing {
 	return &listing{byName: map[string]*Row{}, ids: map[string]bool{}, fold: fold}
 }
 
-func (l *listing) find(name string) *Row {
+func (l *listing) find(name string) (*Row, error) {
 	if l.fold {
 		name = Fold(name)
 	}
-	return l.byName[name]
+	row := l.byName[name]
+	switch {
+	case row == nil:
+		return nil, ErrNotFound
+	case row.Unsupported != "":
+		return nil, ErrAmbiguous
+	}
+	return row, nil
 }
 
 type snapshot struct {
@@ -191,7 +191,6 @@ type snapshot struct {
 	links      int
 }
 
-// Page is one page of a listing.
 type Page struct {
 	// Parent is the folder that was listed.
 	Parent *Row
@@ -207,11 +206,24 @@ type Page struct {
 	Links      int
 }
 
-// Order of a listing.
 type Order struct {
 	// By is "name", "size" or "updated_at".
 	By   string
 	Desc bool
+}
+
+// takePlace takes one of the places, waiting for it as long as wait. busy is the error when none got free.
+func takePlace(ctx context.Context, places chan struct{}, wait time.Duration, busy error) (release func(), err error) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case places <- struct{}{}:
+		return func() { <-places }, nil
+	case <-timer.C:
+		return nil, busy
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Tree reads folders of connected storages and turns paths into items. A path is only
@@ -328,16 +340,11 @@ func (t *Tree) load(ctx context.Context, c *Conn, folderID string, folder *provi
 		return l, nil
 	}
 
-	wait := time.NewTimer(listingWait)
-	defer wait.Stop()
-	select {
-	case t.sem <- struct{}{}:
-		defer func() { <-t.sem }()
-	case <-wait.C:
-		return nil, &provider.Error{Kind: provider.KindBusy}
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	release, err := takePlace(ctx, t.sem, listingWait, &provider.Error{Kind: provider.KindBusy})
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 	// Somebody else may have read it while this call waited.
 	if l := t.fresh(key); l != nil {
 		return l, nil
@@ -346,7 +353,7 @@ func (t *Tree) load(ctx context.Context, c *Conn, folderID string, folder *provi
 	r, done := t.read(key, c.AccountKey)
 	defer done()
 	l := newListing(c.P.CaseInsensitive())
-	err := l.readAll(func(page string) (*provider.Page, error) {
+	err = l.readAll(func(page string) (*provider.Page, error) {
 		c.P.Known(folder)
 		p, err := c.P.Children(ctx, folderID, page)
 		if provider.KindOf(err) == provider.KindNotFound {
@@ -539,14 +546,7 @@ func (t *Tree) named(ctx context.Context, c *Conn, folderID, name string) (*Row,
 		}
 	}
 
-	row := l.find(name)
-	switch {
-	case row == nil:
-		return nil, ErrNotFound
-	case row.Unsupported != "":
-		return nil, ErrAmbiguous
-	}
-	return row, nil
+	return l.find(name)
 }
 
 // Resolve returns the entry at path, which must have passed CheckPath.
@@ -590,14 +590,11 @@ func (t *Tree) resolve(ctx context.Context, c *Conn, path string, cached bool) (
 			l = t.fresh(listKey{conn: c.ID, gen: c.Generation, folder: folderID})
 		}
 		if l != nil {
-			found = l.find(name)
-			switch {
-			case found == nil:
-				return nil, ErrNotFound
-			case found.Unsupported != "":
-				return nil, ErrAmbiguous
-			}
-		} else if found, err = t.named(ctx, c, folderID, name); err != nil {
+			found, err = l.find(name)
+		} else {
+			found, err = t.named(ctx, c, folderID, name)
+		}
+		if err != nil {
 			return nil, err
 		}
 
@@ -611,16 +608,6 @@ func (t *Tree) resolve(ctx context.Context, c *Conn, path string, cached bool) (
 		row = &next
 	}
 	return row, nil
-}
-
-func compareInt(a, b int64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
 
 func sortRows(rows []*Row, o Order) {
@@ -637,23 +624,23 @@ func sortRows(rows []*Row, o Order) {
 		if a.IsDir != b.IsDir {
 			return a.IsDir
 		}
-		cmp := 0
+		order := 0
 		switch o.By {
 		case "size":
-			cmp = compareInt(a.Size, b.Size)
+			order = cmp.Compare(a.Size, b.Size)
 		case "updated_at":
-			cmp = a.ModTime.Compare(b.ModTime)
+			order = a.ModTime.Compare(b.ModTime)
 		default:
-			cmp = byName(a, b)
+			order = byName(a, b)
 		}
-		if cmp == 0 {
+		if order == 0 {
 			// Equal keys are in name order, whatever the direction.
 			return byName(a, b) < 0
 		}
 		if o.Desc {
-			return cmp > 0
+			return order > 0
 		}
-		return cmp < 0
+		return order < 0
 	})
 }
 
@@ -795,13 +782,11 @@ func parseToken(token string) (id string, offset int, ok bool) {
 func (t *Tree) Changed(c *Conn, folderIDs ...string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	mine := func(key listKey, account string) bool {
+		return (key.conn == c.ID && key.gen == c.Generation) || (c.AccountKey != "" && account == c.AccountKey)
+	}
 	for _, folder := range folderIDs {
-		same := func(key listKey, account string) bool {
-			if key.folder != folder {
-				return false
-			}
-			return (key.conn == c.ID && key.gen == c.Generation) || (c.AccountKey != "" && account == c.AccountKey)
-		}
+		same := func(key listKey, account string) bool { return key.folder == folder && mine(key, account) }
 		for key, l := range t.listings {
 			if same(key, l.account) {
 				delete(t.listings, key)
@@ -809,8 +794,7 @@ func (t *Tree) Changed(c *Conn, folderIDs ...string) {
 		}
 		for id, s := range t.snapshots {
 			// A walk ends with a write to any folder it read.
-			below := s.deep && s.folders[folder] &&
-				((s.key.conn == c.ID && s.key.gen == c.Generation) || (c.AccountKey != "" && s.account == c.AccountKey))
+			below := s.deep && s.folders[folder] && mine(s.key, s.account)
 			if same(s.key, s.account) || below {
 				delete(t.snapshots, id)
 			}
