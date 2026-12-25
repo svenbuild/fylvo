@@ -36,10 +36,17 @@ use std::{
     collections::{HashMap, HashSet},
     fmt, fs, io,
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use tokio::task;
 use uuid::Uuid;
+
+/// When paths are synced again whose folder could not be read.
+const RETRY_AFTER: [Duration; 3] = if cfg!(test) {
+    [Duration::from_millis(300); 3]
+} else {
+    [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(15)]
+};
 
 mod error;
 mod execute;
@@ -307,6 +314,50 @@ impl Mount {
             self.inventory.forget_failed_downloads(&self.id, started)?;
         }
         Ok(())
+    }
+
+    /// Fylvo: syncs the first waiting path together with the others of its folder. For each sync the
+    /// whole folder is read from the server, so what changed there while another sync ran is done in one.
+    /// If the folder cannot be read for a reason that can pass, they wait again, each path up to
+    /// `RETRY_AFTER.len()` times.
+    pub(crate) async fn sync_waiting_paths(&self) -> Result<()> {
+        loop {
+            let guard = self.sync_lock.lock().await;
+            let mut waiting: Vec<(PathBuf, usize)> = {
+                let mut all = self.waiting_paths.lock().unwrap_or_else(|e| e.into_inner());
+                let Some((first, _)) = all.first().cloned() else {
+                    return Ok(());
+                };
+                let (same, others) =
+                    std::mem::take(&mut *all).into_iter().partition(|(path, _)| path.parent() == first.parent());
+                *all = others;
+                same
+            };
+            // Of a path that waits more than once the one with the fewest tries stays.
+            waiting.sort();
+            waiting.dedup_by(|next, kept| next.0 == kept.0);
+            anyhow::ensure!(self.sync_folder_available(), "{}", t!("syncFolderUnavailable"));
+            let paths: Vec<PathBuf> = waiting.iter().map(|(path, _)| path.clone()).collect();
+            let parent = paths[0].parent().context("no parent folder")?.to_path_buf();
+            let Err(err) = self.sync_group(&parent, &paths, SyncMode::PathOnly, None).await else {
+                return Ok(());
+            };
+            drop(guard);
+            waiting.retain(|(_, tries)| *tries < RETRY_AFTER.len());
+            let Some(tries) = waiting.iter().map(|(_, tries)| *tries).min() else {
+                return Err(err);
+            };
+            if !crate::tasks::upload::is_temporary(&err) {
+                return Err(err);
+            }
+            tracing::warn!(target: "drive::sync", id = %self.id, paths = paths.len(), error = ?err, "Failed to sync waiting paths, trying again");
+            tokio::time::sleep(RETRY_AFTER[tries]).await;
+            if self.task_queue.is_shut_down() || self.command_tx.is_closed() {
+                return Ok(());
+            }
+            waiting.iter_mut().for_each(|(_, tries)| *tries += 1);
+            self.waiting_paths.lock().unwrap_or_else(|e| e.into_inner()).append(&mut waiting);
+        }
     }
 
     async fn sync_group(

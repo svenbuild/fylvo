@@ -8,6 +8,7 @@ use super::{TaskKind, TaskPayload};
 use crate::drive::case::FILE_ID_KEY;
 use crate::drive::local::LocalFileInfo;
 use crate::drive::local_linux::{LOCAL_STATE_KEY, LocalStamp};
+use crate::drive::commands::MountCommand;
 use crate::drive::mounts::{Credentials, DriveConfig, Mount};
 use crate::drive::sync::SyncMode;
 use crate::drive::sync_folder::SYNC_FOLDER_ID;
@@ -701,3 +702,60 @@ async fn after_a_silent_stream_everything_is_compared() {
     d.server.lock().silent = false;
     wait_for("the file", || std::fs::read(d.path("meanwhile.txt")).is_ok_and(|t| t == b"sent into the silent stream")).await;
 }
+
+impl Drive {
+    fn sync_later(&self, name: &str) {
+        let sync = MountCommand::Sync { local_paths: vec![self.path(name)], mode: SyncMode::PathOnly, user_initiated: false };
+        self.mount.command_tx.send(sync).unwrap();
+    }
+
+    /// 20 new photos on the server that wait for one sync.
+    async fn photos_wait(&self) -> Vec<String> {
+        let names: Vec<String> = (0..20).map(|i| format!("photo {i:02}.jpg")).collect();
+        let running = self.mount.sync_lock.lock().await;
+        for name in &names {
+            self.server.put(name, "photo", "v1");
+            self.sync_later(name);
+        }
+        wait_for("the paths to wait", || self.mount.waiting_paths.lock().unwrap().len() == names.len()).await;
+        drop(running);
+        names
+    }
+}
+
+/// Each sync of a path reads its whole folder from the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn paths_that_wait_for_a_sync_are_done_together() {
+    let d = Drive::start().await;
+    let names = d.photos_wait().await;
+    wait_for("the photos", || d.names() == names).await;
+    assert_eq!(d.server.count("list"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paths_whose_folder_could_not_be_read_are_tried_again() {
+    let d = Drive::start().await;
+    d.server.lock().down.insert("list");
+    let names = d.photos_wait().await;
+    wait_for("the first try", || d.server.count("list") > 0).await;
+    d.server.lock().down.clear();
+    wait_for("the photos", || d.names() == names).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_cannot_be_read_is_given_up() {
+    let d = Drive::start().await;
+    d.server.lock().down.insert("list");
+    d.photos_wait().await;
+    wait_for("the last try", || d.server.count("list") == 4).await;
+    a_moment().await;
+    assert_eq!(d.server.count("list"), 4);
+    assert!(d.mount.waiting_paths.lock().unwrap().is_empty());
+    // None after the end of the drive.
+    d.sync_later("photo 00.jpg");
+    wait_for("the next sync", || d.server.count("list") == 5).await;
+    d.mount.task_queue.shutdown().await;
+    a_moment().await;
+    assert_eq!(d.server.count("list"), 5);
+}
+

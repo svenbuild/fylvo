@@ -181,6 +181,8 @@ pub struct Mount {
     manager_command_tx: mpsc::UnboundedSender<ManagerCommand>,
     fs_watcher: Mutex<Option<FsWatcher>>,
     pub(crate) sync_lock: Mutex<()>,
+    /// Fylvo: single paths to sync and how often it failed, see `sync_waiting_paths`.
+    pub(crate) waiting_paths: std::sync::Mutex<Vec<(PathBuf, usize)>>,
     pub cr_client: Arc<Client>,
     pub inventory: Arc<InventoryDb>,
     pub task_queue: Arc<TaskQueue>,
@@ -342,6 +344,7 @@ impl Mount {
             manager_command_tx,
             fs_watcher: Mutex::new(None),
             sync_lock: Mutex::new(()),
+            waiting_paths: Default::default(),
             event_blocker: EventBlocker::new(),
             ignore_matcher,
             status_flags: Mutex::new(MountStatusFlags::new()),
@@ -773,6 +776,16 @@ impl Mount {
                     let mount_id_clone = mount_id.clone();
                     // Fylvo: counted for the updater (activity.rs) before the task starts.
                     let busy = crate::activity::enter().await;
+                    if mode == SyncMode::PathOnly && !user_initiated && local_paths.len() == 1 {
+                        s.waiting_paths.lock().unwrap_or_else(|e| e.into_inner()).extend(local_paths.into_iter().map(|path| (path, 0)));
+                        spawn(async move {
+                            let _busy = busy;
+                            if let Err(e) = s_clone.sync_waiting_paths().await {
+                                tracing::error!(target: "drive::mounts", id = %mount_id_clone, error = %e, "Failed to sync paths");
+                            }
+                        });
+                        continue;
+                    }
                     spawn(async move {
                         let _busy = busy;
                         if user_initiated {
