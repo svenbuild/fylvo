@@ -15,16 +15,12 @@ declare global {
 
 const early: { [key: string]: EarlyAnswer } = (window.fylvoEarly ??= {});
 
-const keyOf = (url: string, params?: object) =>
-  url +
-  JSON.stringify(
-    Object.entries(params ?? {})
-      .filter(([, value]) => value !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : 1)),
-  );
-
 export const takeEarly = (url: string, params?: object, token?: string): Promise<any> | undefined => {
-  const key = keyOf(url, params);
+  // Only requests without parameters are sent early.
+  if (Object.values(params ?? {}).some((value) => value !== undefined)) {
+    return undefined;
+  }
+  const key = url + "[]";
   const entry = early[key];
   delete early[key];
   return entry && entry.token === token && entry.expires > Date.now() ? entry.answer : undefined;
