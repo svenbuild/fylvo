@@ -50,7 +50,6 @@
     "40005": "Signatur abgelaufen.",
     "40006": "Nicht unterstützter Richtlinientyp.",
     "40007": "Die aktuelle Gruppe hat keine Berechtigung für diese Aktion.",
-    "40008": "Dafür sind Administratorrechte nötig.",
     "40011": "Upload-Sitzung existiert nicht oder ist abgelaufen.",
     "40012": "Ungültiger Chunk-Index. ({{message}})",
     "40013": "Ungültige Inhaltslänge. ({{message}})",

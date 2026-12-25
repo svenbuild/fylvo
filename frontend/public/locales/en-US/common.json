@@ -49,7 +49,6 @@
     "40005": "Signature expired.",
     "40006": "Not supported policy type.",
     "40007": "Current group have no permission to perform such action.",
-    "40008": "Administrator rights are required.",
     "40011": "Upload session not exist or expired.",
     "40012": "Invalid chunk index. ({{message}})",
     "40013": "Invalid content length. ({{message}})",
