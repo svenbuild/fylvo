@@ -303,7 +303,8 @@ func (s *subscriber) setOnline(ctx context.Context) (*Stream, bool) {
 	}
 
 	complete := !s.lost
-	s.lost = false
+	// Fylvo: what could not be read comes with a later reconnect, out of date.
+	s.lost = err != nil
 	return s.addStreamLocked(), complete
 }
 

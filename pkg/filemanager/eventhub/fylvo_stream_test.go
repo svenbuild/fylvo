@@ -45,6 +45,9 @@ func (m *memoryEvents) DeleteBySubscriber(context.Context, uuid.UUID) error {
 func (m *memoryEvents) DeleteAll(context.Context) error { return nil }
 
 func (m *memoryEvents) TakeBySubscriber(context.Context, uuid.UUID, int) ([]*ent.FsEvent, error) {
+	if m.full.Load() {
+		return nil, errors.New("no space")
+	}
 	stored := m.stored
 	m.stored = nil
 	return stored, nil
@@ -132,6 +135,33 @@ func TestLossesAreTold(t *testing.T) {
 			})
 		})
 	}
+}
+
+// What could not be read stays stored. It comes with a later reconnect, when it is out of date: with
+// the old creation of a file its new deletion would be merged away.
+func TestStoredEventsThatCouldNotBeReadAreToldTwice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHubTest(t)
+		stream, _ := h.subscribe()
+		h.leave(stream)
+		for range offlineBuffer {
+			h.publish()
+		}
+		wait()
+		require.Len(t, h.db.stored, offlineBuffer)
+		h.db.full.Store(true)
+		stream, resumed := h.subscribe()
+		require.False(t, resumed)
+		h.db.full.Store(false)
+		h.leave(stream)
+		h.sub().Publish(Event{Type: EventTypeDelete, FileID: "1"})
+		wait()
+		stream, resumed = h.subscribe()
+		require.False(t, resumed)
+		h.leave(stream)
+		_, resumed = h.subscribe()
+		require.True(t, resumed)
+	})
 }
 
 // The table knows only the client, not the folder.
