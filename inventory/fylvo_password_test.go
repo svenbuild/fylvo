@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -38,6 +39,17 @@ func TestOldSHA256PasswordStillWorks(t *testing.T) {
 	}
 	if !PasswordNeedsUpgrade(u) {
 		t.Fatal("a password stored by Cloudreve should be upgraded")
+	}
+}
+
+func TestOldMD5PasswordStillWorks(t *testing.T) {
+	sum := md5.Sum([]byte("salz" + "altes-passwort"))
+	u := &ent.User{Password: "md5:" + hex.EncodeToString(sum[:]) + ":salz"}
+	if err := CheckPassword(u, "altes-passwort"); err != nil {
+		t.Fatalf("a password of Cloudreve 2 should still be accepted: %s", err)
+	}
+	if CheckPassword(u, "falsch") == nil {
+		t.Fatal("a wrong password must not be accepted")
 	}
 }
 

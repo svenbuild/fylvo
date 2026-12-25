@@ -642,6 +642,7 @@ func CheckPassword(u *ent.User, password string) error {
 		if bs != passwordStore[1] {
 			return ErrorIncorrectPassword
 		}
+		return nil
 	}
 
 	//compute the SHA1 digest of Salt combined with the password
