@@ -115,6 +115,8 @@ check("upload a small file", async ({ open, dir }) => {
   const tab = await open(admin);
   await upload(tab, localFile("small.txt", "small content"));
   await tab.at("Uploaded", ".MuiDialog-root");
+  // The open upload list dims the files and names the file as well. A click beside it folds it up.
+  await tab.page.mouse.click(700, 300);
   await tab.at("small.txt");
   assert.equal(String(await admin.content(dir + "/small.txt")), "small content");
 });
