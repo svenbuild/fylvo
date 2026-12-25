@@ -180,7 +180,7 @@ func (a *aria2Client) Info(ctx context.Context, handle *downloader.TaskHandle) (
 		res.Pieces = make([]byte, len(status.BitField)/2)
 		// Convert hex string to bytes
 		for i := 0; i < len(status.BitField); i += 2 {
-			b, _ := strconv.ParseInt(status.BitField[i:i+2], 16, 8)
+			b, _ := strconv.ParseUint(status.BitField[i:i+2], 16, 8)
 			res.Pieces[i/2] = byte(b)
 		}
 	}
