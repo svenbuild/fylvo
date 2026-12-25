@@ -362,7 +362,7 @@
     <string name="backup_unreadable">The phone folder can no longer be read. Tap to choose it again.</string>
     <string name="backup_not_sent">The file could not be read or sent. It is tried again.</string>
     <plurals name="backup_folders_unreadable">
-        <item quantity="one">A folder could not be read, its files may be missing in the backup: %2$s. It is tried again by itself.</item>
+        <item quantity="one">%1$d folder could not be read, its files may be missing in the backup: %2$s. It is tried again by itself.</item>
         <item quantity="other">%1$d folders could not be read, their files may be missing in the backup: %2$s. They are tried again by themselves.</item>
     </plurals>
     <plurals name="backup_waiting">
