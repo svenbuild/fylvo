@@ -50,7 +50,7 @@ const Inbox = () => {
         setNoted(Noted.InboxSeen, res.now);
       }
       answeredAt.current = res.now;
-      const items = res.items ?? [];
+      const items = res.items;
       (getNoted<string[]>(Noted.AlertsSeen) ?? []).forEach((key) => seenKeys.current.add(key));
       const known = (item: InboxItem) => seenKeys.current.has(itemKey(item));
       setFresh(items.filter((item) => !known(item)));

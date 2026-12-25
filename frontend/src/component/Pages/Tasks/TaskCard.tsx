@@ -147,7 +147,7 @@ const TaskCard = ({ loading, showProgress, onLoad, task }: TaskCardProps) => {
           }
           startIcon={
             loading ? (
-              <Skeleton ref={loading ? ref : undefined} variant={"rounded"} width={16} height={16} />
+              <Skeleton ref={ref} variant={"rounded"} width={16} height={16} />
             ) : task?.type === TaskType.remote_download ? (
               <FileIcon
                 sx={{

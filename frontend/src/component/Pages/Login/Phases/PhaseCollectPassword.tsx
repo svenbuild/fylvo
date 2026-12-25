@@ -85,7 +85,7 @@ const PhaseCollectPassword = ({
         </Typography>
       )}
       <Stack spacing={1}>
-        {loginOptions?.webauthn_enabled && authn && (
+        {moreOptions && (
           <PasskeyLoginButton
             onLoginSuccess={onOAuthPasskeyLogin}
             onPasswordChangeRequired={onPasswordChangeRequired}

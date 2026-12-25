@@ -95,7 +95,7 @@ const SignUp = () => {
     )
       .then((res) => {
         // Fylvo: signed in right away; an older server asks for the sign-in.
-        if (res?.user && res.token) {
+        if (res.user && res.token) {
           dispatch(refreshUserSession({ user: res.user, token: res.token }, null, t("login.signUpSuccess")));
           return;
         }
