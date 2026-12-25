@@ -1,6 +1,6 @@
 package io.github.svenbuild.fylvo.android.api
 
-import kotlinx.serialization.json.Json
+import io.github.svenbuild.fylvo.android.appJson
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.serializer
@@ -16,10 +16,8 @@ import kotlin.reflect.javaType
 import kotlin.reflect.typeOf
 
 class ApiEnvelopeTest {
-    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-
     private inline fun <reified T> decode(text: String): ApiResponse<T> =
-        decodeApiResponse(json, serializer<T>(), text)
+        decodeApiResponse(appJson, serializer<T>(), text)
 
     // The answer from the bug report: a lock conflict whose data is a list of locks.
     @Test
@@ -52,7 +50,7 @@ class ApiEnvelopeTest {
     @Test
     fun retrofitConverterUsesTheEnvelopeReader() {
         val retrofit = Retrofit.Builder().baseUrl("http://localhost/").build()
-        val converter = EnvelopeConverterFactory(json)
+        val converter = EnvelopeConverterFactory(appJson)
             .responseBodyConverter(typeOf<ApiResponse<ListFileResponse>>().javaType, emptyArray(), retrofit)!!
         val body = """{"code":40073,"data":[{"path":"cloudreve://my/photo.jpg"}],"msg":"Lock conflict"}"""
             .toResponseBody("application/json".toMediaType())
@@ -63,16 +61,16 @@ class ApiEnvelopeTest {
 
     @Test
     fun unfinishedUploadIsMarked() {
-        val uploading = json.decodeFromString<FileObject>(
+        val uploading = appJson.decodeFromString<FileObject>(
             """{"type":0,"name":"photo.jpg","size":0,"metadata":{"sys:upload_session_id":"abc"}}"""
         )
         assertTrue(uploading.isUploading)
         assertFalse(uploading.mayHaveThumbnail)
-        val done = json.decodeFromString<FileObject>("""{"type":0,"name":"a.jpg","size":5,"metadata":{"thumb:disabled":""}}""")
+        val done = appJson.decodeFromString<FileObject>("""{"type":0,"name":"a.jpg","size":5,"metadata":{"thumb:disabled":""}}""")
         assertFalse(done.isUploading)
-        val plain = json.decodeFromString<FileObject>("""{"type":0,"name":"b.jpg","size":5}""")
+        val plain = appJson.decodeFromString<FileObject>("""{"type":0,"name":"b.jpg","size":5}""")
         assertFalse(plain.isUploading)
-        val folder = json.decodeFromString<FileObject>("""{"type":1,"name":"d","metadata":{"sys:upload_session_id":"abc"}}""")
+        val folder = appJson.decodeFromString<FileObject>("""{"type":1,"name":"d","metadata":{"sys:upload_session_id":"abc"}}""")
         assertFalse(folder.isUploading)
     }
 }

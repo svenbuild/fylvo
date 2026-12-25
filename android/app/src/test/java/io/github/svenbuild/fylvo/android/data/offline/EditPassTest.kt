@@ -30,7 +30,6 @@ class EditPassTest {
         var onUpload: (target: String, previous: String, session: (String, String, String) -> Unit) -> Unit = { _, _, _ -> }
         /** The file ids sent with the uploads. */
         val sentIds = ArrayList<String>()
-        var cancelCode: Int? = 0
         var cancels = 0
         /** Where cancels went; a cancel at an address without a file answers 40016. */
         val cancelledAt = ArrayList<String>()
@@ -47,7 +46,7 @@ class EditPassTest {
         override suspend fun cancel(sessionId: String, uri: String): Int? {
             cancels++
             cancelledAt += uri
-            return if (uri in files) cancelCode else 40016
+            return if (uri in files) 0 else 40016
         }
     }
 
@@ -114,11 +113,7 @@ class EditPassTest {
 
     @Test fun aStaleVersionGoesUpAsAConflictCopyAndTheCopyIsRebased() = runBlocking {
         server.files[uri] = file("f1", uri, "e5")
-        server.onUpload = { target, previous, session ->
-            if (previous.isNotEmpty()) throw ApiException(40076, "stale")
-            session("s2", target, "c1")
-            server.files[target] = file("f9", target, "c1")
-        }
+        commitsConflict()
         val entry = edited()
         pass().run()
         val after = store.entry(entry.id)!!
@@ -169,12 +164,12 @@ class EditPassTest {
         assertEquals(sha("v2"), store.entry(entry.id)!!.confirmed?.sha256)
     }
 
-    private fun recovering(sessionId: String = "s1", sessionUri: String = uri, attempts: Int = 0): EditEntry {
+    private fun recovering(sessionId: String = "s1"): EditEntry {
         val marker = EditMarker(
             UploadKind.Version, EditSnapshot(2, now - 10 * 60_000, sha("v2")), target = uri,
-            sessionId = sessionId, sessionUri = sessionUri, entityId = "e2", at = now - EDIT_RECOVERY_DELAY_MS,
+            sessionId = sessionId, sessionUri = uri, entityId = "e2", at = now - EDIT_RECOVERY_DELAY_MS,
         )
-        val entry = edited(pending = marker).copy(attempts = attempts).also { store.put(it) }
+        val entry = edited(pending = marker)
         store.tmpFolder()
         store.snapshotOf(entry).writeText("v2")
         return entry
@@ -216,10 +211,7 @@ class EditPassTest {
         assertTrue(result.syncWanted)
         assertEquals(0, server.cancels)
         // After the listing it is a conflict copy of the kept snapshot.
-        server.onUpload = { target, _, session ->
-            session("s9", target, "c1")
-            server.files[target] = file("f9", target, "c1")
-        }
+        commitsConflict { _, _, _ -> error("must not be a version") }
         pass(EditPhase.End).run()
         assertEquals("", server.sent.last().second)
         assertEquals("v2", server.sent.last().third)
@@ -274,7 +266,7 @@ class EditPassTest {
     @Test fun aRenamedFileIsCancelledAndCheckedAtItsNewAddress() = runBlocking {
         val renamed = "cloudreve://my/Docs/b.txt"
         server.files[renamed] = file("f1", renamed, "e2")
-        val entry = recovering(sessionUri = uri)
+        val entry = recovering()
         EditPass(server, store, { id -> renamed.takeIf { id == "f1" } }, EditPhase.End, "L", { true }, {}, { now }).run()
         assertEquals(listOf(renamed), server.cancelledAt)
         val after = store.entry(entry.id)!!
@@ -303,15 +295,21 @@ class EditPassTest {
         assertNull(store.entry(entry.id)!!.problem)
     }
 
-    @Test fun aRefusedSnapshotDoesNotHoldUpNewerChanges() = runBlocking {
+    /** The server refused a change as too large, then the person saved something smaller. */
+    private suspend fun refusedThenSmaller(): EditEntry {
         server.files[uri] = file("f1", uri, "e1")
         server.onUpload = { _, _, _ -> throw ApiException(40049, "too large") }
         val entry = edited("big")
         pass().run()
         assertEquals(40049, store.entry(entry.id)!!.errorCode)
-        // The person saves something smaller: it goes up, the refused one steps aside.
         store.fileOf(entry).apply { writeText("small"); setLastModified(now - 10 * 60_000) }
         now += EDIT_RECOVERY_DELAY_MS
+        return entry
+    }
+
+    @Test fun aRefusedSnapshotDoesNotHoldUpNewerChanges() = runBlocking {
+        val entry = refusedThenSmaller()
+        // The smaller one goes up, the refused one steps aside.
         commits("e2")
         pass(EditPhase.End).run()
         val after = store.entry(entry.id)!!
@@ -360,12 +358,7 @@ class EditPassTest {
     }
 
     @Test fun aRefusalIsRecordedBeforeItsSnapshotMoves() = runBlocking {
-        server.files[uri] = file("f1", uri, "e1")
-        server.onUpload = { _, _, _ -> throw ApiException(40049, "too large") }
-        val entry = edited("big")
-        pass().run()
-        store.fileOf(entry).apply { writeText("small"); setLastModified(now - 10 * 60_000) }
-        now += EDIT_RECOVERY_DELAY_MS
+        val entry = refusedThenSmaller()
         var fileAtRecord: Boolean? = null
         EditPass(server, store, { null }, EditPhase.End, "L", { true }, { index ->
             val kept = index.entries.first().refusedSnapshots.firstOrNull()

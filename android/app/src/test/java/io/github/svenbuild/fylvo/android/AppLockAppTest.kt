@@ -139,13 +139,13 @@ class AppLockAppTest {
         idle()
     }
 
-    /** LockActivity unlocks; this screen was [stopped] before. */
-    private fun ActivityController<MainActivity>.unlock(stopped: Boolean) {
+    /** LockActivity unlocks; this screen was stopped before. */
+    private fun ActivityController<MainActivity>.unlock() {
         app.appLock.entered()
         pause()
-        if (stopped) stop()
+        stop()
         app.appLock.unlock()
-        if (stopped) restart()
+        restart()
         resume()
         app.appLock.left(false)
         idle()
@@ -166,7 +166,7 @@ class AppLockAppTest {
         started()
         main.comeBackLocked()
         assertEquals(listOf(lockScreen), started())
-        main.unlock(stopped = true)
+        main.unlock()
         assertEquals(listOf(Intent.ACTION_CHOOSER), started())
     }
 
@@ -183,7 +183,7 @@ class AppLockAppTest {
         waitUntil("downloaded") { model(main.get()).state.value.downloading.isEmpty() }
         idle()
         assertEquals("nothing opens over the lock screen", emptyList<String>(), started())
-        main.unlock(stopped = true)
+        main.unlock()
         assertEquals(listOf(Intent.ACTION_VIEW), started())
     }
 
@@ -194,7 +194,7 @@ class AppLockAppTest {
         main.newIntent(Intent(app, MainActivity::class.java).setAction("io.github.svenbuild.fylvo.android.action.SEARCH"))
         main.comeBackLocked()
         assertEquals(Incoming.Search, IncomingQueue.pending.value)
-        main.unlock(stopped = true)
+        main.unlock()
         assertNull(IncomingQueue.pending.value)
     }
 
@@ -210,7 +210,7 @@ class AppLockAppTest {
         assertEquals(0f, dialog.window!!.decorView.alpha)
         main.comeBackLocked()
         assertEquals(0f, dialog.window!!.decorView.alpha)
-        main.unlock(stopped = true)
+        main.unlock()
         assertEquals(1f, dialog.window!!.decorView.alpha)
     }
 
@@ -243,8 +243,8 @@ class AppLockAppTest {
 
     // ---- the lock screen ------------------------------------------------------------------------
 
-    private fun lockActivity(intent: Intent = Intent(app, LockActivity::class.java)) =
-        Robolectric.buildActivity(LockActivity::class.java, intent).also { built += it }.create().start().postCreate(null).resume().visible().also { idle(300) }
+    private fun lockActivity() =
+        Robolectric.buildActivity(LockActivity::class.java, Intent(app, LockActivity::class.java)).also { built += it }.create().start().postCreate(null).resume().visible().also { idle(300) }
 
     private fun LockActivity.callback(): androidx.biometric.BiometricPrompt.AuthenticationCallback {
         @Suppress("UNCHECKED_CAST")
@@ -305,14 +305,13 @@ class AppLockAppTest {
 
     // ---- the offer after the update -----------------------------------------------------------------
 
-    private val ordinary = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    private fun updated(yes: Boolean = true) = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).run {
+    private fun updated() = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).run {
         firstInstallTime = 1
-        lastUpdateTime = if (yes) 2 else 1
+        lastUpdateTime = 2
     }
-    private fun begin(intent: Intent = ordinary, state: android.os.Bundle? = null): ActivityController<MainActivity> {
-        val main = Robolectric.buildActivity(MainActivity::class.java, intent).also { built += it }
-        if (state == null) main.setup() else main.setup(state)
+    private fun begin(): ActivityController<MainActivity> {
+        val main = Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)).also { built += it }
+        main.setup()
         idle(400)
         return main
     }

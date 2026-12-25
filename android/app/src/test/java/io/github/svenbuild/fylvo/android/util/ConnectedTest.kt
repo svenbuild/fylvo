@@ -1,11 +1,8 @@
 package io.github.svenbuild.fylvo.android.util
 
-import io.github.svenbuild.fylvo.android.api.ApiResponse
+import io.github.svenbuild.fylvo.android.example
 import io.github.svenbuild.fylvo.android.api.FileObject
 import io.github.svenbuild.fylvo.android.api.ListFileResponse
-import io.github.svenbuild.fylvo.android.api.decodeApiResponse
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,14 +11,7 @@ import org.junit.Test
 
 /** Rows and answers from the example answers of the server (test resources `connected/`). */
 class ConnectedTest {
-    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-
-    private inline fun <reified T> example(name: String): ApiResponse<T> {
-        val text = javaClass.classLoader!!.getResource("connected/$name.json")!!.readText()
-        return decodeApiResponse(json, serializer<T>(), text)
-    }
-
-    private val root by lazy { example<ListFileResponse>("list-root").data!! }
+    private val root by lazy { example<ListFileResponse>("connected/list-root").data!! }
     private fun row(name: String) = root.files.single { it.name == name }
 
     @Test

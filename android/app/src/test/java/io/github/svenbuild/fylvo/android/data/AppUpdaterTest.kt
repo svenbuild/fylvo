@@ -1,8 +1,8 @@
 package io.github.svenbuild.fylvo.android.data
 
+import io.github.svenbuild.fylvo.android.appJson
 import android.content.pm.Signature
 import android.os.Looper
-import kotlinx.serialization.json.Json
 import io.github.svenbuild.fylvo.android.FakeServer
 import io.github.svenbuild.fylvo.android.api.AndroidRelease
 import io.github.svenbuild.fylvo.android.api.ApiClient
@@ -28,14 +28,8 @@ import kotlin.concurrent.thread
 @Config(sdk = [35]) // Robolectric 4.14 tops out below targetSdk 36
 class AppUpdaterTest {
 
-    // Same decoder settings as ApiClient.json.
-    private val json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-    }
-
     private fun parse(text: String): AndroidRelease? =
-        AppUpdater.releaseFrom(json.decodeFromString<ApiResponse<AndroidRelease>>(text))
+        AppUpdater.releaseFrom(appJson.decodeFromString<ApiResponse<AndroidRelease>>(text))
 
     private val sha = "a".repeat(64)
 

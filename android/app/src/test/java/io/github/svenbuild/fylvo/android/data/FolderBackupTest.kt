@@ -28,8 +28,6 @@ class FolderBackupTest {
         var loseAnswer = false
         /** Somebody else changes the file between the lookup and the upload. */
         var raceOn: String? = null
-        val open = HashMap<String, Stored>()
-        val cancelled = mutableListOf<String>()
         fun at(path: String) = files.firstOrNull { it.path == path && !it.trashed }
         private fun obj(s: Stored) = FileObject(
             type = 0, id = s.id, name = CrUri.fileName(s.path), path = if (s.trashed) "cloudreve://trash/${s.id}" else s.path,
@@ -40,7 +38,7 @@ class FolderBackupTest {
         override suspend fun mkdirs(uri: String) { if (offline) throw IOException() }
         override suspend fun namesIn(folder: String) = files.filter { !it.trashed && CrUri.parent(it.path) == folder }.map { CrUri.fileName(it.path) }.toSet()
         override suspend fun sameContent(remote: FileObject, local: File) = at(remote.path)!!.bytes == local.readText()
-        override suspend fun cancel(sessionId: String, uri: String): Int? { cancelled += sessionId; open.remove(sessionId); return 0 }
+        override suspend fun cancel(sessionId: String, uri: String): Int? = 0
         override suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, fileId: String, onSession: (String, String, String) -> Unit) {
             if (offline) throw IOException()
             refuse[name]?.let { throw ApiException(it, "refused") }
@@ -64,9 +62,7 @@ class FolderBackupTest {
     private lateinit var recordsFile: File
     private val phone = LinkedHashMap<String, Pair<String, Long>>()
     private var now = 1_000_000_000L
-    private var old = emptySet<String>()
     private var wanted = true
-    private var onStage = {}
 
     @Before fun setUp() { recordsFile = File(tmp.root, "sub/records.jsonl") }
 
@@ -76,12 +72,12 @@ class FolderBackupTest {
 
     /** A new backup each time, as after a restart of the app. */
     private fun backup() = FolderBackup(
-        server, BackupRecords(recordsFile), "cloudreve://my/Sync", old,
-        stage = { f -> onStage(); File.createTempFile("stage", null, tmp.root).apply { writeText(phone.getValue(f.uri.removePrefix("content://")).first) } },
+        server, BackupRecords(recordsFile), "cloudreve://my/Sync", emptySet(),
+        stage = { f -> File.createTempFile("stage", null, tmp.root).apply { writeText(phone.getValue(f.uri.removePrefix("content://")).first) } },
         stillWanted = { wanted }, clock = { now },
     )
 
-    private fun run(all: Boolean = false, max: Int = 100): Boolean = runBlocking { backup().let { it.run(it.pending(files(), all), max) } }
+    private fun run(max: Int = 100): Boolean = runBlocking { backup().let { it.run(it.pending(files(), false), max) } }
     private fun pending(all: Boolean = false) = backup().pending(files(), all).map { it.name }
     private fun paths() = server.files.filter { !it.trashed }.map { CrUri.canonical(it.path).removePrefix("cloudreve://my/Sync/") + "=" + it.bytes }.sorted()
 

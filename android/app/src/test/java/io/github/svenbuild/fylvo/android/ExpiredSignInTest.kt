@@ -1,7 +1,5 @@
 package io.github.svenbuild.fylvo.android
 
-import android.content.ContentProvider
-import android.content.ContentValues
 import android.net.Uri
 import androidx.work.Configuration
 import androidx.work.WorkManager
@@ -46,14 +44,7 @@ class ExpiredSignInTest {
     /** The phone's storage takes nothing ([full]), or it does again. */
     private fun storage(full: Boolean) = ShadowContentResolver.registerProviderInternal(
         "media",
-        object : ContentProvider() {
-            override fun onCreate() = true
-            override fun query(uri: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?): android.database.Cursor? = null
-            override fun getType(uri: Uri): String? = null
-            override fun insert(uri: Uri, values: ContentValues?): Uri? = if (full) null else Uri.withAppendedPath(uri, "1")
-            override fun delete(uri: Uri, s: String?, a: Array<String>?) = 1
-            override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<String>?) = 1
-        },
+        StubProvider { uri -> if (full) null else Uri.withAppendedPath(uri, "1") },
     )
 
     /** What an account leaves: a waiting upload, the folder backup, a photo, the last folders, news. */
@@ -167,10 +158,10 @@ class ExpiredSignInTest {
         assertNull(queue.load(id))
     }
 
-    private fun staysWhenTheStorageIsFull(end: suspend () -> Unit) = runBlocking {
+    @Test fun aPhotoStaysWhenTheStorageIsFullAtSignOut() = runBlocking {
         leaveWork()
         storage(full = true)
-        end()
+        app.endSession()
         assertEquals(listOf("photo"), kept())
         // The next starts of the app try again, also while signed out.
         UploadWorker.cleanUpOldBatches(app)
@@ -179,8 +170,6 @@ class ExpiredSignInTest {
         UploadWorker.cleanUpOldBatches(app)
         assertEquals(emptyList<String>(), kept())
     }
-
-    @Test fun aPhotoStaysWhenTheStorageIsFullAtSignOut() = staysWhenTheStorageIsFull { app.endSession() }
 
     @Test fun aPhotoThatWaitsForItsAccountIsLeftAlone() = runBlocking {
         leaveWork()

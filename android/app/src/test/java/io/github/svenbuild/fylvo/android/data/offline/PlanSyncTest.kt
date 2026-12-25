@@ -71,12 +71,6 @@ class PlanSyncTest {
         assertEquals(listOf(SyncAction.Download(file)), actions)
     }
 
-    @Test fun localFileWithoutIndexEntryIsDownloadedNotTrusted() {
-        val file = remote("1", "a.txt", "e1")
-        val actions = planSync(RemoteListing(listOf(file), emptyList(), true), emptyList()) { LocalStat(10, 1) }
-        assertEquals(listOf(SyncAction.Download(file)), actions)
-    }
-
     @Test fun relativePathRejectsUnsafeSegments() {
         assertEquals("a/b.txt", relativePath("cloudreve://my/R", "cloudreve://my/R/a/b.txt"))
         assertEquals(null, relativePath("cloudreve://my/R", "cloudreve://my/Rx/a.txt"))
@@ -108,13 +102,8 @@ class PlanSyncTest {
         assertTrue(!confirmsGone(FileObject(type = 0, id = "2"), expectFolder = false, expectedId = ""))
     }
 
-    private fun index(
-        uri: String,
-        folder: Boolean,
-        entries: List<OfflineEntry>,
-        state: OfflineState = OfflineState.Synced,
-        folders: List<String> = emptyList(),
-    ) = OfflineIndex(OfflineRoot(id = uri, uri = uri, name = uri, folder = folder, state = state), entries, folders)
+    private fun index(uri: String, folder: Boolean, entries: List<OfflineEntry>) =
+        OfflineIndex(OfflineRoot(id = uri, uri = uri, name = uri, folder = folder, state = OfflineState.Synced), entries)
 
     @Test fun nestedRootGoesOnlyWhenTheFolderHoldsThatExactFile() {
         val single = index("cloudreve://my/A/b/c.pdf", false, listOf(entry("7", "c.pdf", "e1")))

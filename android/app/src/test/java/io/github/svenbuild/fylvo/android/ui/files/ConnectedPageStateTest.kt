@@ -15,7 +15,7 @@ class ConnectedPageStateTest {
     private fun state(overview: ConnectedOverview?, failed: Boolean = false) = ConnectedStorages.State(overview = overview, failed = failed)
 
     @Test fun noProviderAndNoStorageHidesTheEntry() {
-        // The live server of the report: the feature is on, nothing set up, nothing connected.
+        // Feature on, nothing set up, nothing connected.
         assertFalse(state(ConnectedOverview(available = true, allowed = true, providers = listOf(notSetUp))).pageWanted)
     }
 

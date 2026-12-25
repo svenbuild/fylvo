@@ -1,37 +1,31 @@
 package io.github.svenbuild.fylvo.android.data.prefs
 
-import io.github.svenbuild.fylvo.android.api.ApiResponse
+import io.github.svenbuild.fylvo.android.appJson
+import io.github.svenbuild.fylvo.android.example
+import io.github.svenbuild.fylvo.android.httpAnswer
 import io.github.svenbuild.fylvo.android.api.FileObject
 import io.github.svenbuild.fylvo.android.api.FylvoPrefs
-import io.github.svenbuild.fylvo.android.api.decodeApiResponse
 import io.github.svenbuild.fylvo.android.data.ApiException
 import io.github.svenbuild.fylvo.android.ui.theme.DarkColors
 import io.github.svenbuild.fylvo.android.ui.theme.fylvoColorScheme
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.serializer
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
-import retrofit2.Response
 
 /** Fylvo: the rules of the customisation (MobilePrefs, Accents, answers of the server). */
 class MobilePrefsTest {
-    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-    private fun text(name: String) = javaClass.classLoader!!.getResource("prefs/$name.json")!!.readText()
-    private fun mobile(text: String): JsonObject = json.parseToJsonElement(text) as JsonObject
+    private fun mobile(text: String): JsonObject = appJson.parseToJsonElement(text) as JsonObject
 
     // ---- the server's answers ----------------------------------------------
 
     @Test
     fun prefsOfTheServerAreRead() {
-        val prefs = decodeApiResponse(json, serializer<FylvoPrefs>(), text("prefs")).data!!
+        val prefs = example<FylvoPrefs>("prefs/prefs").data!!
         assertEquals("compact", prefs.view.density)
         assertEquals("#7484F4", prefs.appearance.accent)
         assertTrue(prefs.customized.isEmpty())
@@ -60,21 +54,15 @@ class MobilePrefsTest {
 
     @Test
     fun outcomes() {
-        fun <T> rsp(code: Int, body: String): Response<ApiResponse<T>> {
-            return if (code in 200..299) {
-                @Suppress("UNCHECKED_CAST")
-                Response.success(code, decodeApiResponse(json, serializer<Unit>(), body) as ApiResponse<T>)
-            } else Response.error(code, body.toResponseBody("text/plain".toMediaType()))
-        }
-        assertEquals(Outcome.Missing, outcomeOf(rsp<Unit>(404, "404 page not found")))
-        assertEquals(Outcome.Missing, outcomeOf(rsp<Unit>(200, """{"code":404,"msg":"Not found"}""")))
-        assertEquals(Outcome.Failed, outcomeOf(rsp<Unit>(502, "Bad gateway")))
-        assertEquals(Outcome.Refused(40001, "Invalid"), outcomeOf(rsp<Unit>(200, """{"code":40001,"msg":"Invalid"}""")))
+        assertEquals(Outcome.Missing, outcomeOf(httpAnswer<Unit>(404, "404 page not found")))
+        assertEquals(Outcome.Missing, outcomeOf(httpAnswer<Unit>(200, """{"code":404,"msg":"Not found"}""")))
+        assertEquals(Outcome.Failed, outcomeOf(httpAnswer<Unit>(502, "Bad gateway")))
+        assertEquals(Outcome.Refused(40001, "Invalid"), outcomeOf(httpAnswer<Unit>(200, """{"code":40001,"msg":"Invalid"}""")))
         // An empty success answer counts only where none is expected (a change), else it is a failure.
-        assertTrue(outcomeOf(rsp<Unit>(200, """{"code":0}"""), emptyOk = true) is Outcome.Found)
-        assertEquals(Outcome.Failed, outcomeOf(rsp<Unit>(200, """{"code":0}""")))
+        assertTrue(outcomeOf(httpAnswer<Unit>(200, """{"code":0}"""), emptyOk = true) is Outcome.Found)
+        assertEquals(Outcome.Failed, outcomeOf(httpAnswer<Unit>(200, """{"code":0}""")))
         try {
-            outcomeOf(rsp<Unit>(200, """{"code":401,"msg":"Login required"}"""))
+            outcomeOf(httpAnswer<Unit>(200, """{"code":401,"msg":"Login required"}"""))
             fail("login required must throw")
         } catch (e: ApiException) {
             assertEquals(ApiException.CODE_LOGIN_REQUIRED, e.code)
@@ -132,12 +120,10 @@ class MobilePrefsTest {
         assertEquals(SwipePrefs(SwipeAction.NONE, SwipeAction.DELETE), MobilePrefs.swipe(mobile("""{"swipe":{"left":"fly","right":"delete"}}""")))
     }
 
-    // ---- account parts ---------------------------------------------------------
-
     // ---- star, colour and tags ---------------------------------------------------
 
-    private fun file(path: String, id: String = "f1", owned: Boolean? = true, type: Int = 0, metadata: Map<String, String>? = null) =
-        FileObject(type = type, id = id, name = path.substringAfterLast('/'), path = path, owned = owned, metadata = metadata)
+    private fun file(path: String, id: String = "f1", owned: Boolean = true) =
+        FileObject(type = 0, id = id, name = path.substringAfterLast('/'), path = path, owned = owned)
 
     @Test
     fun starRules() {

@@ -1,15 +1,12 @@
 package io.github.svenbuild.fylvo.android.work
 
-import io.github.svenbuild.fylvo.android.api.ApiResponse
+import io.github.svenbuild.fylvo.android.example
 import io.github.svenbuild.fylvo.android.api.ConnectedUploadState
-import io.github.svenbuild.fylvo.android.api.decodeApiResponse
 import io.github.svenbuild.fylvo.android.data.ApiException
 import io.github.svenbuild.fylvo.android.data.chunkRetryable
 import io.github.svenbuild.fylvo.android.util.Connected
 import io.github.svenbuild.fylvo.android.util.connectedBatches
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,14 +15,6 @@ import org.junit.Test
 
 /** Fylvo: writing in connected storages, with the server's example answers (resources `connected-write/`). */
 class ConnectedWriteTest {
-    // The app's own settings (ApiClient): defaults are not written.
-    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-
-    private inline fun <reified T> example(name: String): ApiResponse<T> {
-        val text = javaClass.classLoader!!.getResource("connected-write/$name.json")!!.readText()
-        return decodeApiResponse(json, serializer<T>(), text)
-    }
-
     @Test
     fun batchesOfAHundredStopAtTheFirstFailure() = runBlocking {
         val paths = (1..250).map { "cloudreve://abc@connected/f$it.txt" }
@@ -58,21 +47,21 @@ class ConnectedWriteTest {
 
     @Test
     fun partialFailureNamesTheAddressAndItsCode() {
-        val r = example<Unit>("write-move-partly-failed")
+        val r = example<Unit>("connected-write/write-move-partly-failed")
         assertEquals(40081, r.code)
         assertEquals(listOf(40004), r.innerCodes)
         assertEquals(1, r.failedPaths.size)
         assertTrue(r.failedPaths.single().endsWith("/taken.txt"))
-        val changed = example<Unit>("error-write-changed")
+        val changed = example<Unit>("connected-write/error-write-changed")
         assertEquals("changed", changed.reason)
     }
 
     @Test
     fun resumeDecidesFromTheStateRoute() {
-        val done = example<ConnectedUploadState>("upload-state-done").data!!
+        val done = example<ConnectedUploadState>("connected-write/upload-state-done").data!!
         assertEquals(UploadWorker.Resume.Done, connectedResume(done))
         // Still receiving: cancel first, then decide.
-        assertNull(connectedResume(example<ConnectedUploadState>("upload-state-receiving").data!!))
+        assertNull(connectedResume(example<ConnectedUploadState>("connected-write/upload-state-receiving").data!!))
         // Nothing stored: send again.
         assertEquals(UploadWorker.Resume.Resend, connectedResume(ConnectedUploadState("failed", code = 40011)))
         assertEquals(UploadWorker.Resume.Resend, connectedResume(ConnectedUploadState("failed", code = 40923)))

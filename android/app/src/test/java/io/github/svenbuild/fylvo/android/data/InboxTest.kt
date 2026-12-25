@@ -44,7 +44,6 @@ class InboxTest {
         assertEquals(1, inbox.unread.first().size)
         inbox.seen("cloudreve://s1@share")
         assertEquals(0, inbox.unread.first().size)
-        Unit
     }
 
     @Test fun anOlderServerOrAnEndedSessionGivesNothing() = runBlocking {

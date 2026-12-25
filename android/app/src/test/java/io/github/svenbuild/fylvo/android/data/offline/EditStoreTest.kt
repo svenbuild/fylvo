@@ -121,15 +121,21 @@ class EditStoreTest {
         assertFalse(File(tmp.root, "offline-edit/done/acc/${a.id}").exists())
     }
 
+    /** Two working copies "A" and "B" in [store]. */
+    private fun twoEntries(store: EditStore): Pair<EditEntry, EditEntry> {
+        val a = entry()
+        val b = entry(name = "b.txt")
+        store.put(a)
+        store.put(b)
+        store.write(a, "A")
+        store.write(b, "B")
+        return a to b
+    }
+
     @Test fun adoptionMovesItemByItemAndIsIdempotent() {
         val from = EditStore(tmp.root, "email")
         val to = EditStore(tmp.root, "id")
-        val a = entry()
-        val b = entry(name = "b.txt")
-        from.put(a)
-        from.put(b)
-        from.write(a, "A")
-        from.write(b, "B")
+        val (a, b) = twoEntries(from)
         // A move that stopped half way: b's folder already went, the index not yet.
         File(tmp.root, "offline-edit/files/email/${b.id}").renameTo(File(tmp.root, "offline-edit/files/id/${b.id}").apply { parentFile!!.mkdirs() })
         to.put(b)
@@ -159,12 +165,7 @@ class EditStoreTest {
     @Test fun adoptionMovesTheIndexOnlyAfterEveryFile() {
         val from = EditStore(tmp.root, "email")
         val to = EditStore(tmp.root, "id")
-        val a = entry()
-        val b = entry(name = "b.txt")
-        from.put(a)
-        from.put(b)
-        from.write(a, "A")
-        from.write(b, "B")
+        val (a, b) = twoEntries(from)
         // b's place is taken under the new key: its file cannot move.
         File(tmp.root, "offline-edit/files/id/${b.id}").mkdirs()
         EditStore.adoptAccount(tmp.root, "email", "id")

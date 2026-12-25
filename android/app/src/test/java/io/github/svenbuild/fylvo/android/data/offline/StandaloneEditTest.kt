@@ -11,9 +11,9 @@ class StandaloneEditTest {
     private val day = 24 * 60 * 60_000L
     private val now = 100 * day
 
-    private fun entry(standalone: Boolean = true, confirmed: EditSnapshot? = null, retiredAt: Long = 0) = EditEntry(
+    private fun entry(standalone: Boolean = true, retiredAt: Long = 0) = EditEntry(
         id = "e1", fileId = "f1", uri = "cloudreve://my/a.docx", name = "a.docx",
-        base = EditSnapshot(3, 0, "base"), confirmed = confirmed, state = EditState.Editing,
+        base = EditSnapshot(3, 0, "base"), state = EditState.Editing,
         createdAt = now - 3 * day, grantedAt = now - 2 * day, retiredAt = retiredAt, standalone = standalone,
     )
 

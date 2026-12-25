@@ -78,10 +78,9 @@ class MoveAndDeleteTest {
                 fun name(uri: String) = uri.substringAfterLast('/')
                 when {
                     dst == refuses -> """{"code":40016,"msg":"gone"}"""
-                    mode == "replace" && asked != null && taken.any { name(it) !in asked } ->
+                    (mode == "replace" && asked != null && taken.any { name(it) !in asked }) ||
+                        (taken.isNotEmpty() && mode == null && "\"report_conflicts\":true" in body) ->
                         """{"code":40909,"msg":"taken","data":{"names":[${taken.joinToString(",") { "\"" + name(it) + "\"" }}],"total":${taken.size}}}"""
-                    taken.isNotEmpty() && mode == null && "\"report_conflicts\":true" in body ->
-                        """{"code":40909,"msg":"taken","data":{"names":[${taken.joinToString(",") { "\"" + it.substringAfterLast('/') + "\"" }}],"total":${taken.size}}}"""
                     taken.isNotEmpty() && mode == null -> """{"code":40004,"msg":"exists"}"""
                     else -> {
                         uris.filter { it !in taken || mode != "skip" }.forEach { uri ->

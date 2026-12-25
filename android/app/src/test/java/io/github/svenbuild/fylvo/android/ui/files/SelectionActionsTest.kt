@@ -72,8 +72,4 @@ class SelectionActionsTest {
         val now = listOf(file("1", "a"), file("2", "old b"), file("3", "b"), file("", "c"))
         assertEquals(setOf("cloudreve://my/a", "cloudreve://my/old b"), pathsNow(p("a", "b", "c"), before, now))
     }
-
-    // ---- info bar ------------------------------------------------------------
-
-    // ---- Fylvo: editing offline files ----------------------------------------
 }

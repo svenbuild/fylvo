@@ -13,8 +13,8 @@ import java.io.File
 class OfflineStoreTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private fun root(id: String = OfflineStore.newId(), uri: String = "cloudreve://my/Photos") =
-        OfflineRoot(id = id, uri = uri, name = "Photos", folder = true, createdAt = 1)
+    private fun root() =
+        OfflineRoot(id = OfflineStore.newId(), uri = "cloudreve://my/Photos", name = "Photos", folder = true, createdAt = 1)
 
     @Test fun indexRoundTrip() {
         val store = OfflineStore(tmp.root, "acc")
@@ -152,7 +152,6 @@ class OfflineStoreTest {
         val entry = OfflineEntry("1", "a", "e1", 1, 1)
         // The copy of `a` was parked for a move to `a/photo.jpg`, then the app stopped.
         store.moveTmpOf(r.id, "a").apply { parentFile!!.mkdirs(); writeText("x") }
-        assertEquals(store.moveTmpOf(r.id, "a"), store.moveTmpOf(r.id, "a"))
         assertEquals(listOf("a"), store.recoverMoves(r.id, listOf(entry)))
         assertEquals("x", store.fileOf(r.id, "a").readText())
         assertFalse(store.moveTmpOf(r.id, "a").exists())

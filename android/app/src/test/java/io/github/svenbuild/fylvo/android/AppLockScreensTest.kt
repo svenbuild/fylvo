@@ -2,8 +2,6 @@ package io.github.svenbuild.fylvo.android
 
 import android.app.Activity
 import android.app.AuthenticationRequiredException
-import android.content.ContentProvider
-import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -63,14 +61,7 @@ class AppLockScreensTest {
         runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }
         IncomingQueue.waiting = null
         IncomingQueue.clear()
-        ShadowContentResolver.registerProviderInternal("docs", object : ContentProvider() {
-            override fun onCreate() = true
-            override fun query(uri: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?) = null
-            override fun getType(uri: Uri): String? = null
-            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-            override fun delete(uri: Uri, s: String?, a: Array<String>?) = 0
-            override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<String>?) = 0
-        })
+        ShadowContentResolver.registerProviderInternal("docs", StubProvider { null })
         signIn()
     }
 
@@ -197,10 +188,10 @@ class AppLockScreensTest {
     private val attempts by lazy { ConnectAttemptStore(app) }
     private val code = "f".repeat(32)
     private fun finishes() = server.requests.filter { "connected/finish" in it.first }.map { it.second }
-    private fun reconnecting(yes: Boolean = false) = attempts.save(
+    private fun reconnecting() = attempts.save(
         ConnectAttempt(
             server.url, runBlocking { app.apiClient.accountTag() }, "a".repeat(16), "v".repeat(43), "drive", reconnect = "s1",
-            startedAt = System.currentTimeMillis(), code = code.takeIf { yes }, yes = yes,
+            startedAt = System.currentTimeMillis(),
         ),
     )
     private val back get() = Intent(Intent.ACTION_VIEW, Uri.parse("fylvo://connected?attempt=${"a".repeat(16)}&finish=$code"))
@@ -249,13 +240,16 @@ class AppLockScreensTest {
     }
     private val file = "cloudreve://my/plan.md"
 
+    private val reads = listOf<() -> Unit>(
+        { provider.queryChildDocuments("cloudreve://my", null, null as String?) },
+        { provider.queryDocument(file, null) },
+        { provider.querySearchDocuments("cloudreve://my", "plan", null) },
+        { provider.openDocument(file, "r", null) },
+    )
+
     @Test fun lockedDocumentsAreRefusedAndOfferFylvo() {
         lockOn()
-        val asked = listOf<() -> Unit>(
-            { provider.queryChildDocuments("cloudreve://my", null, null as String?) },
-            { provider.queryDocument(file, null) },
-            { provider.querySearchDocuments("cloudreve://my", "plan", null) },
-            { provider.openDocument(file, "r", null) },
+        val asked = reads + listOf<() -> Unit>(
             { provider.deleteDocument(file) },
             { provider.renameDocument(file, "other.md") },
             { provider.getDocumentType(file) },
@@ -291,13 +285,7 @@ class AppLockScreensTest {
     }
 
     @Test fun whatArrivesAfterTheLockIsRefused() {
-        val asked = listOf<() -> Unit>(
-            { provider.queryChildDocuments("cloudreve://my", null, null as String?) },
-            { provider.queryDocument(file, null) },
-            { provider.querySearchDocuments("cloudreve://my", "plan", null) },
-            { provider.openDocument(file, "r", null) },
-        )
-        asked.forEach {
+        reads.forEach {
             leaveMeanwhile()
             assertThrows(AuthenticationRequiredException::class.java) { it() }
         }
