@@ -35,24 +35,13 @@ export default function Popup() {
 
   // Close window on blur (when it loses focus)
   useEffect(() => {
-    let unlisten: () => void;
     const currentWindow = getCurrentWindow();
-
-    currentWindow
-      .onFocusChanged(({ payload: focused }) => {
-        if (!focused) {
-          currentWindow.close();
-        }
-      })
-      .then((fn) => {
-        unlisten = fn;
-      });
-
-    return () => {
-      if (unlisten) {
-        unlisten();
+    const unlisten = currentWindow.onFocusChanged(({ payload: focused }) => {
+      if (!focused) {
+        currentWindow.close();
       }
-    };
+    });
+    return () => void unlisten.then((stop) => stop());
   }, []);
 
   // Fetch status summary

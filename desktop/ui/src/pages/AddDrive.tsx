@@ -144,8 +144,7 @@ function AddDrive({ mode = "add", restart }: AddDriveProps) {
 
   // Listen for deeplink events from OAuth callback
   useEffect(() => {
-    let unlisten: () => void;
-    listen<string>('deeplink', (event) => {
+    const unlisten = listen<string>('deeplink', (event) => {
       console.log("Received deeplink event:", event.payload);
 
       const callbackData = parseDeeplinkUrl(event.payload);
@@ -175,15 +174,8 @@ function AddDrive({ mode = "add", restart }: AddDriveProps) {
         setLocalPath((current) => current || path);
       }).catch(() => {});
       setPageState("final_setup");
-    }).then((fn) => {
-      unlisten = fn;
     });
-
-    return () => {
-      if (unlisten) {
-        unlisten();
-      }
-    };
+    return () => void unlisten.then((stop) => stop());
   }, [t, isReauthorize]);
 
   // Asked for again while it is open: what is done gives way to the new page, and an unfinished
