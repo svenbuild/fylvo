@@ -25,8 +25,7 @@ func TestCleanOfficeURL(t *testing.T) {
 
 func TestOfficeViewers(t *testing.T) {
 	const base = "https://office.example.com"
-	group, err := officeViewers(base)
-	require.NoError(t, err)
+	group := officeViewers(base)
 	require.Len(t, group.Viewers, 4)
 
 	seenExts := map[string]string{}
@@ -62,7 +61,5 @@ func TestOfficeViewers(t *testing.T) {
 
 	// The result is a copy: changing it must not leak into the next call.
 	group.Viewers[0].WopiActions = nil
-	again, err := officeViewers(base)
-	require.NoError(t, err)
-	assert.NotEmpty(t, again.Viewers[0].WopiActions)
+	assert.NotEmpty(t, officeViewers(base).Viewers[0].WopiActions)
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -172,23 +173,15 @@ func (z *zipped) walkOne(part *zip.File, start func(xml.StartElement) error, end
 // elements that end a line, spaces those that stand for white space.
 func (z *zipped) office(out *text, parts []*zip.File, textName string, breaks, spaces []string) error {
 	in := false
-	has := func(list []string, name string) bool {
-		for _, n := range list {
-			if n == name {
-				return true
-			}
-		}
-		return false
-	}
 	return z.walk(parts, func(e xml.StartElement) error {
 		in = e.Name.Local == textName
-		if has(spaces, e.Name.Local) {
+		if slices.Contains(spaces, e.Name.Local) {
 			return out.gap(' ')
 		}
 		return nil
 	}, func(name string) error {
 		in = false
-		if has(breaks, name) {
+		if slices.Contains(breaks, name) {
 			return out.gap('\n')
 		}
 		return nil

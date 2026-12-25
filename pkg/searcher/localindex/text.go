@@ -156,7 +156,7 @@ func excerpt(text string, terms [][]string) string {
 	for start > 0 && pos[start] == pos[start-1] {
 		start--
 	}
-	for end < len(folded) && end > 0 && pos[end] == pos[end-1] {
+	for end < len(folded) && pos[end] == pos[end-1] {
 		end++
 	}
 

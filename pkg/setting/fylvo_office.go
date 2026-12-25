@@ -42,10 +42,10 @@ func cleanOfficeURL(raw string) string {
 
 // officeViewers builds the viewer group for the Collabora server at base.
 // Each call returns a fresh copy, callers are free to change it.
-func officeViewers(base string) (*types.ViewerGroup, error) {
+func officeViewers(base string) *types.ViewerGroup {
 	var group types.ViewerGroup
 	if err := json.Unmarshal([]byte(officeViewersTemplate), &group); err != nil {
-		return nil, err
+		panic(err) // the template is part of the build
 	}
 
 	for i := range group.Viewers {
@@ -58,5 +58,5 @@ func officeViewers(base string) (*types.ViewerGroup, error) {
 		}
 	}
 
-	return &group, nil
+	return &group
 }

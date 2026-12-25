@@ -52,7 +52,7 @@ type (
 		ctm                       pdfMatrix
 		font                      *pdfFont
 		size, chars, words, scale float64
-		leading, rise             float64
+		leading                   float64
 	}
 
 	pdfFont struct {
@@ -204,8 +204,6 @@ func (r *pdfReader) show(content []byte, resources pdfDict, ctm pdfMatrix, depth
 			s.scale = number(1) / 100
 		case "TL":
 			s.leading = number(1)
-		case "Ts":
-			s.rise = number(1)
 		case "Td":
 			move(number(2), number(1))
 		case "TD":

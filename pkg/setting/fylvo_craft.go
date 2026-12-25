@@ -164,11 +164,7 @@ func engineViewers(engine string) *types.ViewerGroup {
 	if engine == engineCraft {
 		return craftViewers(craftIcons)
 	}
-	group, err := officeViewers(officeURL)
-	if err != nil {
-		return nil
-	}
-	return group
+	return officeViewers(officeURL)
 }
 
 // withOfficeViewers appends the viewers of the office engines in use. Only the default engine
@@ -177,9 +173,6 @@ func withOfficeViewers(groups []types.ViewerGroup) []types.ViewerGroup {
 	loadCraft()
 	for i, engine := range officeEngines {
 		group := engineViewers(engine)
-		if group == nil {
-			continue
-		}
 		if i > 0 {
 			for j := range group.Viewers {
 				group.Viewers[j].Templates = nil
@@ -200,23 +193,19 @@ func withOfficeDefaults(mapping types.DefaultViewerMapping) types.DefaultViewerM
 	}
 	others := map[string]bool{}
 	for _, engine := range officeEngines[1:] {
-		if group := engineViewers(engine); group != nil {
-			for _, viewer := range group.Viewers {
-				for _, ext := range viewer.Exts {
-					others[ext] = true
-				}
+		for _, viewer := range engineViewers(engine).Viewers {
+			for _, ext := range viewer.Exts {
+				others[ext] = true
 			}
 		}
 	}
 	if mapping == nil {
 		mapping = types.DefaultViewerMapping{}
 	}
-	if group := engineViewers(officeEngines[0]); group != nil {
-		for _, viewer := range group.Viewers {
-			for _, ext := range viewer.Exts {
-				if others[ext] && mapping[ext] == "" {
-					mapping[ext] = viewer.ID
-				}
+	for _, viewer := range engineViewers(officeEngines[0]).Viewers {
+		for _, ext := range viewer.Exts {
+			if others[ext] && mapping[ext] == "" {
+				mapping[ext] = viewer.ID
 			}
 		}
 	}
