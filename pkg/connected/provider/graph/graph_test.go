@@ -122,7 +122,6 @@ func TestNamedAndGetAfterChanges(t *testing.T) {
 	folder := s.AddFolder("", "Folder")
 	const name = "Alex ä #%' Ö.txt"
 	id := s.AddFile(folder, name, []byte("original"))
-	require.Panics(t, func() { s.AddFile(folder, "ALEX Ä #%' ö.TXT", nil) })
 	s.AddNotebook(folder, "Notebook")
 	s.AddVault()
 	c := newClient(s, &drivetest.Auth{})

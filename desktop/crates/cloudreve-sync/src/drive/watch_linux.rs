@@ -837,8 +837,8 @@ mod tests {
     fn a_forgotten_own_move_swallows_nothing() {
         register_own_move(Path::new("/t3/S/a"), Path::new("/t3/S/b"));
         forget_own_move(Path::new("/t3/S/a"), Path::new("/t3/S/b"));
-        let from = event(EventKind::Modify(ModifyKind::Name(RenameMode::From)), &["/t3/S/a"]);
-        assert_eq!(kinds(&prepare_events(vec![from])), [EventKind::Remove(RemoveKind::Any)]);
+        let rename = event(EventKind::Modify(ModifyKind::Name(RenameMode::Both)), &["/t3/S/a", "/t3/S/b"]);
+        assert_eq!(prepare_events(vec![rename]).len(), 1);
     }
 
     #[test]

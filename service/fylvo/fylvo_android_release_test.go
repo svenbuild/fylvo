@@ -105,25 +105,3 @@ func TestApkWithOtherContentThanItsNameIsNotServed(t *testing.T) {
 		t.Fatalf("want ErrNoAndroidRelease, got %v", err)
 	}
 }
-
-func TestANewReleaseReplacesTheOldOne(t *testing.T) {
-	dir := t.TempDir()
-	releases := NewAndroidReleases(dir)
-	old := publish(t, dir, 3, []byte("first"))
-	if _, err := releases.Latest(); err != nil {
-		t.Fatal(err)
-	}
-	newer := publish(t, dir, 4, []byte("second, longer apk"))
-
-	r, err := releases.Latest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.VersionCode != 4 || r.SHA256 != newer {
-		t.Fatalf("stale release %+v", r)
-	}
-	// The old file is still on disk, but no longer served.
-	if _, _, err := releases.OpenApk(old); !errors.Is(err, ErrNoAndroidRelease) {
-		t.Fatalf("old APK still served: %v", err)
-	}
-}

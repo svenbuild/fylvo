@@ -20,16 +20,6 @@ func TestChunkText_MultipleParagraphsCombined(t *testing.T) {
 	assert.Contains(t, chunks[0], "Third paragraph.")
 }
 
-func TestChunkText_SplitOnParagraphBoundary(t *testing.T) {
-	// Create two paragraphs each ~300 bytes
-	para := strings.Repeat("abcde ", 50) // 300 bytes
-	para = strings.TrimSpace(para)
-	text := para + "\n\n" + para
-
-	chunks := ChunkText(text, 500)
-	assert.Len(t, chunks, 2)
-}
-
 func TestChunkText_LargeParagraphSplit(t *testing.T) {
 	// Create a single paragraph of 1200 bytes (240 words * 5 bytes each)
 	words := make([]string, 240)

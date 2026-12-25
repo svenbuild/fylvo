@@ -31,12 +31,17 @@ func TestTheNewerAndroidReleaseIsOffered(t *testing.T) {
 	r, err := releases.Latest()
 	require.NoError(t, err)
 	require.Equal(t, published, r.SHA256, "of equal versions the published one")
-	publish(t, data, 6, []byte("apk v6"))
-	require.Equal(t, 6, offered())
+	newest := publish(t, data, 6, []byte("apk v6"))
+	r, err = releases.Latest()
+	require.NoError(t, err)
+	require.Equal(t, 6, r.VersionCode)
+	require.Equal(t, newest, r.SHA256)
 
 	// Only the offered one is served.
-	_, _, err = releases.OpenApk(first)
-	require.ErrorIs(t, err, ErrNoAndroidRelease)
+	for _, old := range []string{first, published} {
+		_, _, err = releases.OpenApk(old)
+		require.ErrorIs(t, err, ErrNoAndroidRelease)
+	}
 
 	// What is broken in one folder does not hide the other, however new it claims to be.
 	writeJSON(t, data, `{"version_code":9,"version_name":"9","sha256":"`+first+`","size":6}`)

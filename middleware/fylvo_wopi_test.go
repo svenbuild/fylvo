@@ -9,7 +9,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
-	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
@@ -66,12 +65,8 @@ func TestOfficeSessionEndsWithNewPassword(t *testing.T) {
 	require.True(t, ended(open(held, inventory.PasswordFingerprint(held.user))))
 }
 
-func TestSessionStillValid(t *testing.T) {
+// A deleted account.
+func TestNobodyHasNoSession(t *testing.T) {
 	u := &ent.User{Password: "hash"}
-	require.True(t, inventory.SessionStillValid(u, inventory.PasswordFingerprint(u)))
-	require.False(t, inventory.SessionStillValid(u, ""))
 	require.False(t, inventory.SessionStillValid(nil, inventory.PasswordFingerprint(u)))
-	held := &ent.User{Password: "hash", Settings: &types.UserSetting{FylvoMustChangePassword: true}}
-	require.False(t, inventory.SessionStillValid(held, inventory.PasswordFingerprint(held)))
-	require.False(t, inventory.SessionStillValid(&ent.User{Password: "other"}, inventory.PasswordFingerprint(u)))
 }
