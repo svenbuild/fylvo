@@ -1,9 +1,6 @@
 package controllers
 
 import (
-	"fmt"
-	"net/http"
-
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/cloudreve/Cloudreve/v4/service/fylvo"
 	"github.com/gin-gonic/gin"
@@ -17,11 +14,7 @@ var desktopReleases = fylvo.DefaultDesktopReleases
 func FylvoDesktopLatest(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	release, err := desktopReleases().Latest(c.Param("platform"))
-	if err != nil {
-		c.JSON(200, serializer.Err(c, err))
-		return
-	}
-	c.JSON(200, serializer.Response{Data: release})
+	fylvoRespond(c, release, err)
 }
 
 // FylvoDesktopPackage sends the published package of a platform, but only under the checksum
@@ -33,16 +26,6 @@ func FylvoDesktopPackage(c *gin.Context) {
 		c.JSON(200, serializer.Err(c, err))
 		return
 	}
-	defer f.Close()
-
-	info, err := f.Stat()
-	if err != nil {
-		c.JSON(200, serializer.Err(c, fylvo.ErrNoDesktopRelease))
-		return
-	}
-	h := c.Writer.Header()
-	h.Set("Content-Type", "application/octet-stream")
 	// The file name is checked against [A-Za-z0-9._-] when release.json is read.
-	h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, release.FileName))
-	http.ServeContent(c.Writer, c.Request, "", info.ModTime(), f)
+	serveRelease(c, f, "application/octet-stream", release.FileName, fylvo.ErrNoDesktopRelease)
 }

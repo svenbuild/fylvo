@@ -89,10 +89,10 @@ func InitRouter(dep dependency.Dep) *gin.Engine {
 	// in the query is the permission (see explorer.openConnectedOffice).
 	connectedWopi := noAuth.Group("fylvo/connected/wopi")
 	{
-		connectedWopi.GET(":session", controllers.FylvoConnectedOfficeInfo)
-		connectedWopi.GET(":session/contents", controllers.FylvoConnectedOfficeGet)
-		connectedWopi.POST(":session/contents", controllers.FylvoConnectedOfficePut)
-		connectedWopi.POST(":session", controllers.FylvoConnectedOfficeOther)
+		connectedWopi.GET(":session", explorer.ConnectedOfficeInfo)
+		connectedWopi.GET(":session/contents", explorer.ConnectedOfficeGet)
+		connectedWopi.POST(":session/contents", explorer.ConnectedOfficePut)
+		connectedWopi.POST(":session", explorer.ConnectedOfficeOther)
 	}
 
 	// Fylvo: the preview of a file in a connected storage. The grant in the path is the
@@ -101,18 +101,18 @@ func InitRouter(dep dependency.Dep) *gin.Engine {
 	connectedThumb := noAuth.Group("fylvo/connected/thumb", middleware.ContentCORS())
 	{
 		connectedThumb.OPTIONS("*option", middleware.ContentCORS())
-		connectedThumb.GET(":grant/:name", middleware.Sandbox(), controllers.FylvoConnectedThumb)
+		connectedThumb.GET(":grant/:name", middleware.Sandbox(), explorer.ServeConnectedThumb)
 	}
 
 	// Fylvo: the browser comes back here from the provider of a storage that is being
 	// connected. It carries no sign-in; a cookie ties it to the browser that started.
-	noAuth.GET("fylvo/connected/callback", controllers.FylvoConnectedCallback)
+	noAuth.GET("fylvo/connected/callback", fylvosvc.ConnectedCallback)
 	// Fylvo: where an app sends the system browser to connect a storage. No sign-in: the
 	// ticket in the path belongs to the first browser that opens it, and the page names
 	// the account before anything goes to the provider. Like the callback these pages
 	// answer by themselves, whatever a session of this browser may be.
-	noAuth.GET("fylvo/connected/start/:ticket", controllers.FylvoConnectedStart)
-	noAuth.POST("fylvo/connected/start/:ticket", controllers.FylvoConnectedStart)
+	noAuth.GET("fylvo/connected/start/:ticket", fylvosvc.ConnectedStart)
+	noAuth.POST("fylvo/connected/start/:ticket", fylvosvc.ConnectedStart)
 
 	v4 := r.Group(constants.APIPrefix)
 
@@ -328,8 +328,8 @@ func InitRouter(dep dependency.Dep) *gin.Engine {
 		connectedContent := v4.Group("fylvo/connected/content", middleware.ContentCORS())
 		{
 			connectedContent.OPTIONS("*option", middleware.ContentCORS())
-			connectedContent.GET(":grant/:name", middleware.Sandbox(), controllers.FylvoConnectedContent)
-			connectedContent.HEAD(":grant/:name", controllers.FylvoConnectedContent)
+			connectedContent.GET(":grant/:name", middleware.Sandbox(), explorer.ServeConnectedContent)
+			connectedContent.HEAD(":grant/:name", explorer.ServeConnectedContent)
 		}
 
 		// callback endpoints
