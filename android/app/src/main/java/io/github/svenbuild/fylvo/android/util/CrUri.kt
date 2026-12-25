@@ -17,6 +17,10 @@ object CrUri {
     private const val SCHEME = "cloudreve://"
     const val MY_PREFIX = "cloudreve://my"
     const val SHARED_WITH_ME = "cloudreve://shared_with_me"
+    const val TRASH = "cloudreve://trash"
+
+    /** Fylvo: the search over My files with [filter], such as "category=image". */
+    fun filtered(filter: String): String = "$MY_PREFIX?$filter"
 
     fun join(parent: String, name: String): String {
         val encoded = name.split('/').filter { it.isNotEmpty() }
@@ -109,7 +113,7 @@ object CrUri {
     fun rootLabel(uri: String): String = when (val root = root(uri)) {
         MY_PREFIX -> labels.myFiles
         SHARED_WITH_ME -> labels.sharedWithMe
-        "cloudreve://trash" -> labels.trash
+        TRASH -> labels.trash
         else -> if (Connected.isConnected(root)) Connected.rootName(root) ?: labels.connectedStorage
         else shareNames[root] ?: labels.sharedFolder
     }

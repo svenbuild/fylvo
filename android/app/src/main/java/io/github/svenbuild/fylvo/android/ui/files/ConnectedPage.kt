@@ -75,6 +75,8 @@ fun ConnectedPage(
     var movingIn by remember { mutableStateOf<ConnectedStorage?>(null) }
     LaunchedEffect(Unit) { viewModel.connected.load() }
     val overview = state.overview
+    // As in the web app: only an available feature the account may use offers more than disconnecting.
+    val canUse = overview?.let { it.available && it.allowed } == true
 
     fun connect(provider: String, reconnect: String?) {
         scope.launch { connectStorage(context, viewModel.connected, provider, reconnect) }
@@ -93,7 +95,6 @@ fun ConnectedPage(
                 return@Box
             }
             val configured = overview.providers.any { it.configured }
-            val usable = overview.available && overview.allowed
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 if (state.failed) LoadFailed(onRetry = { viewModel.connected.load() }, busy = state.loading)
                 when {
@@ -120,7 +121,7 @@ fun ConnectedPage(
                         leadingContent = { if (s.ok) StorageIcon(s.provider, Icons.Outlined.Cloud) else Icon(Icons.Outlined.CloudOff, contentDescription = null) },
                     )
                 }
-                if (usable && overview.storages.size < overview.max.coerceAtLeast(1)) {
+                if (canUse && overview.storages.size < overview.max.coerceAtLeast(1)) {
                     overview.providers.filter { it.configured }.forEach { p ->
                         ListItem(
                             modifier = Modifier.clickable(enabled = connectUi == ConnectController.Ui.Idle || connectUi is ConnectController.Ui.Waiting) { connect(p.type, null) },
@@ -140,7 +141,7 @@ fun ConnectedPage(
                     )
                 }
                 // Fylvo 1.6.2: the trademark notice for the logos, quietly at the end.
-                if (overview.storages.any { ProviderLogos.of(it.provider) != null } || (usable && overview.providers.any { it.configured && ProviderLogos.of(it.type) != null })) {
+                if (overview.storages.any { ProviderLogos.of(it.provider) != null } || (canUse && overview.providers.any { it.configured && ProviderLogos.of(it.type) != null })) {
                     Text(
                         stringResource(R.string.connected_trademarks),
                         style = MaterialTheme.typography.bodySmall,
@@ -153,8 +154,6 @@ fun ConnectedPage(
         }
     }
 
-    // As in the web app: only an available feature the account may use offers more than disconnecting.
-    val canUse = overview?.let { it.available && it.allowed } == true
     target?.let { s ->
         ModalBottomSheet(onDismissRequest = { target = null }) {
             Text(CrUri.rootLabel(s.uri), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))

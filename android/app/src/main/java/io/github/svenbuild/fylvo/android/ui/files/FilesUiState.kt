@@ -21,15 +21,15 @@ import io.github.svenbuild.fylvo.android.work.UploadStatus
 import java.io.File
 
 /** Files-app style categories. Those with a [filter] are server-side searches over the whole drive. */
-enum class Category(val uri: String, @StringRes val label: Int, val filter: String? = null) {
-    RECENT("${CrUri.MY_PREFIX}?type=file", R.string.category_recent, "type=file"),
-    IMAGES("${CrUri.MY_PREFIX}?category=image", R.string.category_images, "category=image"),
-    VIDEOS("${CrUri.MY_PREFIX}?category=video", R.string.category_videos, "category=video"),
-    AUDIO("${CrUri.MY_PREFIX}?category=audio", R.string.category_audio, "category=audio"),
-    DOCUMENTS("${CrUri.MY_PREFIX}?category=document", R.string.category_documents, "category=document"),
-    TRASH("cloudreve://trash", R.string.trash),
+enum class Category(@StringRes val label: Int, val filter: String? = null, val uri: String = CrUri.filtered(filter.orEmpty())) {
+    RECENT(R.string.category_recent, "type=file"),
+    IMAGES(R.string.category_images, "category=image"),
+    VIDEOS(R.string.category_videos, "category=video"),
+    AUDIO(R.string.category_audio, "category=audio"),
+    DOCUMENTS(R.string.category_documents, "category=document"),
+    TRASH(R.string.trash, uri = CrUri.TRASH),
     /** Fylvo: folders other people shared with this account. */
-    SHARED_WITH_ME(CrUri.SHARED_WITH_ME, R.string.shared_with_me);
+    SHARED_WITH_ME(R.string.shared_with_me, uri = CrUri.SHARED_WITH_ME);
 
     val gallery: Boolean get() = this == IMAGES || this == VIDEOS
 

@@ -78,6 +78,8 @@ class FilesViewModel(
     private val lastProgressAt = ConcurrentHashMap<String, Long>()
 
     private companion object {
+        /** Marks the address of a search in contents (see searchUri); never sent. */
+        const val FULL_TEXT = "fulltext:"
         const val RECENT_COUNT = 12
         const val PREFETCH_THUMBS = 40
         /** Fylvo 1.6: one reload of a folder for stale previews in this time at most. */
@@ -853,7 +855,7 @@ class FilesViewModel(
             dest.delete()
             throw e
         }
-        return Saved(dest.name, runCatching { androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", dest) }.getOrNull())
+        return Saved(dest.name, runCatching { OfflineEdits.uriOf(context, dest) }.getOrNull())
     }
 
     /** Fylvo: "Budget (1).xlsx" for a taken "Budget.xlsx"; a name without extension gets " (1)" at the end. */
@@ -1428,7 +1430,7 @@ class FilesViewModel(
         val s = _state.value
         val q = s.searchQuery?.trim().orEmpty()
         if (io.github.svenbuild.fylvo.android.util.ShareLinks.looksLikeLink(q)) return null
-        if (s.searchFullText) return if (q.length >= 2) "fulltext:$q" else null
+        if (s.searchFullText) return if (q.length >= 2) FULL_TEXT + q else null
         val base = s.searchScope ?: CrUri.MY_PREFIX
         val category = s.searchType?.filter?.substringAfter("category=", "")?.ifEmpty { null }
         return io.github.svenbuild.fylvo.android.util.SearchQuery.build(base, q, s.searchFilters, category)
@@ -1491,12 +1493,12 @@ class FilesViewModel(
         searchJob = viewModelScope.launch {
             if (debounceMs > 0) kotlinx.coroutines.delay(debounceMs)
             try {
-                if (uri.startsWith("fulltext:")) {
-                    var (files, snippets, res) = fullTextPage(uri.removePrefix("fulltext:"), 0)
+                if (uri.startsWith(FULL_TEXT)) {
+                    var (files, snippets, res) = fullTextPage(uri.removePrefix(FULL_TEXT), 0)
                     val total = res.total
                     while (wantsMore(rows, files)) {
                         val token = res.nextToken(files.size < total) ?: break
-                        val page = fullTextPage(uri.removePrefix("fulltext:"), token.toIntOrNull() ?: files.size)
+                        val page = fullTextPage(uri.removePrefix(FULL_TEXT), token.toIntOrNull() ?: files.size)
                         val more = page.first.filter { f -> files.none { it.path == f.path } }
                         res = page.third
                         if (more.isEmpty() && res.next == null) break
@@ -1546,9 +1548,9 @@ class FilesViewModel(
         fun sameSearch() = searchRound == round && searchUri() == uri
         viewModelScope.launch {
             try {
-                if (uri.startsWith("fulltext:")) {
+                if (uri.startsWith(FULL_TEXT)) {
                     val shown = _state.value.searchResults
-                    val (files, snippets, res) = fullTextPage(uri.removePrefix("fulltext:"), token.toIntOrNull() ?: shown.size)
+                    val (files, snippets, res) = fullTextPage(uri.removePrefix(FULL_TEXT), token.toIntOrNull() ?: shown.size)
                     if (!sameSearch()) return@launch
                     val all = shown + files.filter { f -> shown.none { it.path == f.path } }
                     _state.value = _state.value.copy(

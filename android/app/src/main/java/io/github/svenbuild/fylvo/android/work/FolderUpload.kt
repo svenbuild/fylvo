@@ -109,7 +109,7 @@ object FolderUpload {
         }.getOrNull()
         synchronized(queuing) {
             val trees = p.getStringSet(KEY, emptySet()).orEmpty()
-            val batches = File(context.filesDir, "upload_batches").listFiles { f -> f.name.endsWith(".json") }.orEmpty()
+            val batches = File(context.filesDir, UploadWorker.BATCHES).listFiles { f -> f.name.endsWith(".json") }.orEmpty()
                 .mapNotNull { runCatching { it.readText() }.getOrNull() }
             toRelease(trees, queuing.keys, batches).forEach { tree ->
                 if (tree == synced) forget(context, tree) else release(context, Uri.parse(tree))

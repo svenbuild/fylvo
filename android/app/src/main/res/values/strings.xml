@@ -383,7 +383,6 @@
     <string name="update_to">Update to %s</string>
     <string name="update_install">Install</string>
     <string name="update_downloading">Downloading… %d%%</string>
-    <string name="update_download_failed">Download failed</string>
     <string name="update_checksum_failed">Checksum does not match, please try again</string>
     <string name="update_changed">The update changed on the server, please try again</string>
     <string name="update_not_installed">The update was not installed. If Play Protect warned you, tap Install again and choose \"Install anyway\".</string>
@@ -515,7 +514,6 @@
     <string name="connected_connect_hint">Done once in the Fylvo web app, under Settings</string>
     <string name="connected_status_reconnect">Needs to be connected again</string>
     <string name="connected_status_unavailable">Not available right now</string>
-    <string name="connected_usage">%1$s of %2$s used</string>
     <string name="connected_usage_only">%1$s used</string>
     <string name="connected_reconnect_title">Connect %1$s again</string>
     <string name="connected_reconnect_text">The provider no longer accepts the access of Fylvo to this storage. Connect it again in the Fylvo web app, under Settings, Connected storages. Your files stay where they are.</string>
@@ -615,7 +613,6 @@
     <string name="view_saved_account">View saved for this folder; it also applies on the web.</string>
     <string name="upload_target_changed">The chosen folder was moved or replaced. Nothing was uploaded into another folder; please share again.</string>
     <string name="widget_search">Search in Fylvo</string>
-    <string name="widget_upload">Upload</string>
     <string name="widget_description">Search, upload and your favourites</string>
     <string name="widget_signed_out">Sign in to Fylvo to see your favourites.</string>
     <string name="shortcut_search">Search</string>

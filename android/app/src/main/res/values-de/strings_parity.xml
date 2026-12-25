@@ -185,7 +185,6 @@
     <string name="security_load_failed">Die Sicherheits-Einstellungen konnten nicht geladen werden.</string>
     <string name="password_change">Passwort ändern</string>
     <string name="password_current">Aktuelles Passwort</string>
-    <string name="password_new">Neues Passwort</string>
     <string name="password_repeat">Neues Passwort wiederholen</string>
     <string name="password_rule">Mindestens 6 Zeichen</string>
     <string name="password_mismatch">Die Passwörter stimmen nicht überein</string>
@@ -249,7 +248,6 @@
     <string name="archive_default_name">Archiv</string>
     <string name="archive_empty">Dieser Ordner des Archivs ist leer</string>
     <string name="archive_encrypted">Dieses Archiv ist verschlüsselt.</string>
-    <string name="archive_password_wrong">Das Passwort passt nicht. Versuche es nochmals.</string>
     <string name="tasks">Aufgaben</string>
     <string name="tasks_hint">Packen, Entpacken und andere Arbeiten am Server</string>
     <string name="tasks_none">Noch keine Aufgaben</string>
@@ -282,7 +280,6 @@
     <string name="people_remove">Entfernen</string>
     <string name="people_unknown">Unbekannte Person</string>
     <string name="people_none">Noch niemand. Suche unten eine Person.</string>
-    <string name="people_saved">Gespeichert</string>
     <string name="people_end">Teilen beenden</string>
     <string name="people_end_title">Teilen mit Personen beenden?</string>
     <string name="people_expired">Diese Freigabe ist abgelaufen. Wähle, wie lange sie jetzt gelten soll.</string>

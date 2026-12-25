@@ -157,11 +157,7 @@ fun FileSharesSheet(file: FileObject, actions: ShareActions, onDismiss: () -> Un
             .onFailure { failed = true }
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Text(
-            stringResource(R.string.manage_shares),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-        )
+        SheetTitle(stringResource(R.string.manage_shares))
         val list = shares
         when {
             list == null && failed -> Text(stringResource(R.string.shares_load_failed), modifier = Modifier.padding(20.dp))

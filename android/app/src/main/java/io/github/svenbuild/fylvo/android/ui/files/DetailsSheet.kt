@@ -50,7 +50,7 @@ fun DetailsSheet(
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as io.github.svenbuild.fylvo.android.FylvoApp
     val context = androidx.compose.ui.platform.LocalContext.current
     // Own files in My files and the trash have extended details and a history.
-    val own = file.owned == true && (file.path.startsWith(CrUri.MY_PREFIX) || file.path.startsWith("cloudreve://trash")) &&
+    val own = file.owned == true && (file.path.startsWith(CrUri.MY_PREFIX) || file.path.startsWith(CrUri.TRASH)) &&
         !Connected.isConnected(file.path)
     val extended by androidx.compose.runtime.produceState<FileObject?>(null, file.path) {
         if (own) value = runCatching { app.history.details(file.path) }.getOrNull()

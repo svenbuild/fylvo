@@ -13,7 +13,6 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object Connected {
     // Bits of the server's capability set (see Permissions.enabled).
-    const val BIT_DOWNLOAD = 7
     const val BIT_INFO = 19
     const val BIT_ENTER = 23
 
@@ -49,19 +48,16 @@ object Connected {
     // ---- what may be written (only the row's bits decide; a server that does not write
     // into connected storages sends none of them) ----------------------------------------
 
-    const val BIT_CREATE = 0
-    const val BIT_RENAME = 1
-    const val BIT_UPLOAD = 6
     const val BIT_DELETE = 14
 
     /** New folder in [folder]. */
-    fun canCreateIn(folder: FileObject?): Boolean = folder != null && folder.isFolder && writable(folder, BIT_CREATE)
+    fun canCreateIn(folder: FileObject?): Boolean = folder != null && folder.isFolder && writable(folder, Permissions.CREATE_FILE)
 
     /** Upload into [folder] (bit 6 on a file means "replace its content", which this app does not offer). */
-    fun canUploadTo(folder: FileObject?): Boolean = folder != null && folder.isFolder && writable(folder, BIT_UPLOAD)
+    fun canUploadTo(folder: FileObject?): Boolean = folder != null && folder.isFolder && writable(folder, Permissions.UPLOAD_FILE)
 
     /** Rename, and move inside the same storage. */
-    fun canRename(file: FileObject): Boolean = writable(file, BIT_RENAME)
+    fun canRename(file: FileObject): Boolean = writable(file, Permissions.RENAME_FILE)
 
     /** Delete: into the trash of the provider. */
     fun canDelete(file: FileObject): Boolean = writable(file, BIT_DELETE)
@@ -98,7 +94,7 @@ object Connected {
     /** No write bit of the row is set (create 0, rename 1, upload 6, delete 14). */
     fun readOnly(file: FileObject): Boolean = WRITE_BITS.none { Permissions.enabled(file.capability, it) }
 
-    private val WRITE_BITS = listOf(0, 1, 6, 14)
+    private val WRITE_BITS = listOf(Permissions.CREATE_FILE, Permissions.RENAME_FILE, Permissions.UPLOAD_FILE, BIT_DELETE)
 
     /** A Google document: downloads as this Office format. */
     fun exportExt(file: FileObject): String? = file.metadata?.get(META_EXPORT)?.takeIf { it.isNotBlank() }
@@ -119,7 +115,7 @@ object Connected {
         file.isFolder && !isUnusable(file) && Permissions.enabled(file.capability, BIT_ENTER)
 
     fun canDownload(file: FileObject): Boolean =
-        !file.isFolder && !isUnusable(file) && Permissions.enabled(file.capability, BIT_DOWNLOAD)
+        !file.isFolder && !isUnusable(file) && Permissions.enabled(file.capability, Permissions.DOWNLOAD_FILE)
 
     fun canInfo(file: FileObject): Boolean = Permissions.enabled(file.capability, BIT_INFO)
 

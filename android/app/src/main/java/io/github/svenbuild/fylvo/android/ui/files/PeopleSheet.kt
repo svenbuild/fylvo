@@ -127,7 +127,7 @@ fun PeopleSheet(target: PeopleTarget, onDone: (String?) -> Unit, onDismiss: () -
         saving = true
         scope.launch {
             runCatching { app.shares.savePeople(target.uri, share, people.map { ShareMemberDto(it.id, it.canEdit) }, expireSeconds, expireChanged) }
-                .onSuccess { onDone(context.getString(R.string.people_saved)) }
+                .onSuccess { onDone(context.getString(R.string.editor_saved)) }
                 .onFailure {
                     if (it is io.github.svenbuild.fylvo.android.data.ShareEndPassed) expireToChoose = true
                     else {

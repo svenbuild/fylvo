@@ -8,7 +8,7 @@ import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.provider.Settings
 import androidx.annotation.StringRes
-import androidx.core.content.FileProvider
+import io.github.svenbuild.fylvo.android.data.offline.OfflineEdits
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -110,11 +110,11 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
                             check()?.let { State.Available(it, R.string.update_changed) } ?: State.UpToDate
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
-                            State.Available(release, R.string.update_download_failed)
+                            State.Available(release, R.string.download_failed)
                         }
                     }
                     is ChecksumException -> State.Available(release, R.string.update_checksum_failed)
-                    else -> State.Available(release, R.string.update_download_failed)
+                    else -> State.Available(release, R.string.download_failed)
                 }
                 return@launch
             }
@@ -251,7 +251,7 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
             runCatching { context.startActivity(settings) }
             return R.string.update_allow_install
         }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val uri = OfflineEdits.uriOf(context, file)
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, APK_MIME)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -260,7 +260,7 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
             installerOpened = true
             null
         } catch (_: ActivityNotFoundException) {
-            R.string.update_download_failed
+            R.string.download_failed
         }
     }
 

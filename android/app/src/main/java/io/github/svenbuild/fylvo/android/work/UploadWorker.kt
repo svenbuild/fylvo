@@ -377,8 +377,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         return foregroundInfo("", 0, 0, 0, 0)
     }
 
-    private fun stagingFiles(): List<File> =
-        File(applicationContext.cacheDir, "upload_staging").listFiles { f -> f.name.startsWith("$id-") }.orEmpty().toList()
+    private fun stagingFiles(): List<File> = stagingFiles(applicationContext, id)
 
     /** Last change of the picked file as the provider reports it, or null. */
     private fun lastModifiedOf(uri: Uri): Long? = runCatching {
@@ -840,7 +839,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             releasePhotos(context, batch)
             releaseUnused(context, queue, batch.items.map { it.uri })
             runCatching { FolderUpload.releaseFinished(context) }
-            File(context.cacheDir, "upload_staging").listFiles { f -> f.name.startsWith("$workId-") }?.forEach { it.delete() }
+            stagingFiles(context, workId).forEach { it.delete() }
         }
 
         /** Fylvo 1.6: cancels the uploads into [root] (a disconnected storage). Off the main thread. */
@@ -916,7 +915,14 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
 
-        fun queue(context: Context) = UploadQueue(File(context.filesDir, "upload_batches"))
+        /** The copies of picked files that the job [workId] made. */
+        private fun stagingFiles(context: Context, workId: java.util.UUID): List<File> =
+            File(context.cacheDir, "upload_staging").listFiles { f -> f.name.startsWith("$workId-") }.orEmpty().toList()
+
+        /** The folder of the stored upload batches. */
+        const val BATCHES = "upload_batches"
+
+        fun queue(context: Context) = UploadQueue(File(context.filesDir, BATCHES))
 
         /**
          * Lists no job will finish any more (older than a week and without a waiting or running

@@ -1,5 +1,6 @@
 package io.github.svenbuild.fylvo.android.ui.files
 
+import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import io.github.svenbuild.fylvo.android.R
 
@@ -140,14 +141,7 @@ internal fun FolderTopBar(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    stringResource(
-                                        when (by) {
-                                            SortBy.NAME -> R.string.sort_name
-                                            SortBy.SIZE -> R.string.size
-                                            SortBy.UPDATED -> R.string.sort_modified
-                                            SortBy.CREATED -> R.string.sort_created
-                                        },
-                                    ),
+                                    stringResource(by.label),
                                 )
                             },
                             leadingIcon = {
@@ -210,3 +204,12 @@ internal fun selectionDetail(selected: List<FileObject>, folderLabel: String): S
         else -> selected.filter { !it.isFolder }.sumOf { it.size }.takeIf { it > 0 }?.let(::formatSize)
     }
 }
+
+/** Fylvo: the name of a sort key. */
+internal val SortBy.label: Int
+    @StringRes get() = when (this) {
+        SortBy.NAME -> R.string.sort_name
+        SortBy.SIZE -> R.string.size
+        SortBy.UPDATED -> R.string.sort_modified
+        SortBy.CREATED -> R.string.sort_created
+    }

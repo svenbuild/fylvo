@@ -1,7 +1,7 @@
 package io.github.svenbuild.fylvo.android.util
 
 import io.github.svenbuild.fylvo.android.api.ShareInfo
-import io.github.svenbuild.fylvo.android.api.ShareOwner
+import io.github.svenbuild.fylvo.android.api.UserRef
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,7 +40,7 @@ class ShareLinksTest {
     }
 
     @Test fun decisions() {
-        val other = ShareOwner(id = "owner")
+        val other = UserRef(id = "owner")
         // Someone else's share needs group right 7; unknown counts as no.
         assertEquals(ShareLinks.Decision.NotAllowed, ShareLinks.decide("ab", ShareInfo(owner = other, unlocked = true, name = "x"), "", "me", false))
         assertEquals(ShareLinks.Decision.NotAllowed, ShareLinks.decide("ab", ShareInfo(owner = other, unlocked = true, name = "x"), "", "me", null))
@@ -53,7 +53,7 @@ class ShareLinksTest {
             ShareLinks.decide("ab", ShareInfo(owner = other, unlocked = true, name = "x"), "", "me", true))
         // The owner needs no group right and gets the password from the answer.
         assertEquals(ShareLinks.Decision.Open("cloudreve://ab:pw1@share", "x"),
-            ShareLinks.decide("ab", ShareInfo(owner = ShareOwner("me"), passwordProtected = true, unlocked = true, password = "pw1", name = "x"), "", "me", false))
+            ShareLinks.decide("ab", ShareInfo(owner = UserRef("me"), passwordProtected = true, unlocked = true, password = "pw1", name = "x"), "", "me", false))
     }
 
     @Test fun secretAddressesStayOutOfPersistentPaths() {

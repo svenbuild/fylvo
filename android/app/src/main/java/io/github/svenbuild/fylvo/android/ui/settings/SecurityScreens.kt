@@ -75,6 +75,7 @@ import io.github.svenbuild.fylvo.android.ui.files.ActivityRow
 import io.github.svenbuild.fylvo.android.ui.files.ActivityText
 import io.github.svenbuild.fylvo.android.ui.files.NameDialog
 import io.github.svenbuild.fylvo.android.ui.files.PlacePage
+import io.github.svenbuild.fylvo.android.ui.login.LoginViewModel
 import io.github.svenbuild.fylvo.android.util.userError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -359,7 +360,7 @@ private fun PasswordDialog(onDone: () -> Unit, onDismiss: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecretField(current, { current = it }, stringResource(R.string.password_current))
-                SecretField(new, { new = it }, stringResource(R.string.password_new), stringResource(R.string.password_rule))
+                SecretField(new, { new = it }, stringResource(R.string.new_password), stringResource(R.string.password_rule))
                 SecretField(repeat, { repeat = it }, stringResource(R.string.password_repeat),
                     if (repeat.isNotEmpty() && repeat != new) stringResource(R.string.password_mismatch) else null)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -442,7 +443,7 @@ private fun CodeField(code: String, onChange: (String) -> Unit, error: String?) 
 }
 
 private fun codeError(context: android.content.Context, e: Throwable): String = when ((e as? io.github.svenbuild.fylvo.android.data.ApiException)?.code) {
-    40022 -> context.getString(R.string.two_fa_code_wrong)
+    LoginViewModel.CODE_WRONG_2FA_CODE -> context.getString(R.string.two_fa_code_wrong)
     50005 -> context.getString(R.string.two_fa_expired)
     else -> userError(e).resolve(context)
 }

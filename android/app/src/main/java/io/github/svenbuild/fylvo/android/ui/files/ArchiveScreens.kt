@@ -152,7 +152,7 @@ private fun ArchivePasswordDialog(name: String, wrong: Boolean, onOpen: (String)
         title = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column {
-                Text(stringResource(if (wrong) R.string.archive_password_wrong else R.string.archive_encrypted))
+                Text(stringResource(if (wrong) R.string.link_password_wrong else R.string.archive_encrypted))
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },

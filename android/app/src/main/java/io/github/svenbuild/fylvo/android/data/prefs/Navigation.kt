@@ -17,11 +17,12 @@ data class Where(
     val offline: Boolean = false,
 )
 
+/** Fylvo: [Where.origin] of a place opened from a page ("page:<page>"). */
+const val PAGE_ORIGIN = "page:"
+
 /** Fylvo: which tab is active, where "back" leads (unit-tested). */
 object Navigation {
-    const val RECENT_URI = "cloudreve://my?type=file"
-    const val TRASH_URI = "cloudreve://trash"
-    private fun categoryUri(category: String) = "cloudreve://my?category=$category"
+    private val RECENT_URI = CrUri.filtered("type=file")
 
     /** The place the screen shows, whether or not it is a tab. */
     fun placeOf(where: Where, links: List<Place.Link>): Place = when {
@@ -32,9 +33,9 @@ object Navigation {
         where.account -> if (where.offline) Place.Offline else Place.Account
         where.home -> Place.Home
         where.uri == RECENT_URI -> Place.Recent
-        where.uri == TRASH_URI -> Place.Trash
+        where.uri == CrUri.TRASH -> Place.Trash
         where.uri == CrUri.SHARED_WITH_ME || CrUri.isShare(where.uri) -> Place.Shared
-        else -> Place.CATEGORIES.firstOrNull { where.uri == categoryUri(it) }?.let { Place.Category(it) }
+        else -> Place.CATEGORIES.firstOrNull { where.uri == CrUri.filtered("category=$it") }?.let { Place.Category(it) }
             ?: Connected.storageId(where.uri)?.let { Place.Storage(it) }
             ?: linkOf(where.uri, links)
             ?: Place.Files
@@ -59,7 +60,7 @@ object Navigation {
                 ?.let { return it }
         }
         val origin = where.origin
-        val fromFiles = origin == CrUri.MY_PREFIX || origin?.startsWith("page:") == true ||
+        val fromFiles = origin == CrUri.MY_PREFIX || origin?.startsWith(PAGE_ORIGIN) == true ||
             (where.page != null && !where.home && origin == null)
         return when {
             fromFiles && Place.Files in tabs -> Place.Files
@@ -82,7 +83,7 @@ object Navigation {
             Place.Files -> !where.home && where.page == null && where.uri == CrUri.MY_PREFIX
             Place.Shared -> where.page == null && where.uri == CrUri.SHARED_WITH_ME
             Place.Recent -> where.uri == RECENT_URI
-            Place.Trash -> where.uri == TRASH_URI
+            Place.Trash -> where.uri == CrUri.TRASH
             is Place.Category -> true
             is Place.Storage -> CrUri.isRoot(where.uri)
             is Place.Link -> where.uri == tab.uri

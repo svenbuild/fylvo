@@ -162,7 +162,7 @@ internal class FolderBackup(
             if (!stillWanted()) return false
             onFile(i, file)
             try {
-                if (file.size >= tooLarge) throw ApiException(CODE_QUOTA, "no room")
+                if (file.size >= tooLarge) throw ApiException(ApiException.CODE_QUOTA, "no room")
                 backUp(file)
                 uploaded++
                 troubles = 0
@@ -171,7 +171,7 @@ internal class FolderBackup(
             } catch (e: Exception) {
                 val code = (e as? ApiException)?.takeIf { !it.isTransient && it.code != ApiException.CODE_LOCK_CONFLICT }?.code ?: 0
                 if ((e as? ApiException)?.code == ApiException.CODE_LOGIN_REQUIRED) return false
-                if (code == CODE_QUOTA) tooLarge = minOf(tooLarge, file.size)
+                if (code == ApiException.CODE_QUOTA) tooLarge = minOf(tooLarge, file.size)
                 val r = records[file.uri]
                 records.put(r.copy(failedSignature = file.signature, failedAt = clock(), code = code, tries = if (r.failedSignature == file.signature) r.tries + 1 else 1))
                 // No clear answer several times in a row: the server or the network is away.
@@ -287,7 +287,6 @@ internal class FolderBackup(
         private const val RETRY_MS = 6L * 60 * 60 * 1000
         private const val MAX_TROUBLES = 3
         private const val SHOWN_TRIES = 3
-        private const val CODE_QUOTA = 40051
         /** The version changed (40076) or the file is gone (40904). */
         private val STALE_CODES = setOf(40076, 40904)
     }

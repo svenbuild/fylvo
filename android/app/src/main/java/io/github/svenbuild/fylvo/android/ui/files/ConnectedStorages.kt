@@ -341,7 +341,7 @@ fun ConnectedHomeSection(viewModel: FilesViewModel, onChoose: () -> Unit) {
 @Composable
 private fun usageText(capacity: CapacityResponse?): String? = when {
     capacity == null -> null
-    capacity.total > 0 -> stringResource(R.string.connected_usage, formatSize(capacity.used), formatSize(capacity.total))
+    capacity.total > 0 -> stringResource(R.string.storage_used, formatSize(capacity.used), formatSize(capacity.total))
     else -> stringResource(R.string.connected_usage_only, formatSize(capacity.used))
 }
 

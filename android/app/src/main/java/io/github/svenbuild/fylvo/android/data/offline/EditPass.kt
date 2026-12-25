@@ -182,7 +182,7 @@ internal class EditPass(
         for (stray in store.strayTmp(index)) {
             val owner = EditStore.ownerOf(stray)?.let { id -> index.entries.firstOrNull { it.id == id } }
             val hash = EditStore.sha256(stray)
-            if (owner != null && stray.name.startsWith("refused-")) {
+            if (owner != null && stray.name.startsWith(EditStore.REFUSED)) {
                 relinkRefused(owner, stray, hash)
                 continue
             }
@@ -190,7 +190,7 @@ internal class EditPass(
                 stray.delete()
                 continue
             }
-            val time = SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.ROOT).format(Date(now))
+            val time = nameTime(now)
             adopt(stray, owner?.name ?: "$strayLabel $time", owner?.uri)
         }
     }
@@ -389,7 +389,7 @@ internal class EditPass(
      */
     private suspend fun sendConflict(entry: EditEntry, snapshot: EditSnapshot, private: Boolean) {
         var mine = private
-        val time = SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.ROOT).format(Date(clock()))
+        val time = nameTime(clock())
         val baseName = CrUri.fileName(entry.uri).ifEmpty { entry.name }
         var counter = 1
         while (counter <= CONFLICT_MAX_TRIES) {
@@ -616,6 +616,9 @@ internal class EditPass(
     } catch (_: Exception) {
         Preflight.Unclear
     }
+
+    /** A time as it stands in the name of a copy. */
+    private fun nameTime(millis: Long): String = SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.ROOT).format(Date(millis))
 
     private fun statOf(file: File): LocalStat? = file.takeIf { it.isFile }?.let { LocalStat(it.length(), it.lastModified()) }
 }

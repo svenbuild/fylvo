@@ -55,6 +55,12 @@ class ApiException(
         const val CODE_LOCK_CONFLICT = 40073
         /** No file or folder at that URI (CodeParentNotExist, "Path not exist"). */
         const val CODE_PATH_NOT_EXIST = 40016
+        /** The storage of the account is full. */
+        const val CODE_QUOTA = 40051
+        /** Fylvo: the file is not the version the request names. */
+        const val CODE_STALE_VERSION = 40076
+        /** Fylvo: the name differs only in upper and lower case from an existing one. */
+        const val CODE_NAME_CASE_TAKEN = 40905
     }
 
     /** Server trouble or an expired session, as opposed to a verdict on one request. */
@@ -74,8 +80,6 @@ internal fun chunkRetryable(e: Throwable): Boolean =
 private const val CODE_NO_THUMB = 40077
 /** Fylvo 1.6: "not supported in a connected storage": no preview there, not asked again. */
 private const val CODE_CONNECTED_UNSUPPORTED = 40920
-/** Fylvo 1.6: the file is not the version the row names (a preview asked with entity). */
-private const val CODE_STALE_VERSION = 40076
 
 /** Signed thumbnail URLs are refetched after this; servers typically sign for ~1 h. */
 const val THUMB_TTL_MS = 50L * 60 * 1000
@@ -292,7 +296,7 @@ class FileRepository(private val api: ApiClient) {
     } catch (e: ApiException) {
         // The row shows another version than the provider has now: the folder is read again (the
         // screen decides, at most once per folder in a while); no "no preview" is remembered.
-        if (e.code == CODE_STALE_VERSION) staleThumbFolders.tryEmit(CrUri.parent(uri))
+        if (e.code == ApiException.CODE_STALE_VERSION) staleThumbFolders.tryEmit(CrUri.parent(uri))
         if (e.code == CODE_NO_THUMB || e.code == CODE_CONNECTED_UNSUPPORTED) null else throw e
     }
 

@@ -48,6 +48,12 @@ import io.github.svenbuild.fylvo.android.api.TagInfo
 import io.github.svenbuild.fylvo.android.data.prefs.Accents
 import io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs
 
+/** Fylvo: the title of a bottom sheet. */
+@Composable
+internal fun SheetTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+}
+
 /** Fylvo: the folder colour of [folders]: one of the preset colours or none ([onPick] with null). */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -55,11 +61,7 @@ fun FolderColorSheet(folders: List<FileObject>, onPick: (String?) -> Unit, onDis
     val current = folders.map { MobilePrefs.folderColor(it)?.lowercase() }.distinct().singleOrNull()
     val choices = (MobilePrefs.COLORS + listOfNotNull(current)).distinct()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Text(
-            stringResource(R.string.folder_color),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-        )
+        SheetTitle(stringResource(R.string.folder_color))
         FlowRow(
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -122,11 +124,7 @@ fun TagsSheet(
     var newName by remember { mutableStateOf("") }
     var newColor by remember { mutableStateOf(MobilePrefs.COLORS.first()) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Text(
-            stringResource(R.string.tags),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-        )
+        SheetTitle(stringResource(R.string.tags))
         if (all.isEmpty()) {
             Text(
                 stringResource(R.string.tags_none_yet),

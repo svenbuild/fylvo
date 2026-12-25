@@ -330,10 +330,10 @@ class TextEditorViewModel(
             } catch (ex: ApiException) {
                 if (edit !== e || signInAgain(e, ex)) return@launch
                 val conflict = when {
-                    ex.code == TextRepository.CODE_STALE -> Conflict.CHANGED
+                    ex.code == ApiException.CODE_STALE_VERSION -> Conflict.CHANGED
                     ex.code == TextRepository.CODE_GONE -> Conflict.GONE
                     current is EditorTarget.New && e.file == null &&
-                        (ex.code == ApiException.CODE_OBJECT_EXISTS || ex.code == TextRepository.CODE_NAME_CASE_TAKEN) -> Conflict.NAME_TAKEN
+                        (ex.code == ApiException.CODE_OBJECT_EXISTS || ex.code == ApiException.CODE_NAME_CASE_TAKEN) -> Conflict.NAME_TAKEN
                     else -> null
                 }
                 if (conflict != null) _state.update { it.copy(conflict = conflict) }

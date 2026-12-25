@@ -3,7 +3,7 @@ package io.github.svenbuild.fylvo.android.ui.files
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.FileProvider
+import io.github.svenbuild.fylvo.android.data.offline.OfflineEdits
 import java.io.File
 
 /** Fylvo: the phone has a connection (not whether the server answers). */
@@ -12,7 +12,7 @@ internal fun online(context: Context): Boolean =
 
 /** False when no app on the phone opens this kind of file (the file stays in the cache). */
 internal fun openWithSystem(context: Context, local: File): Boolean =
-    openWithSystem(context, FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", local))
+    openWithSystem(context, OfflineEdits.uriOf(context, local))
 
 /** Fylvo: the same for a saved download. */
 internal fun openWithSystem(context: Context, uri: android.net.Uri): Boolean {
@@ -34,7 +34,7 @@ internal const val SEND_ASK_BYTES = 100L * 1024 * 1024
 
 /** Fylvo: the [files] themselves to an app the person picks; false when there is none. */
 internal fun sendToApp(context: Context, files: List<File>): Boolean = runCatching {
-    val uris = files.map { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }
+    val uris = files.map { OfflineEdits.uriOf(context, it) }
     val types = uris.map { context.contentResolver.getType(it) ?: "*/*" }.distinct()
     val intent = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
         type = types.singleOrNull() ?: types.map { it.substringBefore('/') }.distinct().singleOrNull()?.let { "$it/*" } ?: "*/*"
@@ -66,5 +66,3 @@ internal data class FolderUploadAsk(
 internal const val ACCOUNT_CONNECTED = "connected"
 /** Fylvo 1.6: "Shared by me", from the Shared tab or from Account. */
 internal const val PAGE_SHARES = "shares"
-/** Fylvo: [FilesUiState.origin] of a place opened from a page ("page:<page>"). */
-internal const val PAGE_ORIGIN = "page:"

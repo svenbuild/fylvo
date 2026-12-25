@@ -75,7 +75,7 @@ class TextRepository(
                 if (e is ApiException && e.code in GONE) throw ApiException(CODE_GONE, "File gone") else throw e
             }
             if (now.id != fileId) throw ApiException(CODE_GONE, "File replaced")
-            if (now.primaryEntity.isNotEmpty()) throw ApiException(CODE_STALE, "File changed")
+            if (now.primaryEntity.isNotEmpty()) throw ApiException(ApiException.CODE_STALE_VERSION, "File changed")
         }
         val svc = if (Connected.isConnected(uri)) api.editService() else api.service()
         val body = encode(text, bom).toRequestBody(OCTET)
@@ -135,7 +135,7 @@ class TextRepository(
             try {
                 return createNew(parentUri, candidate, text, bom, tag)
             } catch (e: ApiException) {
-                if (e.code != ApiException.CODE_OBJECT_EXISTS && e.code != CODE_NAME_CASE_TAKEN) throw e
+                if (e.code != ApiException.CODE_OBJECT_EXISTS && e.code != ApiException.CODE_NAME_CASE_TAKEN) throw e
                 last = e
             }
         }
@@ -156,9 +156,7 @@ class TextRepository(
     companion object {
         /** The largest file the app edits (a bigger text makes the editor slow on a phone). */
         const val MAX_BYTES = 256L * 1024
-        const val CODE_STALE = 40076
         const val CODE_GONE = 40904
-        const val CODE_NAME_CASE_TAKEN = 40905
         private val GONE = setOf(404, 40016, 40044)
         private val OCTET = "application/octet-stream".toMediaType()
         private val BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())

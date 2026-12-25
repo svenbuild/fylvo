@@ -68,7 +68,7 @@ class EditStore(private val base: File, val accountKey: String) {
     fun doneFileOf(entry: EditEntry): File = File(doneDir, "${entry.id}/${entry.name}")
 
     /** The copy of the working copy that an upload sends (never the live file). */
-    fun snapshotOf(entry: EditEntry): File = File(tmpDir, "snap-${entry.id}")
+    fun snapshotOf(entry: EditEntry): File = File(tmpDir, "$SNAPSHOT${entry.id}")
 
     /** Where a new working copy is written before it is renamed into place. */
     fun creatingOf(entry: EditEntry): File = File(tmpDir, CREATING + entry.id)
@@ -97,7 +97,7 @@ class EditStore(private val base: File, val accountKey: String) {
     }
 
     /** Where a snapshot the server refused is kept (see EditEntry.refusedSnapshots), one file per content. */
-    fun refusedOf(entry: EditEntry, marker: EditMarker): File = File(tmpDir, "refused-${entry.id}-${marker.snapshot.sha256.take(16)}")
+    fun refusedOf(entry: EditEntry, marker: EditMarker): File = File(tmpDir, "$REFUSED${entry.id}-${marker.snapshot.sha256.take(16)}")
 
     /** True while this key's edit index exists (for the old key: an account move is not finished). */
     fun hasIndex(): Boolean = indexFile.exists()
@@ -151,10 +151,12 @@ class EditStore(private val base: File, val accountKey: String) {
     companion object {
         const val ROOT = "offline-edit"
         private const val CREATING = "creating-"
+        private const val SNAPSHOT = "snap-"
+        const val REFUSED = "refused-"
 
         /** The entry id (a UUID) a file in tmp/ belongs to ("snap-<id>", "refused-<id>-<hash>"), or null. */
         fun ownerOf(tmpFile: File): String? {
-            val rest = listOf("snap-", "refused-").firstOrNull { tmpFile.name.startsWith(it) }?.let { tmpFile.name.removePrefix(it) } ?: return null
+            val rest = listOf(SNAPSHOT, REFUSED).firstOrNull { tmpFile.name.startsWith(it) }?.let { tmpFile.name.removePrefix(it) } ?: return null
             return rest.take(36).takeIf { it.length == 36 }
         }
 

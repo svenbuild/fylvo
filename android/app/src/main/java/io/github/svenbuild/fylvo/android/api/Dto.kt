@@ -393,7 +393,7 @@ data class ActivityEntry(
     val id: Int = 0,
     val type: Int = 0,
     @SerialName("created_at") val createdAt: String = "",
-    val actor: ActivityUser? = null,
+    val actor: UserRef? = null,
     val guest: Boolean = false,
     val system: Boolean = false,
     /** "webdav", "office", "link", "system" or empty. */
@@ -402,9 +402,6 @@ data class ActivityEntry(
     @SerialName("user_agent") val userAgent: String = "",
     val content: ActivityContent? = null,
 )
-
-@Serializable
-data class ActivityUser(val id: String = "", val nickname: String = "")
 
 @Serializable
 data class ActivityContent(

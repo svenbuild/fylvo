@@ -504,7 +504,7 @@ class OfflineEdits(
     private fun statOf(file: File): LocalStat? = file.takeIf { it.isFile }?.let { LocalStat(it.length(), it.lastModified()) }
 
     companion object {
-        /** The address other apps get for a working copy (see FylvoFileProvider). */
+        /** The address other apps get for a file of this app (see FylvoFileProvider). */
         fun uriOf(context: Context, file: File): Uri =
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }

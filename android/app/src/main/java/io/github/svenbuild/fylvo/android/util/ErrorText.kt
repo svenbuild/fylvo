@@ -15,8 +15,6 @@ object ErrorText {
     const val CODE_LOCK_CONFLICT = 40073
     const val CODE_CONFLICT_UPLOAD_ONGOING = 40054
     const val CODE_BATCH_NOT_COMPLETED = 40081
-    /** CodeNameCaseTaken: the name differs only in upper and lower case from an existing one. */
-    const val CODE_NAME_CASE_TAKEN = 40905
     /** The file list of an archive is encrypted / the password for it is wrong. */
     const val CODE_ARCHIVE_ENCRYPTED = 40906
     const val CODE_ARCHIVE_WRONG_PASSWORD = 40907
@@ -54,11 +52,11 @@ object ErrorText {
             in TOO_MANY_ATTEMPTS -> R.string.error_too_many_attempts
             ApiException.CODE_LOGIN_REQUIRED -> R.string.error_login_required
             ApiException.CODE_OBJECT_EXISTS -> R.string.error_exists
-            CODE_NAME_CASE_TAKEN -> R.string.error_name_case_taken
+            ApiException.CODE_NAME_CASE_TAKEN -> R.string.error_name_case_taken
             CODE_ARCHIVE_ENCRYPTED -> R.string.archive_encrypted
-            CODE_ARCHIVE_WRONG_PASSWORD -> R.string.archive_password_wrong
+            CODE_ARCHIVE_WRONG_PASSWORD -> R.string.link_password_wrong
             CODE_OTHER_FILE -> R.string.error_other_file
-            40051 -> R.string.error_quota
+            ApiException.CODE_QUOTA -> R.string.error_quota
             40052 -> R.string.error_bad_name
             40049 -> R.string.error_file_too_large
             40050 -> R.string.error_file_type

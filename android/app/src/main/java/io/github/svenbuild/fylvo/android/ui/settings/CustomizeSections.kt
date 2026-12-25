@@ -37,11 +37,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.svenbuild.fylvo.android.R
 import io.github.svenbuild.fylvo.android.api.FylvoPrefs
+import io.github.svenbuild.fylvo.android.data.SortBy
 import io.github.svenbuild.fylvo.android.data.prefs.AccountPrefsRepository
 import io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs
 import io.github.svenbuild.fylvo.android.data.prefs.MobileView
 import io.github.svenbuild.fylvo.android.data.prefs.Place
 import io.github.svenbuild.fylvo.android.data.prefs.SwipeAction
+import io.github.svenbuild.fylvo.android.ui.files.label
 import io.github.svenbuild.fylvo.android.ui.files.placeLabel
 import io.github.svenbuild.fylvo.android.util.CrUri
 import kotlinx.coroutines.launch
@@ -200,26 +202,17 @@ fun SwipeSection(prefs: FylvoPrefs, repo: AccountPrefsRepository, showMessage: (
             text = {
                 Column {
                     SwipeAction.entries.forEach { action ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    choosing = null
-                                    // Only this direction, set on what the server has now (another change stays).
-                                    scope.launch {
-                                        showMessage(
-                                            repo.updateMobile { fresh ->
-                                                val now = MobilePrefs.swipe(fresh)
-                                                MobilePrefs.withSwipe(fresh, if (right) now.copy(right = action) else now.copy(left = action))
-                                            },
-                                        )
-                                    }
-                                }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = action == current, onClick = null)
-                            Text(stringResource(action.label), modifier = Modifier.padding(start = 12.dp))
+                        RadioRow(stringResource(action.label), selected = action == current) {
+                            choosing = null
+                            // Only this direction, set on what the server has now (another change stays).
+                            scope.launch {
+                                showMessage(
+                                    repo.updateMobile { fresh ->
+                                        val now = MobilePrefs.swipe(fresh)
+                                        MobilePrefs.withSwipe(fresh, if (right) now.copy(right = action) else now.copy(left = action))
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -304,9 +297,6 @@ fun ViewSection(prefs: FylvoPrefs, disableViewSync: Boolean, repo: AccountPrefsR
         selected = layout,
         onSelect = { v -> scope.launch { showMessage(repo.writeView(CrUri.MY_PREFIX) { MobileView.withLayout(it, v) }) } },
     )
-    val sorts = listOf(
-        "name" to R.string.sort_name, "size" to R.string.size, "updated_at" to R.string.sort_modified, "created_at" to R.string.sort_created,
-    )
     var choosing by remember { mutableStateOf(false) }
     val ascending = prefs.view.sortDirection != "desc"
     ListItem(
@@ -314,7 +304,7 @@ fun ViewSection(prefs: FylvoPrefs, disableViewSync: Boolean, repo: AccountPrefsR
         headlineContent = { Text(stringResource(R.string.sort_by)) },
         supportingContent = {
             Text(
-                stringResource(sorts.firstOrNull { it.first == prefs.view.sortBy }?.second ?: R.string.sort_created) + " · " +
+                stringResource((SortBy.entries.firstOrNull { it.apiName == prefs.view.sortBy } ?: SortBy.CREATED).label) + " · " +
                     stringResource(if (ascending) R.string.ascending else R.string.descending),
             )
         },
@@ -326,23 +316,14 @@ fun ViewSection(prefs: FylvoPrefs, disableViewSync: Boolean, repo: AccountPrefsR
             title = { Text(stringResource(R.string.sort_by)) },
             text = {
                 Column {
-                    sorts.forEach { (key, label) ->
+                    SortBy.entries.forEach { by ->
                         listOf(true, false).forEach { asc ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        choosing = false
-                                        scope.launch { showMessage(repo.writeView(CrUri.MY_PREFIX) { MobileView.withSort(it, key, asc) }) }
-                                    }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            RadioRow(
+                                stringResource(by.label) + " · " + stringResource(if (asc) R.string.ascending else R.string.descending),
+                                selected = prefs.view.sortBy == by.apiName && ascending == asc,
                             ) {
-                                RadioButton(selected = prefs.view.sortBy == key && ascending == asc, onClick = null)
-                                Text(
-                                    stringResource(label) + " · " + stringResource(if (asc) R.string.ascending else R.string.descending),
-                                    modifier = Modifier.padding(start = 12.dp),
-                                )
+                                choosing = false
+                                scope.launch { showMessage(repo.writeView(CrUri.MY_PREFIX) { MobileView.withSort(it, by.apiName, asc) }) }
                             }
                         }
                     }
@@ -350,6 +331,14 @@ fun ViewSection(prefs: FylvoPrefs, disableViewSync: Boolean, repo: AccountPrefsR
             },
             confirmButton = { TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+}
+
+@Composable
+private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = selected, onClick = null)
+        Text(label, modifier = Modifier.padding(start = 12.dp))
     }
 }
 

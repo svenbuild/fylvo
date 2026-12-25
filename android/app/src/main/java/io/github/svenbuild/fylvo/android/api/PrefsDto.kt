@@ -139,7 +139,7 @@ data class FolderViewResponse(
 data class ShareInfo(
     val id: String = "",
     @SerialName("member_only") val memberOnly: Boolean = false,
-    val owner: ShareOwner? = null,
+    val owner: UserRef? = null,
     /** Fylvo: name of the shared file or folder. */
     val name: String = "",
     /** 0 file, 1 folder. */
@@ -174,7 +174,7 @@ data class ShareInfo(
 }
 
 @Serializable
-data class ShareOwner(val id: String = "", val nickname: String = "")
+data class UserRef(val id: String = "", val nickname: String = "")
 
 @Serializable
 data class ShareMemberDto(
