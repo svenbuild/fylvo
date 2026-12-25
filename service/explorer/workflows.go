@@ -2,6 +2,7 @@ package explorer
 
 import (
 	"encoding/gob"
+	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"time"
 
@@ -390,12 +391,18 @@ func (service *ListTaskService) ListTasks(c *gin.Context) (*TaskListResponse, er
 	return BuildTaskListResponse(tasks, res, hasher), nil
 }
 
+// ownsTask reports whether the task is one of u. Fylvo: a task of the server itself has no owner.
+func ownsTask(t queue.Task, u *ent.User) bool {
+	owner := t.Owner()
+	return owner != nil && owner.ID == u.ID
+}
+
 func TaskPhaseProgress(c *gin.Context, taskID int) (queue.Progresses, error) {
 	dep := dependency.FromContext(c)
 	u := inventory.UserFromContext(c)
 	r := dep.TaskRegistry()
 	t, found := r.Get(taskID)
-	if !found || (t.Owner().ID != u.ID && !u.Edges.Group.Permissions.Enabled(int(types.GroupPermissionIsAdmin))) {
+	if !found || (!ownsTask(t, u) && !u.Edges.Group.Permissions.Enabled(int(types.GroupPermissionIsAdmin))) {
 		return queue.Progresses{}, nil
 	}
 
@@ -407,7 +414,7 @@ func CancelDownloadTask(c *gin.Context, taskID int) error {
 	u := inventory.UserFromContext(c)
 	r := dep.TaskRegistry()
 	t, found := r.Get(taskID)
-	if !found || t.Owner().ID != u.ID {
+	if !found || !ownsTask(t, u) {
 		return serializer.NewError(serializer.CodeNotFound, "Task not found", nil)
 	}
 
@@ -433,7 +440,7 @@ func (service *SetDownloadFilesService) SetDownloadFiles(c *gin.Context, taskID 
 	r := dep.TaskRegistry()
 
 	t, found := r.Get(taskID)
-	if !found || t.Owner().ID != u.ID {
+	if !found || !ownsTask(t, u) {
 		return serializer.NewError(serializer.CodeNotFound, "Task not found", nil)
 	}
 
