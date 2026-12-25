@@ -31,7 +31,8 @@ type (
 )
 
 const (
-	bufSize       = 16
+	// Batches come at least the debounce delay apart: with 1 second a client may read nothing for 80.
+	bufSize       = 80
 	cleanupPeriod = 1 * time.Hour
 )
 

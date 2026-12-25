@@ -572,7 +572,7 @@ var DefaultSettings = map[string]string{
 	"show_encryption_status":                     "1",
 	"fs_event_push_enabled":                      "1",
 	"fs_event_push_max_age":                      "1209600",
-	"fs_event_push_debounce":                     "5",
+	"fs_event_push_debounce":                     defaultEventDelay,
 	"fts_enabled":                                "0",
 	"fts_index_type":                             "meilisearch",
 	"fts_extractor_type":                         "tika",

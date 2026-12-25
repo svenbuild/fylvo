@@ -42,6 +42,7 @@ type Stream struct {
 
 const (
 	userCacheTTL = 1 * time.Hour
+	maxDelays    = 3
 )
 
 type subscriber struct {
@@ -63,6 +64,7 @@ type subscriber struct {
 	// Debounce buffer for pending events
 	buffer        []*Event
 	timer         *time.Timer
+	waitingSince  time.Time
 	offlineMaxAge time.Duration
 	debounceDelay time.Duration
 
@@ -134,7 +136,7 @@ func (s *subscriber) ownerLocked() (*ent.User, error) {
 }
 
 // Publish adds an event to the buffer and starts/resets the debounce timer.
-// Events will be flushed to the channel after the debounce delay.
+// Events will be flushed to the channel after the debounce delay, see waitLocked.
 // If the subscriber is offline, events are kept in the buffer only.
 func (s *subscriber) Publish(evt Event) {
 	s.mu.Lock()
@@ -152,12 +154,20 @@ func (s *subscriber) Publish(evt Event) {
 func (s *subscriber) publishLocked(evt Event) {
 	// Add event to buffer
 	s.buffer = append(s.buffer, &evt)
+	s.waitLocked()
+}
 
-	// Reset or start the debounce timer
+// waitLocked resets or starts the debounce timer. Fylvo: events that keep coming hold the first
+// one back for maxDelays delays at most.
+// Caller must hold s.mu.
+func (s *subscriber) waitLocked() {
+	if s.waitingSince.IsZero() {
+		s.waitingSince = time.Now()
+	}
 	if s.timer != nil {
 		s.timer.Stop()
 	}
-	s.timer = time.AfterFunc(s.debounceDelay, s.flush)
+	s.timer = time.AfterFunc(min(s.debounceDelay, maxDelays*s.debounceDelay-time.Since(s.waitingSince)), s.flush)
 }
 
 // flush sends all buffered events to the channel.
@@ -172,6 +182,12 @@ func (s *subscriber) flush() {
 // flushLocked sends all buffered events to the channel.
 // Caller must hold s.mu.
 func (s *subscriber) flushLocked(ctx context.Context) {
+	// The timer that brought us here can have been replaced while it waited for the lock.
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	s.waitingSince = time.Time{}
 	if len(s.buffer) == 0 || s.closed {
 		return
 	}
@@ -206,7 +222,6 @@ func (s *subscriber) flushLocked(ctx context.Context) {
 
 	// Clear the buffer
 	s.buffer = nil
-	s.timer = nil
 }
 
 // Stop cancels any pending debounce timer and flushes remaining events.
@@ -214,11 +229,6 @@ func (s *subscriber) flushLocked(ctx context.Context) {
 func (s *subscriber) Stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	if s.timer != nil {
-		s.timer.Stop()
-		s.timer = nil
-	}
 
 	// Flush any remaining events before stopping
 	s.flushLocked(context.Background())
@@ -266,7 +276,8 @@ func (s *subscriber) setOnline(ctx context.Context) (*Stream, bool) {
 		s.lost = true
 	}
 
-	// Append events to buffer
+	// They are older than those in the buffer
+	var stored []*Event
 	for _, event := range events {
 		var eventParsed Event
 		err := json.Unmarshal([]byte(event.Event), &eventParsed)
@@ -275,15 +286,14 @@ func (s *subscriber) setOnline(ctx context.Context) (*Stream, bool) {
 			s.lost = true
 			continue
 		}
-		s.buffer = append(s.buffer, &eventParsed)
+		stored = append(stored, &eventParsed)
 	}
+
+	s.buffer = append(stored, s.buffer...)
 
 	// Flush buffered events if any
 	if len(s.buffer) > 0 {
-		if s.timer != nil {
-			s.timer.Stop()
-		}
-		s.timer = time.AfterFunc(s.debounceDelay, s.flush)
+		s.waitLocked()
 	}
 
 	complete := !s.lost
@@ -319,12 +329,6 @@ func (s *subscriber) setOffline(stream *Stream) {
 	s.endLocked(stream)
 	if s.online {
 		return
-	}
-
-	// Stop the timer, events will be kept in buffer
-	if s.timer != nil {
-		s.timer.Stop()
-		s.timer = nil
 	}
 
 	// flush the buffer

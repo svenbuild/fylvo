@@ -66,7 +66,8 @@ func (c *fsEventClient) DeleteAll(ctx context.Context) error {
 }
 
 func (c *fsEventClient) TakeBySubscriber(ctx context.Context, subscriberId uuid.UUID, userId int) ([]*ent.FsEvent, error) {
-	res, err := c.client.FsEvent.Query().Where(fsevent.Subscriber(subscriberId), fsevent.UserFsevent(userId)).All(ctx)
+	res, err := c.client.FsEvent.Query().Where(fsevent.Subscriber(subscriberId), fsevent.UserFsevent(userId)).
+		Order(ent.Asc(fsevent.FieldID)).All(ctx)
 	if err != nil {
 		return nil, err
 	}

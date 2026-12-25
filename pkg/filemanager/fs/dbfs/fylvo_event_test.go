@@ -7,8 +7,11 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
+	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/eventhub"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
+	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -64,4 +67,62 @@ func TestNewFilesAreReportedWithoutHoldingTheDatabase(t *testing.T) {
 		{Type: eventhub.EventTypeCreate, FileID: id("cloudreve://my/New"), From: "/New"},
 		{Type: eventhub.EventTypeCreate, FileID: id("cloudreve://my/New/file.txt"), From: "/New/file.txt"},
 	}, created)
+}
+
+// Fylvo: a restored file is reported with its own name, not with the one it has in the trash.
+func TestARestoredFileIsReportedWithItsName(t *testing.T) {
+	e := newSharedFolderEnv(t)
+	owner := e.as(e.owner)
+	e.upload(owner, "cloudreve://my/file.txt", 2)
+	id := e.fileID(owner, "cloudreve://my/file.txt")
+	require.NoError(t, owner.SoftDelete(e.ctx, e.uri("cloudreve://my/file.txt")))
+
+	ctx := context.WithValue(e.ctx, inventory.UserCtx{}, e.owner)
+	stream, _, err := e.events.Subscribe(ctx, e.fileID(owner, "cloudreve://my"), "6a1c2b1e-7f63-4b92-9d3e-0f5d4c3b2a10")
+	require.NoError(t, err)
+	require.NoError(t, e.as(e.owner).Restore(e.ctx, newTrashUri(e.client.File.GetX(e.ctx, id).Name)))
+
+	select {
+	case events := <-stream.Events:
+		require.Equal(t, []*eventhub.Event{{Type: eventhub.EventTypeCreate, FileID: hashid.EncodeFileID(e.hasher, id), From: "/file.txt"}}, events)
+	case <-time.After(30 * time.Second):
+		t.Fatal("no event came")
+	}
+}
+
+// Fylvo: the clients read the folder for every event, so an upload is one event, when it is finished.
+func TestAnUploadIsReportedOnceItIsFinished(t *testing.T) {
+	e := newSharedFolderEnv(t)
+	owner := e.as(e.owner)
+	ctx := context.WithValue(e.ctx, inventory.UserCtx{}, e.owner)
+	uri := e.uri("cloudreve://my/file.txt")
+	reported := func(upload func()) []*eventhub.Event {
+		stream, _, err := e.events.Subscribe(ctx, e.fileID(owner, "cloudreve://my"), "6a1c2b1e-7f63-4b92-9d3e-0f5d4c3b2a10")
+		require.NoError(t, err)
+		sub := e.events.GetSubscribers(ctx, e.fileID(owner, "cloudreve://my"))[0]
+		upload()
+		events := sub.Buffer()
+		e.events.Remove(ctx, e.fileID(owner, "cloudreve://my"), "6a1c2b1e-7f63-4b92-9d3e-0f5d4c3b2a10", stream)
+		return events
+	}
+	prepare := func(kind types.EntityType) *fs.UploadSession {
+		session, err := owner.PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{Uri: uri, Size: 2, UploadSessionID: uuid.Must(uuid.NewV4()).String(),
+			ExpireAt: time.Now().Add(time.Hour), EntityType: &kind}})
+		require.NoError(t, err)
+		return session
+	}
+	var session *fs.UploadSession
+	require.Empty(t, reported(func() { session = prepare(types.EntityTypeVersion) }))
+	finish := func() {
+		_, err := owner.CompleteUpload(e.ctx, session)
+		require.NoError(t, err)
+	}
+	created := reported(finish)
+	require.Len(t, created, 1)
+	require.Equal(t, eventhub.Event{Type: eventhub.EventTypeCreate, FileID: hashid.EncodeFileID(e.hasher, session.FileID), From: "/file.txt"}, *created[0])
+
+	session = prepare(types.EntityTypeThumbnail)
+	require.Empty(t, reported(finish))
+	session = prepare(types.EntityTypeVersion)
+	require.Equal(t, eventhub.EventTypeModify, string(reported(finish)[0].Type))
 }

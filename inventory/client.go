@@ -65,6 +65,9 @@ func InitializeDBClient(l logging.Logger,
 	if err := raiseSessionTTL(l, client, kv, ctx); err != nil {
 		return nil, err
 	}
+	if err := lowerEventDelay(l, client, kv, ctx); err != nil {
+		return nil, err
+	}
 	if err := ensureLocalSearch(l, client, ctx); err != nil {
 		return nil, err
 	}

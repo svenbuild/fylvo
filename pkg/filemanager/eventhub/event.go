@@ -28,8 +28,17 @@ var (
 // eventState tracks the accumulated state for each file
 type eventState struct {
 	baseType    EventType // The base event type (Create, Delete, or first event type)
-	originalSrc string    // Original source path (for Create or first Rename)
+	originalSrc string    // The path the clients know, for Create the current one
 	currentDst  string    // Current destination path
+}
+
+// moveTo sets where a file is now that the clients have at originalSrc.
+func (s *eventState) moveTo(dst string) {
+	if dst == s.originalSrc {
+		s.baseType, s.currentDst = EventTypeModify, ""
+	} else {
+		s.baseType, s.currentDst = EventTypeRename, dst
+	}
 }
 
 /*
@@ -38,11 +47,13 @@ Create + Modify → fold into a single Create with final metadata/content.
 Create + Rename(a→b) → Create at b.
 Create + Delete → drop both (ephemeral object never needs to reach clients).
 Modify + Delete → Delete (intermediate Modify is irrelevant to final state).
+Modify + Rename(a→b) → Rename(a→b).
 Rename(a→b) + Rename(b→c) → Rename(a→c).
 Rename(a→b) + Modify → emit Rename(a→b) then a single Modify at b (or fold Modify into Create if the chain starts with Create).
-Rename(a→b) + Delete → emit only Delete(object_id);
-Rename(a→b) + Rename(b→a) with no intervening Modify → drop both (rename there-and-back is a no-op).
-Delete + Create might be a valid case, e.g. user restore same file from trash bin.
+Rename(a→b) + Delete → Delete at a, the clients do not know b.
+Rename(a→b) + Rename(b→a) → Modify, there can have been one before or in between.
+Delete + Create at the same path → Modify, e.g. restored from the trash bin. The clients still have the file.
+Delete at a + Create at b → Rename(a→b).
 */
 // DebounceEvents takes time-ordered events and returns debounced/merged events.
 func DebounceEvents(in []*Event) []*Event {
@@ -69,24 +80,13 @@ func DebounceEvents(in []*Event) []*Event {
 
 		switch e.Type {
 		case EventTypeCreate:
-			// Delete + Create → keep as Create (e.g. restore from trash)
 			if state.baseType == EventTypeDelete {
-				state.baseType = EventTypeCreate
-				state.originalSrc = e.From
-				state.currentDst = ""
+				state.moveTo(e.From)
 			}
 
 		case EventTypeModify:
-			switch state.baseType {
-			case EventTypeCreate:
-				// Create + Modify → fold into Create (no change needed, Create already implies content)
-			case EventTypeModify:
-				// Modify + Modify → keep only last Modify (state already correct)
-			case EventTypeRename:
-				// Rename + Modify → fold into first Rename
-			case EventTypeDelete:
-				// Delete + Modify → should not happen, but ignore Modify
-			}
+			// Create, Modify and Rename already make the clients take the file as it is now; after a Delete
+			// there is nothing to modify.
 
 		case EventTypeRename:
 			switch state.baseType {
@@ -96,26 +96,10 @@ func DebounceEvents(in []*Event) []*Event {
 				state.currentDst = ""
 			case EventTypeModify:
 				// Modify + Rename → emit Rename only
-				state.baseType = EventTypeRename
-				state.currentDst = e.To
-				state.originalSrc = e.From
-
+				state.moveTo(e.To)
 			case EventTypeRename:
 				// Rename(a→b) + Rename(b→c) → Rename(a→c)
-				// Check for no-op: Rename(a→b) + Rename(b→a) → drop both
-				if state.originalSrc == e.To {
-					// Rename there-and-back, drop both
-					delete(states, e.FileID)
-					// Remove from order
-					for i, id := range order {
-						if id == e.FileID {
-							order = append(order[:i], order[i+1:]...)
-							break
-						}
-					}
-				} else {
-					state.currentDst = e.To
-				}
+				state.moveTo(e.To)
 			case EventTypeDelete:
 				// Delete + Rename → should not happen, ignore
 			}
@@ -132,15 +116,9 @@ func DebounceEvents(in []*Event) []*Event {
 						break
 					}
 				}
-			case EventTypeModify:
-				// Modify + Delete → Delete
+			case EventTypeModify, EventTypeRename:
+				// Modify + Delete, Rename + Delete → Delete at the path the clients know
 				state.baseType = EventTypeDelete
-				state.originalSrc = e.From
-				state.currentDst = ""
-			case EventTypeRename:
-				// Rename + Delete → Delete only
-				state.baseType = EventTypeDelete
-				state.originalSrc = e.From
 				state.currentDst = ""
 			case EventTypeDelete:
 				// Delete + Delete → keep Delete (should not happen normally)
@@ -170,10 +148,6 @@ func DebounceEvents(in []*Event) []*Event {
 				From:   state.originalSrc,
 			})
 		case EventTypeRename:
-			// If hasModify and base was originally Modify (converted to Rename),
-			// we need to emit Modify first at original location
-			// But in our current logic, Modify+Rename sets hasModify=true
-			// We emit Rename, then Modify if needed
 			result = append(result, &Event{
 				Type:   EventTypeRename,
 				FileID: fileID,

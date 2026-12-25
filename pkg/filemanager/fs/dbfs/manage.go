@@ -882,7 +882,7 @@ func (f *DBFS) MoveOrCopy(ctx context.Context, path []*fs.URI, dst *fs.URI, isCo
 				e.Content.ToFolder = folderName(destination)
 				activity.Record(ctx, e)
 			} else {
-				f.emitFileMoved(ctx, target, destination, plan.name(target))
+				f.emitFileMoved(ctx, target, destination, nameAfterMove(target, plan.names))
 				if e, ok := before[i].moved(destination); ok {
 					if name, renamed := plan.names[target.ID()]; renamed {
 						e.Content.OldName, e.Content.Name = e.Content.Name, name
@@ -1212,6 +1212,14 @@ func (f *DBFS) copyFiles(ctx context.Context, targets map[Navigator][]*File, des
 	return newTargetsMap, storageDiff, indexDiff, nil
 }
 
+// nameAfterMove returns the name target gets by a move. What comes out of the trash has its old name again.
+func nameAfterMove(target *File, names map[int]string) string {
+	if name, ok := names[target.ID()]; ok {
+		return name
+	}
+	return target.DisplayName()
+}
+
 func (f *DBFS) moveFiles(ctx context.Context, targets []*File, destination *File, fc inventory.FileClient, names map[int]string) (inventory.StorageDiff, *fs.IndexDiff, error) {
 	models := lo.Map(targets, func(value *File, key int) *ent.File {
 		return value.Model
@@ -1233,11 +1241,7 @@ func (f *DBFS) moveFiles(ctx context.Context, targets []*File, destination *File
 		}
 
 		// renaming it to its original name
-		restoredName, ok := names[file.ID()]
-		if !ok {
-			restoredName = file.DisplayName()
-		}
-		if _, err := fc.Rename(ctx, file.Model, restoredName); err != nil {
+		if _, err := fc.Rename(ctx, file.Model, nameAfterMove(file, names)); err != nil {
 			return storageDiff, nil, writeError(err, "Failed to rename file from trash bin to its original name")
 		}
 

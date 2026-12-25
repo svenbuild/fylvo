@@ -615,7 +615,7 @@ func (s *settingProvider) EventHubMaxOfflineDuration(ctx context.Context) time.D
 }
 
 func (s *settingProvider) EventHubDebounceDelay(ctx context.Context) time.Duration {
-	return time.Duration(s.getInt(ctx, "fs_event_push_debounce", 5)) * time.Second
+	return time.Duration(s.getInt(ctx, "fs_event_push_debounce", 1)) * time.Second
 }
 
 func (s *settingProvider) EventHubEnabled(ctx context.Context) bool {

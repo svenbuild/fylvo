@@ -457,7 +457,12 @@ func (f *DBFS) CompleteUpload(ctx context.Context, session *fs.UploadSession) (f
 		}
 	}
 
-	f.emitFileModified(ctx, filePrivate)
+	// A thumbnail does not change the file.
+	if newByThisUpload {
+		f.emitFileCreated(ctx, filePrivate)
+	} else if entityType != types.EntityTypeThumbnail {
+		f.emitFileModified(ctx, filePrivate)
+	}
 	if entityType == types.EntityTypeVersion {
 		uploaded := activity.FileUpdate
 		if newByThisUpload {
