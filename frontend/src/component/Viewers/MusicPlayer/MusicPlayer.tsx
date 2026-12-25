@@ -157,7 +157,7 @@ const MusicPlayer = () => {
   const togglePause = useCallback(() => {
     if (audio.current) {
       if (audio.current.paused) {
-        audio.current.play();
+        audio.current.play().catch((e) => console.error(e));
         setPlaying(true);
       } else {
         audio.current.pause();
