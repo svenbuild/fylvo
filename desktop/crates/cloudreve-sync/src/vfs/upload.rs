@@ -465,6 +465,7 @@ fn committed(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: Option<u
 fn commit(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: Option<u64>) -> bool {
     let version = info.primary_entity.clone().unwrap_or_default();
     let remote = Remote { id: info.id.clone(), version: version.clone() };
+    let key = super::content::clean_key(&info.id, &version);
     let (path, old_key, cell) = {
         let mut tree = drive.tree();
         let path = tree.path(ino).unwrap_or_default();
@@ -504,8 +505,11 @@ fn commit(drive: &Arc<Drive>, ino: u64, info: &FileResponse, writes: Option<u64>
     };
     {
         let _one = drive.persist_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let row = cell.lock().row();
-        if let Err(e) = drive.store.commit_upload(&path, &old_key, &row) {
+        // Held while the row is written, as in `save_cell`. A copy that was evicted since then (or
+        // changed again) gets none: after a restart its chunks would count as loaded.
+        let state = cell.lock();
+        let row = (!state.dropped && state.key == key).then(|| state.row());
+        if let Err(e) = drive.store.commit_upload(&path, &old_key, &key, row.as_ref()) {
             tracing::warn!(target: "vfs", error = %e, "Failed to record an upload");
         }
     }

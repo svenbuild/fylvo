@@ -372,6 +372,13 @@ impl Drive {
         Ok(())
     }
 
+    /// Remove the cached copy `key` if nothing uses it. Returns the bytes freed.
+    pub(crate) fn evict(&self, key: &str) -> Option<u64> {
+        let freed = self.contents.evict(key)?;
+        let _ = self.store.delete_content(key);
+        Some(freed)
+    }
+
     /// Save a cell's chunk map (also when a load stopped half way), serialized with the other
     /// records of the drive.
     pub(crate) fn save_cell(&self, cell: &Cell) {

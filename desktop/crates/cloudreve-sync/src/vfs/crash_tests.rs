@@ -2,7 +2,7 @@
 //! Zeros in place of the content would go to the server with the next change of the file.
 
 use super::super::chunks::CHUNK;
-use super::tests::drive;
+use super::tests::{changed, drive};
 use super::*;
 use crate::tasks::fake_server::FakeServer;
 
@@ -62,4 +62,48 @@ async fn a_file_cut_right_before_the_kill_is_cut() {
         upload(&next, ino).await;
         assert!(server.content("a.txt").unwrap() == text()[..cut], "cut at {cut}: other content on the server");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_uploaded_file_evicted_before_it_is_recorded_is_loaded_again() {
+    let _working = crate::activity::WORKING_TESTS.read().await;
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let first = drive(&server.url, dir.path()).await;
+    first.refresh_now(ROOT).await.unwrap();
+    let ino = changed(&first, "a.txt", None, &text()[..SIZE / 2]);
+    first.persist_change(ino).unwrap();
+    // Another file is being recorded meanwhile (by another thread: a lock is not held over an `await`).
+    let (locked, is_locked) = std::sync::mpsc::channel();
+    let (go_on, ended) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn({
+        let first = first.clone();
+        move || {
+            let _busy = first.persist_lock.lock().unwrap();
+            locked.send(()).unwrap();
+            let _ = ended.recv();
+        }
+    });
+    is_locked.recv().unwrap();
+    let uploading = tokio::spawn({
+        let first = first.clone();
+        async move { upload(&first, ino).await }
+    });
+    let begun = Instant::now();
+    while first.tree().nodes[&ino].change.is_some() {
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        // Not the sleep of tokio: the upload may block the thread that keeps its time.
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let key = first.contents.all().pop().unwrap().key();
+    assert!(first.evict(&key).is_some());
+    drop(go_on);
+    uploading.await.unwrap();
+    assert!(first.store.load_contents().unwrap().is_empty());
+    assert!(first.store.load_changes().unwrap().is_empty());
+    let (fh, _) = first.open(ino, false, false, false).unwrap();
+    first.release(fh);
+
+    let (next, ino) = start(&server, dir.path()).await;
+    assert!(read(&next, ino, 0).await.unwrap() == text().as_bytes()[..1000]);
 }

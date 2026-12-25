@@ -28,6 +28,10 @@ impl Drive {
         };
         let (content, count, map_changed) = {
             let state = cell.lock();
+            if state.key != row.key {
+                // An upload ended since then, `commit` in upload.rs records it.
+                return Ok(());
+            }
             (state.row(), state.map_changes, state.map_changes != state.saved_map)
         };
         if map_changed {

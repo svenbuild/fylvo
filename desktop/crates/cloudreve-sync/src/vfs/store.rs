@@ -285,18 +285,20 @@ impl Store {
     }
 
     /// After an upload: the change (the row of that content, not a newer one at the same path)
-    /// is gone, its content is the cached copy now.
-    pub(crate) fn commit_upload(&self, path: &str, old_key: &str, content: &ContentRow) -> Result<()> {
+    /// is gone, its content is the cached copy `key` now (`None`: it must have no record).
+    pub(crate) fn commit_upload(&self, path: &str, old_key: &str, key: &str, content: Option<&ContentRow>) -> Result<()> {
         self.with(|c| {
             c.transaction(|c| {
                 diesel::sql_query("DELETE FROM changes WHERE path = ? AND key = ?")
                     .bind::<Text, _>(path)
                     .bind::<Text, _>(old_key)
                     .execute(c)?;
-                diesel::sql_query("DELETE FROM content WHERE key = ?")
-                    .bind::<Text, _>(old_key)
-                    .execute(c)?;
-                insert_content(c, content)
+                for key in [old_key, key] {
+                    diesel::sql_query("DELETE FROM content WHERE key = ?")
+                        .bind::<Text, _>(key)
+                        .execute(c)?;
+                }
+                content.map_or(Ok(()), |content| insert_content(c, content))
             })
         })
     }
