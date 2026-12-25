@@ -25,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import io.github.svenbuild.fylvo.android.api.ApiService
+import io.github.svenbuild.fylvo.android.data.offline.GONE_CODES
 import java.util.concurrent.ConcurrentHashMap
 import retrofit2.Response
 import java.io.File
@@ -129,7 +130,7 @@ class FileRepository(private val api: ApiClient) {
     suspend fun fileById(id: String): FileObject? = try {
         api.service().fileInfoById(id).unwrap()
     } catch (e: ApiException) {
-        if (e.code == ApiException.CODE_PATH_NOT_EXIST || e.code == 404 || e.code == 40044) null else throw e
+        if (e.code in GONE_CODES) null else throw e
     }
 
     /** Fylvo: one file or folder as the server describes it now. */
@@ -658,15 +659,18 @@ class FileRepository(private val api: ApiClient) {
             resp.body()?.close()
             resp.code()
         } else {
-            resp.body()?.use { body ->
-                runCatching {
-                    ((api.json.parseToJsonElement(body.string()) as? kotlinx.serialization.json.JsonObject)
-                        ?.get("code") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()
-                }.getOrNull()
-            }
+            envelopeCode(resp.body())
         }
     } catch (_: java.io.IOException) {
         null
+    }
+
+    /** Fylvo: the `code` of the server's answer, or null when the body is no such answer. */
+    private fun envelopeCode(body: okhttp3.ResponseBody?): Int? = body?.use {
+        runCatching {
+            ((api.json.parseToJsonElement(it.string()) as? kotlinx.serialization.json.JsonObject)
+                ?.get("code") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()
+        }.getOrNull()
     }
 
     /**
@@ -681,12 +685,7 @@ class FileRepository(private val api: ApiClient) {
         )
         // A clear answer of the server (done, or "no such session / placeholder") leaves nothing
         // to wait for; only server trouble does. Fylvo answers errors as HTTP 200 with a code.
-        val code = resp.body()?.use { body ->
-            runCatching {
-                (api.json.parseToJsonElement(body.string()) as? kotlinx.serialization.json.JsonObject)
-                    ?.get("code")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() }
-            }.getOrNull()
-        } ?: 0
+        val code = envelopeCode(resp.body()) ?: 0
         resp.code() !in 500..599 && code != 401 && code < 50000 && code != ApiException.CODE_LOCK_CONFLICT
     } catch (e: java.io.IOException) {
         false // no network: try again later

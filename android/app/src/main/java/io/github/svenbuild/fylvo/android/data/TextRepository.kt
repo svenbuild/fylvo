@@ -2,6 +2,7 @@ package io.github.svenbuild.fylvo.android.data
 
 import io.github.svenbuild.fylvo.android.api.ApiClient
 import io.github.svenbuild.fylvo.android.api.FileObject
+import io.github.svenbuild.fylvo.android.data.offline.GONE_CODES
 import io.github.svenbuild.fylvo.android.util.Connected
 import io.github.svenbuild.fylvo.android.util.CrUri
 import io.github.svenbuild.fylvo.android.api.SessionTag
@@ -71,10 +72,7 @@ class TextRepository(
         ensure(tag)
         // A file without a version: its address must still hold the same file (see the plan).
         if (previous.isEmpty()) {
-            val now = runCatching { files.folderInfo(uri) }.getOrElse { e ->
-                if (e is ApiException && e.code in GONE) throw ApiException(CODE_GONE, "File gone") else throw e
-            }
-            if (now.id != fileId) throw ApiException(CODE_GONE, "File replaced")
+            val now = sameFile(uri, fileId)
             if (now.primaryEntity.isNotEmpty()) throw ApiException(ApiException.CODE_STALE_VERSION, "File changed")
         }
         val svc = if (Connected.isConnected(uri)) api.editService() else api.service()
@@ -88,10 +86,7 @@ class TextRepository(
      */
     suspend fun overwrite(uri: String, fileId: String, text: String, bom: Boolean, tag: SessionTag): FileObject {
         ensure(tag)
-        val now = runCatching { files.folderInfo(uri) }.getOrElse { e ->
-            if (e is ApiException && e.code in GONE) throw ApiException(CODE_GONE, "File gone") else throw e
-        }
-        if (now.id != fileId) throw ApiException(CODE_GONE, "File replaced")
+        val now = sameFile(uri, fileId)
         return save(uri, fileId, text, bom, now.primaryEntity, tag)
     }
 
@@ -128,6 +123,15 @@ class TextRepository(
             .copy(primaryEntity = made.entityId.ifEmpty { info?.primaryEntity.orEmpty() })
     }
 
+    /** The file at [uri] as the server has it now; an error when it is gone or another one than [fileId]. */
+    private suspend fun sameFile(uri: String, fileId: String): FileObject {
+        val now = runCatching { files.folderInfo(uri) }.getOrElse { e ->
+            if (e is ApiException && e.code in GONE_CODES) throw ApiException(CODE_GONE, "File gone") else throw e
+        }
+        if (now.id != fileId) throw ApiException(CODE_GONE, "File replaced")
+        return now
+    }
+
     /** [createNew] under the first free name of [copyNames]. */
     suspend fun saveCopy(parentUri: String, name: String, text: String, bom: Boolean, tag: SessionTag): FileObject {
         var last: Exception? = null
@@ -157,7 +161,6 @@ class TextRepository(
         /** The largest file the app edits (a bigger text makes the editor slow on a phone). */
         const val MAX_BYTES = 256L * 1024
         const val CODE_GONE = 40904
-        private val GONE = setOf(404, 40016, 40044)
         private val OCTET = "application/octet-stream".toMediaType()
         private val BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
 

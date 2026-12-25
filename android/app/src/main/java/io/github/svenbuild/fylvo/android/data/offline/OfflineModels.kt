@@ -3,7 +3,8 @@ package io.github.svenbuild.fylvo.android.data.offline
 import kotlinx.serialization.Serializable
 import io.github.svenbuild.fylvo.android.api.FileObject
 import io.github.svenbuild.fylvo.android.util.CrUri
-import java.security.MessageDigest
+import io.github.svenbuild.fylvo.android.util.sha256Hex
+import java.io.File
 
 /**
  * Fylvo: a folder or a single file kept on this phone ("offline root"), with its index of the
@@ -66,6 +67,9 @@ data class RemoteFile(val id: String, val path: String, val entity: String, val 
 data class RemoteListing(val files: List<RemoteFile>, val folders: List<String>, val complete: Boolean)
 
 data class LocalStat(val size: Long, val mtime: Long)
+
+/** Size and time of [file] on the phone; null when it is not there. */
+internal fun statOf(file: File): LocalStat? = file.takeIf { it.isFile }?.let { LocalStat(it.length(), it.lastModified()) }
 
 sealed class SyncAction {
     /** Fetch the file (new, changed, unknown version, or the local copy is missing). */
@@ -232,6 +236,5 @@ fun hasRoomFor(size: Long, freeBytes: Long, reserve: Long = OFFLINE_RESERVE_BYTE
  */
 fun accountKey(serverUrl: String, userId: String, email: String): String {
     val who = if (userId.isNotEmpty()) "id:$userId" else "email:${email.trim().lowercase()}"
-    val digest = MessageDigest.getInstance("SHA-256").digest("${serverUrl.trim().trimEnd('/')}\n$who".toByteArray())
-    return digest.joinToString("") { "%02x".format(it) }.take(24)
+    return sha256Hex("${serverUrl.trim().trimEnd('/')}\n$who").take(24)
 }

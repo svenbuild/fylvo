@@ -51,7 +51,8 @@ object Accents {
         return (0xFF shl 24) or (m(16) shl 16) or (m(8) shl 8) or m(0)
     }
 
-    private fun luminance(c: Int): Double {
+    /** WCAG relative luminance of an ARGB colour. */
+    internal fun luminance(c: Int): Double {
         fun lin(v: Int): Double {
             val s = v / 255.0
             return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)

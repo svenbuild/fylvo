@@ -26,6 +26,7 @@ import io.github.svenbuild.fylvo.android.R
 import io.github.svenbuild.fylvo.android.api.AndroidRelease
 import io.github.svenbuild.fylvo.android.api.ApiClient
 import io.github.svenbuild.fylvo.android.api.ApiResponse
+import io.github.svenbuild.fylvo.android.util.toHex
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -323,7 +324,5 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
             fun hashes(s: Array<Signature>) = s.map { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).toHex() }.toSet()
             return a.isNotEmpty() && hashes(a) == hashes(b)
         }
-
-        private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
     }
 }

@@ -9,9 +9,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.svenbuild.fylvo.android.MainActivity
 import io.github.svenbuild.fylvo.android.util.CrUri
+import io.github.svenbuild.fylvo.android.util.sha256Hex
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import java.security.MessageDigest
 
 /**
  * Fylvo: what another app, the launcher (shortcuts) or the widget asks the app to show. It waits
@@ -46,8 +46,7 @@ object FylvoActions {
     /** Short hash of "server|user id": binds a shortcut or widget entry to the account. */
     fun accountHash(accountKey: String): String {
         if (accountKey.isEmpty()) return ""
-        val digest = MessageDigest.getInstance("SHA-256").digest(accountKey.toByteArray())
-        return digest.take(8).joinToString("") { "%02x".format(it) }
+        return sha256Hex(accountKey).take(16)
     }
 
     /**

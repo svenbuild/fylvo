@@ -2,7 +2,6 @@ package io.github.svenbuild.fylvo.android
 
 import android.app.Application
 import android.content.Intent
-import android.net.Uri
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.work.WorkManager
@@ -179,28 +178,18 @@ class FylvoApp : Application(), ImageLoaderFactory {
             // Open uploads first, while the sign-in still works and its token can be renewed
             // (their sessions on the server are cancelled).
             if (!expired) {
-                try {
+                step {
                     withContext(Dispatchers.IO) {
                         kotlinx.coroutines.withTimeoutOrNull(15_000) {
                             io.github.svenbuild.fylvo.android.work.UploadWorker.cancelAllForSignOut(this@FylvoApp)
                         }
                     }
-                } catch (e: Throwable) {
-                    // The sign-out goes on.
                 }
             }
             // Fylvo: what was typed last stays too; after this nothing of the session is written any more.
             if (expired) runCatching { withContext(Dispatchers.Main.immediate) { drafts.keepOpen?.invoke() } }
             // Fylvo: then no request of this session runs any more (nor its answer lands).
             sessionManager.endGeneration()
-            /** Fylvo: one cleanup step; a failure (full storage, broken file) never stops the others. */
-            suspend fun step(block: suspend () -> Unit) {
-                try {
-                    block()
-                } catch (e: Throwable) {
-                    // Nothing to do: the next step and the removal of the tokens still run.
-                }
-            }
             // Fylvo: whatever fails on the way, the session's tokens are removed at the end.
             try {
             if (!expired) {
@@ -244,19 +233,15 @@ class FylvoApp : Application(), ImageLoaderFactory {
             // Fylvo: unsaved text stays for the same account after an expired session.
             if (!expired) step { drafts.clear(accountPrefs.accountHash()) }
             if (!keep) clearKept()
-            // Grants other apps got to our documents (system Files app) end with the session.
-            step {
-                revokeUriPermission(
-                    Uri.parse("content://$packageName.documents/"),
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
-            }
-            // Also the grants to opened files, working copies included (they stay after an expired session).
-            step {
-                revokeUriPermission(
-                    "content://$packageName.fileprovider/".toUri(),
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
+            // Grants other apps got to our documents (system Files app) end with the session, also those
+            // to opened files, working copies included (they stay after an expired session).
+            listOf("documents", "fileprovider").forEach { provider ->
+                step {
+                    revokeUriPermission(
+                        "content://$packageName.$provider/".toUri(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                }
             }
             step {
                 withContext(Dispatchers.IO) {
@@ -274,11 +259,13 @@ class FylvoApp : Application(), ImageLoaderFactory {
         } }
     }
 
+    /** Fylvo: one step of a sign-out; a failure (full storage, broken file) never stops the others. */
+    private suspend fun step(block: suspend () -> Unit) {
+        runCatching { block() }
+    }
+
     /** Fylvo: everything an expired sign-in keeps; one step that fails never stops the others. */
     private suspend fun clearKept() {
-        suspend fun step(block: suspend () -> Unit) {
-            runCatching { block() }
-        }
         IncomingQueue.waiting = null
         // Lists of uploads that were still waiting (their jobs are cancelled).
         step {

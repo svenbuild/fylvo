@@ -232,14 +232,16 @@ sealed class Preflight {
 
 enum class TargetPlan { Version, Conflict, PrivateConflict, Later, WaitForSync }
 
+/** A finished copy written to later, and an edit of an empty file without version: never a version. */
+fun conflictOnly(entry: EditEntry): Boolean = entry.retired || entry.baseEntity.isEmpty()
+
 /**
  * How a changed working copy goes up. [decideGone]: the root listing of this run is done (end pass,
  * explicit actions), so a missing file or another file at the address really means it is gone;
  * otherwise the pass waits for that listing (a rename on the server is seen there).
  */
 fun planTarget(entry: EditEntry, preflight: Preflight, decideGone: Boolean): TargetPlan = when {
-    // A finished copy written to later, and an edit of an empty file without version: never a version.
-    entry.retired || entry.baseEntity.isEmpty() -> TargetPlan.Conflict
+    conflictOnly(entry) -> TargetPlan.Conflict
     preflight is Preflight.Unclear -> TargetPlan.Later
     preflight is Preflight.NoAccess -> TargetPlan.PrivateConflict
     preflight is Preflight.Found && preflight.id == entry.fileId && !preflight.folder -> TargetPlan.Version
@@ -400,7 +402,7 @@ internal fun truncateUtf8(text: String, maxBytes: Int): String {
     var end = 0
     while (end < text.length) {
         val cp = text.codePointAt(end)
-        val size = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8).size
+        val size = utf8Size(String(Character.toChars(cp)))
         if (bytes + size > maxBytes) break
         bytes += size
         end += Character.charCount(cp)

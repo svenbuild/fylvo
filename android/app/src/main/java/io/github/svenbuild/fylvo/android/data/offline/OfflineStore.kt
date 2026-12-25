@@ -3,6 +3,7 @@ package io.github.svenbuild.fylvo.android.data.offline
 import kotlinx.serialization.json.Json
 import io.github.svenbuild.fylvo.android.data.FavoriteEntry
 import io.github.svenbuild.fylvo.android.util.CrUri
+import io.github.svenbuild.fylvo.android.util.sha256Hex
 import java.io.File
 import java.util.UUID
 
@@ -73,7 +74,7 @@ class OfflineStore(private val base: File, val accountKey: String) {
     fun tmpOf(id: String): File = File(tmpDir, id)
 
     /** Where a move parks the copy of [relativePath]; named after the old path so it can be put back. */
-    fun moveTmpOf(id: String, relativePath: String): File = File(tmpOf(id), "move/" + sha256(relativePath))
+    fun moveTmpOf(id: String, relativePath: String): File = File(tmpOf(id), "move/" + sha256Hex(relativePath).take(40))
 
     /** A new file for one download into root [id]. */
     fun downloadTmpOf(id: String): File = File(tmpOf(id), "dl-" + UUID.randomUUID())
@@ -107,15 +108,19 @@ class OfflineStore(private val base: File, val accountKey: String) {
         parked.renameTo(src)
     }.map { it.path }
 
+    /** The ids of the roots that have an index. */
+    private fun rootIds(): Set<String> =
+        indexDir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapTo(HashSet()) { it.name.removeSuffix(".json") }
+
     /** Parts of offline-tmp that belong to no root of this account (or older loose files). */
     fun orphanTmp(): List<File> {
-        val ids = indexDir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapTo(HashSet()) { it.name.removeSuffix(".json") }
+        val ids = rootIds()
         return tmpDir.listFiles().orEmpty().filter { !(it.isDirectory && it.name in ids) }
     }
 
     /** Folders of copies with no index (an interrupted "Remove"): nothing points to them any more. */
     fun orphanDirs(): List<File> {
-        val ids = indexDir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapTo(HashSet()) { it.name.removeSuffix(".json") }
+        val ids = rootIds()
         return filesRoot.listFiles().orEmpty().filter { it.name !in ids }
     }
 
@@ -131,11 +136,7 @@ class OfflineStore(private val base: File, val accountKey: String) {
 
         fun newId(): String = UUID.randomUUID().toString()
 
-        private fun sha256(text: String): String =
-            java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
-                .joinToString("") { "%02x".format(it) }.take(40)
-
-        private fun isValidId(id: String) = runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)
+        internal fun isValidId(id: String) = runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)
 
         private fun read(file: File): OfflineIndex? =
             runCatching { json.decodeFromString(OfflineIndex.serializer(), file.readText()) }.getOrNull()

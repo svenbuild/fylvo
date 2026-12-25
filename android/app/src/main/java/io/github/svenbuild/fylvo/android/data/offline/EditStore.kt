@@ -1,6 +1,7 @@
 package io.github.svenbuild.fylvo.android.data.offline
 
 import kotlinx.serialization.json.Json
+import io.github.svenbuild.fylvo.android.util.toHex
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -182,7 +183,7 @@ class EditStore(private val base: File, val accountKey: String) {
                 digest.update(buffer, 0, n)
                 out?.write(buffer, 0, n)
             }
-            return digest.digest().joinToString("") { "%02x".format(it) }
+            return digest.digest().toHex()
         }
 
         /**

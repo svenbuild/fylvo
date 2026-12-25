@@ -293,7 +293,7 @@ internal class EditPass(
         // A refused snapshot still under the snapshot's name (not moved yet) is never written over.
         if (entry.refusedSnapshots.any { !store.refusedOf(entry, it).exists() } && store.snapshotOf(entry).exists()) return later(entry)
         val snapshot = takeSnapshot(entry) ?: return later(entry)
-        val kind = if (entry.retired || entry.baseEntity.isEmpty()) UploadKind.Conflict else UploadKind.Version
+        val kind = if (conflictOnly(entry)) UploadKind.Conflict else UploadKind.Version
         // Nothing can stop the pass between the snapshot and this write (no suspension). If the
         // write fails locally, the snapshot stays for the housekeeping, which deletes it only when
         // its bytes are the working copy's or the confirmed ones, and else uploads it.
@@ -310,7 +310,7 @@ internal class EditPass(
     private suspend fun sendSnapshot(given: EditEntry, snapshot: EditSnapshot) {
         var entry = given
         val plan = when {
-            entry.retired || entry.baseEntity.isEmpty() -> TargetPlan.Conflict
+            conflictOnly(entry) -> TargetPlan.Conflict
             // Fylvo 1.6: a standalone copy has no synced index: its own file is followed by id on
             // the server (a rename or move is seen at once), and "not found" is decided right away.
             // The server finds files by id only for their owner: in a share the address is asked.
@@ -592,23 +592,19 @@ internal class EditPass(
     }
 
     /** Fylvo 1.6: [entry]'s file by id; a new address is taken over first. */
-    private suspend fun preflightById(entry: EditEntry): Preflight = try {
+    private suspend fun preflightById(entry: EditEntry): Preflight = preflight {
         val found = server.lookupById(entry.fileId)
         if (found != null && !found.isFolder && found.path.isNotEmpty() && CrUri.canonical(found.path) != CrUri.canonical(entry.uri)) {
             put(entry.copy(uri = found.path))
         }
-        preflightOf(found, null)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: ApiException) {
-        preflightOf(null, e.code)
-    } catch (_: Exception) {
-        Preflight.Unclear
+        found
     }
 
     /** The server's view of [uri] before an upload. */
-    private suspend fun preflight(uri: String): Preflight = try {
-        preflightOf(server.lookup(uri), null)
+    private suspend fun preflight(uri: String): Preflight = preflight { server.lookup(uri) }
+
+    private suspend fun preflight(find: suspend () -> FileObject?): Preflight = try {
+        preflightOf(find(), null)
     } catch (e: CancellationException) {
         throw e
     } catch (e: ApiException) {
@@ -619,6 +615,4 @@ internal class EditPass(
 
     /** A time as it stands in the name of a copy. */
     private fun nameTime(millis: Long): String = SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.ROOT).format(Date(millis))
-
-    private fun statOf(file: File): LocalStat? = file.takeIf { it.isFile }?.let { LocalStat(it.length(), it.lastModified()) }
 }

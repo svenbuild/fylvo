@@ -22,6 +22,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import io.github.svenbuild.fylvo.android.api.FileObject
+import io.github.svenbuild.fylvo.android.data.prefs.Accents
 
 /** One entry of the server's file type icons (`site/config/explorer` -> `icons`). */
 @Serializable
@@ -124,28 +125,12 @@ object FileIcons {
     fun lightenForDark(argb: Int): Int {
         var color = argb
         var step = 0
-        while (luminance(color) < MIN_DARK_LUMINANCE && step < 10) {
+        while (Accents.luminance(color) < MIN_DARK_LUMINANCE && step < 10) {
             step++
-            color = mixWithWhite(argb, step / 10.0)
+            // Accents.mix is opaque: the alpha stays that of [argb].
+            color = (argb and 0xFF000000.toInt()) or (Accents.mix(argb, 0xFFFFFFFF.toInt(), step / 10f) and 0xFFFFFF)
         }
         return color
-    }
-
-    private fun mixWithWhite(argb: Int, amount: Double): Int {
-        fun channel(shift: Int): Int {
-            val c = (argb shr shift) and 0xFF
-            return (c + (255 - c) * amount).toInt().coerceIn(0, 255) shl shift
-        }
-        return (argb and 0xFF000000.toInt()) or channel(16) or channel(8) or channel(0)
-    }
-
-    /** WCAG relative luminance of an ARGB colour. */
-    fun luminance(argb: Int): Double {
-        fun linear(shift: Int): Double {
-            val c = ((argb shr shift) and 0xFF) / 255.0
-            return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
     }
 
     /** "#rgb", "#rrggbb" or "#aarrggbb" as ARGB; null when it is not one of those. */

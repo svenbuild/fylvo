@@ -121,7 +121,7 @@ class OfflineSyncEngine(
         }
 
         val actions = planSync(remote, writer.current.entries) { rel ->
-            store.fileOf(id, rel).takeIf { it.isFile }?.let { LocalStat(it.length(), it.lastModified()) }
+            statOf(store.fileOf(id, rel))
         }
         var failed = false
 

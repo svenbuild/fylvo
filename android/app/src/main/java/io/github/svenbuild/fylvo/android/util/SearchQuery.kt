@@ -1,6 +1,5 @@
 package io.github.svenbuild.fylvo.android.util
 
-import java.net.URLEncoder
 
 /**
  * Fylvo 1.6: filters of the file search (design/android-parity-plan.md, 10), as the web builds
@@ -33,13 +32,13 @@ object SearchQuery {
         val words = words(query)
         if (words.isEmpty() && !filters.any) return null
         val params = mutableListOf<String>()
-        words.forEach { params += "name=" + enc(it) }
+        words.forEach { params += "name=" + CrUri.encode(it) }
         if (words.isNotEmpty()) params += "case_folding"
         filters.type?.let { params += "type=$it" }
         filters.sizeMin?.let { params += "size_gte=$it" }
         filters.sizeMax?.let { params += "size_lte=$it" }
         filters.updatedAfter?.let { params += "updated_gte=$it" }
-        filters.tags.sorted().forEach { params += enc("meta_tag:$it") + "=" }
+        filters.tags.sorted().forEach { params += CrUri.encode("meta_tag:$it") + "=" }
         return base + "?" + params.joinToString("&")
     }
 
@@ -67,6 +66,4 @@ object SearchQuery {
         val flat = String(CharArray(text.length) { i -> if (text[i].isWhitespace()) ' ' else text[i] })
         return flat to marks.filter { !it.isEmpty() }
     }
-
-    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 }

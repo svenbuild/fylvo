@@ -159,6 +159,7 @@ interface ApiService {
         @Path("id") id: String,
         @Query("password") password: String? = null,
         @Query("owner_extended") ownerExtended: Boolean? = null,
+        @Tag session: SessionTag? = null,
     ): Response<ApiResponse<ShareInfo>>
 
     /**
@@ -338,7 +339,4 @@ interface ApiService {
     @GET("api/v4/user/me")
     suspend fun me(@Tag session: SessionTag): Response<ApiResponse<Me>>
 
-    /** Fylvo: one share's public facts (member-only, owner); decides the star inside shares. */
-    @GET("api/v4/share/info/{id}")
-    suspend fun shareInfo(@Path("id") id: String, @Tag session: SessionTag): Response<ApiResponse<ShareInfo>>
 }

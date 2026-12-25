@@ -358,7 +358,7 @@ class AccountPrefsRepository(
     suspend fun memberShare(id: String): Boolean? {
         _state.value.memberShares[id]?.let { return it }
         val tag = session.sessionTag()
-        val info = (call(tag) { api.service().shareInfo(id, tag) } as? Outcome.Found)?.value ?: return null
+        val info = (call(tag) { api.service().shareDetails(id, session = tag) } as? Outcome.Found)?.value ?: return null
         val me = session.userId.first()
         val member = info.memberOnly && info.owner?.id != me && me.isNotEmpty()
         if (session.isCurrent(tag)) _state.update { it.copy(memberShares = it.memberShares + (id to member)) }

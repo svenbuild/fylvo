@@ -1,5 +1,6 @@
 package io.github.svenbuild.fylvo.android.ui.files
 
+import io.github.svenbuild.fylvo.android.data.prefs.Accents
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -30,8 +31,8 @@ class FileIconsTest {
         val exe = FileIcons.find("setup.exe", FileIcons.DEFAULTS)!!
         assertEquals(0xFF1A237E.toInt(), FileIcons.argb(exe, dark = false))
         val dark = FileIcons.argb(exe, dark = true)!!
-        assertTrue(FileIcons.luminance(dark) >= FileIcons.MIN_DARK_LUMINANCE)
-        assertTrue(FileIcons.luminance(dark) < 0.6)
+        assertTrue(Accents.luminance(dark) >= FileIcons.MIN_DARK_LUMINANCE)
+        assertTrue(Accents.luminance(dark) < 0.6)
         // Own dark colours and light enough colours stay as they are.
         assertEquals(0xFFFFFFFF.toInt(), FileIcons.argb(FileIcons.find("main.rs", FileIcons.DEFAULTS)!!, dark = true))
         assertEquals(0xFF4CAF50.toInt(), FileIcons.lightenForDark(0xFF4CAF50.toInt()))

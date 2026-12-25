@@ -147,7 +147,7 @@ class OfflineEdits(
         val now = System.currentTimeMillis()
         store.load().entries.filter { it.standalone && it.active }.forEach { entry ->
             val file = store.fileOf(entry)
-            val stat = file.takeIf { it.isFile }?.let { LocalStat(it.length(), it.lastModified()) }
+            val stat = statOf(file)
             val hash = stat?.let { EditStore.sha256(file) }
             if (idleStandalone(entry, stat, hash, now)) retireLocked(store, entry)
         }
@@ -278,13 +278,15 @@ class OfflineEdits(
         store.tmpFolder()
         repo.downloadToFile(url, tmp)
         val hash = EditStore.sha256(tmp)
+        return moveIntoPlace(store, entry, tmp, hash)?.copy(standalone = true, baseEntity = file.primaryEntity)
+    }
+
+    /** The finished copy [tmp] of [entry] at its place, open for editing; null when that failed. */
+    private fun moveIntoPlace(store: EditStore, entry: EditEntry, tmp: File, hash: String): EditEntry? {
         val dest = store.activeFileOf(entry)
         dest.parentFile?.mkdirs()
         if (!tmp.renameTo(dest)) return null
-        return entry.copy(
-            state = EditState.Editing, standalone = true, baseEntity = file.primaryEntity,
-            base = EditSnapshot(dest.length(), dest.lastModified(), hash),
-        )
+        return entry.copy(state = EditState.Editing, base = EditSnapshot(dest.length(), dest.lastModified(), hash))
     }
 
     /** Copies the synced copy (only when it is current) into place; null when it is not. */
@@ -296,13 +298,7 @@ class OfflineEdits(
             val tmp = store.creatingOf(entry)
             store.tmpFolder()
             val hash = tmp.outputStream().use { EditStore.copyHashing(input, it) }
-            val dest = store.activeFileOf(entry)
-            dest.parentFile?.mkdirs()
-            if (!tmp.renameTo(dest)) return null
-            return entry.copy(
-                state = EditState.Editing, rootId = opened.rootId, baseEntity = opened.entity,
-                base = EditSnapshot(dest.length(), dest.lastModified(), hash),
-            )
+            return moveIntoPlace(store, entry, tmp, hash)?.copy(rootId = opened.rootId, baseEntity = opened.entity)
         }
     }
 
@@ -500,8 +496,6 @@ class OfflineEdits(
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
         return manager.mobileData.first() || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
-
-    private fun statOf(file: File): LocalStat? = file.takeIf { it.isFile }?.let { LocalStat(it.length(), it.lastModified()) }
 
     companion object {
         /** The address other apps get for a file of this app (see FylvoFileProvider). */

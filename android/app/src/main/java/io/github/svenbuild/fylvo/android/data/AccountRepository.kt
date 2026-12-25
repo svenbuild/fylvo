@@ -2,6 +2,7 @@ package io.github.svenbuild.fylvo.android.data
 
 import io.github.svenbuild.fylvo.android.api.ApiClient
 import io.github.svenbuild.fylvo.android.api.Me
+import io.github.svenbuild.fylvo.android.util.CrUri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -102,8 +103,7 @@ class SecurityRepository(private val api: ApiClient, private val account: Accoun
     companion object {
         /** `otpauth://` for authenticator apps (issuer Fylvo, the account's e-mail as its name). */
         fun otpAuthUri(secret: String, email: String): String {
-            fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
-            return "otpauth://totp/Fylvo:${enc(email)}?secret=${enc(secret)}&issuer=Fylvo"
+            return "otpauth://totp/Fylvo:${CrUri.encode(email)}?secret=${CrUri.encode(secret)}&issuer=Fylvo"
         }
 
         /** The secret in groups of four, easier to type. */

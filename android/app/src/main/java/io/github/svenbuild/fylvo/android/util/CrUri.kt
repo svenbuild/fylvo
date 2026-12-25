@@ -22,9 +22,12 @@ object CrUri {
     /** Fylvo: the search over My files with [filter], such as "category=image". */
     fun filtered(filter: String): String = "$MY_PREFIX?$filter"
 
+    /** One part of an address: percent-encoded, a space as %20 (never "+"). */
+    fun encode(part: String): String = URLEncoder.encode(part, "UTF-8").replace("+", "%20")
+
     fun join(parent: String, name: String): String {
         val encoded = name.split('/').filter { it.isNotEmpty() }
-            .joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+            .joinToString("/", transform = ::encode)
         return if (parent.endsWith('/')) parent + encoded else "$parent/$encoded"
     }
 

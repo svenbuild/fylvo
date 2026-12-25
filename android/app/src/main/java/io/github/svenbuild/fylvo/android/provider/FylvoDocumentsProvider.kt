@@ -41,7 +41,7 @@ import java.security.MessageDigest
 class FylvoDocumentsProvider : DocumentsProvider() {
 
     private val repo: FileRepository
-        get() = (context!!.applicationContext as FylvoApp).fileRepository
+        get() = app.fileRepository
 
     private val app: FylvoApp
         get() = context!!.applicationContext as FylvoApp
@@ -87,7 +87,7 @@ class FylvoDocumentsProvider : DocumentsProvider() {
 
     private fun rootSummary(): String = runCatching {
         val base = runBlocking(ioScope) {
-            (context!!.applicationContext as FylvoApp).apiClient.serverBase()
+            app.apiClient.serverBase()
         }
         java.net.URI(base).host
     }.getOrNull() ?: ""
@@ -148,7 +148,6 @@ class FylvoDocumentsProvider : DocumentsProvider() {
         }
         // Fylvo: a file kept offline is served from its copy on this phone (also without a connection);
         // a file edited on the phone from its working copy (read-only here as well).
-        val app = context!!.applicationContext as FylvoApp
         val local = unlocked { runBlocking(ioScope) { app.offlineEdits.localCopy(documentId, online = true) } ?: fetchToCache(documentId) }
         return ParcelFileDescriptor.open(local, ParcelFileDescriptor.MODE_READ_ONLY)
     }

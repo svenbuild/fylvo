@@ -2,6 +2,7 @@ package io.github.svenbuild.fylvo.android.work
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import io.github.svenbuild.fylvo.android.data.offline.OfflineStore
 import java.io.File
 import java.util.UUID
 
@@ -94,13 +95,13 @@ class UploadQueue(private val dir: File) {
     }
 
     fun load(id: String): UploadBatch? {
-        if (!isValidId(id)) return null
+        if (!OfflineStore.isValidId(id)) return null
         val file = File(dir, "$id.json")
         return runCatching { json.decodeFromString(UploadBatch.serializer(), file.readText()) }.getOrNull()
     }
 
     fun save(batch: UploadBatch) {
-        require(isValidId(batch.id)) { "bad batch id" }
+        require(OfflineStore.isValidId(batch.id)) { "bad batch id" }
         dir.mkdirs()
         val tmp = File(dir, "${batch.id}.json.tmp")
         tmp.writeText(json.encodeToString(UploadBatch.serializer(), batch))
@@ -111,7 +112,7 @@ class UploadQueue(private val dir: File) {
     }
 
     fun delete(id: String) {
-        if (isValidId(id)) File(dir, "$id.json").delete()
+        if (OfflineStore.isValidId(id)) File(dir, "$id.json").delete()
     }
 
     /** What a save that was cut off left. */
@@ -121,14 +122,12 @@ class UploadQueue(private val dir: File) {
 
     /** Ids of all stored batches. */
     fun ids(): List<String> =
-        dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().map { it.name.removeSuffix(".json") }.filter(::isValidId)
+        dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().map { it.name.removeSuffix(".json") }.filter(OfflineStore::isValidId)
 
     /** Batches whose file is older than [maxAgeMillis], for clean-up of ones no job runs for. */
     fun idsOlderThan(maxAgeMillis: Long): List<String> =
         dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
             .filter { System.currentTimeMillis() - it.lastModified() > maxAgeMillis }
             .map { it.name.removeSuffix(".json") }
-            .filter(::isValidId)
-
-    private fun isValidId(id: String) = runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)
+            .filter(OfflineStore::isValidId)
 }

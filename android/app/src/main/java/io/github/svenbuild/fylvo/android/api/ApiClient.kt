@@ -84,17 +84,16 @@ class ApiClient(private val session: SessionManager) {
             val original = chain.request()
             // Fylvo 1.6: a tagged request of an ended session is not sent anywhere, also not to
             // a presigned address of another host.
-            original.tag(SessionTag::class.java)?.let { if (!session.isCurrent(it)) throw java.io.IOException("Session ended") }
-            val sameOrigin = apiOrigin != null && originOf(original.url) == apiOrigin &&
-                runBlocking { session.serverUrlNow() + "/" }.toHttpUrlOrNull()?.let(::originOf) == apiOrigin
-            if (!sameOrigin) return@Interceptor chain.proceed(original)
-
-            // Fylvo: a request of an ended session never gets the token of the next one.
             val tag = original.tag(SessionTag::class.java)
             fun checkSession() {
                 if (tag != null && !session.isCurrent(tag)) throw java.io.IOException("Session ended")
             }
+            checkSession()
+            val sameOrigin = apiOrigin != null && originOf(original.url) == apiOrigin && runBlocking { isSignedInOrigin(baseUrl) }
+            if (!sameOrigin) return@Interceptor chain.proceed(original)
+
             val token = runBlocking { freshAccessToken(baseUrl) }
+            // Fylvo: a request of an ended session never gets the token of the next one.
             checkSession()
             var response = chain.proceed(original.withBearer(token))
             if (token.isNotEmpty() && response.isLoginRequired()) {
