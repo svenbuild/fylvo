@@ -1,4 +1,5 @@
 import i18next from "i18next";
+import chunk from "lodash/chunk";
 import { enqueueSnackbar } from "notistack";
 import { sendDeleteFiles, sendEmptyTrash, sendConnectedCopy, sendMoveFile, sendRestoreFile } from "../../api/api.ts";
 import { ConflictChoice, FileResponse, Metadata, MoveConflict, MoveFileService } from "../../api/explorer.ts";
@@ -31,7 +32,7 @@ import {
 import { AppThunk } from "../store.ts";
 import { askConflict, confirmOperation, deleteConfirmation, selectPath } from "./dialog.ts";
 import { navigateToPath, refreshFileList, updateUserCapacity } from "./filemanager.ts";
-import { connectedBatchSize, inConnectedStorage, inGroups, rowIds } from "../../api/connected.ts";
+import { connectedBatchSize, inConnectedStorage, rowIds } from "../../api/connected.ts";
 import { longRunningTaskWithSnackbar } from "./longTask.ts";
 import { showCurrent } from "./showCurrent.ts";
 
@@ -72,7 +73,7 @@ export function deleteFile(index: number, files: FileResponse[], permanent?: boo
     let deleted = files;
     // Fylvo: a connected storage takes at most 100 entries per request, each with its row id.
     const connected = files.some((f) => inConnectedStorage(f.path));
-    const groups = connected ? inGroups(files, connectedBatchSize) : [files];
+    const groups = connected ? chunk(files, connectedBatchSize) : [files];
     let failed = false;
     let refusal: unknown;
     for (const [i, group] of groups.entries()) {
@@ -198,11 +199,7 @@ function processFileListDiff(index: number, deleted: FileResponse[], refreshIfNe
     }
 
     // Retreat to parent if current path is deleted
-    if (
-      refreshIfNeeded &&
-      newNavigateUri.pure_uri().toString() != currentUri.pure_uri().toString() &&
-      newNavigatePath
-    ) {
+    if (refreshIfNeeded && newNavigateUri.pure_uri().toString() != currentUri.pure_uri().toString()) {
       dispatch(navigateToPath(index, newNavigatePath));
     }
   };
@@ -311,15 +308,21 @@ export function moveFiles(
 
     // Fylvo: a copy from or into a connected storage is a task on the server, which checks
     // where it goes (also into the folder it is in, where it makes "name (2)").
-    if (isCopy && (inConnectedStorage(dst) || src.some((f) => inConnectedStorage(f.path)))) {
-      if (!canCopyMoveTo(src, dst, isCopy)) {
-        enqueueSnackbar({
-          message: i18next.t("application:modals.cannotPerformAction"),
-          variant: "warning",
-          action: DefaultCloseAction,
-        });
-        return false;
-      }
+    const connectedCopy = isCopy && (inConnectedStorage(dst) || src.some((f) => inConnectedStorage(f.path)));
+    if (!connectedCopy && checkMovePrecondition(src, dst)) {
+      return false;
+    }
+
+    if (!canCopyMoveTo(src, dst, isCopy)) {
+      enqueueSnackbar({
+        message: i18next.t("application:modals.cannotPerformAction"),
+        variant: "warning",
+        action: DefaultCloseAction,
+      });
+      return false;
+    }
+
+    if (connectedCopy) {
       // Fylvo: a copy cannot be undone with Ctrl+Z.
       rememberUndo({ kind: "none" });
       try {
@@ -334,19 +337,6 @@ export function moveFiles(
         // Shown by the request.
       }
       return true;
-    }
-
-    if (checkMovePrecondition(src, dst)) {
-      return false;
-    }
-
-    if (!canCopyMoveTo(src, dst, isCopy)) {
-      enqueueSnackbar({
-        message: i18next.t("application:modals.cannotPerformAction"),
-        variant: "warning",
-        action: DefaultCloseAction,
-      });
-      return false;
     }
 
     const connected = inConnectedStorage(dst);
@@ -371,7 +361,7 @@ export function moveFiles(
     let conflict: { choice: ConflictChoice; total: number } | undefined;
     // Fylvo: a connected storage takes at most 100 entries per request, each with its row id,
     // and the destination's id when the list knows it.
-    const groups = connected ? inGroups(src, connectedBatchSize) : [src];
+    const groups = connected ? chunk(src, connectedBatchSize) : [src];
     const dstFile = connected ? listedFolder(getState().fileManager[index], dst) : undefined;
     const uris = (files: FileResponse[]) => files.map((f) => f.path);
     try {
@@ -532,6 +522,6 @@ export function dialogBasedMoveCopy(index: number, files: FileResponse[], isCopy
     const dst = await dispatch(
       selectPath(isCopy ? PathSelectionVariantOptions.copy : PathSelectionVariantOptions.move),
     );
-    dispatch(moveFiles(index, files, dst, !!isCopy));
+    dispatch(moveFiles(index, files, dst, isCopy));
   };
 }

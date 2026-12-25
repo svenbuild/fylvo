@@ -1,7 +1,7 @@
 // Fylvo: account preferences, favorites and tags (design/customize-plan.md). The server knows the
 // defaults and always answers with the effective values.
 import { FileResponse } from "./explorer.ts";
-import { defaultOpts, send, ThunkResponse } from "./request.ts";
+import { defaultOpts, quietOpts, send, ThunkResponse } from "./request.ts";
 import { User } from "./user.ts";
 
 export type SidebarItemType =
@@ -68,11 +68,8 @@ export interface TagInfo {
   count: number;
 }
 
-// A function, not a constant: request.ts is not initialized yet when this module loads.
-const quiet = () => ({ ...defaultOpts, bypassSnackbar: () => true });
-
 export function getPrefs(): ThunkResponse<Prefs> {
-  return async (dispatch) => dispatch(send("/fylvo/prefs", { method: "GET" }, quiet()));
+  return async (dispatch) => dispatch(send("/fylvo/prefs", { method: "GET" }, quietOpts()));
 }
 
 export function sendPatchPrefs(patch: PrefsPatch): ThunkResponse<Prefs> {
@@ -100,12 +97,12 @@ export function sendRemoveFavorites(ids: string[]): ThunkResponse<FavoriteIds> {
 }
 
 export function getTags(): ThunkResponse<TagInfo[]> {
-  return async (dispatch) => dispatch(send("/fylvo/tags", { method: "GET" }, quiet()));
+  return async (dispatch) => dispatch(send("/fylvo/tags", { method: "GET" }, quietOpts()));
 }
 
 // People in shares with me or by me, most recent first. Older servers do not know it.
 export function getContacts(): ThunkResponse<User[]> {
-  return async (dispatch) => dispatch(send("/fylvo/contacts", { method: "GET" }, quiet()));
+  return async (dispatch) => dispatch(send("/fylvo/contacts", { method: "GET" }, quietOpts()));
 }
 
 // What others shared with me, and what visitors uploaded through my links. Admins also get alerts: the
@@ -126,7 +123,7 @@ export interface InboxResponse {
 }
 
 export function getInbox(since?: string): ThunkResponse<InboxResponse> {
-  return async (dispatch) => dispatch(send("/fylvo/inbox", { method: "GET", params: { since, alerts: true } }, quiet()));
+  return async (dispatch) => dispatch(send("/fylvo/inbox", { method: "GET", params: { since, alerts: true } }, quietOpts()));
 }
 
 // Takes only oneself out of a folder that was shared with people.

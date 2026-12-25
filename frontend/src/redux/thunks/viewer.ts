@@ -587,7 +587,7 @@ function connectedSaveNew(
       if (!message && code !== undefined) {
         message = i18next.t(`common:errors.${code}`);
       }
-      const taken = code == ConnectedCode.ObjectExists || code == connectedCaseTaken;
+      const taken = code == Code.ObjectExists || code == connectedCaseTaken;
       if (taken && throwTaken) {
         throw new AppError({ code, msg: message, data: undefined });
       }

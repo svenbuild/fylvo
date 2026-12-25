@@ -35,7 +35,7 @@ import {
   sendConnectedFinish,
   sendConnectedRename,
 } from "../../../../api/connected.ts";
-import { AppError, ConnectedChangedEvent } from "../../../../api/request.ts";
+import { AppError, Code, ConnectedChangedEvent } from "../../../../api/request.ts";
 import { GroupPermission } from "../../../../api/user.ts";
 import { useAppDispatch } from "../../../../redux/hooks.ts";
 import { confirmOperation } from "../../../../redux/thunks/dialog.ts";
@@ -112,7 +112,7 @@ const useErrorText = () => {
         if (typeof reason == "string" && knownReasons.includes(reason)) {
           return t(`connected.reason.${reason}`);
         }
-        if (e.code == ConnectedCode.ObjectExists) {
+        if (e.code == Code.ObjectExists) {
           return t("connected.reason.exists");
         }
         if (e.code == ConnectedCode.Busy) {

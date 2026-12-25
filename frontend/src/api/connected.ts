@@ -3,7 +3,7 @@
 import { CrUriPrefix } from "../util/uri.ts";
 import Boolset from "../util/boolset.ts";
 import { FileResponse, FileURLResponse, Metadata, NavigatorCapability } from "./explorer.ts";
-import { defaultOpts, send, ThunkResponse } from "./request.ts";
+import { defaultOpts, quietOpts, send, ThunkResponse } from "./request.ts";
 
 // Filesystem name in the address of a connected storage: <scheme>://<id>@connected/<path>
 export const ConnectedFileSystem = "connected";
@@ -66,15 +66,6 @@ export const rowIds = (files: FileResponse[], extra?: FileResponse) => {
 // At most this many entries go into one change request of a connected storage.
 export const connectedBatchSize = 100;
 
-// The items in groups of at most size.
-export const inGroups = <T>(items: T[], size: number): T[][] => {
-  const groups: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    groups.push(items.slice(i, i + size));
-  }
-  return groups;
-};
-
 // Runs at most size of the given tasks at once, the others wait in order (a task is told whether
 // it waited). For requests that make the server ask the provider, which it does only a few at a
 // time.
@@ -130,8 +121,6 @@ export const ConnectedMaxPerUser = 10;
 export const ConnectedMaxNameBytes = 64;
 
 export const ConnectedCode = {
-  // Existing code: the account at the provider is already connected.
-  ObjectExists: 40004,
   // Existing code: no preview for this version of the file.
   NoPreview: 40077,
   Unsupported: 40920,
@@ -185,12 +174,6 @@ export interface ConnectedAdminRequest {
   // Left out to keep the stored secret.
   client_secret?: string;
 }
-
-// Built on use: this module is part of an import cycle with ./request.ts.
-const quietOpts = () => ({
-  ...defaultOpts,
-  bypassSnackbar: () => true,
-});
 
 // Errors are left to the caller.
 export function getConnectedStorages(): ThunkResponse<ConnectedListResponse> {

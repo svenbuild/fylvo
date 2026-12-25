@@ -27,6 +27,9 @@ export const defaultOpts: requestOpts = {
   skipBatchError: false,
 };
 
+// Fylvo: errors are left to the caller. A function, because modules in an import cycle with this one use it.
+export const quietOpts = (): requestOpts => ({ ...defaultOpts, bypassSnackbar: () => true });
+
 export const ApiPrefix = "/api/v4";
 
 // Fylvo: see api/connected.ts (not imported here, it imports this module).
