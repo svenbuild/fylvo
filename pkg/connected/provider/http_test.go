@@ -141,7 +141,7 @@ func TestDoObeysRetryAfterAndClassifies(t *testing.T) {
 	if KindOf(err) != KindNotFound {
 		t.Fatalf("gone: %v", err)
 	}
-	if got := err.Error(); strings.Contains(got, "secret detail") {
+	if got := err.Error(); got == "" || strings.Contains(got, "secret detail") {
 		t.Fatalf("the provider's text is in the error: %q", got)
 	}
 	if err := c.JSON(context.Background(), http.MethodGet, api.URL+"/full", nil, nil); KindOf(err) != KindFull {

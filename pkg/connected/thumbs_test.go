@@ -518,6 +518,10 @@ func TestThumbCacheReadsNoMoreThanAPreview(t *testing.T) {
 	_, ok = c.get(thumbConn, "grows"+thumbExt)
 	require.False(t, ok)
 	require.Empty(t, connectedtest.Files(dir))
+
+	data, err := readUpTo(filepath.Join(t.TempDir(), "missing"), 10)
+	require.Error(t, err)
+	require.Empty(t, data)
 }
 
 // What a crash or a full disk left behind is never taken for a preview.
