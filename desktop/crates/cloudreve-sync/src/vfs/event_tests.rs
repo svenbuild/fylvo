@@ -16,10 +16,17 @@ fn told(drive: &Drive, path: &str) {
     crate::vfs::changed_on_server(drive, &[event(path, "")]);
 }
 
+async fn until(what: &str, done: impl Fn() -> bool) {
+    let waiting = async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), waiting).await.unwrap_or_else(|_| panic!("no {what}"));
+}
+
 async fn requests(server: &FakeServer, kind: &str, count: usize) {
-    while server.count(kind) < count {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    until("requests", || server.count(kind) >= count).await;
 }
 
 fn shown(drive: &Drive, name: &str) -> Option<u64> {
@@ -58,6 +65,149 @@ async fn an_event_makes_the_folder_old() {
     drive.refresh_now(ROOT).await.unwrap();
     told(&drive, "/other/x.txt");
     assert!(is_fresh(&drive), "only the folders an event names");
+}
+
+/// The next look into a folder that was shown before has what the event told of, however many
+/// events come: one listing at once and one after the pause.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_was_shown_is_listed_again_after_an_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let drive = drive(&server.url, dir.path()).await;
+    let (changed, folders) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(crate::vfs::reload(drive.clone(), folders));
+    let tell = |name: &str| {
+        server.put(name, "x", "v1");
+        for folder in crate::vfs::changed_on_server(&drive, &[event(&format!("/{name}"), ""), event("/y.txt", "")]) {
+            changed.send(folder).unwrap();
+        }
+    };
+    let settled = async || {
+        until("listing", || is_fresh(&drive)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    // Never shown: nobody asked for it.
+    tell("a.txt");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(server.count("list"), 0);
+
+    drive.refresh_now(ROOT).await.unwrap();
+    tell("b.txt");
+    settled().await;
+    assert!(shown(&drive, "b.txt").is_some());
+    assert_eq!(server.count("list"), 2);
+
+    server.lock().held.insert("list");
+    tell("c.txt");
+    requests(&server, "list", 3).await;
+    for i in 0..50 {
+        tell(&format!("d{i}.txt"));
+    }
+    server.lock().held.clear();
+    settled().await;
+    assert!(shown(&drive, "d49.txt").is_some());
+    assert_eq!(server.count("list"), 4);
+
+    drive.online.store(false, Ordering::SeqCst);
+    tell("e.txt");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(server.count("list"), 4);
+    assert!(!is_fresh(&drive), "asked for at the next look");
+}
+
+/// Neither a server that answers with errors nor events in a row lead to a request per event.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_events_lead_to_few_listings() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let drive = drive(&server.url, dir.path()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    let (changed, folders) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(crate::vfs::reload(drive.clone(), folders));
+    let tell = || {
+        // Not taken for offline because of the errors.
+        drive.online.store(true, Ordering::SeqCst);
+        told(&drive, "/a.txt");
+        changed.send(ROOT).unwrap();
+    };
+    server.lock().down.insert("list");
+    let begun = Instant::now();
+    for _ in 0..50 {
+        tell();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // One at once, one after the pause and then none without an event.
+    requests(&server, "list", 3).await;
+    assert!(begun.elapsed() >= crate::vfs::RELOAD_PAUSE);
+    tokio::time::sleep(crate::vfs::RELOAD_PAUSE + Duration::from_millis(500)).await;
+    assert_eq!(server.count("list"), 3);
+
+    // The change of the last event is not missed.
+    server.lock().down.clear();
+    for _ in 0..50 {
+        tell();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    server.put("a.txt", "x", "v1");
+    tell();
+    until("a.txt", || shown(&drive, "a.txt").is_some()).await;
+    assert_eq!(server.count("list"), 5);
+}
+
+/// Events without a break do not keep a listing waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_is_listed_while_events_keep_coming() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let drive = drive(&server.url, dir.path()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    let (changed, folders) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(crate::vfs::reload(drive.clone(), folders));
+    told(&drive, "/a.txt");
+    let (listed, begun) = (server.clone(), Instant::now());
+    let events = std::thread::spawn(move || {
+        while listed.count("list") < 2 && begun.elapsed() < Duration::from_secs(2) {
+            (0..1000).for_each(|_| changed.send(ROOT).unwrap());
+        }
+        listed.count("list")
+    });
+    assert_eq!(tokio::task::spawn_blocking(|| events.join().unwrap()).await.unwrap(), 2);
+}
+
+/// A listing that a local change made useless is asked for again, without another event.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_that_was_not_applied_is_asked_for_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let drive = drive(&server.url, dir.path()).await;
+    drive.refresh_now(ROOT).await.unwrap();
+    let (sender, folders) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(crate::vfs::reload(drive.clone(), folders));
+    server.put("a.txt", "x", "v1");
+    told(&drive, "/a.txt");
+    server.lock().held.insert("list");
+    sender.send(ROOT).unwrap();
+    requests(&server, "list", 2).await;
+    changed(&drive, "mine.txt", None, "mine");
+    let begun = Instant::now();
+    server.lock().held.clear();
+    until("a.txt", || shown(&drive, "a.txt").is_some()).await;
+    assert!(begun.elapsed() + Duration::from_millis(100) >= crate::vfs::RELOAD_PAUSE);
+    assert_eq!(server.count("list"), 3);
+}
+
+/// Known from an earlier start only: the next look does not show the old listing first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_folder_is_listed_again_after_an_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    drive(&server.url, dir.path()).await.refresh_now(ROOT).await.unwrap();
+    let drive = drive(&server.url, dir.path()).await;
+    server.put("a.txt", "x", "v1");
+    told(&drive, "/a.txt");
+    drive.reload(ROOT).await;
+    assert!(drive.readdir_now(ROOT).unwrap().iter().any(|(_, _, name)| name == "a.txt"));
+    assert_eq!(server.count("list"), 2);
 }
 
 /// A folder that changes all the time is never taken for what an old listing said (a removal

@@ -66,6 +66,21 @@ impl Drive {
         });
     }
 
+    /// List a folder that was shown before again, unless that happened since it changed. True if
+    /// something changed before the listing came: it was not applied.
+    pub(crate) async fn reload(self: &Arc<Self>, ino: u64) -> bool {
+        let (path, listed, fresh) = {
+            let tree = self.tree();
+            let listing = tree.nodes.get(&ino).and_then(|n| n.listing.as_ref());
+            (tree.path(ino), listing.is_some(), listing.is_some_and(|l| l.fresh_at.is_some()))
+        };
+        let Some(path) = path else { return false };
+        !fresh
+            && self.is_online()
+            && (listed || self.load_stored_listing(ino, &path))
+            && self.list(ino, false).await == Ok(false)
+    }
+
     /// List a folder on the server now (without the subfolders), unless that happened in the
     /// last two seconds.
     pub(crate) async fn refresh_now(self: &Arc<Self>, ino: u64) -> Result<(), Errno> {

@@ -18,12 +18,14 @@ use anyhow::{Context, Result, bail};
 use cloudreve_api::Client;
 use drive::{Drive, DriveInfo};
 use fuser::{Errno, INodeNo, MountOption};
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::inventory::InventoryDb;
 
@@ -265,9 +267,11 @@ impl VirtualDrive {
             let _ = first.ensure_listing(drive::ROOT, false).await;
             let _ = first.refresh(drive::ROOT).await;
         });
+        let (changed, to_reload) = tokio::sync::mpsc::unbounded_channel();
         let tasks = vec![
             tokio::spawn(upload::run(drive.clone())),
-            tokio::spawn(events(drive.clone())),
+            tokio::spawn(events(drive.clone(), changed)),
+            tokio::spawn(reload(drive.clone(), to_reload)),
             tokio::spawn(pin_loop(drive.clone())),
         ];
         *this.tasks.lock().unwrap_or_else(|e| e.into_inner()) = tasks;
@@ -743,8 +747,12 @@ fn start_invalidation_thread(drive: &Arc<Drive>, notifier: fuser::Notifier) {
         .ok();
 }
 
-/// Server events mark folders as old; files below pinned folders are loaded again.
-async fn events(drive: Arc<Drive>) {
+/// At least this long between two listings of a folder because of events.
+const RELOAD_PAUSE: Duration = Duration::from_secs(2);
+
+/// Server events mark folders as old and have those that were shown listed again; files below
+/// pinned folders are loaded again.
+async fn events(drive: Arc<Drive>, changed: UnboundedSender<u64>) {
     use cloudreve_api::api::explorer::FileEventsApi;
     use cloudreve_api::models::explorer::FileEvent;
     loop {
@@ -758,7 +766,9 @@ async fn events(drive: Arc<Drive>) {
                 loop {
                     match subscription.next_event().await {
                         Ok(Some(FileEvent::Event(events))) => {
-                            changed_on_server(&drive, &events);
+                            for folder in changed_on_server(&drive, &events) {
+                                let _ = changed.send(folder);
+                            }
                             drive.pin_wake.notify_one();
                         }
                         Ok(Some(FileEvent::ReconnectRequired)) | Ok(None) => break,
@@ -775,10 +785,54 @@ async fn events(drive: Arc<Drive>) {
     }
 }
 
-/// Events name paths in the drive's folder, as "/a/b".
-fn changed_on_server(drive: &Drive, events: &[cloudreve_api::models::explorer::FileEventData]) {
+/// Events name paths in the drive's folder, as "/a/b". Returns the folders they are in, each once.
+fn changed_on_server(drive: &Drive, events: &[cloudreve_api::models::explorer::FileEventData]) -> BTreeSet<u64> {
+    let mut folders = BTreeSet::new();
     for path in events.iter().flat_map(|event| [&event.from, &event.to]).filter(|path| !path.is_empty()) {
-        drive.changed_at(path.trim_matches('/'));
+        let path = path.trim_matches('/');
+        drive.changed_at(path);
+        folders.extend(Drive::find(&drive.tree(), names::parent_of(path)));
+    }
+    folders
+}
+
+/// List the changed folders again, one after the other, so the next look into one shows it.
+/// Events that come close together (a long upload) lead to one listing now and one after a
+/// pause, which is longer for a folder that takes long. Until then the folder is marked as old.
+async fn reload(drive: Arc<Drive>, mut changed: UnboundedReceiver<u64>) {
+    use tokio::time::Instant;
+    let mut waiting: BTreeMap<u64, Instant> = BTreeMap::new();
+    let mut pauses: BTreeMap<u64, Instant> = BTreeMap::new();
+    loop {
+        // All events that are there, before the next listing and before the folders are looked through.
+        for _ in 0..changed.len() {
+            let Ok(folder) = changed.try_recv() else { break };
+            let at = || pauses.get(&folder).copied().unwrap_or_else(Instant::now);
+            waiting.entry(folder).or_insert_with(at);
+        }
+        let next = waiting.iter().min_by_key(|(_, at)| **at).map(|(folder, at)| (*folder, *at));
+        let (folder, at) = next.unwrap_or((0, Instant::now()));
+        tokio::select! {
+            // A listing that is due does not wait until there are no more events.
+            biased;
+            _ = tokio::time::sleep_until(at), if next.is_some() => {
+                waiting.remove(&folder);
+                let begun = Instant::now();
+                // One that hangs does not hold up the others for long.
+                let outdated = tokio::time::timeout(deadline::METADATA, drive.reload(folder)).await;
+                let until = Instant::now() + RELOAD_PAUSE.max(begun.elapsed() * 10);
+                pauses.retain(|_, until| *until > begun);
+                pauses.insert(folder, until);
+                if outdated == Ok(true) {
+                    waiting.insert(folder, until);
+                }
+            }
+            event = changed.recv() => {
+                let Some(folder) = event else { return };
+                let at = pauses.get(&folder).copied().unwrap_or_else(Instant::now);
+                waiting.entry(folder).or_insert(at);
+            }
+        }
     }
 }
 
