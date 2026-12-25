@@ -378,6 +378,14 @@ const previews = () =>
     .filter((i) => /\/api\/v4\/file\//.test(i.src) && !i.closest(".MuiPopover-root"))
     .map((i) => i.src);
 
+// Scrolls to a text that is further down on the page.
+const reveal = (tab, text) =>
+  tab.wait((t) => {
+    const found = [...document.querySelectorAll("form *")].find((e) => !e.children.length && e.textContent == t);
+    found?.scrollIntoView({ block: "center" });
+    return !!found;
+  }, text);
+
 check("the large preview shows a new version, too", async ({ open, dir }) => {
   await admin.put(
     dir + "/picture.png",
@@ -598,4 +606,30 @@ check("the name of an emoji category", async ({ open }) => {
   } finally {
     await admin.api("PATCH", "/admin/settings", { settings: { emojis } });
   }
+});
+
+check("an empty number field is saved as a number", async ({ open }) => {
+  const number = 'input[type="number"]';
+  const settings = await open(other, "/settings?tab=preference");
+  await settings.page.waitForSelector(number, { visible: true });
+  await settings.page.focus(number);
+  await settings.fill("7");
+  await settings.page.keyboard.press("Backspace");
+  assert.equal((await saved(settings)).version_retention_max, 0);
+
+  const policy = await open(admin, "/admin/policy/1");
+  await reveal(policy, "Pre-allocate disk space");
+  const { data } = await admin.call("GET", "/admin/policy/1");
+  if (!data.policy?.settings?.pre_allocate) await policy.click("Pre-allocate disk space", "label");
+  const field = await policy.wait(
+    (title) =>
+      [...document.querySelectorAll('input[type="number"]')].find((i) =>
+        i.closest(".MuiGrid2-root, .MuiGrid-root")?.parentElement.textContent.includes(title),
+      ),
+    "Concurrent chunk uploads",
+  );
+  await field.asElement().focus();
+  await policy.fill("3");
+  await policy.page.keyboard.press("Backspace");
+  assert.notEqual((await saved(policy)).policy.settings.chunk_concurrency, null);
 });

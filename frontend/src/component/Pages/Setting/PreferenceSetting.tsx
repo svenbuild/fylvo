@@ -85,7 +85,7 @@ const PreferenceSetting = ({ setting, setSetting }: PreferenceSettingProps) => {
   };
 
   const onVersionRetentionMaxChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setVersionRetentionMax(parseInt(e.target.value) ?? 0);
+    setVersionRetentionMax(parseInt(e.target.value) || 0);
     setShowSaveButton(true);
   };
 

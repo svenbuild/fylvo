@@ -190,7 +190,7 @@ const StorageAndUploadSection = () => {
 
   const onChunkConcurrencyChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      let value: number | undefined = parseInt(e.target.value) ?? 1;
+      let value: number | undefined = parseInt(e.target.value) || 1;
       if (value <= 1) {
         value = undefined;
       }
