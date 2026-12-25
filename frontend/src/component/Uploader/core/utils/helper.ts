@@ -229,11 +229,11 @@ async function readEntriesPromise(directoryReader: any): Promise<any> {
 
 async function readFilePromise(fileReader: any, path: string): Promise<any> {
   try {
-    return await new Promise((resolve, _reject) => {
+    return await new Promise((resolve, reject) => {
       fileReader.file((file: any) => {
         file.fsPath = path;
         resolve(file);
-      });
+      }, reject);
     });
   } catch (err) {
     console.log(err);
@@ -244,7 +244,7 @@ async function readFilePromise(fileReader: any, path: string): Promise<any> {
 async function readAllDirectoryEntries(directoryReader: any): Promise<any> {
   const entries: any[] = [];
   let readEntries = await readEntriesPromise(directoryReader);
-  while (readEntries.length > 0) {
+  while (readEntries?.length > 0) {
     entries.push(...readEntries);
     readEntries = await readEntriesPromise(directoryReader);
   }
@@ -274,7 +274,11 @@ export async function getAllFileEntries(dataTransferItemList: DataTransferItemLi
       continue;
     }
     if (entry.isFile) {
-      fileEntries.push(await readFilePromise(entry, entry.fullPath));
+      const file = await readFilePromise(entry, entry.fullPath);
+      // Fylvo: one that cannot be read is left out.
+      if (file) {
+        fileEntries.push(file);
+      }
     } else if (entry.isDirectory) {
       const reader = entry.createReader();
       const entries: any = await readAllDirectoryEntries(reader);
