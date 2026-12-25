@@ -145,11 +145,9 @@ function AddDrive({ mode = "add", restart }: AddDriveProps) {
   // Listen for deeplink events from OAuth callback
   useEffect(() => {
     const unlisten = listen<string>('deeplink', (event) => {
-      console.log("Received deeplink event:", event.payload);
-
       const callbackData = parseDeeplinkUrl(event.payload);
       if (!callbackData) {
-        console.error("Failed to parse deeplink URL:", event.payload);
+        console.error("Failed to parse deeplink URL");
         return;
       }
 
