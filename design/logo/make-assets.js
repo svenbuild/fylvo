@@ -18,8 +18,8 @@ const TILE = "#111A2B"; // app icon background
 const mark = (top) =>
   `<path fill="${ACCENT}" fill-rule="evenodd" d="${union}"/><path fill="${top}" d="${white}"/>`;
 
-const svg = (viewBox, body, size = "") =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}"${size}>${body}</svg>\n`;
+const svg = (viewBox, body) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${body}</svg>\n`;
 
 const markSvg = (top) => svg("60 200 904 604", mark(top));
 
@@ -85,5 +85,4 @@ const write = (rel, data) => {
   for (const size of [16, 32, 48, 64]) {
     write(`design/logo/favicon-${size}.png`, await sharp(Buffer.from(iconSvg(1.12))).resize(size, size).png().toBuffer());
   }
-  write("design/logo/preview.png", await sharp(Buffer.from(lockupOnDark)).resize({ height: 200 }).flatten({ background: "#0C131F" }).png().toBuffer());
 })();
