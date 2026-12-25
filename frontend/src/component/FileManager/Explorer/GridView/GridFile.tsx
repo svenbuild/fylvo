@@ -317,6 +317,12 @@ const GridFile = memo((props: FileBlockProps) => {
   );
   // Fylvo: a preview known from before (drawn again while scrolling) shows at once, without fading in.
   const [imageLoading, setImageLoading] = useState(!thumbSrc);
+  // Fylvo: the list stays when it is refreshed; its thumbnail may be switched off or on again meanwhile.
+  const [hadNoThumb, setHadNoThumb] = useState(!!noThumb);
+  if (hadNoThumb != !!noThumb) {
+    setHadNoThumb(!!noThumb);
+    setThumbSrc(noThumb ? null : undefined);
+  }
 
   const onImgLoadError = useCallback(() => {
     setImageLoading(false);
@@ -353,7 +359,7 @@ const GridFile = memo((props: FileBlockProps) => {
     return () => {
       cancelled = true;
     };
-  }, [inView, file.primary_entity]);
+  }, [inView, file.primary_entity, noThumb]);
 
   const hoverProps = bindDelayedHover(popupState, 800);
   const { open: thumbPopoverOpen, ...rest } = bindPopover(popupState);

@@ -405,3 +405,33 @@ check("the large preview shows a new version, too", async ({ open, dir }) => {
   await sleep(500);
   assert.equal(await tab.page.evaluate(large), (await tab.page.evaluate(previews))[0]);
 });
+
+check("a preview that is switched on again comes back", async ({ open, dir }) => {
+  for (const layout of ["grid", "gallery", "list"]) {
+    const folder = `${dir}/${layout}`;
+    await admin.folder(folder);
+    await view(folder, layout);
+    for (const name of ["on.png", "off.png"])
+      await admin.put(
+        `${folder}/${name}`,
+        png(60, 40, () => [200, 0, 0]),
+      );
+    const disable = (name, off) =>
+      admin.api("PATCH", "/file/metadata", {
+        uris: [uri(`${folder}/${name}`)],
+        patches: [{ key: "thumb:disabled", value: "", remove: !off }],
+      });
+    await disable("off.png", true);
+    const tab = await open(admin, folder);
+    const shown = (n) =>
+      tab.wait(`(${previews})().length == ${n}`).catch(() => assert.fail(`${layout}: ${n} previews did not appear`));
+    await shown(1);
+    await disable("on.png", true);
+    await tab.background("Refresh");
+    await shown(0);
+    await disable("on.png", false);
+    await disable("off.png", false);
+    await tab.background("Refresh");
+    await shown(2);
+  }
+});

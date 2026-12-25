@@ -70,6 +70,12 @@ const GalleryImage = memo((props: FileBlockProps) => {
   // undefined: not loaded, null: no thumb
   const [thumbSrc, setThumbSrc] = useState<string | undefined | null>(noThumb ? null : undefined);
   const [imageLoading, setImageLoading] = useState(true);
+  // Fylvo: the list stays when it is refreshed; its thumbnail may be switched off or on again meanwhile.
+  const [hadNoThumb, setHadNoThumb] = useState(!!noThumb);
+  if (hadNoThumb != !!noThumb) {
+    setHadNoThumb(!!noThumb);
+    setThumbSrc(noThumb ? null : undefined);
+  }
 
   const onImgLoadError = useCallback(() => {
     setImageLoading(false);
@@ -106,7 +112,7 @@ const GalleryImage = memo((props: FileBlockProps) => {
     return () => {
       cancelled = true;
     };
-  }, [inView, file.primary_entity]);
+  }, [inView, file.primary_entity, noThumb]);
 
   const onIconClick = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
