@@ -318,11 +318,15 @@ func (f *fileClient) Update(ctx context.Context, file *ent.File) (*ent.File, err
 
 	// Update presented metadata
 	for _, metadata := range file.Edges.Metadata {
-		f.client.Metadata.UpdateOne(metadata).
+		_, err := f.client.Metadata.UpdateOne(metadata).
 			SetName(metadata.Name).
 			SetValue(metadata.Value).
 			SetIsPublic(metadata.IsPublic).
 			Save(ctx)
+		// Fylvo: one that was removed meanwhile stays removed.
+		if err != nil && !ent.IsNotFound(err) {
+			return nil, err
+		}
 	}
 
 	// Fylvo: a changed name must not be another spelling of a name in the folder. Other
