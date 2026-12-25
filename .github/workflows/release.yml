@@ -18,12 +18,16 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  # The version, and a first look at the apps the image carries: something wrong stops the release early.
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions:
-      contents: write   # the draft release
-      packages: write   # the image on ghcr.io
+      contents: write   # sees the draft release
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      image: ${{ steps.version.outputs.image }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,40 +48,146 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          release="$(gh release list --limit 1000 --json tagName,isDraft --jq ".[] | select(.tagName == \"$GITHUB_REF_NAME\") | .isDraft")"
-          [ "$release" != "false" ] || { echo "Release $GITHUB_REF_NAME is published already" >&2; exit 1; }
-          bundle="fylvo-app-updates-$VERSION.tar.gz"
-          if [ "$release" = "true" ] &&
-            [ -n "$(gh release view "$GITHUB_REF_NAME" --json assets --jq ".assets[] | select(.name == \"$bundle\") | .name")" ]; then
-            gh release download "$GITHUB_REF_NAME" --pattern "$bundle" --dir "$RUNNER_TEMP"
-            scripts/unpack-app-updates.sh "$RUNNER_TEMP/$bundle"
-          else
-            echo "::warning::No draft release with $bundle: the image carries no apps"
-          fi
-          echo "draft=${release:-false}" >> "$GITHUB_OUTPUT"
+        run: scripts/release-apps.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            scripts/test.sh
 
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/node-packages
         with:
-          node-version: 22
-          cache: yarn
-          cache-dependency-path: frontend/yarn.lock
+          folder: frontend
 
-      - name: Build
-        env:
-          FYLVO_VERSION: ${{ steps.version.outputs.version }}
-          FYLVO_ARCH: amd64 arm64
-        run: scripts/build.sh
+      - name: Page in place of the web app
+        run: |
+          stage="$(mktemp -d)"
+          mkdir -p "$stage/assets/build"
+          cp frontend/index.html "$stage/assets/build/"
+          (cd "$stage" && zip -q -r "$GITHUB_WORKSPACE/application/statics/assets.zip" assets)
 
       - name: Go tests
         run: scripts/test.sh
+
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            scripts/build.sh
+
+      # Without a cache: the packages of a release are always installed anew.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # prepare checks the tag.
+      - name: Build
+        env:
+          FYLVO_ARCH: amd64 arm64
+        run: FYLVO_VERSION="${GITHUB_REF_NAME#v}" scripts/build.sh
+
+      # The tests run without the built web app, so the server shows here that it starts with it.
+      - name: Start with the web app
+        run: |
+          set -o pipefail
+          folder="$(mktemp -d)"
+          cp release/fylvo-linux-amd64 "$folder/fylvo"
+          (cd "$folder" && exec ./fylvo) > server.log 2>&1 &
+          page="$(curl -fsS --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:5212/)" || { cat server.log; exit 1; }
+          script="$(grep -oE '/assets/index-[^"]+\.js' <<< "$page" | head -n 1)"
+          # For a file it does not have, the server sends the page.
+          [ -n "$script" ] && curl -fsS -o /dev/null -w '%{content_type}' "http://127.0.0.1:5212$script" | grep javascript ||
+            { echo "The script of the page is missing: $script"; cat server.log; exit 1; }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
+
+  # The Craft editors take the longest, so they start first. The image takes them from the cache of this run
+  # (the same RELEASE), and the check compares it with their sums.
+  craft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Gives the build the access to the cache of GitHub.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: craft
+          build-args: RELEASE=${{ github.run_id }}
+          cache-to: type=gha,scope=craft,mode=max
+          outputs: type=tar,dest=craft.tar
+
+      - name: Sums
+        run: |
+          tar -xf craft.tar craft
+          (cd craft && find . -type f -exec sha256sum {} +) > craft.sha256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: craft-sums
+          path: craft.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  image:
+    needs: [prepare, tests, server, craft]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write   # sees the draft release
+      packages: write   # the image on ghcr.io
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: server
+          path: release
+
+      - name: Apps of this release
+        id: apps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/release-apps.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-sums
+          path: apps.sha256
+          if-no-files-found: error
+          retention-days: 30
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
@@ -91,7 +201,7 @@ jobs:
       - uses: docker/metadata-action@v5
         id: meta
         with:
-          images: ${{ steps.version.outputs.image }}
+          images: ${{ needs.prepare.outputs.image }}
           # Only the version; promote.yml moves the other tags (no automatic "latest" here).
           flavor: |
             latest=false
@@ -110,53 +220,103 @@ jobs:
           provenance: false
           # The layers that did not change come from the last release (see Dockerfile), so an update
           # does not load them again. The packages are always asked for anew.
-          build-args: RELEASE=${{ github.run_id }}-${{ github.run_attempt }}
-          cache-from: type=registry,ref=${{ steps.version.outputs.image }}:latest
+          build-args: RELEASE=${{ github.run_id }}
+          cache-from: |
+            type=registry,ref=${{ needs.prepare.outputs.image }}:latest
+            type=gha,scope=craft
           cache-to: type=inline
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
-      # Each architecture of the pushed image must hold the binary of that architecture, and it
-      # must start (QEMU runs arm64 here).
+  # Each architecture of the pushed image must hold the binary of that architecture, and it must start:
+  # on a machine of that architecture.
+  check:
+    needs: [prepare, image]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, machine: X86-64, runner: ubuntu-latest }
+          - { arch: arm64, machine: AArch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      packages: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: craft-sums
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-sums
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Check the image
         env:
-          IMAGE: ${{ steps.version.outputs.image }}
-          VERSION: ${{ steps.version.outputs.version }}
-          RELEASE: ${{ github.run_id }}-${{ github.run_attempt }}
+          IMAGE: ${{ needs.prepare.outputs.image }}:${{ needs.prepare.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          MACHINE: ${{ matrix.machine }}
         run: |
           set -euo pipefail
-          # The Craft editors as this run fetched and checked them. The image can have them from the
-          # last release, but they must be the same files.
-          docker buildx build --target craft --build-arg "RELEASE=$RELEASE" --output type=tar,dest=- . | tar -xf - craft
-          (cd craft && find . -type f -exec sha256sum {} +) > craft.sha256
-          rm -r craft
-          declare -A machine=([amd64]="X86-64" [arm64]="AArch64")
-          # The runner's disk is small: drop the build cache first, and each image after its check.
-          docker buildx prune -af > /dev/null 2>&1 || true
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/hostedtoolcache/CodeQL
-          df -h / | tail -1
-          for arch in amd64 arm64; do
-            docker pull -q --platform "linux/$arch" "$IMAGE:$VERSION"
-            id="$(docker create --platform "linux/$arch" "$IMAGE:$VERSION")"
-            docker cp "$id:/fylvo/fylvo" "fylvo-$arch"
-            docker rm "$id" > /dev/null
-            readelf -h "fylvo-$arch" | grep -q "Machine:.*${machine[$arch]}" || { echo "linux/$arch holds a binary of another architecture" >&2; exit 1; }
-            docker run --rm --platform "linux/$arch" --entrypoint /fylvo/fylvo "$IMAGE:$VERSION" --help > /dev/null
-            # The Craft editors (office in the browser) are in the image.
-            docker run --rm --platform "linux/$arch" --entrypoint sh "$IMAGE:$VERSION" -c               'for a in wordcraft gridcraft deckcraft pdfcraft; do test -f "/fylvo/craft/$a/index.html" || exit 1; done'
-            docker run --rm -i --platform "linux/$arch" --entrypoint sh "$IMAGE:$VERSION" -c 'cd /fylvo/craft && sha256sum -c -s && [ "$(find . -type f | wc -l)" = '"$(wc -l < craft.sha256)"' ]' < craft.sha256
-            # And the apps, the same files as were checked above.
-            (cd .build/apps && find . -type f ! -name .gitkeep -exec sha256sum {} +) > apps.sha256
-            [ ! -s apps.sha256 ] || docker run --rm -i --platform "linux/$arch" --entrypoint sh "$IMAGE:$VERSION" -c 'cd /fylvo/apps && sha256sum -c -s' < apps.sha256
-            rm "fylvo-$arch"
-            docker image rm -f "$IMAGE:$VERSION" > /dev/null
-            docker image prune -af > /dev/null
-            echo "linux/$arch is fine"
-          done
+          docker pull -q --platform "linux/$ARCH" "$IMAGE"
+          id="$(docker create --platform "linux/$ARCH" "$IMAGE")"
+          docker cp "$id:/fylvo/fylvo" fylvo
+          docker rm "$id" > /dev/null
+          readelf -h fylvo | grep -q "Machine:.*$MACHINE" || { echo "linux/$ARCH holds a binary of another architecture" >&2; exit 1; }
+          docker run --rm --platform "linux/$ARCH" --entrypoint /fylvo/fylvo "$IMAGE" --help > /dev/null
+          # The Craft editors (office in the browser) are in the image, as this run fetched and checked them. The
+          # image can have them from the last release, but they must be the same files.
+          docker run --rm --platform "linux/$ARCH" --entrypoint sh "$IMAGE" -c \
+            'for a in wordcraft gridcraft deckcraft pdfcraft; do test -f "/fylvo/craft/$a/index.html" || exit 1; done'
+          docker run --rm -i --platform "linux/$ARCH" --entrypoint sh "$IMAGE" -c 'cd /fylvo/craft && sha256sum -c -s && [ "$(find . -type f | wc -l)" = '"$(wc -l < craft.sha256)"' ]' < craft.sha256
+          # And the apps, the same files as were checked above.
+          [ ! -s apps.sha256 ] || docker run --rm -i --platform "linux/$ARCH" --entrypoint sh "$IMAGE" -c 'cd /fylvo/apps && sha256sum -c -s' < apps.sha256
+          echo "linux/$ARCH is fine"
+
+  draft:
+    needs: [prepare, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # the draft release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: server
+          path: release
+
+      # The artifact does not keep it.
+      - run: chmod +x release/*
+
+      # Is there a draft, and does the image carry the apps?
+      - name: Apps of this release
+        id: apps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/release-apps.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-sums
+          path: image
+
+      - name: The image carries the apps of the draft
+        run: cmp apps.sha256 image/apps.sha256 || { echo "The apps of the draft changed after the image was built, start all jobs again" >&2; exit 1; }
 
       - name: Server archives and checksums
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -172,9 +332,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ steps.version.outputs.version }}
-          IMAGE: ${{ steps.version.outputs.image }}
-          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
           DRAFT: ${{ steps.apps.outputs.draft }}
         run: |
           set -euo pipefail
@@ -211,7 +371,8 @@ jobs:
           fi
           # The draft of the maintainer keeps its files, and its text if it has one.
           gh release upload "$GITHUB_REF_NAME" --clobber dist/*
-          if [ -z "$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)" ]; then
+          body="$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)"
+          if [ -z "$body" ]; then
             gh release edit "$GITHUB_REF_NAME" "${flags[@]}"
           else
             gh release edit "$GITHUB_REF_NAME" --draft --verify-tag "--prerelease=$PRERELEASE"

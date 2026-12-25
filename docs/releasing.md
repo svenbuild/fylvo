@@ -68,7 +68,8 @@ The workflow [Release](../.github/workflows/release.yml) builds and tests the se
 signatures and checksums of the app bundle in the draft (`scripts/unpack-app-updates.sh`), pushes
 `ghcr.io/svenbuild/fylvo:1.0.0` with the apps in it and adds the server archives to the **draft**
 release. Without a draft or without the bundle in it the workflow warns, makes the draft itself and
-the image carries no apps. After a failure, start the failed run again: the draft stays. When you
+the image carries no apps. After a failure, start the failed jobs again, or all
+jobs if you changed the bundle in the draft: the draft stays. When you
 publish the release, [Promote](../.github/workflows/promote.yml) also tags that image `:1.0`, `:1`
 and `:latest`, the tags people pull. A tag like `v1.1.0-rc.1` becomes a pre-release and is never
 promoted. The parts of the image that did not change since `:latest` are taken from there, so an
