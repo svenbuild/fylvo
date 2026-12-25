@@ -1,4 +1,4 @@
-// The state of the file view: pages that are added, files that change, all of it frozen as before.
+// The state of the file view: pages that are added, files that change, and all of it stays frozen.
 // Run by scripts/test.sh, needs the packages of the web app.
 import assert from "node:assert/strict";
 import { test } from "node:test";

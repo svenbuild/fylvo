@@ -19,6 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { Account } from "../e2e/lib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -70,15 +71,9 @@ try {
   page.on("pageerror", (e) => console.log("pageerror:", String(e).slice(0, 300)));
 
   if (!flag("anon")) {
-    const login = await (
-      await fetch(API + "/api/v4/session/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(USER),
-      })
-    ).json();
-    const uid = login.data.user.id;
-    const state = { current: uid, sessions: { [uid]: { ...login.data, settings: {} } }, anonymousSettings: {} };
+    const { login } = await new Account(USER.email, USER.password, API).signIn();
+    const uid = login.user.id;
+    const state = { current: uid, sessions: { [uid]: { ...login, settings: {} } }, anonymousSettings: {} };
     // Embedded pages from other servers (the office editor) must not receive the login.
     await page.evaluateOnNewDocument(
       (value, language, appOrigin) => {
@@ -97,15 +92,16 @@ try {
   await page.goto(`${APP}/${route}`, { waitUntil: "networkidle2", timeout: 120000 });
   await new Promise((r) => setTimeout(r, 1500));
 
+  page.setDefaultTimeout(8000);
   for (const step of actions) {
-    if (step.click) await (await page.waitForSelector(step.click, { timeout: 8000 })).click();
-    else if (step.rightClick) await (await page.waitForSelector(step.rightClick, { timeout: 8000 })).click({ button: "right" });
-    else if (step.doubleClick) await (await page.waitForSelector(step.doubleClick, { timeout: 8000 })).click({ count: 2 });
-    else if (step.hover) await (await page.waitForSelector(step.hover, { timeout: 8000 })).hover();
+    if (step.click) await (await page.waitForSelector(step.click)).click();
+    else if (step.rightClick) await (await page.waitForSelector(step.rightClick)).click({ button: "right" });
+    else if (step.doubleClick) await (await page.waitForSelector(step.doubleClick)).click({ count: 2 });
+    else if (step.hover) await (await page.waitForSelector(step.hover)).hover();
     else if (step.upload) {
       if (!step.file) throw new Error("upload step needs a file");
-      const target = await page.waitForSelector(step.upload, { timeout: 8000 });
-      const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 8000 }), target.click()]);
+      const target = await page.waitForSelector(step.upload);
+      const [chooser] = await Promise.all([page.waitForFileChooser(), target.click()]);
       await chooser.accept([step.file]);
     }
     else if (step.type) await page.keyboard.type(step.type);

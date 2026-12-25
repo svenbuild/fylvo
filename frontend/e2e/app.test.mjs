@@ -82,7 +82,7 @@ async function upload(tab, ...files) {
   await chooser.accept(files);
 }
 
-// Handles the requests of a page that match; the others go on. Returns a function that ends it.
+// Handles the requests of a page that match; the others go on.
 async function intercept(tab, method, pattern, handle) {
   await tab.page.setRequestInterception(true);
   const listener = (r) => (r.method() == method && pattern.test(r.url()) ? handle(r) : r.continue());
@@ -353,7 +353,7 @@ check("two accounts see only what is shared with them", async ({ open, dir }) =>
     "GET",
     `/file?uri=${encodeURIComponent(`cloudreve://${admin.login.user.id}@my/${dir}`)}`,
   );
-  assert.notEqual(stolen.code, 0);
+  assert.equal(stolen.code, 403);
 
   await admin.api("PUT", "/share", {
     uri: uri(dir + "/together"),

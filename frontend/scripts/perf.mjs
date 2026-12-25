@@ -10,6 +10,7 @@
 // Settings: FYLVO_APP (default http://127.0.0.1:5292), FYLVO_USER, FYLVO_PASSWORD,
 //           FYLVO_FOLDER (default cloudreve://my/bench), CHROME (default chromium on the PATH).
 import puppeteer from "puppeteer-core";
+import { Account } from "../e2e/lib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => (args.includes("--" + name) ? +args[args.indexOf("--" + name) + 1] : fallback);
@@ -26,12 +27,8 @@ const filesUrl = `${APP}/home?path=${encodeURIComponent(FOLDER)}`;
 
 // Logs in and sets the layout of the folder on the server (it is stored per folder).
 async function session(layout) {
-  const res = await fetch(APP + "/api/v4/session/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(USER),
-  });
-  const login = (await res.json()).data;
+  const account = await new Account(USER.email, USER.password, APP).signIn();
+  const login = account.login;
   const view = {
     page_size: 100,
     order: "created_at",
@@ -40,11 +37,7 @@ async function session(layout) {
     thumbnail: true,
     gallery_width: 220,
   };
-  await fetch(APP + "/api/v4/file/view", {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + login.token.access_token },
-    body: JSON.stringify({ uri: FOLDER, view }),
-  });
+  await account.call("PATCH", "/file/view", { uri: FOLDER, view });
   const uid = login.user.id;
   return JSON.stringify({ current: uid, sessions: { [uid]: { ...login, settings: {} } }, anonymousSettings: {} });
 }
