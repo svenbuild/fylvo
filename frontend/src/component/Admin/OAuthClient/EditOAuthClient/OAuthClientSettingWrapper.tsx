@@ -97,7 +97,7 @@ const OAuthClientSettingWrapper = ({ clientID, children, onClientChange }: OAuth
       secret: modifiedValues.secret,
       name: modifiedValues.name,
       homepage_url: modifiedValues.homepage_url,
-      redirect_uris: modifiedValues.redirect_uris,
+      redirect_uris: modifiedValues.redirect_uris?.filter((uri) => uri.trim() !== ""),
       scopes: modifiedValues.scopes,
       props: modifiedValues.props,
       is_enabled: modifiedValues.is_enabled,

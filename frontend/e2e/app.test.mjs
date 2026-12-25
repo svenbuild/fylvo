@@ -539,3 +539,32 @@ check("only the editor itself can ask for the share dialog", async ({ open, dir 
     await admin.api("PATCH", "/admin/settings", { settings: { file_viewers: viewers } });
   }
 });
+
+// Saves and returns what the page sent.
+async function saved(tab) {
+  await tab.page.evaluate(() => {
+    const { send } = XMLHttpRequest.prototype;
+    window.sent = undefined;
+    XMLHttpRequest.prototype.send = function (body) {
+      XMLHttpRequest.prototype.send = send;
+      window.sent = body;
+      return send.call(this, body);
+    };
+  });
+  const button = await tab.wait(() => [...document.querySelectorAll("button")].find((b) => b.textContent == "Save"));
+  await button.evaluate((b) => b.click());
+  return JSON.parse(await (await tab.wait(() => window.sent)).jsonValue());
+}
+
+check("two redirect addresses of an app", async ({ open }) => {
+  const tab = await open(admin, "/admin/oauth/new");
+  const field = await tab.page.waitForSelector('textarea[placeholder^="https://example.com/callback"]', {
+    visible: true,
+  });
+  await field.type("https://a.example/back\nhttps://b.example/back\n");
+  assert.equal(await field.evaluate((e) => e.value), "https://a.example/back\nhttps://b.example/back\n");
+  for (const input of await tab.page.$$("form input[required]")) {
+    if (await input.evaluate((e) => !e.value && e.type != "checkbox")) await input.type("mdi:web");
+  }
+  assert.deepEqual((await saved(tab)).client.redirect_uris, ["https://a.example/back", "https://b.example/back"]);
+});

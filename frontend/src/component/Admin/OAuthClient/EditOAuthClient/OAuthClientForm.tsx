@@ -232,7 +232,8 @@ const OAuthClientForm = () => {
 
   const onRedirectUrisChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const uris = e.target.value.split("\n").filter((uri) => uri.trim() !== "");
+      // Fylvo: empty lines stay while typing, they are left out when saving.
+      const uris = e.target.value ? e.target.value.split("\n") : [];
       setClient((p: GetOAuthClientResponse) => ({ ...p, redirect_uris: uris }));
     },
     [setClient],
