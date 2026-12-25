@@ -156,7 +156,7 @@ function AddDrive({ mode = "add", restart }: AddDriveProps) {
 
       // Verify state matches current session
       if (!pkceSessionRef.current || callbackData.state !== pkceSessionRef.current.state) {
-        console.error("State mismatch or no active session", pkceSessionRef.current, callbackData);
+        console.error("State mismatch or no active session");
         setError(t("addDrive.errors.stateMismatch"));
         setSnackbarOpen(true);
         return;
