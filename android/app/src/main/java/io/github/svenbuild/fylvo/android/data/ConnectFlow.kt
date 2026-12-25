@@ -59,7 +59,7 @@ object ConnectFlow {
 
     /** The link back, or null for anything that is not exactly one of its forms (then ignored). */
     fun parseReturn(uri: String): Return? {
-        val u = runCatching { Uri.parse(uri) }.getOrNull() ?: return null
+        val u = Uri.parse(uri)
         return parseReturn(u.scheme, u.host, u.encodedPath, u.encodedQuery, u.fragment)
     }
 

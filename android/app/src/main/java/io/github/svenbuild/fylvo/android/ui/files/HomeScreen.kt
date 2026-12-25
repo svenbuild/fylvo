@@ -74,12 +74,12 @@ fun HomeScreen(
     onOpenRecent: () -> Unit,
     onFileMore: (FileObject) -> Unit,
     /** Fylvo: the account's building blocks; null shows Home as before customisation. */
-    extras: HomeExtras? = null,
+    extras: HomeExtras?,
     /** Fylvo: swipe actions of the Recent rows (only removing the star there). */
-    swipeFor: (FileObject) -> RowSwipe? = { null },
+    swipeFor: (FileObject) -> RowSwipe?,
     /** Fylvo: the page where a provider is chosen. */
-    onConnectStorage: () -> Unit = {},
-    onOpenInbox: (String) -> Unit = {},
+    onConnectStorage: () -> Unit,
+    onOpenInbox: (String) -> Unit,
 ) {
     // Home has no top app bar, so the Scaffold gives it no top inset: take the
     // status bar height here or the search field draws under the clock.

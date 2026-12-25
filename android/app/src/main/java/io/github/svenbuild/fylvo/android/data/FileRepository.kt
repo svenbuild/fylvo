@@ -107,12 +107,12 @@ class FileRepository(private val api: ApiClient) {
      */
     suspend fun folderIdMatches(uri: String, id: String): Boolean? = try {
         val folder = readService(uri).fileInfo(uri).unwrap()
-        folder != null && folder.isFolder && folder.id == id
+        folder.isFolder && folder.id == id
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: ApiException) {
         // Not found: gone. Login needed or server trouble: no answer now (asked again later).
-        if (e.code == ApiException.CODE_PATH_NOT_EXIST) false else if (e.isTransient) null else false
+        if (e.isTransient) null else false
     } catch (_: Exception) {
         null
     }
@@ -414,7 +414,6 @@ class FileRepository(private val api: ApiClient) {
         mimeType: String,
         overwrite: Boolean = false,
         previous: String = "",
-        previousRequired: Boolean = false,
         fileId: String = "",
         service: ApiService? = null,
         /** Fylvo 1.6: the session the upload belongs to (not sent once it ended). */
@@ -430,7 +429,7 @@ class FileRepository(private val api: ApiClient) {
                 // file instead of failing with 40004; it is what the web uploader sends.
                 entityType = if (overwrite) "version" else "",
                 previous = previous,
-                previousRequired = previousRequired,
+                previousRequired = previous.isNotEmpty(),
                 fileId = fileId,
             )
         ).unwrap()
@@ -524,7 +523,7 @@ class FileRepository(private val api: ApiClient) {
      * PUT/POST each chunk to its resolved URL, then call completeURL when the
      * policy requires an explicit finalize step (e.g. S3 multipart).
      *
-     * Fylvo: [previous] and [previousRequired] make it a conditional update (see
+     * Fylvo: [previous] makes it a conditional update (see
      * CreateUploadSessionRequest). [strict] is for edited offline files: the client never repeats
      * a request by itself, and a completion answer must be the server's envelope with code 0.
      */
@@ -536,7 +535,6 @@ class FileRepository(private val api: ApiClient) {
         mimeType: String? = null,
         lastModified: Long = localFile.lastModified(),
         previous: String = "",
-        previousRequired: Boolean = false,
         fileId: String = "",
         strict: Boolean = false,
         /** Fylvo 1.6: every request of this upload belongs to this session. */
@@ -559,7 +557,6 @@ class FileRepository(private val api: ApiClient) {
             mimeType = mime,
             overwrite = overwrite,
             previous = previous,
-            previousRequired = previousRequired,
             fileId = fileId,
             service = svc,
             tag = tag,
@@ -588,7 +585,7 @@ class FileRepository(private val api: ApiClient) {
         localFile.inputStream().buffered().use { input ->
             // Never larger than the file: several uploads run at once, a 2 MB photo needs no
             // buffer of the server's full chunk size.
-            val buffer = ByteArray(chunkSize.coerceAtMost(64L * 1024 * 1024).coerceAtMost(localFile.length().coerceAtLeast(1)).toInt())
+            val buffer = ByteArray(chunkSize.coerceAtMost(localFile.length().coerceAtLeast(1)).toInt())
             for (index in 0 until totalChunks) {
                 val read = input.readFully(buffer)
                 if (index == 0 && read == 0 && localFile.length() > 0) break

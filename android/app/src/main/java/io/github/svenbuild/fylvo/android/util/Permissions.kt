@@ -47,7 +47,7 @@ object Permissions {
 
     /** Link sharing and sharing with people: owner, group right, file right. */
     fun canShare(file: FileObject, groupShare: Boolean?): Boolean =
-        groupShare == true && canShareLink(file) && !Connected.isConnected(file.path) && bitOrOwn(file, SHARE)
+        groupShare == true && canShareLink(file) && bitOrOwn(file, SHARE)
 
     /**
      * Replacing a file's content (text editor): own files by ownership; inside shares and connected

@@ -30,7 +30,6 @@ class ConnectController(
     private val store: ConnectAttemptStore,
     /** The list of storages is read again (something may have been saved). */
     private val reload: suspend () -> Unit,
-    private val clock: () -> Long = System::currentTimeMillis,
     /** The app lock: nothing is sent before the unlock ([resume] goes on then). */
     private val locked: () -> Boolean = { false },
 ) {
@@ -87,7 +86,7 @@ class ConnectController(
                 _message.value = UiText.Res(R.string.connect_failed)
                 return@withLock null
             }
-            if (!keep(round, ConnectAttempt(server, account, res.attempt, verifier, provider, reconnect, clock()))) return@withLock null
+            if (!keep(round, ConnectAttempt(server, account, res.attempt, verifier, provider, reconnect, System.currentTimeMillis()))) return@withLock null
             _ui.value = Ui.Waiting(provider)
             res.url
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -168,7 +167,7 @@ class ConnectController(
     /** The stored attempt while it belongs to this server and account and is not too old. */
     private suspend fun current(): ConnectAttempt? {
         val a = store.load() ?: return null
-        if (a.server != api.serverBase() || a.account != api.accountTag() || clock() - a.startedAt > ConnectFlow.ATTEMPT_MS) {
+        if (a.server != api.serverBase() || a.account != api.accountTag() || System.currentTimeMillis() - a.startedAt > ConnectFlow.ATTEMPT_MS) {
             store.clear()
             _ui.value = Ui.Idle
             return null

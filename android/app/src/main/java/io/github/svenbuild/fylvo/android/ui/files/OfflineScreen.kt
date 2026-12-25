@@ -80,11 +80,11 @@ fun OfflineScreen(
     onRemove: (OfflineRoot) -> Unit,
     bottomBar: @Composable () -> Unit,
     /** Fylvo: edited files that need a look (see needsAttention). */
-    edits: List<EditEntry> = emptyList(),
-    onEditOpen: (EditEntry) -> Unit = {},
-    onEditFinish: (EditEntry) -> Unit = {},
-    onEditDiscard: (EditEntry) -> Unit = {},
-    onEditDismissNotice: (EditEntry) -> Unit = {},
+    edits: List<EditEntry>,
+    onEditOpen: (EditEntry) -> Unit,
+    onEditFinish: (EditEntry) -> Unit,
+    onEditDiscard: (EditEntry) -> Unit,
+    onEditDismissNotice: (EditEntry) -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val app = LocalContext.current.applicationContext as FylvoApp

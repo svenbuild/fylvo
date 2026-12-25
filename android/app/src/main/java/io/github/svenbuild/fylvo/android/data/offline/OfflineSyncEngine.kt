@@ -163,11 +163,11 @@ class OfflineSyncEngine(
         val failures = AtomicInteger(0)
         val gate = Semaphore(PARALLEL_DOWNLOADS)
         coroutineScope {
-            downloads.map { file -> SyncAction.Download(file) }.map { download ->
+            downloads.map { file ->
                 async {
                     gate.withPermit {
                         if (storageFull.get() || manager.isRemoved(id)) return@withPermit
-                        if (!download(store, writer, id, download.file)) failures.incrementAndGet()
+                        if (!download(store, writer, id, file)) failures.incrementAndGet()
                     }
                 }
             }.awaitAll()

@@ -248,15 +248,15 @@ class FilesViewModel(
                 }
                 // Fylvo: no connection inside an offline folder: show the copies on this phone.
                 val local = if (e is CancellationException || (e is ApiException && !e.isTransient)) null else offline.browse(uri)
-                if (local != null && _state.value.currentUri == uri && generation == refreshGeneration) {
+                // Fylvo: the offline lookup may have taken a while; the user may be elsewhere now.
+                if (_state.value.currentUri != uri || generation != refreshGeneration) return@launch
+                if (local != null) {
                     _state.value = _state.value.copy(
                         loading = false, revalidating = false, files = local, nextToken = null, parent = null, offlineMode = true,
                         selected = keepListed(local),
                     )
                     return@launch
                 }
-                // Fylvo: the offline lookup may have taken a while; the user may be elsewhere now.
-                if (_state.value.currentUri != uri || generation != refreshGeneration) return@launch
                 // Fylvo: the cursor of a cached connected listing may have expired; never use it.
                 val dropToken = cached != null && Connected.isConnected(uri)
                 if (dropToken) listingCache[uri] = cached!!.copy(nextToken = null)
@@ -739,10 +739,8 @@ class FilesViewModel(
         _state.update { s -> s.copy(batchSaving = true, downloading = s.downloading + mine.map { it.path to null }) }
         val job = viewModelScope.launch {
             var saved = 0
-            var lastError: Exception? = null
-            var lastFailed: FileObject? = null
-            var changedFile: FileObject? = null
-            var changedError: Exception? = null
+            var lastFailure: Pair<FileObject, Exception>? = null
+            var firstChanged: Pair<FileObject, Exception>? = null
             try {
                 for (file in mine) {
                     try {
@@ -751,29 +749,26 @@ class FilesViewModel(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        lastError = e
-                        lastFailed = file
-                        if (changedFile == null && Connected.isConnected(file.path) && Connected.isChanged(Connected.normalize(e))) {
-                            changedFile = file
-                            changedError = e
+                        lastFailure = file to e
+                        if (firstChanged == null && Connected.isConnected(file.path) && Connected.isChanged(Connected.normalize(e))) {
+                            firstChanged = file to e
                         }
                     } finally {
                         batchPaths -= file.path
                         clearDownloading(file.path)
                     }
                 }
-                val failed = lastError
+                val failed = lastFailure
                 // Fylvo: a file of a connected storage changed meanwhile: the listing is refreshed once
                 // and the message says to try again.
-                val changedOne = changedFile
-                val changedCause = changedError
+                val changed = firstChanged
                 val message = when {
                     saved == mine.size -> UiMessage(UiText.Plural(R.plurals.saved_files, saved, saved))
-                    changedOne != null && changedCause != null -> downloadFailure(changedOne, changedCause).let {
+                    changed != null -> downloadFailure(changed.first, changed.second).let {
                         // Some files were saved: the count stays the message, the changed one is to try again.
                         if (saved == 0) it else UiMessage(UiText.Res(R.string.saved_some_files, saved, mine.size), long = true)
                     }
-                    saved == 0 && failed != null -> lastFailed?.let { downloadFailure(it, failed) } ?: failure(failed, fallback = R.string.download_failed)
+                    saved == 0 && failed != null -> downloadFailure(failed.first, failed.second)
                     else -> UiMessage(UiText.Res(R.string.saved_some_files, saved, mine.size))
                 }
                 _state.update { it.copy(snackbar = message) }
@@ -1934,7 +1929,7 @@ class FilesViewModel(
     fun discardEditing(entryId: String, name: String) {
         _state.update { it.copy(editPrompt = null) }
         viewModelScope.launch {
-            val text = if (edits.discard(entryId)) R.string.edit_discarded else R.string.edit_discard_failed
+            val text = if (edits.discardAll(setOf(entryId))) R.string.edit_discarded else R.string.edit_discard_failed
             _state.update { it.copy(snackbar = UiMessage(UiText.Res(text, name))) }
         }
     }

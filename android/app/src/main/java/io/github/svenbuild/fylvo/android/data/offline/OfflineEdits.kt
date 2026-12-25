@@ -359,9 +359,6 @@ class OfflineEdits(
         }
     }
 
-    /** "Änderungen verwerfen": the working copy goes at once (with its unfinished upload, if any). False when that failed. */
-    suspend fun discard(entryId: String): Boolean = discardAll(setOf(entryId))
-
     private suspend fun discardLocked(store: EditStore, entry: EditEntry) {
         revoke(store, entry)
         entry.pending?.takeIf { it.sessionId.isNotEmpty() }?.let { m ->
@@ -401,7 +398,7 @@ class OfflineEdits(
         }
     }
 
-    /** Discards the working copies [ids]; false when that failed. */
+    /** Discards the working copies [ids] at once (with their unfinished uploads); false when that failed. */
     suspend fun discardAll(ids: Set<String>): Boolean = withContext(Dispatchers.IO) {
         val (_, store) = stores() ?: return@withContext false
         guarded(false) {

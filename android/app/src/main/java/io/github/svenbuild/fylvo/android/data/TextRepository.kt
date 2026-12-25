@@ -129,9 +129,9 @@ class TextRepository(
     }
 
     /** [createNew] under the first free name of [copyNames]. */
-    suspend fun saveCopy(parentUri: String, name: String, text: String, bom: Boolean, today: LocalDate = LocalDate.now(), tag: SessionTag): FileObject {
+    suspend fun saveCopy(parentUri: String, name: String, text: String, bom: Boolean, tag: SessionTag): FileObject {
         var last: Exception? = null
-        for (candidate in copyNames(name, today)) {
+        for (candidate in copyNames(name, LocalDate.now())) {
             try {
                 return createNew(parentUri, candidate, text, bom, tag)
             } catch (e: ApiException) {

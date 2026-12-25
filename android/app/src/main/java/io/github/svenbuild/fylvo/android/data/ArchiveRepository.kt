@@ -31,7 +31,7 @@ class ArchiveRepository(private val api: ApiClient, private val session: Session
     data class Page(val tasks: List<TaskItem>, val next: String?)
 
     suspend fun tasks(next: String? = null): Page {
-        val res = api.service().listTasks(pageSize = 20, category = "general", nextPageToken = next).unwrap()
+        val res = api.service().listTasks(nextPageToken = next).unwrap()
         return Page(res.tasks, res.pagination?.nextToken?.takeIf { it.isNotEmpty() })
     }
 

@@ -390,7 +390,7 @@ private fun SecretField(value: String, onChange: (String) -> Unit, label: String
         onValueChange = { onChange(it.take(128)) },
         label = { Text(label) },
         singleLine = true,
-        isError = hint != null && hint == stringResource(R.string.password_mismatch),
+        isError = hint == stringResource(R.string.password_mismatch),
         supportingText = hint?.let { { Text(it) } },
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

@@ -412,9 +412,9 @@ fun ConnectedFileSheet(
     onDownload: () -> Unit,
     onSend: () -> Unit,
     onDetails: () -> Unit,
-    onRename: () -> Unit = {},
-    onMove: () -> Unit = {},
-    onDelete: () -> Unit = {},
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         // Scrolls when the actions do not fit (landscape).

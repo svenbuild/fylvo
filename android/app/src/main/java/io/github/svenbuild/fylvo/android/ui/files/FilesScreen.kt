@@ -177,7 +177,7 @@ fun FilesScreen(
     val accountState by app.account.state.collectAsState()
     val groupShare = accountState.group(Permissions.GROUP_SHARE)
     LaunchedEffect(state.currentUri, accountOpen) {
-        if (accountState.me == null || accountState.mapEnabled == null) runCatching { app.account.ensureLoaded() }
+        app.account.ensureLoaded()
     }
     /** Fylvo: the file whose shares are listed ("Manage shares"). */
     var sharesOfTarget by remember { mutableStateOf<FileObject?>(null) }
@@ -515,7 +515,7 @@ fun FilesScreen(
         val tag = app.sessionManager.sessionTag()
         scope.launch {
             try {
-                runCatching { app.account.ensureLoaded() }
+                app.account.ensureLoaded()
                 val info = app.shares.visit(id, typed)
                 if (!app.sessionManager.isCurrent(tag)) return@launch
                 val account = app.account.state.value

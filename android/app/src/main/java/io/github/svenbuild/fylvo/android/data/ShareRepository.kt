@@ -101,7 +101,7 @@ class ShareRepository(private val api: ApiClient, private val session: SessionMa
         fun keptExpire(share: ShareInfo, now: Instant): Long? {
             val o = LinkOptions.of(share, now)
             if (o.expireToChoose) throw ShareEndPassed()
-            return o.keepEnd?.let { LinkOptions.remainingSeconds(it, now).takeIf { s -> s > 0 } ?: throw ShareEndPassed() } ?: o.expireSeconds
+            return o.expireSeconds
         }
 
         /** Fylvo: so much can come in through a link of "Request files" (20 GB). */

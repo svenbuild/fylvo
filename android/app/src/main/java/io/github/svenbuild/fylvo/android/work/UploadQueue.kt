@@ -124,9 +124,9 @@ class UploadQueue(private val dir: File) {
         dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().map { it.name.removeSuffix(".json") }.filter(::isValidId)
 
     /** Batches whose file is older than [maxAgeMillis], for clean-up of ones no job runs for. */
-    fun idsOlderThan(maxAgeMillis: Long, now: Long = System.currentTimeMillis()): List<String> =
+    fun idsOlderThan(maxAgeMillis: Long): List<String> =
         dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
-            .filter { now - it.lastModified() > maxAgeMillis }
+            .filter { System.currentTimeMillis() - it.lastModified() > maxAgeMillis }
             .map { it.name.removeSuffix(".json") }
             .filter(::isValidId)
 

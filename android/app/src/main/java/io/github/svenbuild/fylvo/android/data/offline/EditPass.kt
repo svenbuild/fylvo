@@ -59,7 +59,7 @@ internal open class RepoEditServer(
     override suspend fun upload(file: File, folder: String, name: String, lastModified: Long, previous: String, fileId: String, onSession: (String, String, String) -> Unit) {
         repo.uploadFile(
             file, folder, name, overwrite = previous.isNotEmpty(), lastModified = lastModified,
-            previous = previous, previousRequired = previous.isNotEmpty(), fileId = fileId, strict = true, tag = tag, onSession = onSession,
+            previous = previous, fileId = fileId, strict = true, tag = tag, onSession = onSession,
         )
     }
 

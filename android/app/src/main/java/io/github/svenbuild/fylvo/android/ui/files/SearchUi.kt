@@ -114,10 +114,10 @@ fun SearchResults(
     openedFrom: String?,
     actionsFor: (FileObject) -> FileActions,
     /** Fylvo: swipe actions per row. */
-    swipeFor: (FileObject) -> RowSwipe? = { null },
+    swipeFor: (FileObject) -> RowSwipe?,
     /** Fylvo 1.6: the server can search in contents; the account's tags for the filters. */
-    fullTextAvailable: Boolean = false,
-    tags: List<String> = emptyList(),
+    fullTextAvailable: Boolean,
+    tags: List<String>,
 ) {
     val haptics = LocalHapticFeedback.current
     var filtersOpen by remember { mutableStateOf(false) }

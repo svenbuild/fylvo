@@ -171,7 +171,7 @@ class OfflineStore(private val base: File, val accountKey: String) {
 
 /**
  * The index of one root while a sync run changes it. Changes are kept in memory and written in
- * batches: after [batchSize] changes or [intervalMs], and on [flush]. [canWrite] is asked before
+ * batches: after [BATCH_SIZE] changes or [INTERVAL_MS], and on [flush]. [canWrite] is asked before
  * each write, so a root switched off meanwhile is not written back.
  */
 class IndexWriter(
@@ -179,15 +179,12 @@ class IndexWriter(
     initial: OfflineIndex,
     private val canWrite: () -> Boolean = { true },
     private val onSaved: (OfflineIndex) -> Unit = {},
-    private val clock: () -> Long = System::currentTimeMillis,
-    private val batchSize: Int = 50,
-    private val intervalMs: Long = 5_000,
 ) {
     private var root = initial.root
     private var folders = initial.folders
     private val entries = LinkedHashMap<String, OfflineEntry>().apply { initial.entries.forEach { put(it.path, it) } }
     private var changes = 0
-    private var lastWrite = clock()
+    private var lastWrite = System.currentTimeMillis()
 
     val current: OfflineIndex get() = OfflineIndex(root, entries.values.toList(), folders)
 
@@ -214,17 +211,22 @@ class IndexWriter(
 
     private fun changed() {
         changes++
-        if (changes >= batchSize || clock() - lastWrite >= intervalMs) flush()
+        if (changes >= BATCH_SIZE || System.currentTimeMillis() - lastWrite >= INTERVAL_MS) flush()
     }
 
     fun flush() {
         if (changes == 0) return
         changes = 0
-        lastWrite = clock()
+        lastWrite = System.currentTimeMillis()
         if (!canWrite()) return
         val index = current
         store.save(index)
         onSaved(index)
+    }
+
+    private companion object {
+        const val BATCH_SIZE = 50
+        const val INTERVAL_MS = 5_000L
     }
 }
 

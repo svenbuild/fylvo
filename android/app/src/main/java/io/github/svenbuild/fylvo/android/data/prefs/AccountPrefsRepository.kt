@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonElement
@@ -413,11 +412,9 @@ class AccountPrefsRepository(
         } catch (e: ApiException) {
             if (e.code == ApiException.CODE_LOGIN_REQUIRED && session.isCurrent(tag)) onSessionExpired()
             Outcome.Failed
-        } catch (_: SerializationException) {
-            // An unreadable answer (a captive portal's page, a proxy error): keep what is there.
-            // An older server answers unknown routes with HTTP 404, see outcomeOf.
-            Outcome.Failed
         } catch (_: Exception) {
+            // Also an unreadable answer (a captive portal's page, a proxy error): keep what is there.
+            // An older server answers unknown routes with HTTP 404, see outcomeOf.
             Outcome.Failed
         }
     }

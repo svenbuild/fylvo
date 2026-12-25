@@ -6,7 +6,6 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -63,17 +62,10 @@ class OfflineSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
          * while one is busy, one more is queued after it (never dropped). Blocking.
          */
         fun syncNow(context: Context, mobileData: Boolean) {
-            enqueueOnce(context, WORK_ONCE, OneTimeWorkRequestBuilder<OfflineSyncWorker>().setConstraints(constraints(mobileData)).build())
-        }
-
-        /**
-         * Fylvo: [request] as the unique work [name], unless one is already waiting (enqueued, or
-         * blocked behind a busy one), which covers it; while one is busy it is queued after it.
-         */
-        internal fun enqueueOnce(context: Context, name: String, request: OneTimeWorkRequest) {
             val wm = WorkManager.getInstance(context)
-            if (wm.getWorkInfosForUniqueWork(name).get().any { it.state in WAITING }) return
-            wm.enqueueUniqueWork(name, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            if (wm.getWorkInfosForUniqueWork(WORK_ONCE).get().any { it.state in WAITING }) return
+            val request = OneTimeWorkRequestBuilder<OfflineSyncWorker>().setConstraints(constraints(mobileData)).build()
+            wm.enqueueUniqueWork(WORK_ONCE, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
         }
 
         /**

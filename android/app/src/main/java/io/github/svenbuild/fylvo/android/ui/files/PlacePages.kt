@@ -73,10 +73,10 @@ fun FavoritesPage(
     actionsFor: (FileObject) -> FileActions,
     bottomBar: @Composable () -> Unit,
     /** Fylvo: swipe actions per row (only removing the star here). */
-    swipeFor: (FileObject) -> RowSwipe? = { null },
+    swipeFor: (FileObject) -> RowSwipe?,
     /** Fylvo: the list could not be loaded (no copy, no answer): a retry instead of a spinner. */
-    loadFailed: Boolean = false,
-    onRetry: () -> Unit = {},
+    loadFailed: Boolean,
+    onRetry: () -> Unit,
 ) {
     PlacePage(stringResource(R.string.favorites), onBack, bottomBar) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {

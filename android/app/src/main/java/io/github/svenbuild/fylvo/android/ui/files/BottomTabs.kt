@@ -85,7 +85,7 @@ fun BottomTabs(tabs: List<Place>, selected: Place, onSelect: (Place) -> Unit) {
                 .height(64.dp),
         ) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(PillInset)) {
-                val tabWidth = maxWidth / tabs.size.coerceAtLeast(1)
+                val tabWidth = maxWidth / tabs.size
                 val pillOffset by animateDpAsState(
                     targetValue = tabWidth * tabs.indexOf(selected).coerceAtLeast(0),
                     animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
