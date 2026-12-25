@@ -8,8 +8,11 @@ import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
-/** A server on this machine: answers each request with what [answer] says for "METHOD path" and its body. */
-class FakeServer(private val answer: (request: String, body: String) -> String) : AutoCloseable {
+/**
+ * A server on this machine: answers each request with what [answer] says for "METHOD path" and its body,
+ * unless [take] answers it on the connection itself and returns true.
+ */
+class FakeServer(private val take: (request: String, connection: Socket) -> Boolean = { _, _ -> false }, private val answer: (request: String, body: String) -> String) : AutoCloseable {
     private val socket = ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${socket.localPort}"
     /** Every request as "METHOD path" and its body. */
@@ -26,6 +29,7 @@ class FakeServer(private val answer: (request: String, body: String) -> String) 
         val length = Regex("(?i)content-length: (\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: 0
         val body = ByteArray(length).also { java.io.DataInputStream(input).readFully(it) }.decodeToString()
         val request = java.net.URLDecoder.decode(head.lineSequence().first().substringBeforeLast(' '), "UTF-8")
+        if (take(request, s)) return
         val text = answer(request, body).toByteArray()
         requests += request to body
         s.getOutputStream().apply {
