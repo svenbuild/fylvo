@@ -38,11 +38,11 @@ nix.settings.experimental-features = [ "nix-command" "flakes" ];
 ```
 Then either for your user only:
 ```
-nix profile add github:svenbuild/fylvo/v1.4.2#fylvo-desktop
+nix profile add github:svenbuild/fylvo/v1.4.3#fylvo-desktop
 ```
 or in the `flake.nix` of the system:
 ```nix
-inputs.fylvo.url = "github:svenbuild/fylvo/v1.4.2";
+inputs.fylvo.url = "github:svenbuild/fylvo/v1.4.3";
 # In the configuration:
 environment.systemPackages = [ inputs.fylvo.packages.${pkgs.stdenv.hostPlatform.system}.default ];
 ```
