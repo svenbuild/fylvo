@@ -245,6 +245,20 @@ fun FilesScreen(
     var linkBusy by remember { mutableStateOf(false) }
 
 
+    /** Fylvo: closes every page over the files. */
+    fun closePages() {
+        accountOpen = false
+        offlineOpen = false
+        customizeOpen = false
+        page = null
+    }
+
+    /** Fylvo: opens [PAGE_FAVORITES] or [PAGE_TAGS] with the newest favourites and tags. */
+    fun openPage(name: String) {
+        page = name
+        scope.launch { prefsRepo.refreshFavorites() }
+    }
+
     /** Fylvo: [file] is an archive whose contents the app can show. */
     fun viewableArchive(file: FileObject): Boolean =
         !file.isFolder && io.github.svenbuild.fylvo.android.data.ArchiveRepository.viewable(file.name) && Permissions.canArchiveFrom(listOf(file), groupArchive)
@@ -525,10 +539,7 @@ fun FilesScreen(
                     io.github.svenbuild.fylvo.android.util.ShareLinks.Decision.NotAllowed -> snackbar.showSnackbar(context.getString(R.string.link_not_allowed))
                     is io.github.svenbuild.fylvo.android.util.ShareLinks.Decision.Open -> {
                         linkPassword = null
-                        accountOpen = false
-                        offlineOpen = false
-                        customizeOpen = false
-                        page = null
+                        closePages()
                         viewModel.clearSelection()
                         if (inSearch) closeSearch()
                         CrUri.nameShare(d.root, d.name)
@@ -603,11 +614,11 @@ fun FilesScreen(
     }
 
     /** Fylvo: opens a place of the chips above My files; "up" leads back to [origin]. */
-    fun openChip(place: io.github.svenbuild.fylvo.android.data.prefs.Place, origin: String = CrUri.MY_PREFIX) {
+    fun openChip(place: io.github.svenbuild.fylvo.android.data.prefs.Place, origin: String? = CrUri.MY_PREFIX) {
         viewModel.clearSelection()
         when (place) {
-            io.github.svenbuild.fylvo.android.data.prefs.Place.Favorites -> { page = PAGE_FAVORITES; scope.launch { prefsRepo.refreshFavorites() } }
-            io.github.svenbuild.fylvo.android.data.prefs.Place.Tags -> { page = PAGE_TAGS; scope.launch { prefsRepo.refreshFavorites() } }
+            io.github.svenbuild.fylvo.android.data.prefs.Place.Favorites -> openPage(PAGE_FAVORITES)
+            io.github.svenbuild.fylvo.android.data.prefs.Place.Tags -> openPage(PAGE_TAGS)
             io.github.svenbuild.fylvo.android.data.prefs.Place.Shared -> viewModel.openCategory(Category.SHARED_WITH_ME, origin)
             io.github.svenbuild.fylvo.android.data.prefs.Place.Trash -> viewModel.openCategory(Category.TRASH, origin)
             io.github.svenbuild.fylvo.android.data.prefs.Place.Recent -> viewModel.openCategory(Category.RECENT, origin)
@@ -634,7 +645,7 @@ fun FilesScreen(
                 if (file.isFolder) viewModel.openPlace(file.path, origin = ORIGIN_HOME) else openFile(file, alone = true)
             },
             onFavoriteMore = { sheetFromFavorites = true; sheetTarget = it },
-            onAllFavorites = { page = PAGE_FAVORITES; scope.launch { prefsRepo.refreshFavorites() } },
+            onAllFavorites = { openPage(PAGE_FAVORITES) },
             onOpenLink = { link -> openChip(link, origin = ORIGIN_HOME) },
             onOpenTag = { tag ->
                 viewModel.openPlace(io.github.svenbuild.fylvo.android.data.prefs.MobilePrefs.tagSearchUri(tag.name), title = tag.name, origin = ORIGIN_HOME)
@@ -837,16 +848,12 @@ fun FilesScreen(
         when (tab) {
             io.github.svenbuild.fylvo.android.data.prefs.Place.Home -> viewModel.goHome()
             io.github.svenbuild.fylvo.android.data.prefs.Place.Files -> viewModel.openMyFiles()
-            io.github.svenbuild.fylvo.android.data.prefs.Place.Shared -> viewModel.openCategory(Category.SHARED_WITH_ME)
             io.github.svenbuild.fylvo.android.data.prefs.Place.Account, io.github.svenbuild.fylvo.android.data.prefs.Place.Offline -> Unit
             // A page tab starts on a clean state below it (no folder, no search to come back to).
-            io.github.svenbuild.fylvo.android.data.prefs.Place.Favorites -> { if (inSearch) closeSearch(); viewModel.openMyFiles(); page = PAGE_FAVORITES; scope.launch { prefsRepo.refreshFavorites() } }
-            io.github.svenbuild.fylvo.android.data.prefs.Place.Tags -> { if (inSearch) closeSearch(); viewModel.openMyFiles(); page = PAGE_TAGS; scope.launch { prefsRepo.refreshFavorites() } }
-            io.github.svenbuild.fylvo.android.data.prefs.Place.Recent -> viewModel.openCategory(Category.RECENT)
-            io.github.svenbuild.fylvo.android.data.prefs.Place.Trash -> viewModel.openCategory(Category.TRASH)
-            is io.github.svenbuild.fylvo.android.data.prefs.Place.Category -> viewModel.openCategory(categoryOf(tab))
-            is io.github.svenbuild.fylvo.android.data.prefs.Place.Link -> viewModel.openPlace(tab.uri, title = tab.name.takeIf { it.isNotEmpty() && CrUri.isSearch(tab.uri) })
-            is io.github.svenbuild.fylvo.android.data.prefs.Place.Storage -> viewModel.openPlace(storageUri(tab))
+            io.github.svenbuild.fylvo.android.data.prefs.Place.Favorites -> { if (inSearch) closeSearch(); viewModel.openMyFiles(); openPage(PAGE_FAVORITES) }
+            io.github.svenbuild.fylvo.android.data.prefs.Place.Tags -> { if (inSearch) closeSearch(); viewModel.openMyFiles(); openPage(PAGE_TAGS) }
+            // No way back: it was opened as a tab.
+            else -> openChip(tab, origin = null)
         }
     }
     /** Fylvo: [goUp]; without a Home tab "up" never ends on the hidden home page, but on the start tab. */
@@ -893,22 +900,16 @@ fun FilesScreen(
                 io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.share.value = request.uris
             }
             io.github.svenbuild.fylvo.android.data.prefs.Incoming.Search -> {
-                accountOpen = false
-                offlineOpen = false
-                customizeOpen = false
-                page = null
+                closePages()
                 openSearch()
             }
             io.github.svenbuild.fylvo.android.data.prefs.Incoming.Upload -> runCatching { pickToShare.launch(arrayOf("*/*")) }
             io.github.svenbuild.fylvo.android.data.prefs.Incoming.Favorites ->
                 if (!prefsState.usable) selectTab(io.github.svenbuild.fylvo.android.data.prefs.Place.Files)
                 else if (io.github.svenbuild.fylvo.android.data.prefs.Place.Favorites in tabs) selectTab(io.github.svenbuild.fylvo.android.data.prefs.Place.Favorites)
-                else { accountOpen = false; offlineOpen = false; customizeOpen = false; openChip(io.github.svenbuild.fylvo.android.data.prefs.Place.Favorites) }
+                else { closePages(); openChip(io.github.svenbuild.fylvo.android.data.prefs.Place.Favorites) }
             is io.github.svenbuild.fylvo.android.data.prefs.Incoming.Open -> {
-                accountOpen = false
-                offlineOpen = false
-                customizeOpen = false
-                page = null
+                closePages()
                 // What lies over the folder would hide it (not the text editor: it may hold unsaved text).
                 preview = null
                 archiveView = null
@@ -1448,11 +1449,8 @@ fun FilesScreen(
     // Fylvo 1.6: what the share lists may do (shared by "Shared by me" and a file's own list).
     val shareActions = ShareActions(
         openFolder = { uri ->
-            page = null
+            closePages()
             sharesOfTarget = null
-            accountOpen = false
-            offlineOpen = false
-            customizeOpen = false
             viewModel.openPlace(uri)
         },
         editPeople = { share, uri -> sharesOfTarget = null; peopleTarget = PeopleTarget(uri, share) },
@@ -2187,7 +2185,7 @@ fun FilesScreen(
                         if (io.github.svenbuild.fylvo.android.data.prefs.IncomingQueue.share.value !== uris || !stillChosen) { shareBusy = false; return@launch }
                         withContext(Dispatchers.IO) {
                             UploadWorker.enqueueSafely(context, uris, target.uri, expectedParentId = target.id, account = account)
-                            if (target.id != null) shareTargets.set(target.uri, target.id) else shareTargets.set(target.uri, "")
+                            shareTargets.set(target.uri, target.id.orEmpty())
                         }
                         closeShare()
                     }

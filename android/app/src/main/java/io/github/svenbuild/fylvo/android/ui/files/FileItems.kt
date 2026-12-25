@@ -303,13 +303,7 @@ fun FileListItem(
             }
             if (subtitle.isNotEmpty() || offline || edit != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (offline) {
-                        Icon(
-                            Icons.Default.OfflinePin, contentDescription = stringResource(R.string.available_offline),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(end = 4.dp).size(14.dp),
-                        )
-                    }
+                    if (offline) OfflinePin(14.dp)
                     if (edit != null) EditBadge(edit, 14.dp, MaterialTheme.typography.bodySmall)
                     Text(
                         subtitle,
@@ -395,13 +389,7 @@ fun FileGridItem(
             val subtitle = fileSubtitle(file)
             if (subtitle.isNotEmpty() || offline || edit != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (offline) {
-                        Icon(
-                            Icons.Default.OfflinePin, contentDescription = stringResource(R.string.available_offline),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(end = 4.dp).size(12.dp),
-                        )
-                    }
+                    if (offline) OfflinePin(12.dp)
                     if (edit != null) EditBadge(edit, 12.dp, MaterialTheme.typography.labelSmall)
                     Text(
                         subtitle,
@@ -436,6 +424,14 @@ private fun EditBadge(entry: EditEntry, iconSize: Dp, style: TextStyle) {
     val color = if (entry.state == EditState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     Icon(Icons.Outlined.Edit, contentDescription = null, tint = color, modifier = Modifier.padding(end = 4.dp).size(iconSize))
     Text("${editBadgeText(entry)} · ", style = style, color = color, maxLines = 1)
+}
+
+@Composable
+private fun OfflinePin(size: Dp) {
+    Icon(
+        Icons.Default.OfflinePin, contentDescription = stringResource(R.string.available_offline),
+        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 4.dp).size(size),
+    )
 }
 
 /** Fylvo: decorative; the row itself tells TalkBack whether it is selected. */

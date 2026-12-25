@@ -218,23 +218,28 @@ fun ConnectedPage(
     }
 
     removing?.let { s ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text(stringResource(R.string.disconnect_title, CrUri.rootLabel(s.uri))) },
-            text = { Text(stringResource(R.string.disconnect_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    removing = null
-                    scope.launch {
-                        disconnectStorage(context, s)
-                            .onSuccess { onMessage(context.getString(R.string.disconnected)); viewModel.connected.reload() }
-                            .onFailure { onMessage(userError(it).resolve(context)) }
-                    }
-                }) { Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },
-        )
+        DisconnectDialog(CrUri.rootLabel(s.uri), onDismiss = { removing = null }) {
+            scope.launch {
+                disconnectStorage(context, s)
+                    .onSuccess { onMessage(context.getString(R.string.disconnected)); viewModel.connected.reload() }
+                    .onFailure { onMessage(userError(it).resolve(context)) }
+            }
+        }
     }
+}
+
+/** Fylvo: the question before the storage [name] is disconnected. */
+@Composable
+internal fun DisconnectDialog(name: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.disconnect_title, name)) },
+        text = { Text(stringResource(R.string.disconnect_text)) },
+        confirmButton = {
+            TextButton(onClick = { onDismiss(); onConfirm() }) { Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 /** Fylvo 1.6.1: one calm sentence about the state of the page. */

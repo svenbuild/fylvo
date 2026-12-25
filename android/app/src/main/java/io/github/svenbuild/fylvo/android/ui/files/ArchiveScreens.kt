@@ -104,9 +104,10 @@ fun ArchivePage(file: FileObject, canExtract: Boolean, onExtract: () -> Unit, on
             onDismiss = onClose,
         )
     }
-    BackHandler { if (dir.isNotEmpty()) dir = dir.substringBeforeLast('/', "") else onClose() }
+    val back: () -> Unit = { if (dir.isNotEmpty()) dir = dir.substringBeforeLast('/', "") else onClose() }
+    BackHandler(onBack = back)
     val title = if (dir.isEmpty()) file.name else dir.substringAfterLast('/')
-    PlacePage(title, onBack = { if (dir.isNotEmpty()) dir = dir.substringBeforeLast('/', "") else onClose() }, bottomBar = {
+    PlacePage(title, onBack = back, bottomBar = {
         if (canExtract) Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
             Button(onClick = onExtract) { Text(stringResource(R.string.archive_extract)) }
         }
@@ -241,22 +242,13 @@ fun TasksPage(onBack: () -> Unit, bottomBar: @Composable () -> Unit, onOpenFolde
     }
 
     removing?.let { s ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text(stringResource(R.string.disconnect_title, s.name.ifEmpty { CrUri.rootLabel(s.uri) })) },
-            text = { Text(stringResource(R.string.disconnect_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    removing = null
-                    scope.launch {
-                        disconnectStorage(context, s)
-                            .onSuccess { reloadStorages() }
-                            .onFailure { onMessage(userError(it).resolve(context)) }
-                    }
-                }) { Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },
-        )
+        DisconnectDialog(s.name.ifEmpty { CrUri.rootLabel(s.uri) }, onDismiss = { removing = null }) {
+            scope.launch {
+                disconnectStorage(context, s)
+                    .onSuccess { reloadStorages() }
+                    .onFailure { onMessage(userError(it).resolve(context)) }
+            }
+        }
     }
 }
 

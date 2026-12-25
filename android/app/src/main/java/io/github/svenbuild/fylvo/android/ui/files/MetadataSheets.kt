@@ -1,6 +1,5 @@
 package io.github.svenbuild.fylvo.android.ui.files
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FormatColorReset
@@ -194,16 +192,9 @@ private const val MAX_TAG_LENGTH = 64
 /** Fylvo: a tag as a small chip with its colour and count (Home, Tags page). */
 @Composable
 fun TagChip(tag: TagInfo, onClick: () -> Unit) {
-    androidx.compose.material3.Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        color = Color.Transparent,
-    ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).background(colorOf(tag.color) ?: MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
-            Text(tag.name, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 7.dp))
-            Text(" ${tag.count}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    OutlineChip(onClick) {
+        Box(Modifier.size(8.dp).background(colorOf(tag.color) ?: MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
+        Text(tag.name, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 7.dp))
+        Text(" ${tag.count}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

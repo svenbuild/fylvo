@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -122,20 +123,13 @@ fun PlaceChips(places: List<Place>, onOpen: (Place) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         places.forEach { place ->
-            Surface(
-                onClick = { onOpen(place) },
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                color = Color.Transparent,
-            ) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PlaceIcon(
-                        place,
-                        tint = if (place == Place.Favorites) StarColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(placeLabel(place), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 7.dp))
-                }
+            OutlineChip(onClick = { onOpen(place) }) {
+                PlaceIcon(
+                    place,
+                    tint = if (place == Place.Favorites) StarColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(placeLabel(place), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 7.dp))
             }
         }
     }
@@ -154,24 +148,30 @@ fun SharedChips(onSharedByMe: () -> Unit) {
         Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Surface(
-            onClick = onSharedByMe,
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            color = Color.Transparent,
-        ) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    androidx.compose.material.icons.Icons.Outlined.Link, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    androidx.compose.ui.res.stringResource(io.github.svenbuild.fylvo.android.R.string.shared_by_me),
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(start = 7.dp),
-                )
-            }
+        OutlineChip(onClick = onSharedByMe) {
+            Icon(
+                androidx.compose.material.icons.Icons.Outlined.Link, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                androidx.compose.ui.res.stringResource(io.github.svenbuild.fylvo.android.R.string.shared_by_me),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(start = 7.dp),
+            )
         }
+    }
+}
+
+/** Fylvo: the outlined chip of a place or tag. */
+@Composable
+internal fun OutlineChip(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = Color.Transparent,
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }

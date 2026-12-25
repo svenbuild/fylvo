@@ -63,8 +63,7 @@ object FolderUpload {
     /** Gives back the right on [tree] now. Only through [releaseFinished], which knows who still needs it. */
     private fun release(context: Context, tree: Uri) {
         runCatching { context.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        p.edit().putStringSet(KEY, p.getStringSet(KEY, emptySet()).orEmpty() - tree.toString()).apply()
+        forget(context, tree.toString())
     }
 
     /**

@@ -64,23 +64,22 @@ object FylvoWidget {
         val entries = favorites.filter { FylvoActions.openAllowed(it.path) }.take(SLOTS).map {
             WidgetEntry(it.name, it.path, it.isFolder, MobilePrefs.folderColor(it))
         }
-        synchronized(lock) {
-            File(context.filesDir, FILE).writeText(json.encodeToString(WidgetData.serializer(), WidgetData(accountHash, entries)))
-        }
-        redrawAll(context)
+        write(context, WidgetData(accountHash, entries))
     }
 
     /** An older server: signed in, no favourites to show (no names stay either). */
     fun noFavorites(context: Context) {
-        synchronized(lock) {
-            File(context.filesDir, FILE).writeText(json.encodeToString(WidgetData.serializer(), WidgetData("", emptyList(), unsupported = true)))
-        }
-        redrawAll(context)
+        write(context, WidgetData("", emptyList(), unsupported = true))
     }
 
     /** Sign-out: no names stay on the home screen. */
     fun clear(context: Context) {
         synchronized(lock) { File(context.filesDir, FILE).delete() }
+        redrawAll(context)
+    }
+
+    private fun write(context: Context, data: WidgetData) {
+        synchronized(lock) { File(context.filesDir, FILE).writeText(json.encodeToString(WidgetData.serializer(), data)) }
         redrawAll(context)
     }
 

@@ -63,11 +63,7 @@ object Permissions {
     }
 
     /** A new text file in [folder]: the same rule as saving content, taken at the folder. */
-    fun canCreateTextIn(folder: FileObject?): Boolean = folder != null && folder.isFolder &&
-        !Connected.isConnected(folder.path) && !CrUri.hasSecret(folder.path) && when {
-            CrUri.isShare(folder.path) -> enabled(folder.capability, RENAME_FILE) && enabled(folder.capability, UPLOAD_FILE)
-            else -> folder.owned == true
-        }
+    fun canCreateTextIn(folder: FileObject?): Boolean = canWriteNewIn(folder, RENAME_FILE)
 
     /** Older versions: only the owner, outside shares and connected storages. */
     fun canManageVersions(file: FileObject): Boolean = !file.isFolder && file.owned == true &&
@@ -80,9 +76,12 @@ object Permissions {
             files.all { bitOrOwn(it, DOWNLOAD_FILE) }
 
     /** A folder an archive task may write into (create and upload). */
-    fun canArchiveInto(folder: FileObject?): Boolean = folder != null && folder.isFolder &&
+    fun canArchiveInto(folder: FileObject?): Boolean = canWriteNewIn(folder, CREATE_FILE)
+
+    /** An own folder, or one in a share that allows [bit] and uploads. */
+    private fun canWriteNewIn(folder: FileObject?, bit: Int): Boolean = folder != null && folder.isFolder &&
         !Connected.isConnected(folder.path) && !CrUri.hasSecret(folder.path) && when {
-            CrUri.isShare(folder.path) -> enabled(folder.capability, CREATE_FILE) && enabled(folder.capability, UPLOAD_FILE)
+            CrUri.isShare(folder.path) -> enabled(folder.capability, bit) && enabled(folder.capability, UPLOAD_FILE)
             else -> folder.owned == true
         }
 
