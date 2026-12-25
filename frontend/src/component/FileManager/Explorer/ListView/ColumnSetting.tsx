@@ -151,12 +151,13 @@ const ColumnSetting = () => {
 
   const onColumnAdded = useCallback(
     (column: ListViewColumnSetting) => {
-      const existed = columns.find((c) => c.type === column.type);
-      if (
-        !existed ||
-        existed.props?.metadata_key != column.props?.metadata_key ||
-        existed.props?.custom_props_id != column.props?.custom_props_id
-      ) {
+      const existed = columns.some(
+        (c) =>
+          c.type === column.type &&
+          c.props?.metadata_key == column.props?.metadata_key &&
+          c.props?.custom_props_id == column.props?.custom_props_id,
+      );
+      if (!existed) {
         setColumns((prev) => [...prev, column]);
       } else {
         enqueueSnackbar(t("application:fileManager.columnExisted"), {

@@ -673,3 +673,22 @@ check("a language of a mail that is taken back", async ({ open }) => {
     await admin.api("PATCH", "/admin/settings", { settings: { [key]: mails } });
   }
 });
+
+check("a column is there once", async ({ open, dir }) => {
+  await admin.put(dir + "/a.txt", "x");
+  await view(dir, "list");
+  const tab = await open(admin);
+  await tab.at("a.txt");
+  await tab.click("View", "button");
+  await tab.click("Column setting", ".MuiPopover-root button");
+  for (const name of ["Description", "Rating", "Rating"]) {
+    await tab.click("Add columns", ".MuiDialog-root button");
+    const { x, y } = await tab.at("Custom properties", "[role=menuitem]");
+    await tab.page.mouse.move(x, y);
+    await tab.menu(name);
+    await tab.wait(() => !document.querySelector("[role=menuitem]"));
+  }
+  await tab.at("Column already exists.", "body");
+  const rows = await tab.page.$$eval(".MuiDialog-root tbody th", (cells) => cells.map((c) => c.textContent));
+  assert.deepEqual(rows.slice(-2), ["Description", "Rating"]);
+});
