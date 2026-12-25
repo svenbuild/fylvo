@@ -150,20 +150,21 @@ func (m *manager) GetEntityUrls(ctx context.Context, args []GetEntityUrlArgs, op
 			earliestExpireAt = downloadUrl.ExpireAt
 		}
 
-		// Save into kv
-		cacheValidDuration := expireTimeToTTL(o.Expire) - m.settings.EntityUrlCacheMargin(ctx)
-		if cacheValidDuration > 0 {
-			m.kv.Set(cacheKey, EntityUrlCache{
-				Url:      downloadUrl.Url,
-				ExpireAt: downloadUrl.ExpireAt,
-			}, cacheValidDuration)
-		}
-
 		res[i] = EntityUrl{
 			Url: downloadUrl.Url,
 		}
 		if d.Capabilities().BrowserRelayedDownload {
 			res[i].BrowserDownloadDisplayName = getEntityDisplayName(file, target)
+		}
+
+		// Save into kv
+		cacheValidDuration := expireTimeToTTL(o.Expire) - m.settings.EntityUrlCacheMargin(ctx)
+		if cacheValidDuration > 0 {
+			m.kv.Set(cacheKey, EntityUrlCache{
+				Url:                        downloadUrl.Url,
+				BrowserDownloadDisplayName: res[i].BrowserDownloadDisplayName,
+				ExpireAt:                   downloadUrl.ExpireAt,
+			}, cacheValidDuration)
 		}
 	}
 
