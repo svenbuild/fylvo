@@ -66,8 +66,6 @@ import { queueLoadShareInfo } from "./share.ts";
 import { openViewer } from "./viewer.ts";
 import { sortByLocalCompare } from "../../util/sortFiles.ts";
 
-export { sortByLocalCompare } from "../../util/sortFiles.ts";
-
 export function setTargetPath(index: number, path: string): AppThunk {
   return async (dispatch, _getState) => {
     try {

@@ -4,10 +4,11 @@ import { FileResponse, ListResponse } from "../../api/explorer.ts";
 import { inlineRenaming } from "../../component/FileManager/Explorer/useInlineRename.ts";
 import { getPaginationState } from "../../component/FileManager/Pagination/PaginationFooter.tsx";
 import SessionManager from "../../session";
+import { sortByLocalCompare } from "../../util/sortFiles.ts";
 import CrUri from "../../util/uri.ts";
 import { appendTreeCache, applyListResponse, setSelected } from "../fileManagerSlice.ts";
 import { AppThunk } from "../store.ts";
-import { customView, listingGeneration, navigateReconcile, pageSize, sortByLocalCompare } from "./filemanager.ts";
+import { customView, listingGeneration, navigateReconcile, pageSize } from "./filemanager.ts";
 
 // Fylvo: the open folder is loaded again without hiding it, when the user comes back to the tab or the
 // connection is back. The selection and the place in the list stay.

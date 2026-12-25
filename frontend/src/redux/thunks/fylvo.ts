@@ -13,7 +13,14 @@ import {
 } from "../../api/fylvo.ts";
 import SessionManager, { UserSettings } from "../../session";
 import CrUri, { Filesystem } from "../../util/uri.ts";
-import { increaseFavoritesGeneration, setFavoriteIds, setPrefs, setTags, writeCachedPrefs } from "../fylvoSlice.ts";
+import {
+  currentUid,
+  increaseFavoritesGeneration,
+  setFavoriteIds,
+  setPrefs,
+  setTags,
+  writeCachedPrefs,
+} from "../fylvoSlice.ts";
 import { setDarkMode, setPreferredTheme } from "../globalStateSlice.ts";
 import { AppThunk } from "../store.ts";
 
@@ -75,7 +82,6 @@ const queueChange = <T>(run: () => Promise<T>): Promise<T> => {
   changeQueue = next.catch(() => undefined);
   return next;
 };
-const currentUid = () => SessionManager.currentLoginOrNull()?.user.id;
 
 function applyIfCurrent(prefs: Prefs, version: number): AppThunk<boolean> {
   return (dispatch) => {

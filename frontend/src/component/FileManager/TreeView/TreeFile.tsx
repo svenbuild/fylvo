@@ -1,6 +1,6 @@
 import React, { useCallback, useContext, useMemo, useState } from "react";
 
-import { Box, Fade, IconButton, Skeleton, styled, Tooltip, Typography } from "@mui/material";
+import { Fade, IconButton, Skeleton, styled, Tooltip, Typography } from "@mui/material";
 import { TreeItem, treeItemClasses, TreeItemContentProps, TreeItemProps, useTreeItem } from "@mui/x-tree-view";
 import clsx from "clsx";
 import { useTranslation } from "react-i18next";

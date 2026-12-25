@@ -20,8 +20,6 @@ export interface AreaCandidate extends Coordinates {
   right: number;
 }
 
-type Candidates = AreaCandidate;
-
 // Fylvo: where all cards of a view are, also the ones not drawn (the grid draws only the rows near
 // the visible part); without it, the cards drawn now are measured.
 export type AreaLayout = React.MutableRefObject<(() => AreaCandidate[][]) | undefined>;
@@ -34,7 +32,7 @@ interface DrawnAreaRef {
 }
 
 // Smallest value >= target
-function binarySearchTop(list: Candidates[][], target: number) {
+function binarySearchTop(list: AreaCandidate[][], target: number) {
   let start = 0;
   let end = list.length - 1;
   while (start <= end) {
@@ -46,7 +44,7 @@ function binarySearchTop(list: Candidates[][], target: number) {
 }
 
 // Largest value <= target
-function binarySearchBottom(list: Candidates[][], target: number) {
+function binarySearchBottom(list: AreaCandidate[][], target: number) {
   let start = 0;
   let end = list.length - 1;
   while (start <= end) {
@@ -76,7 +74,7 @@ export function useAreaSelection(
 
   const [mouseDown, setMouseDown] = React.useState<boolean>(false);
   const mouseMoving = useRef(false);
-  const selectCandidates = useRef<Candidates[][]>([]);
+  const selectCandidates = useRef<AreaCandidate[][]>([]);
   const elementsCacheRef = useRef<string | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const drawAreaRef = useRef<DrawnAreaRef>({
@@ -114,11 +112,11 @@ export function useAreaSelection(
         selectCandidates.current = layout.current();
         return;
       }
-      const rows: Candidates[][] = [];
+      const rows: AreaCandidate[][] = [];
       const containerBox = containerElement.getBoundingClientRect();
       const scrollTop = containerElement.scrollTop;
       let currentY = -Infinity;
-      let currentRow: Candidates[] = [];
+      let currentRow: AreaCandidate[] = [];
 
       const elements = containerElement.querySelectorAll("[data-rect-id]");
       for (let i = 0; i < elements.length; i++) {

@@ -25,7 +25,7 @@ import ImageViewer from "../../Viewers/ImageViewer/ImageViewer.tsx";
 import CreateNew from "./CreateNew.tsx";
 import { useAppSelector } from "../../../redux/hooks.ts";
 import { Theme, useMediaQuery } from "@mui/material";
-import React, { Component, lazy, ReactNode, Suspense } from "react";
+import { Component, lazy, ReactNode, Suspense } from "react";
 
 // Fylvo: dialogs that only open on demand load their code then, not with the file manager.
 const CreateArchive = lazy(() => import("./CreateArchive.tsx"));

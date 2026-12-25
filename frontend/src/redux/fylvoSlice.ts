@@ -7,9 +7,9 @@ import SessionManager from "../session";
 
 const cacheKey = "fylvo_prefs_cache";
 
-const currentUid = () => SessionManager.currentLoginOrNull()?.user.id;
+export const currentUid = () => SessionManager.currentLoginOrNull()?.user.id;
 
-export const readCachedPrefs = (): Prefs | undefined => {
+const readCachedPrefs = (): Prefs | undefined => {
   try {
     const raw = localStorage.getItem(cacheKey);
     const cached = raw ? (JSON.parse(raw) as { uid: string; prefs: Prefs }) : undefined;
