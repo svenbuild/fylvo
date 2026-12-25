@@ -735,3 +735,27 @@ check("the song before, in random order", async ({ open, dir }) => {
   await press("previous song", "2.wav");
   await press("previous song", "1.wav");
 });
+
+check("the menu of a drawing closes with Save as", async ({ open, dir }) => {
+  await admin.put(
+    dir + "/a.excalidraw",
+    JSON.stringify({ type: "excalidraw", version: 2, elements: [], appState: {}, files: {} }),
+  );
+  const tab = await open(admin);
+  await tab.click("a.excalidraw", null, { count: 2 });
+  await tab.page.waitForSelector(".excalidraw canvas.interactive", { visible: true });
+  await sleep(500);
+  await tab.page.keyboard.press("r");
+  await tab.page.mouse.move(600, 400);
+  await tab.page.mouse.down();
+  await tab.page.mouse.move(700, 500, { steps: 5 });
+  await tab.page.mouse.up();
+  await tab.page.waitForSelector(".MuiDialog-root .MuiButtonGroup-root button:last-child:not([disabled])");
+  await tab.page.click(".MuiDialog-root .MuiButtonGroup-root button:last-child");
+  await tab.menu("Save as");
+  await tab.at("OK", ".MuiDialog-root button");
+  await tab.wait(
+    () =>
+      ![...document.querySelectorAll("[role=menuitem]")].some((e) => e.checkVisibility({ visibilityProperty: true })),
+  );
+});

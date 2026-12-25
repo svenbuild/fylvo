@@ -110,6 +110,7 @@ const ExcalidrawViewer = () => {
         return false;
       }
 
+      setAnchorEl(null);
       setLoading(true);
       const sent = changedValue;
       try {
