@@ -1,4 +1,3 @@
-import dayjs from "dayjs";
 import i18next from "i18next";
 import { enqueueSnackbar } from "notistack";
 import { getFileInfo, getFileList, getUserCapacity, sendPatchViewSync } from "../../api/api.ts";
@@ -190,7 +189,6 @@ export function checkOpenViewerQuery(index: number): AppThunk {
 
 export function navigateReconcile(index: number, opt?: NavigateReconcileOptions): AppThunk<Promise<void>> {
   return async (dispatch, getState) => {
-    const timeNow = dayjs().valueOf();
     const {
       fileManager,
       globalState: { sidebarOpen, imageViewer },
@@ -372,15 +370,6 @@ export function navigateReconcile(index: number, opt?: NavigateReconcileOptions)
           }
         }
 
-        // Fill in minimum 150ms for transition animation
-        const timeDiff = dayjs().valueOf() - timeNow;
-        if (timeDiff > 0 && timeDiff < 140) {
-          await sleep(140 - timeDiff);
-        }
-        // Fylvo: a newer listing started during the pause.
-        if (currentGeneration !== generations[index]) {
-          return;
-        }
         dispatch(applyListResponse({ index, value: listRes }));
       }
       finish();
@@ -762,7 +751,8 @@ export function selectAll(index: number): AppThunk {
   return async (dispatch, getState) => {
     const fm = getState().fileManager[index];
     const { list, path } = fm;
-    if (!list) {
+    // Fylvo: while another folder loads or could not be loaded, the list is still the one before it.
+    if (!list || fm.loading || fm.showError) {
       return;
     }
     // Fylvo: also the pages not loaded yet. Not in a connected storage (each page is asked from the
@@ -868,7 +858,7 @@ export function inverseSelection(index: number): AppThunk {
   return async (dispatch, getState) => {
     const fm = getState().fileManager[index];
     const files = fm.list?.files;
-    if (!files) {
+    if (!files || fm.loading || fm.showError) {
       return;
     }
     const selected = new Set(Object.values(fm.selected));

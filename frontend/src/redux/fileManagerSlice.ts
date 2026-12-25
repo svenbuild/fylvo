@@ -226,6 +226,8 @@ export const fileManagerSlice = createSlice({
     ) => {
       if (state[action.payload.index].path != action.payload.value.path) {
         state[action.payload.index].previous_path = state[action.payload.index].path;
+        // Fylvo: with the address, so the files of the folder before are never shown under the new one.
+        state[action.payload.index].loading = true;
       }
       state[action.payload.index].path = action.payload.value.path;
       state[action.payload.index].path_elements = action.payload.value.path_elements;

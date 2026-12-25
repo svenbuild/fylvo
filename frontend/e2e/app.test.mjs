@@ -206,6 +206,49 @@ check("move into another folder", async ({ open, dir }) => {
   assert.deepEqual(await admin.names(dir + "/target"), ["moving.txt"]);
 });
 
+check("while a folder opens, nothing happens to the files before it", async ({ open, dir }) => {
+  await admin.folder(dir + "/outer");
+  await admin.folder(dir + "/outer/inner");
+  await admin.put(dir + "/keep.txt", "x");
+  await admin.api("PATCH", "/file/view", {
+    uri: uri(dir),
+    view: { page_size: 100, order: "name", order_direction: "asc", view: "list", thumbnail: true, gallery_width: 220 },
+  });
+  const tab = await open(admin);
+  const old = await tab.at("keep.txt");
+  const held = [];
+  await intercept(tab, "GET", /\/api\/v4\/file\?/, (r) => held.push(r));
+  await tab.click("outer");
+  await until("the request", () => held.length > 0);
+  await tab.page.mouse.click(old.x, old.y);
+  await tab.page.keyboard.press("Delete");
+  await tab.keys("Control", "a");
+  await tab.page.keyboard.press("Delete");
+  for (const r of held) await r.continue();
+  await tab.at("inner");
+  await tab.page.keyboard.press("Delete");
+  await sleep(500);
+  assert.deepEqual(await admin.names(dir), ["keep.txt", "outer"]);
+  assert.deepEqual(await admin.names(dir + "/outer"), ["inner"]);
+});
+
+check("a double click opens one folder, not also the one inside at the same place", async ({ open, dir }) => {
+  await admin.folder(dir + "/outer");
+  await admin.folder(dir + "/outer/inner");
+  await admin.folder(dir + "/outer/inner/deep");
+  const tab = await open(admin);
+  const { x, y } = await tab.at("outer");
+  await tab.page.mouse.click(x, y);
+  await sleep(150);
+  await tab.page.mouse.down({ clickCount: 2 });
+  await tab.page.mouse.up({ clickCount: 2 });
+  await sleep(500);
+  assert.ok(!(await tab.has("deep")), "the inner folder stays closed");
+  // A click of its own opens it.
+  await tab.page.mouse.click(x, y);
+  await tab.at("deep");
+});
+
 check("share link with a password", async ({ open, dir }) => {
   await admin.folder(dir + "/shared");
   await admin.put(dir + "/shared/for visitors.txt", "x");
