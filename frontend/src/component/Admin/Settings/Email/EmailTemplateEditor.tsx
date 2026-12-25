@@ -63,7 +63,7 @@ const EmailTemplateEditor: React.FC<EmailTemplateEditorProps> = ({
       if (parsedTemplates.length === 0) {
         setTemplates([{ language: "en-US", title: "", body: "" }]);
       }
-      if (currentTab > parsedTemplates.length) {
+      if (currentTab >= parsedTemplates.length) {
         setCurrentTab(0);
       }
     } catch (e) {

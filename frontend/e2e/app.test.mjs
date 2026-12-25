@@ -647,3 +647,29 @@ check("a new theme has a whole color", async ({ open }) => {
     [],
   );
 });
+
+check("a language of a mail that is taken back", async ({ open }) => {
+  const key = "mail_activation_template";
+  const { [key]: mails } = await admin.api("POST", "/admin/settings", { keys: [key] });
+  const english = JSON.stringify([{ language: "en-US", title: "Title", body: "Text" }]);
+  await admin.api("PATCH", "/admin/settings", { settings: { [key]: english } });
+  try {
+    const tab = await open(admin, "/admin/settings?tab=email");
+    await reveal(tab, "Account activation template");
+    await tab.click("Account activation template", ".MuiAccordion-root");
+    await tab.click("Add language", ".MuiAccordion-root button");
+    await (await tab.page.waitForSelector(".MuiDialog-root [role=combobox]", { visible: true })).click();
+    const german = await tab.wait(() =>
+      [...document.querySelectorAll("[role=option]")].find((o) => o.textContent == "Deutsch"),
+    );
+    await german.evaluate((o) => o.click());
+    await tab.at("Deutsch", ".MuiDialog-root [role=combobox]");
+    await tab.button("OK");
+    await tab.at("Deutsch", ".MuiAccordion-root [role=tab]");
+    await tab.click("Revert changes", "button");
+    await tab.gone("Deutsch", ".MuiAccordion-root [role=tab]");
+    await tab.page.waitForSelector(".MuiAccordion-root [role=tab][aria-selected=true]");
+  } finally {
+    await admin.api("PATCH", "/admin/settings", { settings: { [key]: mails } });
+  }
+});
