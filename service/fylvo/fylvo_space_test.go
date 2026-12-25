@@ -111,7 +111,7 @@ func TestSpaceOlderVersions(t *testing.T) {
 	e.requireParts(res, map[string]SpacePart{"document": {Size: 115, Files: 4}, "versions": {Size: 30, Files: 1}})
 }
 
-// An account sees nothing of others, also not of the folders they shared with it.
+// An account sees nothing of others.
 func TestSpaceOnlyOwn(t *testing.T) {
 	e := newSpaceEnv(t)
 	e.file(e.folder(e.root, "Secret"), "a.txt", 5, 6)

@@ -7,25 +7,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/group"
-	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth/requestinfo"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
-	"github.com/cloudreve/Cloudreve/v4/pkg/connected/connectedtest"
-	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -41,47 +35,44 @@ type connectedEnv struct {
 }
 
 func newConnectedEnv(t *testing.T, siteURL string) *connectedEnv {
-	logger := logging.NewConsoleLogger(logging.LevelError)
-	kv := cache.NewMemoStore("", logger)
-	client := connectedtest.Database(t, logger, kv)
-	hasher, err := hashid.New("fylvo-test")
-	require.NoError(t, err)
-
-	dep := dependency.NewDependency(
-		dependency.WithLogger(logger),
-		dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini")),
-		dependency.WithDbClient(client),
-		dependency.WithKV(kv),
-		dependency.WithHashIDEncoder(hasher),
-	)
-	ctx := context.WithValue(context.Background(), dependency.DepCtx{}, dep)
-	ctx = context.WithValue(ctx, logging.LoggerCtx{}, logger)
-
-	require.NoError(t, dep.SettingClient().Set(ctx, map[string]string{"siteURL": siteURL}))
-	require.NoError(t, kv.Delete(setting.KvSettingPrefix, "siteURL"))
-	return &connectedEnv{t: t, ctx: ctx, dep: dep, client: client}
+	ctx, dep := deptest.New(t)
+	deptest.SetSetting(t, dep, "siteURL", siteURL)
+	return &connectedEnv{t: t, ctx: ctx, dep: dep, client: dep.DBClient()}
 }
 
 func (e *connectedEnv) newUser(name string, groupID int) *ent.User {
-	created, err := e.client.User.Create().SetEmail(name + "@example.com").SetNick(name).
-		SetStatus(user.StatusActive).SetGroupID(groupID).SetSettings(&types.UserSetting{}).Save(e.ctx)
-	require.NoError(e.t, err)
-	loaded, err := e.dep.UserClient().GetByID(context.WithValue(e.ctx, inventory.LoadUserGroup{}, true), created.ID)
-	require.NoError(e.t, err)
-	return loaded
+	return deptest.NewUser(e.t, e.client, name+"@example.com", groupID)
 }
 
 // as returns a request of u and the recorder of its answer.
 func (e *connectedEnv) as(u *ent.User, method, target string) (*gin.Context, *httptest.ResponseRecorder) {
-	rec := httptest.NewRecorder()
-	c, engine := gin.CreateTestContext(rec)
-	engine.ContextWithFallback = true
-	c.Request = httptest.NewRequest(method, target, nil)
-	util.WithValue(c, dependency.DepCtx{}, e.dep)
-	if u != nil {
-		util.WithValue(c, inventory.UserCtx{}, u)
-	}
-	return c, rec
+	return deptest.Request(e.dep, u, method, target)
+}
+
+// atHost is as for a request that came to the given host.
+func (e *connectedEnv) atHost(host string, u *ent.User, method, target string) *gin.Context {
+	c, _ := e.as(u, method, target)
+	util.WithValue(c, requestinfo.RequestInfoCtx{}, &requestinfo.RequestInfo{Host: host})
+	return c
+}
+
+// setUpDrive stores an OAuth client for Google Drive.
+func (e *connectedEnv) setUpDrive(u *ent.User) {
+	e.t.Helper()
+	secret := "the-client-secret"
+	c, _ := e.as(u, "PUT", "/api/v4/admin/fylvo/connected")
+	_, err := (&ConnectedAdminService{Provider: "drive", ClientID: "client-id.example", ClientSecret: &secret}).Set(c)
+	require.NoError(e.t, err)
+}
+
+func (e *connectedEnv) allowGroup(allowed bool) {
+	e.t.Helper()
+	g, err := e.client.Group.Query().Where(group.ID(2)).First(e.ctx)
+	require.NoError(e.t, err)
+	permissions := make(boolset.BooleanSet, len(*g.Permissions))
+	copy(permissions, *g.Permissions)
+	boolset.Set(types.GroupPermissionConnectedStorage, allowed, &permissions)
+	require.NoError(e.t, e.client.Group.Update().Where(group.ID(2)).SetPermissions(&permissions).Exec(e.ctx))
 }
 
 func appCode(err error) int {
@@ -207,20 +198,12 @@ func TestConnectedCookieOnHTTP(t *testing.T) {
 // A group without the permission can neither start nor complete connecting a storage.
 func TestConnectedNeedsGroupPermission(t *testing.T) {
 	e := newConnectedEnv(t, "https://cloud.example.com")
-	g, err := e.client.Group.Query().Where(group.ID(2)).First(e.ctx)
-	require.NoError(t, err)
-	permissions := make(boolset.BooleanSet, len(*g.Permissions))
-	copy(permissions, *g.Permissions)
-	boolset.Set(types.GroupPermissionConnectedStorage, false, &permissions)
-	require.NoError(t, e.client.Group.Update().Where(group.ID(2)).SetPermissions(&permissions).Exec(e.ctx))
+	e.allowGroup(false)
 	alex := e.newUser("alex", 2)
 
-	secret := "the-client-secret"
-	c, _ := e.as(alex, "PUT", "/api/v4/admin/fylvo/connected")
-	_, err = (&ConnectedAdminService{Provider: "drive", ClientID: "client-id", ClientSecret: &secret}).Set(c)
-	require.NoError(t, err)
+	e.setUpDrive(alex)
 
-	c, _ = e.as(alex, "GET", "/api/v4/fylvo/connected")
+	c, _ := e.as(alex, "GET", "/api/v4/fylvo/connected")
 	list, err := ConnectedList(c)
 	require.NoError(t, err)
 	require.False(t, list.Allowed)
@@ -244,17 +227,12 @@ func TestConnectedNeedsGroupPermission(t *testing.T) {
 func TestConnectedAuthorizeOnlyUnderTheFirstAddress(t *testing.T) {
 	e := newConnectedEnv(t, "https://cloud.example.com,https://files.example.com")
 	alex := e.newUser("alex", 2)
-	secret := "the-client-secret"
-	c, _ := e.as(alex, "PUT", "/api/v4/admin/fylvo/connected")
-	_, err := (&ConnectedAdminService{Provider: "drive", ClientID: "client-id.example", ClientSecret: &secret}).Set(c)
-	require.NoError(t, err)
+	e.setUpDrive(alex)
 
 	on := func(host string) *gin.Context {
-		c, _ := e.as(alex, "POST", "/api/v4/fylvo/connected/authorize")
-		util.WithValue(c, requestinfo.RequestInfoCtx{}, &requestinfo.RequestInfo{Host: host})
-		return c
+		return e.atHost(host, alex, "POST", "/api/v4/fylvo/connected/authorize")
 	}
-	_, err = (&ConnectedAuthorizeService{Provider: "drive"}).Authorize(on("files.example.com"))
+	_, err := (&ConnectedAuthorizeService{Provider: "drive"}).Authorize(on("files.example.com"))
 	require.Equal(t, connected.ReasonOtherAddress, connected.ReasonOf(err))
 	_, err = (&ConnectedAuthorizeService{Provider: "drive"}).Authorize(on("cloud.example.com"))
 	require.NoError(t, err)
@@ -265,10 +243,7 @@ func TestConnectedAuthorizeOnlyUnderTheFirstAddress(t *testing.T) {
 func TestConnectedSignInsSideBySide(t *testing.T) {
 	e := newConnectedEnv(t, "https://cloud.example.com")
 	alex := e.newUser("alex", 2)
-	secret := "the-client-secret"
-	c, _ := e.as(alex, "PUT", "/api/v4/admin/fylvo/connected")
-	_, err := (&ConnectedAdminService{Provider: "drive", ClientID: "client-id.example", ClientSecret: &secret}).Set(c)
-	require.NoError(t, err)
+	e.setUpDrive(alex)
 
 	start := func() (*url.URL, *http.Cookie) {
 		c, rec := e.as(alex, "POST", "/api/v4/fylvo/connected/authorize")

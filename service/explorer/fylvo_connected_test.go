@@ -468,18 +468,23 @@ func TestConnectedIsKeptFromTheDatabaseFileSystem(t *testing.T) {
 	_, err = (&FileThumbService{Uri: file}).Get(e.as(e.alex))
 	require.Equal(t, serializer.CodeEntityNotExist, connectedCode(err))
 
-	require.Error(t, (&DeleteFileService{Uris: []string{file}}).Restore(e.as(e.alex)))
-	require.Error(t, (&PinFileService{Uri: file, Name: "x"}).UnpinFile(e.as(e.alex)))
-	require.Error(t, (&PatchMetadataService{Uris: []string{file}, Patches: []fs.MetadataPatch{{Key: "tag:x", Value: "1"}}}).Patch(e.as(e.alex)))
-	require.Error(t, (&SetCurrentVersionService{Uri: file, Version: "x"}).Set(e.as(e.alex)))
-	require.Error(t, (&DeleteVersionService{Uri: file, Version: "x"}).Delete(e.as(e.alex)))
+	refused := func(err error) {
+		t.Helper()
+		require.ErrorIs(t, err, fs.ErrConnectedUri)
+	}
+	version := hashid.EncodeEntityID(e.dep.HashIDEncoder(), 1)
+	refused((&DeleteFileService{Uris: []string{file}}).Restore(e.as(e.alex)))
+	refused((&PinFileService{Uri: file, Name: "x"}).UnpinFile(e.as(e.alex)))
+	refused((&PatchMetadataService{Uris: []string{file}, Patches: []fs.MetadataPatch{{Key: "tag:x", Value: "1"}}}).Patch(e.as(e.alex)))
+	refused((&SetCurrentVersionService{Uri: file, Version: version}).Set(e.as(e.alex)))
+	refused((&DeleteVersionService{Uri: file, Version: version}).Delete(e.as(e.alex)))
 	_, err = (&CreateViewerSessionService{Uri: file, ViewerID: "x", PreferredAction: types.ViewerActionView}).Create(e.as(e.alex))
 	require.Error(t, err)
 	// An upload session that is not one of a connected storage.
-	require.Error(t, (&DeleteUploadSessionService{ID: "x", Uri: file}).Delete(e.as(e.alex)))
+	require.Equal(t, serializer.CodeParentNotExist, connectedCode((&DeleteUploadSessionService{ID: "x", Uri: file}).Delete(e.as(e.alex))))
 	_, err = (&ArchiveListFilesService{Uri: file}).List(e.as(e.alex))
 	require.Error(t, err)
-	require.Error(t, (&ExplorerEventService{Uri: e.root}).HandleExplorerEventsPush(e.as(e.alex)))
+	refused((&ExplorerEventService{Uri: e.root}).HandleExplorerEventsPush(e.as(e.alex)))
 
 	// The task routes keep their sources as text until the task runs. An administrator,
 	// who may start every kind of task, connects a storage and tries them all: nothing is

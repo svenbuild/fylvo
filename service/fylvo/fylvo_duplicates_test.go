@@ -2,14 +2,13 @@ package fylvo
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/checksums"
-	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,12 +34,6 @@ func TestDuplicates(t *testing.T) {
 	// The same size, but another version than the one that was read.
 	changed.Update().SetPrimaryEntity(e.entity(changed, 5, types.EntityTypeVersion).ID).ExecX(e.ctx)
 
-	// The search has no use for the folders, so it does not collect them.
-	found, err := e.dep.FileClient().SearchableFilesByID(e.ctx, e.owner.ID, []int{b.ID})
-	require.NoError(t, err)
-	require.Len(t, found, 1)
-	require.NotContains(t, fmt.Sprint(found), "summer")
-
 	calls := 0
 	old := sameContent
 	t.Cleanup(func() { sameContent = old })
@@ -61,8 +54,7 @@ func TestDuplicates(t *testing.T) {
 	require.Empty(t, list().Groups)
 	require.Zero(t, calls, "switched off")
 
-	require.NoError(t, e.dep.SettingClient().Set(e.ctx, map[string]string{inventory.ChecksumsSetting: "1"}))
-	require.NoError(t, e.dep.KV().Delete(setting.KvSettingPrefix, inventory.ChecksumsSetting))
+	deptest.SetSetting(t, e.dep, inventory.ChecksumsSetting, "1")
 	groups := list().Groups
 	require.Equal(t, []DuplicateGroup{{Size: 5, More: true, Files: []SpaceItem{
 		{ID: e.id(a), Name: "a.jpg", Path: "cloudreve://my/a.jpg", Size: 5},

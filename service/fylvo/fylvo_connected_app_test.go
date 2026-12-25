@@ -5,24 +5,24 @@ import (
 	"encoding/json"
 	"html"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/group"
 	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth/requestinfo"
-	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -49,8 +49,7 @@ type appEnv struct {
 func newAppEnv(t *testing.T, siteURL string) *appEnv {
 	e := &appEnv{connectedEnv: newConnectedEnv(t, siteURL)}
 	e.identity = &connected.Identity{Key: "account-1", Label: "anna@example.com", Shown: "anna@example.com", Kind: connected.AccountAddress}
-	require.NoError(t, e.dep.SettingClient().Set(e.ctx, map[string]string{"siteName": "Example Cloud"}))
-	require.NoError(t, e.dep.KV().Delete(setting.KvSettingPrefix, "siteName"))
+	deptest.SetSetting(t, e.dep, "siteName", "Example Cloud")
 
 	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -76,10 +75,7 @@ func newAppEnv(t *testing.T, siteURL string) *appEnv {
 	}))
 
 	e.alex = e.newUser("alex", 2)
-	secret := "the-client-secret"
-	c, _ := e.as(e.alex, "PUT", "/api/v4/admin/fylvo/connected")
-	_, err := (&ConnectedAdminService{Provider: "drive", ClientID: "client-id.example", ClientSecret: &secret}).Set(c)
-	require.NoError(t, err)
+	e.setUpDrive(e.alex)
 	return e
 }
 
@@ -395,14 +391,12 @@ func TestAppStartTakesOnlyItsOwnButton(t *testing.T) {
 
 	// The form of the page is one short field of an ordinary form. Anything else is not
 	// read: no upload, no long body.
-	upload := func(contentType, body string) *httptest.ResponseRecorder {
-		rec := httptest.NewRecorder()
-		c, engine := gin.CreateTestContext(rec)
-		engine.ContextWithFallback = true
-		c.Request = httptest.NewRequest("POST", startPath+ticket, strings.NewReader(body))
+	post := func(body io.Reader, contentType, site string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		c, rec := e.as(nil, "POST", startPath+ticket)
+		c.Request = httptest.NewRequest("POST", startPath+ticket, body)
 		c.Request.Header.Set("Content-Type", contentType)
-		c.Request.Header.Set("Sec-Fetch-Site", "same-origin")
-		for _, cookie := range b.cookies {
+		c.Request.Header.Set("Sec-Fetch-Site", site)
+		for _, cookie := range cookies {
 			c.Request.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
 		}
 		util.WithValue(c, dependency.DepCtx{}, e.dep)
@@ -411,6 +405,10 @@ func TestAppStartTakesOnlyItsOwnButton(t *testing.T) {
 		c.Writer.WriteHeaderNow()
 		return rec
 	}
+	own := slices.Collect(maps.Values(b.cookies))
+	upload := func(contentType, body string) *httptest.ResponseRecorder {
+		return post(strings.NewReader(body), contentType, "same-origin", own...)
+	}
 	multipart := "--x\r\nContent-Disposition: form-data; name=\"confirm\"\r\n\r\n" + hidden + "\r\n--x--\r\n"
 	require.Equal(t, http.StatusGone, upload("multipart/form-data; boundary=x", multipart).Code)
 	require.Equal(t, http.StatusGone, upload("text/plain", "confirm="+hidden).Code)
@@ -418,32 +416,16 @@ func TestAppStartTakesOnlyItsOwnButton(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, upload("application/x-www-form-urlencoded; charset=UTF-8", "confirm="+hidden).Code)
 	// A request without the cookie of the browser that owns the ticket, or from
 	// elsewhere, is answered without a look at its body.
-	for _, who := range []string{"no cookie", "a made-up cookie", "cross-site", "not a form", "an upload"} {
-		unread := httptest.NewRecorder()
-		c, engine := gin.CreateTestContext(unread)
-		engine.ContextWithFallback = true
-		c.Request = httptest.NewRequest("POST", startPath+ticket, readFails{t})
-		c.Request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		c.Request.Header.Set("Sec-Fetch-Site", "same-origin")
-		switch who {
-		case "a made-up cookie":
-			c.Request.AddCookie(&http.Cookie{Name: hashedName(connectedConfirmCookie, ticket), Value: "made-up"})
-		case "cross-site":
-			c.Request.Header.Set("Sec-Fetch-Site", "cross-site")
-		case "not a form":
-			c.Request.Header.Set("Content-Type", "text/plain")
-		case "an upload":
-			c.Request.Header.Set("Content-Type", "multipart/form-data; boundary=x")
-		}
-		if who != "no cookie" && who != "a made-up cookie" {
-			for _, cookie := range b.cookies {
-				c.Request.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
-			}
-		}
-		util.WithValue(c, dependency.DepCtx{}, e.dep)
-		c.Params = gin.Params{{Key: "ticket", Value: ticket}}
-		ConnectedStart(c)
-		require.Equal(t, http.StatusGone, unread.Code)
+	const form = "application/x-www-form-urlencoded"
+	madeUp := &http.Cookie{Name: hashedName(connectedConfirmCookie, ticket), Value: "made-up"}
+	for who, rec := range map[string]*httptest.ResponseRecorder{
+		"no cookie":        post(readFails{t}, form, "same-origin"),
+		"a made-up cookie": post(readFails{t}, form, "same-origin", madeUp),
+		"cross-site":       post(readFails{t}, form, "cross-site", own...),
+		"not a form":       post(readFails{t}, "text/plain", "same-origin", own...),
+		"an upload":        post(readFails{t}, "multipart/form-data; boundary=x", "same-origin", own...),
+	} {
+		require.Equal(t, http.StatusGone, rec.Code, who)
 	}
 
 	// Nothing of that used the ticket up or made anything new at the provider.
@@ -605,16 +587,6 @@ func TestAppCallbackPages(t *testing.T) {
 	require.Equal(t, connected.ReasonExpired, connected.ReasonOf(err))
 }
 
-func (e *appEnv) allowGroup(allowed bool) {
-	e.t.Helper()
-	g, err := e.client.Group.Query().Where(group.ID(2)).First(e.ctx)
-	require.NoError(e.t, err)
-	permissions := make(boolset.BooleanSet, len(*g.Permissions))
-	copy(permissions, *g.Permissions)
-	boolset.Set(types.GroupPermissionConnectedStorage, allowed, &permissions)
-	require.NoError(e.t, e.client.Group.Update().Where(group.ID(2)).SetPermissions(&permissions).Exec(e.ctx))
-}
-
 // What was true when the app asked is checked again when the button is pressed.
 func TestAppStartChecksTheAccountAgain(t *testing.T) {
 	e := newAppEnv(t, "https://cloud.example.com")
@@ -672,8 +644,7 @@ func TestAppStartChecksTheAccountAgain(t *testing.T) {
 // The pages are the server's own: names are escaped.
 func TestAppPagesEscapeNames(t *testing.T) {
 	e := newAppEnv(t, "https://cloud.example.com")
-	require.NoError(t, e.dep.SettingClient().Set(e.ctx, map[string]string{"siteName": `Cloud <i>"x"</i>`}))
-	require.NoError(t, e.dep.KV().Delete(setting.KvSettingPrefix, "siteName"))
+	deptest.SetSetting(t, e.dep, "siteName", `Cloud <i>"x"</i>`)
 	sly, err := e.client.User.Create().SetEmail("sly@example.com").SetNick(`</strong><script>alert(1)</script>`).
 		SetStatus(user.StatusActive).SetGroupID(2).SetSettings(&types.UserSetting{}).Save(e.ctx)
 	require.NoError(t, err)
@@ -753,9 +724,7 @@ func TestAppSigninUnavailable(t *testing.T) {
 	t.Run("addresses with their default port", func(t *testing.T) {
 		e := newAppEnv(t, "https://cloud.example.com:443,https://files.example.com:443,http://lan.example.com:80,https://[2001:db8::1]:8443")
 		at := func(host string) *gin.Context {
-			c, _ := e.as(e.alex, "GET", "/api/v4/fylvo/connected")
-			util.WithValue(c, requestinfo.RequestInfoCtx{}, &requestinfo.RequestInfo{Host: host})
-			return c
+			return e.atHost(host, e.alex, "GET", "/api/v4/fylvo/connected")
 		}
 		for host, want := range map[string][2]bool{ // app sign-in here, first address
 			"cloud.example.com":      {true, true},
@@ -781,30 +750,25 @@ func TestAppSigninUnavailable(t *testing.T) {
 
 	t.Run("another address of the installation", func(t *testing.T) {
 		e := newAppEnv(t, "https://cloud.example.com,https://files.example.com,http://192.168.1.10:5212")
-		at := func(host string, u *ent.User, method, target string) *gin.Context {
-			c, _ := e.as(u, method, target)
-			util.WithValue(c, requestinfo.RequestInfoCtx{}, &requestinfo.RequestInfo{Host: host})
-			return c
-		}
 		// The app may talk to another https address of the installation: its browser
 		// is sent to the first one.
-		list, err := ConnectedList(at("files.example.com", e.alex, "GET", "/api/v4/fylvo/connected"))
+		list, err := ConnectedList(e.atHost("files.example.com", e.alex, "GET", "/api/v4/fylvo/connected"))
 		require.NoError(t, err)
 		require.True(t, list.AppSignin)
 		res, err := (&ConnectedAuthorizeService{Provider: "drive", Client: "app", Challenge: appChallenge}).
-			Authorize(at("files.example.com", e.alex, "POST", "/api/v4/fylvo/connected/authorize"))
+			Authorize(e.atHost("files.example.com", e.alex, "POST", "/api/v4/fylvo/connected/authorize"))
 		require.NoError(t, err)
 		require.True(t, strings.HasPrefix(res.URL, "https://cloud.example.com"+startPath))
 		ticket := strings.TrimPrefix(res.URL, "https://cloud.example.com"+startPath)
 
 		// Not over an http address of it.
-		list, err = ConnectedList(at("192.168.1.10:5212", e.alex, "GET", "/api/v4/fylvo/connected"))
+		list, err = ConnectedList(e.atHost("192.168.1.10:5212", e.alex, "GET", "/api/v4/fylvo/connected"))
 		require.NoError(t, err)
 		require.False(t, list.AppSignin)
 		_, err = (&ConnectedAuthorizeService{Provider: "drive", Client: "app", Challenge: appChallenge}).
-			Authorize(at("192.168.1.10:5212", e.alex, "POST", "/api/v4/fylvo/connected/authorize"))
+			Authorize(e.atHost("192.168.1.10:5212", e.alex, "POST", "/api/v4/fylvo/connected/authorize"))
 		require.Equal(t, connected.ReasonAppSigninOff, connected.ReasonOf(err))
-		_, err = (&ConnectedFinishService{Code: "x", Verifier: appVerifier}).Finish(at("192.168.1.10:5212", e.alex, "POST", "/api/v4/fylvo/connected/finish"))
+		_, err = (&ConnectedFinishService{Code: "x", Verifier: appVerifier}).Finish(e.atHost("192.168.1.10:5212", e.alex, "POST", "/api/v4/fylvo/connected/finish"))
 		require.Equal(t, connected.ReasonAppSigninOff, connected.ReasonOf(err))
 
 		// The pages exist under the first address only. Elsewhere they touch nothing:

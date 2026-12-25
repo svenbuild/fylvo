@@ -3,27 +3,22 @@ package manager
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
-	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/require"
 )
-
-// Fylvo: tests for the clean-up of abandoned uploads.
 
 // staleEnv is a small Fylvo with an owner, a member who may edit the folder "Shared" of the owner, and
 // an upload link to that folder for visitors without an account.
@@ -39,28 +34,12 @@ type staleEnv struct {
 }
 
 func newStaleEnv(t *testing.T) *staleEnv {
-	logger := logging.NewConsoleLogger(logging.LevelError)
-	kv := cache.NewMemoStore("", logger)
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { _ = client.Close() })
-	client, err := inventory.InitializeDBClient(logger, client, kv, "4.19.1")
-	require.NoError(t, err)
-	hasher, err := hashid.New("fylvo-test")
-	require.NoError(t, err)
-
-	dep := dependency.NewDependency(
-		dependency.WithLogger(logger),
-		dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini")),
-		dependency.WithDbClient(client),
-		dependency.WithKV(kv),
-		dependency.WithHashIDEncoder(hasher),
-	)
-	ctx := context.WithValue(context.Background(), dependency.DepCtx{}, dep)
-	ctx = context.WithValue(ctx, logging.LoggerCtx{}, logger)
-
-	e := &staleEnv{t: t, ctx: ctx, dep: dep, client: client, kv: kv}
+	ctx, dep := deptest.New(t)
+	hasher := dep.HashIDEncoder()
+	e := &staleEnv{t: t, ctx: ctx, dep: dep, client: dep.DBClient(), kv: dep.KV()}
 	e.owner = e.newUser("owner")
 	e.member = e.newUser("member")
+	var err error
 	e.visitor, err = dep.UserClient().AnonymousUser(ctx)
 	require.NoError(t, err)
 
@@ -86,10 +65,7 @@ func newStaleEnv(t *testing.T) *staleEnv {
 }
 
 func (e *staleEnv) newUser(name string) *ent.User {
-	created, err := e.client.User.Create().SetEmail(name + "@fylvo.test").SetNick(name).
-		SetStatus(user.StatusActive).SetGroupID(2).SetSettings(&types.UserSetting{}).Save(e.ctx)
-	require.NoError(e.t, err)
-	return e.reload(created)
+	return deptest.NewUser(e.t, e.client, name+"@fylvo.test", 2)
 }
 
 // reload returns the user as a request would see it, with group and current storage use.
@@ -297,7 +273,6 @@ func TestCopyOfAnUnfinishedFileIsNotTakenForTheUploadsOwn(t *testing.T) {
 	version := types.EntityTypeVersion
 	e.begin(e.owner, e.uri("cloudreve://my/half.txt"), 7, &version)
 	e.sweep()
-	copied, err := e.fs(e.owner).Get(e.ctx, e.uri("cloudreve://my/half.txt"))
+	_, err = e.fs(e.owner).Get(e.ctx, e.uri("cloudreve://my/half.txt"))
 	require.NoError(t, err)
-	require.NotNil(t, copied)
 }

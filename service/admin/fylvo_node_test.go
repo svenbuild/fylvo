@@ -66,5 +66,3 @@ func TestNodeSettings(t *testing.T) {
 	_, err = (&NodeService{Node: &ent.Node{}}).TestDownloader(e.request())
 	require.Error(t, err)
 }
-
-// Older versions could suspend the node of the server, which nothing but saving it can undo now.

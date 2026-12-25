@@ -10,9 +10,9 @@ import (
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
-	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
@@ -118,15 +118,7 @@ func newSharedFolderEnv(t *testing.T) *sharedFolderEnv {
 }
 
 func (e *sharedFolderEnv) newUser(name string) *ent.User {
-	created, err := e.client.User.Create().
-		SetEmail(name + "@fylvo.test").
-		SetNick(name).
-		SetStatus(user.StatusActive).
-		SetGroupID(2).
-		SetSettings(&types.UserSetting{}).
-		Save(e.ctx)
-	require.NoError(e.t, err)
-	return e.reload(created)
+	return deptest.NewUser(e.t, e.client, name+"@fylvo.test", 2)
 }
 
 // reload returns the user as a request would see it, with group and current storage use.

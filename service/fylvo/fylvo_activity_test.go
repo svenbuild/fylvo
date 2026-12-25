@@ -2,25 +2,19 @@ package fylvo
 
 import (
 	"context"
-	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
-	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/activity"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -40,29 +34,13 @@ type activityEnv struct {
 }
 
 func newActivityEnv(t *testing.T) *activityEnv {
-	logger := logging.NewConsoleLogger(logging.LevelError)
-	kv := cache.NewMemoStore("", logger)
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { _ = client.Close() })
-	client, err := inventory.InitializeDBClient(logger, client, kv, "4.19.1")
-	require.NoError(t, err)
-	hasher, err := hashid.New("fylvo-test")
-	require.NoError(t, err)
-
-	dep := dependency.NewDependency(
-		dependency.WithLogger(logger),
-		dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini")),
-		dependency.WithDbClient(client),
-		dependency.WithKV(kv),
-		dependency.WithHashIDEncoder(hasher),
-	)
-	ctx := context.WithValue(context.Background(), dependency.DepCtx{}, dep)
-	ctx = context.WithValue(ctx, logging.LoggerCtx{}, logger)
-
-	e := &activityEnv{t: t, ctx: ctx, dep: dep, client: client, hasher: hasher}
+	ctx, dep := deptest.New(t)
+	hasher := dep.HashIDEncoder()
+	e := &activityEnv{t: t, ctx: ctx, dep: dep, client: dep.DBClient(), hasher: hasher}
 	e.owner = e.newUser("owner")
 	e.member = e.newUser("member")
 	e.outsider = e.newUser("outsider")
+	var err error
 	e.anonymous, err = dep.UserClient().AnonymousUser(ctx)
 	require.NoError(t, err)
 
@@ -87,12 +65,7 @@ func newActivityEnv(t *testing.T) *activityEnv {
 }
 
 func (e *activityEnv) newUser(name string) *ent.User {
-	created, err := e.client.User.Create().SetEmail(name + "@fylvo.test").SetNick(name).
-		SetStatus(user.StatusActive).SetGroupID(2).SetSettings(&types.UserSetting{}).Save(e.ctx)
-	require.NoError(e.t, err)
-	loaded, err := e.dep.UserClient().GetByID(context.WithValue(e.ctx, inventory.LoadUserGroup{}, true), created.ID)
-	require.NoError(e.t, err)
-	return loaded
+	return deptest.NewUser(e.t, e.client, name+"@fylvo.test", 2)
 }
 
 func (e *activityEnv) uri(raw string) *fs.URI {
@@ -103,11 +76,7 @@ func (e *activityEnv) uri(raw string) *fs.URI {
 
 // as returns a request of u.
 func (e *activityEnv) as(u *ent.User) *gin.Context {
-	c, engine := gin.CreateTestContext(httptest.NewRecorder())
-	engine.ContextWithFallback = true
-	c.Request = httptest.NewRequest("GET", "/api/v4/file/activity", nil)
-	util.WithValue(c, dependency.DepCtx{}, e.dep)
-	util.WithValue(c, inventory.UserCtx{}, u)
+	c, _ := deptest.Request(e.dep, u, "GET", "/api/v4/file/activity")
 	return c
 }
 

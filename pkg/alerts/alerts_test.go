@@ -13,12 +13,12 @@ import (
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/ent/task"
 	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
+	"github.com/cloudreve/Cloudreve/v4/pkg/connected/connectedtest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
@@ -131,10 +131,7 @@ func newTestWatcher(t *testing.T) (*watcher, *fakeMail, *ent.Client) {
 	t.Cleanup(func() { util.UseWorkingDir = false })
 	logger := logging.NewConsoleLogger(logging.LevelError)
 	kv := cache.NewMemoStore("", logger)
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { _ = client.Close() })
-	client, err := inventory.InitializeDBClient(logger, client, kv, "4.19.1")
-	require.NoError(t, err)
+	client := connectedtest.Database(t, logger, kv)
 	mail := &fakeMail{}
 	dep := dependency.NewDependency(
 		dependency.WithLogger(logger),

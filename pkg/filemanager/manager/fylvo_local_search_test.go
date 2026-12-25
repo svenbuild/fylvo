@@ -1,7 +1,6 @@
 package manager
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
 	"github.com/cloudreve/Cloudreve/v4/ent/storagepolicy"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
@@ -86,10 +86,6 @@ func (e *searchEnv) docs() map[int]localindex.Doc {
 	return docs
 }
 
-func (e *searchEnv) indexed() int {
-	return len(e.docs())
-}
-
 func (e *searchEnv) found(query string) []string {
 	m := NewFileManager(e.dep, e.reload(e.owner))
 	res, err := m.SearchFullText(e.ctx, query, 0)
@@ -113,7 +109,7 @@ func TestLocalSearchFollowsTheFiles(t *testing.T) {
 
 	e.walk()
 	require.ElementsMatch(t, []string{"/a.txt", "/deep/er/b.html"}, e.found("rechnung"))
-	require.Equal(t, 2, e.indexed())
+	require.Len(t, e.docs(), 2)
 	m := NewFileManager(e.dep, e.reload(e.owner))
 	res, err := m.SearchFullText(e.ctx, "strom rechnung", 0)
 	require.NoError(t, err)
@@ -166,7 +162,7 @@ func TestLocalSearchFollowsTheFiles(t *testing.T) {
 	require.NoError(t, m.Delete(e.ctx, []*fs.URI{e.uri("cloudreve://my/a.txt")}, fs.WithSkipSoftDelete(true)))
 	require.Equal(t, []string{"/deep/er/b.html"}, e.found("rechnung"))
 	e.walk()
-	require.Equal(t, 1, e.indexed(), "its text is gone, too")
+	require.Len(t, e.docs(), 1, "its text is gone, too")
 }
 
 func TestLocalSearchPermissions(t *testing.T) {
@@ -181,10 +177,8 @@ func TestLocalSearchPermissions(t *testing.T) {
 	require.NoError(t, err)
 	admin = e.reload(admin)
 	require.True(t, admin.Edges.Group.Permissions.Enabled(int(types.GroupPermissionIsAdmin)))
-	for _, u := range []int{e.member.ID, admin.ID} {
-		user, err := e.dep.UserClient().GetByID(context.WithValue(e.ctx, inventory.LoadUserGroup{}, true), u)
-		require.NoError(t, err)
-		res, err := NewFileManager(e.dep, user).SearchFullText(e.ctx, "geheimnis", 0)
+	for _, u := range []*ent.User{e.member, admin} {
+		res, err := NewFileManager(e.dep, e.reload(u)).SearchFullText(e.ctx, "geheimnis", 0)
 		require.NoError(t, err)
 		require.Empty(t, res.Hits)
 		require.Zero(t, res.Total)
@@ -215,7 +209,7 @@ func TestLocalSearchPermissions(t *testing.T) {
 		SetProps(&types.EntityProps{EncryptMetadata: &types.EncryptMetadata{Algorithm: "aes-256-ctr"}}).Exec(e.ctx))
 	require.Empty(t, e.found("geheimnis"))
 	e.walk()
-	require.Zero(t, e.indexed())
+	require.Empty(t, e.docs())
 }
 
 func TestLocalSearchIndexesOnlyLocalFiles(t *testing.T) {
@@ -240,7 +234,7 @@ func TestLocalSearchIndexesOnlyLocalFiles(t *testing.T) {
 	require.Equal(t, []string{"/fine.txt"}, e.found("draussen"))
 	require.Equal(t, []string{"/fine.txt"}, e.found("entfernt"))
 	require.Equal(t, []string{"/fine.txt"}, e.found("fehlend"))
-	require.Equal(t, 2, e.indexed(), "the broken document is kept as done")
+	require.Len(t, e.docs(), 2, "the broken document is kept as done")
 	status := GetLocalSearchStatus(e.ctx, e.dep)
 	require.True(t, status.Available)
 	require.Equal(t, 1, status.Files)
@@ -293,7 +287,7 @@ func TestLocalSearchFollowsNoLinkInThePath(t *testing.T) {
 	require.Equal(t, []string{"/fine/a.txt"}, e.found("erlaubt"))
 	require.Empty(t, e.found("fremd"))
 	require.Equal(t, []string{"/b.txt"}, e.found("importiert"))
-	require.Equal(t, 2, e.indexed())
+	require.Len(t, e.docs(), 2)
 }
 
 // Something else in the place of the index stays, switched on and off.
@@ -378,7 +372,8 @@ func TestLocalSearchWalkSeesChangedSources(t *testing.T) {
 	defer func() { localSearchWait = old }()
 	answer := make(chan struct{})
 	e.p.lstat = func(string, string) (os.FileInfo, error) { <-answer; return nil, os.ErrNotExist }
-	e.ghosts(100000)
+	// The entry of a file that is gone.
+	require.NoError(t, e.p.index.Load().Put(e.ctx, localindex.Doc{ID: 100000, Owner: e.owner.ID, Version: "1.1.1", Done: true}, "weg"))
 	e.walk()
 	require.Equal(t, "storage", GetLocalSearchStatus(e.ctx, e.dep).Blocked)
 	require.NotContains(t, e.docs(), 100000)
@@ -420,11 +415,4 @@ func TestLocalSearchNeedsSQLite(t *testing.T) {
 	// Other index types are not concerned.
 	e.set("fts_index_type", "meilisearch")
 	require.True(t, FullTextSearchUsable(e.ctx, e.dep))
-}
-
-// ghosts adds entries of files that are gone.
-func (e *searchEnv) ghosts(ids ...int) {
-	for _, id := range ids {
-		require.NoError(e.t, e.p.index.Load().Put(e.ctx, localindex.Doc{ID: id, Owner: e.owner.ID, Version: "1.1.1", Done: true}, "weg"))
-	}
 }

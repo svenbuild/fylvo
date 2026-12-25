@@ -18,16 +18,9 @@ func publishDesktop(t *testing.T, dir, platform, version string, pkg []byte) str
 	if err := os.WriteFile(filepath.Join(p, hash+".pkg"), pkg, 0644); err != nil {
 		t.Fatal(err)
 	}
-	writeDesktopJSON(t, dir, platform, fmt.Sprintf(`{"version":"%s","sha256":"%s","size":%d,"file_name":"Fylvo.msix"}`,
+	writeJSON(t, p, fmt.Sprintf(`{"version":"%s","sha256":"%s","size":%d,"file_name":"Fylvo.msix"}`,
 		version, hash, len(pkg)))
 	return hash
-}
-
-func writeDesktopJSON(t *testing.T, dir, platform, text string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, platform, releaseFile), []byte(text), 0644); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestDesktopReleasesArePerPlatform(t *testing.T) {
@@ -79,7 +72,7 @@ func TestDesktopReleaseRejectsBadFields(t *testing.T) {
 		fmt.Sprintf(`{"version":"0.3.0","sha256":"%s","size":4,"file_name":"a.msix","signature":"not base64!"}`, hash),
 		`not json`,
 	} {
-		writeDesktopJSON(t, dir, "windows-x64", text)
+		writeJSON(t, filepath.Join(dir, "windows-x64"), text)
 		if _, err := d.Latest("windows-x64"); err != ErrNoDesktopRelease {
 			t.Fatalf("%s: want not found, got %v", text, err)
 		}

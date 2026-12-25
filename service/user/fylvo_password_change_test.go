@@ -3,11 +3,11 @@ package user
 import (
 	"context"
 	"fmt"
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/ent/user"
@@ -54,10 +54,7 @@ func newPasswordChangeEnv(t *testing.T) *passwordChangeEnv {
 }
 
 func (e *passwordChangeEnv) context() *gin.Context {
-	c, engine := gin.CreateTestContext(httptest.NewRecorder())
-	engine.ContextWithFallback = true
-	c.Request = httptest.NewRequest("POST", "/api/v4/session/token/password", nil)
-	util.WithValue(c, dependency.DepCtx{}, e.dep)
+	c, _ := deptest.Request(e.dep, nil, "POST", "/api/v4/session/token/password")
 	return c
 }
 

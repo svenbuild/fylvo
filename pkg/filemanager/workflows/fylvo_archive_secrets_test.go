@@ -4,19 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"testing"
 
-	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/ent/task"
-	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
-	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/queue"
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/require"
@@ -32,26 +26,9 @@ const (
 // archiveSecretsEnv is a database with a master key and the dependencies in a context, as a
 // queue worker has them.
 func archiveSecretsEnv(t *testing.T) (context.Context, *ent.Client) {
-	logger := logging.NewConsoleLogger(logging.LevelError)
-	kv := cache.NewMemoStore("", logger)
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { _ = client.Close() })
-	client, err := inventory.InitializeDBClient(logger, client, kv, "4.19.1")
-	require.NoError(t, err)
-	hasher, err := hashid.New("fylvo-test")
-	require.NoError(t, err)
-
-	dep := dependency.NewDependency(
-		dependency.WithLogger(logger),
-		dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini")),
-		dependency.WithDbClient(client),
-		dependency.WithKV(kv),
-		dependency.WithHashIDEncoder(hasher),
-	)
-	ctx := context.WithValue(context.Background(), dependency.DepCtx{}, dep)
-	owner, err := client.User.Create().SetEmail("owner@fylvo.test").SetNick("owner").
-		SetStatus(user.StatusActive).SetGroupID(2).SetSettings(&types.UserSetting{}).Save(ctx)
-	require.NoError(t, err)
+	ctx, dep := deptest.New(t)
+	client := dep.DBClient()
+	owner := deptest.NewUser(t, client, "owner@fylvo.test", 2)
 	return context.WithValue(ctx, inventory.UserCtx{}, owner), client
 }
 

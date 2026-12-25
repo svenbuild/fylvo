@@ -2,21 +2,14 @@ package routers
 
 import (
 	"bufio"
-	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/cloudreve/Cloudreve/v4/application/dependency"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
-	"github.com/cloudreve/Cloudreve/v4/pkg/connected/connectedtest"
-	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
-	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -100,20 +93,7 @@ func TestConnectedPagesNeedNoSession(t *testing.T) {
 // newTestEngine is the router of a server with an empty database.
 func newTestEngine(t *testing.T) *gin.Engine {
 	gin.SetMode(gin.TestMode)
-	logger := logging.NewConsoleLogger(logging.LevelError)
-	kv := cache.NewMemoStore("", logger)
-	client := connectedtest.Database(t, logger, kv)
-	hasher, err := hashid.New("fylvo-test")
-	require.NoError(t, err)
-	dep := dependency.NewDependency(
-		dependency.WithLogger(logger),
-		dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini")),
-		dependency.WithDbClient(client),
-		dependency.WithKV(kv),
-		dependency.WithHashIDEncoder(hasher),
-	)
-	ctx := context.WithValue(context.Background(), dependency.DepCtx{}, dep)
-	require.NoError(t, dep.SettingClient().Set(ctx, map[string]string{"siteURL": "https://cloud.example.com"}))
-	require.NoError(t, kv.Delete(setting.KvSettingPrefix, "siteURL"))
+	_, dep := deptest.New(t)
+	deptest.SetSetting(t, dep, "siteURL", "https://cloud.example.com")
 	return InitRouter(dep)
 }

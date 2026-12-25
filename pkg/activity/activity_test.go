@@ -2,25 +2,21 @@ package activity
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth/requestinfo"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
+	"github.com/cloudreve/Cloudreve/v4/pkg/connected/connectedtest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/stretchr/testify/require"
 )
 
 func newLog(t *testing.T) (*ent.Client, *Recorder) {
 	logger := logging.NewConsoleLogger(logging.LevelError)
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { _ = client.Close() })
-	client, err := inventory.InitializeDBClient(logger, client, cache.NewMemoStore("", logger), "4.19.1")
-	require.NoError(t, err)
+	client := connectedtest.Database(t, logger, cache.NewMemoStore("", logger))
 	r := Start(inventory.NewActivityClient(client), logger)
 	t.Cleanup(r.Close)
 	return client, r

@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Fylvo: what is new for an account, its contacts, and leaving a shared folder.
+// Fylvo: the contacts of an account, and leaving a shared folder.
 
 func (e *activityEnv) shareID(raw string) int {
 	id, err := e.hasher.Decode(e.uri(raw).ID(""), hashid.ShareID)
@@ -112,28 +112,20 @@ func (e *activityEnv) editWhile(args *manager.CreateShareArgs, do func()) *ent.S
 }
 
 func TestLeavingWinsOverAnEditOfTheOwner(t *testing.T) {
-	for name, members := range map[string]func(e *activityEnv) []types.ShareMember{
-		"with members": func(e *activityEnv) []types.ShareMember {
-			return []types.ShareMember{{UserID: e.member.ID}, {UserID: e.outsider.ID}}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := newActivityEnv(t)
-			expires := time.Now().Add(time.Hour)
-			share := e.editWhile(&manager.CreateShareArgs{Members: members(e), Expire: &expires}, func() {
-				_, err := e.dep.ShareClient().RemoveMember(e.ctx, e.shareID(e.memberShare), e.member.ID)
-				require.NoError(t, err)
-			})
-			require.NotNil(t, share.Expires, "the rest of the edit is stored")
-			require.True(t, share.Props.IsMemberOnly())
-			require.Nil(t, share.Props.Member(e.member.ID))
-			require.Equal(t, members(e) != nil, share.Props.Member(e.outsider.ID) != nil)
+	e := newActivityEnv(t)
+	expires := time.Now().Add(time.Hour)
+	share := e.editWhile(&manager.CreateShareArgs{Members: []types.ShareMember{{UserID: e.member.ID}, {UserID: e.outsider.ID}}, Expire: &expires}, func() {
+		_, err := e.dep.ShareClient().RemoveMember(e.ctx, e.shareID(e.memberShare), e.member.ID)
+		require.NoError(t, err)
+	})
+	require.NotNil(t, share.Expires, "the rest of the edit is stored")
+	require.True(t, share.Props.IsMemberOnly())
+	require.Nil(t, share.Props.Member(e.member.ID))
+	require.NotNil(t, share.Props.Member(e.outsider.ID))
 
-			// The owner can add the person again.
-			share, err := manager.NewFileManager(e.dep, e.owner).CreateOrUpdateShare(e.ctx, e.uri("cloudreve://my/Shared"), &manager.CreateShareArgs{
-				ExistedShareID: e.shareID(e.memberShare), MemberOnly: true, Members: []types.ShareMember{{UserID: e.member.ID}}})
-			require.NoError(t, err)
-			require.NotNil(t, share.Props.Member(e.member.ID))
-		})
-	}
+	// The owner can add the person again.
+	share, err := manager.NewFileManager(e.dep, e.owner).CreateOrUpdateShare(e.ctx, e.uri("cloudreve://my/Shared"), &manager.CreateShareArgs{
+		ExistedShareID: e.shareID(e.memberShare), MemberOnly: true, Members: []types.ShareMember{{UserID: e.member.ID}}})
+	require.NoError(t, err)
+	require.NotNil(t, share.Props.Member(e.member.ID))
 }

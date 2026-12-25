@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Fylvo: account preferences, favorites and tags (design/customize-plan.md).
+// Fylvo: account preferences and favorites (design/customize-plan.md).
 
 func (e *activityEnv) reload(u *ent.User) *ent.User {
 	fresh, err := e.dep.UserClient().GetByID(context.WithValue(e.ctx, inventory.LoadUserGroup{}, true), u.ID)
@@ -97,8 +97,8 @@ func TestFavoritesOfAMember(t *testing.T) {
 	require.Len(t, paths, 2)
 	require.Equal(t, e.memberShare+"/doc.txt", paths[1])
 
-	// Not through a public link, not the owner's private files, not "shared with me" entries.
-	// Not through a public link, even to a file the member can reach as member.
+	// Not through a public link, even to a file the member can reach as member, not the owner's
+	// private files, not "shared with me" entries.
 	for _, uri := range []string{e.link + "/doc.txt", "cloudreve://my/Private", "cloudreve://shared_with_me/x",
 		"cloudreve://my?name=doc", "cloudreve://my"} {
 		_, err := e.star(e.member, uri)
@@ -117,7 +117,7 @@ func TestFavoritesOfAMember(t *testing.T) {
 	require.Len(t, list.Files, 1)
 	require.Equal(t, 1, list.Unavailable)
 
-	// The admin of the outsider kind gets no special path: the outsider sees nothing of it.
+	// A stored ID of a file the outsider cannot open shows nothing.
 	_, err = e.dep.UserClient().UpdateSettings(e.ctx, e.outsider.ID, func(s *types.UserSetting) error {
 		s.FylvoFavorites = []types.FylvoFavorite{{FileID: e.privateID}}
 		return nil

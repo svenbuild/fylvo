@@ -3,15 +3,14 @@ package admin
 import (
 	"context"
 	"encoding/json"
-	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/enttest"
 	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
@@ -35,28 +34,12 @@ type inviteEnv struct {
 }
 
 func newInviteEnv(t *testing.T) *inviteEnv {
-	logger := logging.NewConsoleLogger(logging.LevelError)
-	kv := cache.NewMemoStore("", logger)
-	client := enttest.Open(t, "sqlite3", filepath.Join(t.TempDir(), "fylvo.db"))
-	t.Cleanup(func() { _ = client.Close() })
-	client, err := inventory.InitializeDBClient(logger, client, kv, "4.19.1")
-	require.NoError(t, err)
-	hasher, err := hashid.New("fylvo-test")
-	require.NoError(t, err)
-	return &inviteEnv{t: t, kv: kv, client: client, dep: dependency.NewDependency(
-		dependency.WithLogger(logger),
-		dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini")),
-		dependency.WithDbClient(client),
-		dependency.WithKV(kv),
-		dependency.WithHashIDEncoder(hasher),
-	)}
+	_, dep := deptest.New(t)
+	return &inviteEnv{t: t, kv: dep.KV(), client: dep.DBClient(), dep: dep}
 }
 
 func (e *inviteEnv) request() *gin.Context {
-	c, engine := gin.CreateTestContext(httptest.NewRecorder())
-	engine.ContextWithFallback = true
-	c.Request = httptest.NewRequest("POST", "/", nil)
-	util.WithValue(c, dependency.DepCtx{}, e.dep)
+	c, _ := deptest.Request(e.dep, nil, "POST", "/")
 	util.WithValue(c, logging.LoggerCtx{}, e.dep.Logger())
 	return c
 }
