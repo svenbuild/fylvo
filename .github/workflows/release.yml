@@ -339,9 +339,10 @@ jobs:
           DRAFT: ${{ steps.apps.outputs.draft }}
         run: |
           set -euo pipefail
-          apps="Your server does not carry these versions, see [how to offer them](https://github.com/$GH_REPO/blob/main/docs/self-hosting.md#5-connect-the-apps)."
-          [ ! -d .build/apps/android ] && [ ! -d .build/apps/desktop ] ||
-            apps="The image carries these versions and offers them to the apps ([more](https://github.com/$GH_REPO/blob/main/docs/self-hosting.md#5-connect-the-apps))."
+          without="Your server does not carry these versions, see [how to offer them](https://github.com/$GH_REPO/blob/main/docs/self-hosting.md#5-connect-the-apps)."
+          with="The image carries these versions and offers them to the apps ([more](https://github.com/$GH_REPO/blob/main/docs/self-hosting.md#5-connect-the-apps))."
+          apps="$without"
+          [ ! -d .build/apps/android ] && [ ! -d .build/apps/desktop ] || apps="$with"
           cat > notes.md <<EOF
           ## Install or update
 
@@ -370,11 +371,18 @@ jobs:
             gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*
             exit
           fi
-          # The draft of the maintainer keeps its files, and its text if it has one.
+          # The draft of the maintainer keeps its files, and its text if it has one. That only gets the sentence
+          # that the image carries the apps, once; the opposite one of an earlier attempt gives way to it.
           gh release upload "$GITHUB_REF_NAME" --clobber dist/*
           body="$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)"
           if [ -z "$body" ]; then
             gh release edit "$GITHUB_REF_NAME" "${flags[@]}"
-          else
-            gh release edit "$GITHUB_REF_NAME" --draft --verify-tag "--prerelease=$PRERELEASE"
+            exit
           fi
+          flags=(--draft --verify-tag "--prerelease=$PRERELEASE")
+          if [ "$apps" = "$with" ] && [[ "$body" != *"$with"* ]]; then
+            if [[ "$body" == *"$without"* ]]; then body="${body/"$without"/"$with"}"; else body+=$'\n\n'"$with"; fi
+            printf '%s\n' "$body" > notes.md
+            flags+=(--notes-file notes.md)
+          fi
+          gh release edit "$GITHUB_REF_NAME" "${flags[@]}"
