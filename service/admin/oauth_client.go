@@ -207,8 +207,11 @@ func (s *BatchOAuthClientService) Delete(c *gin.Context) error {
 	for _, id := range s.IDs {
 		// Check if client exists
 		client, err := oauthClient.GetByID(c, id)
-		if err != nil {
+		if ent.IsNotFound(err) {
 			continue // Skip non-existent clients
+		}
+		if err != nil {
+			return serializer.NewError(serializer.CodeDBError, "Failed to get OAuth client", err)
 		}
 
 		// Check if this is a system client
@@ -217,7 +220,9 @@ func (s *BatchOAuthClientService) Delete(c *gin.Context) error {
 		}
 
 		// Delete the client (including grants)
-		oauthClient.Delete(c, id)
+		if err := oauthClient.Delete(c, id); err != nil {
+			return serializer.NewError(serializer.CodeDBError, "Failed to delete OAuth client", err)
+		}
 	}
 
 	return nil
