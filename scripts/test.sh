@@ -8,5 +8,6 @@ node --experimental-strip-types --test frontend/scripts/languages.test.mjs
 node --test frontend/scripts/file-state.test.mjs
 node --test frontend/scripts/encrypt.test.mjs
 node --test frontend/scripts/drop.test.mjs
+node --test frontend/scripts/drawio.test.mjs
 # Every language has every text.
 python3 scripts/check_languages.py

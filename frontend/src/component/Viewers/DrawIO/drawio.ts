@@ -1,8 +1,6 @@
 import { FileResponse } from "../../../api/explorer.ts";
-import { User } from "../../../api/user.ts";
 import { fileExtension } from "../../../util";
 import i18next from "i18next";
-import SessionManager from "../../../session";
 import { saveDrawIO } from "../../../redux/thunks/viewer.ts";
 import { AppDispatch } from "../../../redux/store.ts";
 import { DrawIOViewerState } from "../../../redux/globalStateSlice.ts";
@@ -61,16 +59,8 @@ export const handleRemoteInvoke = async (
 ) => {
   switch (msg.funtionName) {
     case "getCurrentUser":
-      // Fylvo: the user has no "user", so for a signed-in user this throws and draw.io gets no name and no ID.
-      const currentUser = SessionManager.currentUser() as unknown as { user: User } | undefined;
-      sendResponse(w, msg, [
-        currentUser
-          ? {
-              displayName: currentUser?.user.nickname,
-              uid: currentUser?.user.id,
-            }
-          : null,
-      ]);
+      // Fylvo: the editor may be a page of somebody else, so it does not get the name and the ID.
+      sendResponse(w, msg, [null]);
       break;
     case "saveFile":
       if (!writeable) {
