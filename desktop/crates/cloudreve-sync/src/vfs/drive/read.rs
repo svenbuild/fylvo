@@ -1,4 +1,5 @@
 use super::*;
+use tokio::sync::OwnedMutexGuard;
 
 impl Drive {
     // ---------------------------------------------------------------- content
@@ -27,11 +28,34 @@ impl Drive {
         Ok((cell, path))
     }
 
+    fn close_cell(cell: &Cell) {
+        let closed = {
+            let mut state = cell.lock();
+            state.open = state.open.saturating_sub(1);
+            state.open == 0
+        };
+        if closed {
+            cell.stop_ahead();
+        }
+    }
+
     pub(super) fn release_cell(&self, cell: &Arc<Cell>) {
-        let mut state = cell.lock();
-        state.open = state.open.saturating_sub(1);
-        state.last_used = now_secs();
-        if !state.dropped && state.open == 0 && !state.changed && state.loaded_bytes() > 0 {
+        Self::close_cell(cell);
+        let wanted = {
+            let mut state = cell.lock();
+            state.last_used = now_secs();
+            !state.dropped && state.open == 0 && !state.changed && state.loaded_bytes() > 0
+        };
+        if wanted {
+            self.save_row(cell);
+        }
+    }
+
+    /// Record a cell. No chunk counts as loaded before its bytes are on the disk.
+    pub(crate) fn save_row(&self, cell: &Cell) {
+        self.save_cell(cell);
+        let state = cell.lock();
+        if !state.dropped && state.map_changes == state.saved_map {
             let _ = self.store.save_content(&state.row());
         }
     }
@@ -59,7 +83,8 @@ impl Drive {
             false
         };
         let undo = |drive: &Self| {
-            drive.release_cell(&cell);
+            // Nothing was loaded: nothing to save, a FUSE thread does not wait for the disk.
+            Self::close_cell(&cell);
             if write {
                 if let Some(node) = drive.tree().nodes.get_mut(&ino) {
                     node.writers = node.writers.saturating_sub(1);
@@ -116,8 +141,21 @@ impl Drive {
 
     pub(crate) async fn read(self: &Arc<Self>, ino: u64, cell: Arc<Cell>, offset: u64, size: u32, sequential: bool) -> Result<Vec<u8>, Errno> {
         let path = self.tree().path(ino).unwrap_or_else(|| cell.lock().path.clone());
-        // Only what this read needs first; the rest follows while the program works.
-        self.ensure_range(&cell, &path, offset, offset + size as u64).await?;
+        let end = offset + size as u64;
+        // A program that reads on gets what follows in the same request, and goes on as soon as
+        // its own bytes are here. After a jump, or if another program loads other parts in
+        // between, a read gets only what it needs.
+        let wait = cell.wait_for(offset, end);
+        let mut turn = wait.turn_to_load(!sequential).await;
+        if turn.is_some() && sequential && !wait.failed() && wait.goes_on() {
+            self.load_ahead(turn, ino, &cell, offset);
+            turn = wait.turn_to_load(false).await;
+        }
+        if let Some(turn) = turn {
+            // A load it waited for was the first try.
+            let tries = if wait.failed() { 1 } else { 2 };
+            self.load_range(turn, &cell, &path, offset, end, tries).await?;
+        }
         if sequential {
             self.read_ahead(ino, &cell, offset + size as u64);
         }
@@ -141,14 +179,15 @@ impl Drive {
             return;
         }
         // One loader per file: if one runs, it is already ahead.
-        if cell.fetch.try_lock().is_err() {
-            return;
-        }
-        let drive = self.clone();
-        let cell = cell.clone();
-        self.rt.spawn(async move {
-            let path = drive.tree().path(ino).unwrap_or_else(|| cell.lock().path.clone());
-            let _ = drive.ensure_range(&cell, &path, from, from + READ_AHEAD).await;
+        self.load_ahead(None, ino, cell, from);
+    }
+
+    fn load_ahead(self: &Arc<Self>, turn: Option<OwnedMutexGuard<()>>, ino: u64, cell: &Arc<Cell>, from: u64) {
+        let (drive, loaded) = (self.clone(), cell.clone());
+        cell.load_ahead(&self.rt, turn, (from, from + READ_AHEAD), |turn| async move {
+            let path = drive.tree().path(ino).unwrap_or_else(|| loaded.lock().path.clone());
+            // One try: a read that waits for it, or the next one, tries again.
+            let _ = drive.load_range(turn, &loaded, &path, from, from + READ_AHEAD, 1).await;
         });
     }
 
@@ -183,10 +222,23 @@ impl Drive {
     /// Load the missing chunks of bytes `start..end` of `cell` from the server version it
     /// belongs to.
     pub(crate) async fn ensure_range(self: &Arc<Self>, cell: &Arc<Cell>, path: &str, start: u64, end: u64) -> Result<(), Errno> {
-        if cell.lock().missing_runs(start, end).is_empty() {
-            return Ok(());
+        match cell.wait_for(start, end).turn_to_load(false).await {
+            Some(turn) => self.load_range(turn, cell, path, start, end, 2).await,
+            None => Ok(()),
         }
-        let _one = cell.fetch.lock().await;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn load_range(
+        self: &Arc<Self>,
+        _turn: OwnedMutexGuard<()>,
+        cell: &Arc<Cell>,
+        path: &str,
+        start: u64,
+        end: u64,
+        tries: u32,
+    ) -> Result<(), Errno> {
+        cell.loads_to(end);
         let (runs, key, version, remote_len) = {
             let state = cell.lock();
             (state.missing_runs(start, end), state.key.clone(), state.version.clone(), state.remote_len)
@@ -207,14 +259,21 @@ impl Drive {
         for (first, last) in runs {
             let from = first * CHUNK;
             let to = (last * CHUNK).min(remote_len);
-            let mut result = self.fetch_range(cell, &key, &uri, &version, from, to, remote_len).await;
-            if result.is_err() && self.is_online() {
-                // An expired link: once more with a new one.
-                self.urls.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            let mut result = Err(Errno::EIO);
+            for _ in 0..tries {
                 result = self.fetch_range(cell, &key, &uri, &version, from, to, remote_len).await;
+                if result.is_ok() {
+                    break;
+                }
+                // Maybe an expired link: the next try gets a new one.
+                self.urls.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                if !self.is_online() {
+                    break;
+                }
             }
             if result.is_err() {
                 self.save_cell(cell);
+                cell.load_failed(from, to);
             }
             result?;
         }
@@ -301,6 +360,8 @@ impl Drive {
         cell.file.write_all_at(&data[..len], offset).map_err(Errno::from)?;
         state.chunks.set(chunk);
         state.map_changes += 1;
+        drop(state);
+        cell.arrived.notify_waiters();
         Ok(())
     }
 
@@ -316,11 +377,13 @@ impl Drive {
             (state.row(), state.map_changes)
         };
         let _ = cell.file.sync_data();
+        // Held while the row is written: who evicts or renames the cell removes the row after.
+        let mut state = cell.lock();
+        if state.dropped || state.key != row.key {
+            return;
+        }
         match self.store.save_content(&row) {
-            Ok(()) => {
-                let mut state = cell.lock();
-                state.saved_map = state.saved_map.max(count);
-            }
+            Ok(()) => state.saved_map = state.saved_map.max(count),
             Err(e) => tracing::warn!(target: "vfs", error = %e, "Failed to record cached chunks"),
         }
     }

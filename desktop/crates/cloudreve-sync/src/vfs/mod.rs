@@ -901,8 +901,7 @@ async fn load_file(drive: &Arc<Drive>, ino: u64) -> Result<(), Errno> {
         let mut state = cell.lock();
         state.open = state.open.saturating_sub(1);
     }
-    let row = cell.lock().row();
-    let _ = drive.store.save_content(&row);
+    drive.save_row(&cell);
     result
 }
 

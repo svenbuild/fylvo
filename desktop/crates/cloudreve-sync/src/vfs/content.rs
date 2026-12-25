@@ -6,9 +6,12 @@ use super::store::ContentRow;
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
+use std::ops::Range;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::OwnedMutexGuard;
 
 pub(crate) fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
@@ -57,12 +60,18 @@ pub(crate) struct CellState {
 
 impl CellState {
     pub(crate) fn missing_runs(&self, start: u64, end: u64) -> Vec<(u64, u64)> {
-        let end = end.min(self.remote_len);
-        if end <= start {
-            return Vec::new();
-        }
-        let (first, last) = super::chunks::chunks_of(start, end);
-        self.chunks.missing_runs(first, last)
+        let chunks = self.chunks_of(start, end);
+        self.chunks.missing_runs(chunks.start, chunks.end)
+    }
+
+    /// The chunks of the server version that hold bytes `start..end`.
+    fn chunks_of(&self, start: u64, end: u64) -> Range<u64> {
+        let (first, last) = super::chunks::chunks_of(start, end.min(self.remote_len));
+        first..last
+    }
+
+    fn is_missing(&self, chunks: &Range<u64>) -> bool {
+        !self.chunks.missing_runs(chunks.start, chunks.end).is_empty()
     }
 
     pub(crate) fn is_complete(&self) -> bool {
@@ -88,6 +97,10 @@ impl CellState {
     }
 }
 
+fn common(a: &Range<u64>, b: &Range<u64>) -> Range<u64> {
+    a.start.max(b.start)..a.end.min(b.end)
+}
+
 /// One content file. Reads use `pread` without a lock; writes and the filling of chunks hold
 /// `state` while they write, so a chunk loaded from the server never lands over a local write.
 /// Writes also hold `gate` (shared); an upload snapshot holds it alone while it copies, so it
@@ -98,16 +111,146 @@ pub(crate) struct Cell {
     pub state: Mutex<CellState>,
     pub gate: std::sync::RwLock<()>,
     /// One loader per file at a time (two reads of the same part share it).
-    pub fetch: tokio::sync::Mutex<()>,
+    pub fetch: Arc<tokio::sync::Mutex<()>>,
+    /// A chunk was loaded.
+    pub arrived: tokio::sync::Notify,
+    loading: Mutex<Loading>,
+}
+
+/// Who waits for which chunks, and the last read-ahead: a jump stops it if nobody waits for it.
+#[derive(Default)]
+struct Loading {
+    waiting: Vec<Arc<Read>>,
+    ahead: Option<(Range<u64>, tokio::task::AbortHandle)>,
+    /// The chunk after the last load. Only a read that goes on there loads far ahead at once:
+    /// of two programs that read different parts through, each would else wait for the
+    /// `READ_AHEAD` of the other again and again.
+    next: u64,
+}
+
+struct Read {
+    chunks: Range<u64>,
+    /// A load of these chunks failed while it waited.
+    failed: AtomicBool,
+}
+
+/// A read that waits for its chunks, until it is dropped.
+pub(crate) struct Waiting<'a> {
+    cell: &'a Cell,
+    read: Arc<Read>,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.cell.loading().waiting.retain(|read| !Arc::ptr_eq(read, &self.read));
+    }
+}
+
+impl Waiting<'_> {
+    /// Wait until the chunks are here (`None`), or until it is the caller's turn to load them.
+    /// A `jump` stops a read-ahead of another part once nobody waits for that; a program that
+    /// reads on does not, so two of them never stop each other.
+    pub(crate) async fn turn_to_load(&self, jump: bool) -> Option<OwnedMutexGuard<()>> {
+        let missing = || self.cell.lock().is_missing(&self.read.chunks);
+        let mut turn = std::pin::pin!(self.cell.fetch.clone().lock_owned());
+        loop {
+            // From here on no arrival is missed.
+            let arrived = self.cell.arrived.notified();
+            if !missing() {
+                return None;
+            }
+            if jump {
+                self.cell.stop_ahead();
+            }
+            tokio::select! {
+                // The one before may have loaded them.
+                turn = &mut turn => return missing().then_some(turn),
+                _ = arrived => {}
+            }
+        }
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        self.read.failed.load(Ordering::SeqCst)
+    }
+
+    /// Whether the last load ended right before the last chunk of this read.
+    pub(crate) fn goes_on(&self) -> bool {
+        self.cell.loading().next + 1 == self.read.chunks.end
+    }
 }
 
 impl Cell {
     fn new(file: File, state: CellState) -> Self {
-        Self { file, state: Mutex::new(state), gate: Default::default(), fetch: Default::default() }
+        Self {
+            file,
+            state: Mutex::new(state),
+            gate: Default::default(),
+            fetch: Default::default(),
+            arrived: Default::default(),
+            loading: Default::default(),
+        }
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, CellState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Taken before `state`, never after it.
+    fn loading(&self) -> MutexGuard<'_, Loading> {
+        self.loading.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn wait_for(&self, start: u64, end: u64) -> Waiting<'_> {
+        let read = Arc::new(Read { chunks: self.lock().chunks_of(start, end), failed: AtomicBool::new(false) });
+        self.loading().waiting.push(read.clone());
+        Waiting { cell: self, read }
+    }
+
+    /// A load up to byte `end` begins.
+    pub(crate) fn loads_to(&self, end: u64) {
+        self.loading().next = end.div_ceil(CHUNK);
+    }
+
+    /// A request for bytes `start..end` failed.
+    pub(crate) fn load_failed(&self, start: u64, end: u64) {
+        let loading = self.loading();
+        let state = self.lock();
+        let chunks = state.chunks_of(start, end);
+        for read in loading.waiting.iter().filter(|read| state.is_missing(&common(&read.chunks, &chunks))) {
+            read.failed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Run `load`, a read-ahead of bytes `start..end`, as a task that can be stopped. Without a
+    /// `turn` only if no other load runs. A jump and a close see the turn taken and the task to
+    /// stop at once.
+    pub(crate) fn load_ahead<F: Future<Output = ()> + Send + 'static>(
+        &self,
+        rt: &tokio::runtime::Handle,
+        turn: Option<OwnedMutexGuard<()>>,
+        (start, end): (u64, u64),
+        load: impl FnOnce(OwnedMutexGuard<()>) -> F,
+    ) {
+        let mut loading = self.loading();
+        let Some(turn) = turn.or_else(|| self.fetch.clone().try_lock_owned().ok()) else { return };
+        let state = self.lock();
+        // Closed: nobody reads on.
+        if state.open > 0 {
+            loading.ahead = Some((state.chunks_of(start, end), rt.spawn(load(turn)).abort_handle()));
+        }
+    }
+
+    /// Stop the read-ahead, unless it loads chunks a read waits for.
+    pub(crate) fn stop_ahead(&self) {
+        let mut loading = self.loading();
+        let Some((ahead, task)) = &loading.ahead else { return };
+        let state = self.lock();
+        if !loading.waiting.iter().any(|read| state.is_missing(&common(&read.chunks, ahead))) {
+            task.abort();
+            drop(state);
+            loading.ahead = None;
+        }
     }
 
     pub(crate) fn key(&self) -> String {

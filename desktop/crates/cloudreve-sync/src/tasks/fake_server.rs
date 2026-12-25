@@ -72,7 +72,39 @@ pub(crate) struct Inner {
     pub replaced_after_info: Option<String>,
     /// An older server: ids of changes are not looked at.
     pub ignores_ids: bool,
+    /// How the download that asks for bytes from here on is answered (the first is number 0).
+    pub on_raw: Option<Box<dyn Fn(usize, usize) -> Raw + Send>>,
+    /// Downloads answered right now.
+    pub downloads: usize,
     count: usize,
+}
+
+/// The answer to a download.
+#[derive(Clone, Copy)]
+pub(crate) enum Raw {
+    Refused,
+    /// All of the file, whatever was asked for.
+    Whole,
+    /// Another part than the one asked for.
+    Other,
+    /// This many bytes (or all if there are fewer), then the end.
+    Part(usize, End),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum End {
+    Close,
+    Cut,
+    /// Nothing more comes and the connection stays, until `on_raw` is gone.
+    Hang,
+}
+
+struct Download(FakeServer);
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        self.0.lock().downloads -= 1;
+    }
 }
 
 #[derive(Clone)]
@@ -340,18 +372,60 @@ async fn file_url(State(server): Shared, Json(request): Json<Value>) -> Response
 }
 
 async fn raw(State(server): Shared, UrlPath(name): UrlPath<String>, headers: axum::http::HeaderMap) -> Response {
+    let nth = server.count("raw");
     server.note("raw", &name);
     server.wait_if_stuck("raw").await;
     let range = headers.get("range").and_then(|range| range.to_str().ok()?.strip_prefix("bytes=")?.split_once('-'));
     match (server.content(&name), range) {
         (Some(content), Some((from, to))) => {
-            let part = content[from.parse().unwrap()..=to.parse().unwrap()].to_string();
+            let (start, end): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
+            let answer = server.lock().on_raw.as_ref().map(|answer| answer(nth, start));
+            let part = content[start..=end].to_string();
+            match answer {
+                None => {}
+                Some(Raw::Refused) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                Some(Raw::Whole) => return content.into_response(),
+                Some(Raw::Other) => {
+                    let header = format!("bytes 0-{}/{}", end - start, content.len());
+                    return (StatusCode::PARTIAL_CONTENT, [("content-range", header)], part).into_response();
+                }
+                Some(Raw::Part(len, last)) => {
+                    server.lock().downloads += 1;
+                    let header = format!("bytes {from}-{to}/{}", content.len());
+                    let body = in_pieces(Download(server.clone()), part, len, last);
+                    return (StatusCode::PARTIAL_CONTENT, [("content-range", header)], body).into_response();
+                }
+            }
             let header = format!("bytes {from}-{to}/{}", content.len());
             (StatusCode::PARTIAL_CONTENT, [("content-range", header)], part).into_response()
         }
         (Some(content), None) => content.into_response(),
         (None, _) => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+fn in_pieces(download: Download, part: String, len: usize, last: End) -> axum::body::Body {
+    let part = Bytes::from(part);
+    let pieces = futures::stream::unfold((download, 0), move |(download, mut at)| {
+        let part = part.clone();
+        async move {
+            // A little at a time, so reads come in between.
+            tokio::time::sleep(std::time::Duration::from_micros(200)).await;
+            if at >= len.min(part.len()) && at < part.len() {
+                if last == End::Cut {
+                    return Some((Err(std::io::Error::other("cut")), (download, part.len())));
+                }
+                while last == End::Hang && download.0.lock().on_raw.is_some() {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            }
+            let to = if last == End::Hang && at >= len { part.len() } else { len.min(part.len()) };
+            let piece = part.slice(at.min(to)..to.min(at + 50_000));
+            at += piece.len();
+            (!piece.is_empty()).then_some((Ok(piece), (download, at)))
+        }
+    });
+    axum::body::Body::from_stream(pieces)
 }
 
 async fn create(server: Shared, request: Json<Value>) -> Response {
