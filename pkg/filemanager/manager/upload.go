@@ -543,7 +543,7 @@ func NewUploadSentinelCheckTaskFromModel(task *ent.Task) queue.Task {
 	}
 }
 
-func newUploadSentinelCheckTask(ctx context.Context, uploadSession *fs.UploadSession) (*ExplicitEntityRecycleTask, error) {
+func newUploadSentinelCheckTask(ctx context.Context, uploadSession *fs.UploadSession) (*UploadSentinelCheckTask, error) {
 	state := &UploadSentinelCheckTaskState{
 		Session: uploadSession,
 	}
@@ -553,7 +553,7 @@ func newUploadSentinelCheckTask(ctx context.Context, uploadSession *fs.UploadSes
 	}
 
 	resumeAfter := uploadSession.Props.ExpireAt.Add(uploadSentinelCheckMargin)
-	t := &ExplicitEntityRecycleTask{
+	t := &UploadSentinelCheckTask{
 		DBTask: &queue.DBTask{
 			Task: &ent.Task{
 				Type:          queue.UploadSentinelCheckTaskType,

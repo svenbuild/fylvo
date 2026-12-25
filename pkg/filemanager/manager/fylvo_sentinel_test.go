@@ -53,3 +53,28 @@ func TestSentinelLeavesCompleteUploads(t *testing.T) {
 		}
 	}
 }
+
+// Without a restart in between, the queue runs the very task that was made with the upload.
+func TestQueuedSentinelChecksItsUpload(t *testing.T) {
+	e := newStaleEnv(t)
+	ctx := context.WithValue(e.ctx, inventory.UserCtx{}, e.owner)
+	u := e.beginFor(e.owner, e.uri("cloudreve://my/Shared/abandoned.bin"), 7, nil, time.Hour)
+	entity, err := u.f.GetEntity(ctx, u.session.EntityID)
+	require.NoError(t, err)
+	content := util.RelativePath(entity.Source())
+	require.NoError(t, os.MkdirAll(filepath.Dir(content), 0o700))
+	require.NoError(t, os.WriteFile(content, []byte("content"), 0o600))
+	defer os.Remove(content)
+
+	created, err := newUploadSentinelCheckTask(ctx, u.session)
+	require.NoError(t, err)
+	created.Task, err = e.client.Task.Create().SetType(created.Type()).SetStatus(task.StatusProcessing).
+		SetPublicState(created.Task.PublicState).SetPrivateState(created.State()).SetUserID(e.owner.ID).
+		SetCorrelationID(created.CorrelationID()).Save(ctx)
+	require.NoError(t, err)
+
+	status, err := created.Do(ctx)
+	require.NoError(t, err)
+	require.Equal(t, task.StatusCompleted, status)
+	require.NoFileExists(t, content)
+}
