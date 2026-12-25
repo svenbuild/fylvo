@@ -72,7 +72,7 @@ impl Drive {
         let drive = self.clone();
         self.rt.spawn(async move {
             // One that came too late is asked for again at the next access.
-            if drive.list(ino, false).await.is_ok() {
+            if drive.list_for_later(ino).await.is_ok() {
                 drive.prefetch_children(ino);
             }
             drive.refreshing.lock().unwrap_or_else(|e| e.into_inner()).remove(&ino);
@@ -137,7 +137,7 @@ impl Drive {
                 let path = drive.tree().path(child);
                 let Some(path) = path else { return };
                 if !drive.load_stored_listing(child, &path) {
-                    let _ = drive.list(child, false).await;
+                    let _ = drive.list_for_later(child).await;
                 }
             });
         }
@@ -151,6 +151,14 @@ impl Drive {
         }
         // Who needs the current state (a deletion) must not take an older one for it.
         if force { Err(Errno::EBUSY) } else { Ok(()) }
+    }
+
+    /// The same for a listing no program waits for. One the server never answers gives its place
+    /// back, the folder is asked for again at the next access.
+    async fn list_for_later(self: &Arc<Self>, ino: u64) -> Result<bool, Errno> {
+        const LIMIT: Duration = Duration::from_secs(120);
+        let _turn = self.background_slots.acquire().await.map_err(|_| Errno::EIO)?;
+        tokio::time::timeout(LIMIT, self.list(ino, false)).await.unwrap_or(Err(Errno::EIO))
     }
 
     /// Ask the server for a listing. False if something changed before it came: not applied.

@@ -115,6 +115,9 @@ pub(crate) struct Drive {
     urls: Mutex<HashMap<String, (String, Instant)>>,
     fetch_slots: tokio::sync::Semaphore,
     meta_slots: tokio::sync::Semaphore,
+    /// Taken before one of `meta_slots` by listings no program waits for: a search through all
+    /// folders asks for thousands of them, a program that waits must not queue behind those.
+    background_slots: tokio::sync::Semaphore,
     pub inval: Mutex<Option<std::sync::mpsc::Sender<u64>>>,
     pub pins: Mutex<Vec<String>>,
     pub upload_wake: tokio::sync::Notify,
@@ -202,6 +205,7 @@ impl Drive {
             urls: Mutex::new(HashMap::new()),
             fetch_slots: tokio::sync::Semaphore::new(4),
             meta_slots: tokio::sync::Semaphore::new(8),
+            background_slots: tokio::sync::Semaphore::new(4),
             inval: Mutex::new(None),
             pins: Mutex::new(pins),
             upload_wake: tokio::sync::Notify::new(),

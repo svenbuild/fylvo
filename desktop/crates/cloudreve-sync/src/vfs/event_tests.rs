@@ -722,3 +722,37 @@ async fn a_pinned_file_that_is_gone_is_passed_over() {
     assert_eq!(server.count("url"), 0);
     assert!(!is_old(&drive, ROOT));
 }
+
+/// A search goes through many folders that are known from the last start. Each is asked for again in the
+/// background, a program that needs an answer does not wait until all of them are done.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_does_not_wait_behind_a_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    let names: Vec<String> = (0..40).map(|n| format!("d{n:02}")).collect();
+    names.iter().for_each(|name| server.put_folder(name));
+    let first = drive(&server.url, dir.path()).await;
+    first.refresh_now(ROOT).await.unwrap();
+    for name in &names {
+        first.refresh_now(shown(&first, name).unwrap()).await.unwrap();
+    }
+
+    let drive = drive(&server.url, dir.path()).await;
+    let before = server.count("list");
+    server.lock().held.insert("list");
+    drive.ensure_listing(ROOT, false).await.unwrap();
+    for name in &names {
+        drive.ensure_listing(shown(&drive, name).unwrap(), false).await.unwrap();
+    }
+    requests(&server, "list", before + 4).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let asked = |name: &str| server.lock().log[..].iter().filter(|line| **line == format!("list {name}")).count();
+    let waiting = names.iter().find(|name| asked(name) == 1).unwrap();
+    let looking = tokio::spawn({
+        let (drive, folder) = (drive.clone(), shown(&drive, waiting).unwrap());
+        async move { drive.lookup(folder, "x.txt", false).await }
+    });
+    until("answer while the search waits", || asked(waiting) == 2).await;
+    server.lock().held.clear();
+    assert_eq!(looking.await.unwrap().map(|_| ()), Err(Errno::ENOENT));
+}
