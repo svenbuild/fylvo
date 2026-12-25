@@ -25,10 +25,10 @@ import java.io.File
 
 /** Plain text and source files: monospace, selectable, scrolls both ways. */
 @Composable
-fun TextPreview(file: FileObject, viewModel: FilesViewModel) {
-    val (local, progress, error) = rememberLocalCopy(file, viewModel)
+fun TextPreview(file: FileObject, viewModel: FilesViewModel, active: Boolean, load: Boolean, onLoaded: () -> Unit) {
+    val (local, progress, error) = rememberLocalCopy(file, viewModel, load, onLoaded)
     if (local == null) {
-        if (error != null) FullWidthError(error) else LoadingOverlay(progress)
+        if (error != null) FullWidthError(error) else if (active) LoadingOverlay(progress)
         return
     }
     val truncated = stringResource(R.string.text_truncated)

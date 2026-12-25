@@ -73,10 +73,10 @@ import java.io.File
  * pages on screen are then drawn again sharper.
  */
 @Composable
-fun PdfPreview(file: FileObject, viewModel: FilesViewModel, onTap: () -> Unit) {
-    val (local, progress, error) = rememberLocalCopy(file, viewModel)
+fun PdfPreview(file: FileObject, viewModel: FilesViewModel, active: Boolean, load: Boolean, onLoaded: () -> Unit, onTap: () -> Unit) {
+    val (local, progress, error) = rememberLocalCopy(file, viewModel, load, onLoaded)
     if (local == null) {
-        if (error != null) FullWidthError(error) else LoadingOverlay(progress)
+        if (error != null) FullWidthError(error) else if (active) LoadingOverlay(progress)
         return
     }
     PdfPages(local, onTap)

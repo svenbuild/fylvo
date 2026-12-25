@@ -68,6 +68,7 @@ import io.github.svenbuild.fylvo.android.ui.files.fileIconTint
 import io.github.svenbuild.fylvo.android.ui.files.FilesViewModel
 import io.github.svenbuild.fylvo.android.ui.files.subtitleFor
 import io.github.svenbuild.fylvo.android.util.userError
+import kotlinx.coroutines.ensureActive
 import java.io.File
 
 /** Which viewer to use; anything else is handed to the system. */
@@ -125,6 +126,9 @@ fun PreviewScreen(
     // Fylvo: shown from the copy on this phone because the server failed.
     val staleCopies = filesState.staleCopies
     val dark = previewKindOf(current).let { it == PreviewKind.IMAGE || it == PreviewKind.VIDEO }
+    // Fylvo: the files that are loaded (or failed to). The neighbours wait for the one on screen.
+    var loaded by remember { mutableStateOf(emptySet<String>()) }
+    val currentLoaded = fileKey(current) in loaded || previewKindOf(current) == null
 
     BackHandler(onBack = onClose)
 
@@ -161,6 +165,8 @@ fun PreviewScreen(
                 file = files[page],
                 viewModel = viewModel,
                 active = page == position,
+                load = page == position || currentLoaded,
+                onLoaded = { loaded = loaded + fileKey(files[page]) },
                 chromeVisible = chromeVisible,
                 onChromeChange = { chromeVisible = it },
                 onTap = { chromeVisible = !chromeVisible },
@@ -259,6 +265,8 @@ private fun PreviewPage(
     file: FileObject,
     viewModel: FilesViewModel,
     active: Boolean,
+    load: Boolean,
+    onLoaded: () -> Unit,
     chromeVisible: Boolean,
     onChromeChange: (Boolean) -> Unit,
     onTap: () -> Unit,
@@ -268,8 +276,8 @@ private fun PreviewPage(
     when (previewKindOf(file)) {
         PreviewKind.IMAGE -> ImagePreview(file, viewModel, active, onTap, onDismiss)
         PreviewKind.VIDEO, PreviewKind.AUDIO -> MediaPreview(file, viewModel, active, chromeVisible, onChromeChange)
-        PreviewKind.PDF -> PdfPreview(file, viewModel, onTap)
-        PreviewKind.TEXT -> TextPreview(file, viewModel)
+        PreviewKind.PDF -> PdfPreview(file, viewModel, active, load, onLoaded, onTap)
+        PreviewKind.TEXT -> TextPreview(file, viewModel, active, load, onLoaded)
         null -> NoPreview(file, onOpenWith)
     }
 }
@@ -293,17 +301,23 @@ internal fun LoadingOverlay(progress: Float?, modifier: Modifier = Modifier) {
     }
 }
 
-/** Load a file's local copy, reporting progress; null until ready. */
+/** Load a file's local copy once [load] is true, reporting progress; null until ready. */
 @Composable
-internal fun rememberLocalCopy(file: FileObject, viewModel: FilesViewModel): Triple<File?, Float?, String?> {
+internal fun rememberLocalCopy(file: FileObject, viewModel: FilesViewModel, load: Boolean, onLoaded: () -> Unit): Triple<File?, Float?, String?> {
     val context = LocalContext.current
     var local by remember(file.id) { mutableStateOf<File?>(null) }
     var progress by remember(file.id) { mutableStateOf<Float?>(null) }
     var error by remember(file.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(file.id) {
+    // Stays true, so a half swipe to the next file and back does not start the download again.
+    var started by remember(file.id) { mutableStateOf(false) }
+    if (load) started = true
+    LaunchedEffect(file.id, started) {
+        if (!started) return@LaunchedEffect
         runCatching { viewModel.localCopy(context, file) { progress = it } }
             .onSuccess { local = it }
             .onFailure { error = userError(it, fallback = R.string.download_failed).resolve(context) }
+        ensureActive()
+        onLoaded()
     }
     return Triple(local, progress, error)
 }
