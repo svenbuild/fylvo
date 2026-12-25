@@ -46,6 +46,8 @@ function DraggableEmojiRow({
   isLast,
 }: DraggableEmojiRowProps) {
   const ref = React.useRef<HTMLTableRowElement>(null);
+  // Fylvo: a typed name that another category has. It is only shown, and gone when the field is left.
+  const [takenName, setTakenName] = useState<string | undefined>(undefined);
   const [, drop] = useDrop({
     accept: DND_TYPE,
     hover(item: any, monitor) {
@@ -87,14 +89,24 @@ function DraggableEmojiRow({
         <DenseFilledTextField
           fullWidth
           required
-          value={r}
+          value={takenName ?? r}
+          error={takenName !== undefined}
+          onBlur={() => setTakenName(undefined)}
           onChange={(e) => {
-            const newConfig = {
-              ...configParsed,
-              [e.target.value]: configParsed[r],
-            };
-            delete newConfig[r];
-            onChange(JSON.stringify(newConfig));
+            const name = e.target.value;
+            if (name !== r && name in configParsed) {
+              setTakenName(name);
+              return;
+            }
+            setTakenName(undefined);
+            // Fylvo: the category keeps its place, or the next letter would go to the one after it.
+            onChange(
+              JSON.stringify(
+                Object.fromEntries(
+                  Object.entries(configParsed).map(([key, emojis]) => [key === r ? name : key, emojis]),
+                ),
+              ),
+            );
           }}
         />
       </NoWrapCell>

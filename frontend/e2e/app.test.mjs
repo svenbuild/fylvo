@@ -568,3 +568,34 @@ check("two redirect addresses of an app", async ({ open }) => {
   }
   assert.deepEqual((await saved(tab)).client.redirect_uris, ["https://a.example/back", "https://b.example/back"]);
 });
+
+check("the name of an emoji category", async ({ open }) => {
+  const { emojis } = await admin.api("POST", "/admin/settings", { keys: ["emojis"] });
+  const before = { a: ["😀"], b: ["🐶"], x: ["🍏"] };
+  await admin.api("PATCH", "/admin/settings", { settings: { emojis: JSON.stringify(before) } });
+  try {
+    const tab = await open(admin, "/admin/filesystem?tab=icon");
+    await tab.click("Show settings", "button");
+    const field = async (name) => {
+      const input = await tab.wait(
+        (n) => [...document.querySelectorAll("tbody input")].find((i) => i.value == n),
+        name,
+      );
+      await input.asElement().click();
+    };
+    // "a" is taken for a moment.
+    await field("x");
+    await tab.fill("az");
+    await field("a");
+    await tab.fill("first");
+    const saved = tab.page.waitForResponse(
+      (r) => r.request().method() == "PATCH" && r.url().includes("/admin/settings"),
+    );
+    await tab.click("Save", "button");
+    await saved;
+    const after = await admin.api("POST", "/admin/settings", { keys: ["emojis"] });
+    assert.equal(after.emojis, JSON.stringify({ first: ["😀"], b: ["🐶"], az: ["🍏"] }));
+  } finally {
+    await admin.api("PATCH", "/admin/settings", { settings: { emojis } });
+  }
+});
