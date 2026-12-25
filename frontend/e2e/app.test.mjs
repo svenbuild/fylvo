@@ -334,12 +334,12 @@ check("the shown photo loads before the ones next to it", async ({ open, dir }) 
   await held.get(4).abort();
   await expect(2);
   // Two on, before that one is there: it stops and the new one starts, nothing after it.
-  // On the way, the broken one may be tried again.
+  // On the way, the broken one may be asked for once more, before or after the new one.
   await tab.page.keyboard.press("ArrowRight");
   await tab.page.keyboard.press("ArrowRight");
   await until("asking for 5", () => asked.includes(5));
   await sleep(500);
-  assert.equal(asked.at(-1), 5);
+  assert.ok(["5", "4,5", "5,4"].includes(String(asked)), String(asked));
   asked.length = 0;
   // Firefox loads it to the end.
   if (BROWSER == "chrome") assert.ok(stopped.includes(held.get(2)));
