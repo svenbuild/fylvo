@@ -367,10 +367,10 @@ check("two accounts see only what is shared with them", async ({ open, dir }) =>
 });
 
 // How a folder is shown, before a test opens it.
-const view = (dir, layout, size = 100) =>
+const view = (dir, layout, size = 100, thumbnail = true) =>
   admin.api("PATCH", "/file/view", {
     uri: uri(dir),
-    view: { page_size: size, order: "name", order_direction: "asc", view: layout, thumbnail: true, gallery_width: 220 },
+    view: { page_size: size, order: "name", order_direction: "asc", view: layout, thumbnail, gallery_width: 220 },
   });
 // The previews on the page, without the large one that shows while pointing at a small one.
 const previews = () =>
@@ -413,6 +413,29 @@ check("the large preview shows a new version, too", async ({ open, dir }) => {
   await tab.wait(large);
   await sleep(500);
   assert.equal(await tab.page.evaluate(large), (await tab.page.evaluate(previews))[0]);
+});
+
+check("previews that are switched on again show the new version", async ({ open, dir }) => {
+  const put = (blue) =>
+    admin.put(
+      dir + "/picture.png",
+      png(60, 40, () => [200, 0, blue]),
+    );
+  await put(0);
+  await view(dir, "grid");
+  const tab = await open(admin);
+  await tab.wait(`(${previews})().length == 1`);
+  const [before] = await tab.page.evaluate(previews);
+  await view(dir, "grid", 100, false);
+  await tab.background("Refresh");
+  await tab.wait(`!(${previews})().length`);
+  await put(200);
+  await tab.background("Refresh");
+  await sleep(500);
+  await view(dir, "grid");
+  await tab.background("Refresh");
+  await tab.wait(`(${previews})().length == 1`);
+  await tab.wait(`(${previews})()[0] != ${JSON.stringify(before)}`);
 });
 
 check("a preview that is switched on again comes back", async ({ open, dir }) => {

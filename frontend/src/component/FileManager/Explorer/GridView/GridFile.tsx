@@ -361,7 +361,7 @@ const GridFile = memo((props: FileBlockProps) => {
     return () => {
       cancelled = true;
     };
-  }, [inView, file.primary_entity, noThumb]);
+  }, [inView, file.primary_entity, noThumb, showThumb]);
 
   const hoverProps = bindDelayedHover(popupState, 800);
   const { open: thumbPopoverOpen, ...rest } = bindPopover(popupState);
