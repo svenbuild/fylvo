@@ -973,7 +973,7 @@ export function applyGalleryWidth(index: number, width: number): AppThunk {
     await dispatch(syncViewSettings(index, undefined, width));
     dispatch(setGalleryWidth({ index, value: width }));
     SessionManager.set(UserSettings.GalleryWidth, width);
-    dispatch(setFmLoading({ index, value: false }));
+    dispatch(endViewChange(index));
   };
 }
 
