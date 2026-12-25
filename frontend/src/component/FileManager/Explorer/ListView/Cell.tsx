@@ -100,21 +100,24 @@ export const ThumbPopover = memo((props: ThumbPopoverProps) => {
   const [thumbSrc, setThumbSrc] = useState<string | undefined | null>(undefined);
   const [imageLoading, setImageLoading] = useState(true);
 
-  const tryLoadThumbSrc = useCallback(async () => {
-    const thumbSrc = await dispatch(loadFileThumb(0, file));
-    setThumbSrc(thumbSrc);
-  }, [dispatch, file, setThumbSrc, setImageLoading]);
-
   const onImgLoadError = useCallback(() => {
     setImageLoading(false);
     setThumbSrc(null);
   }, [setImageLoading, setThumbSrc]);
 
+  // Fylvo: asked for each time it opens (a known one comes from memory), and for a new version of the file.
   useEffect(() => {
-    if (open && !thumbSrc) {
-      tryLoadThumbSrc();
+    if (!open) {
+      return;
     }
-  }, [open]);
+    let cancelled = false;
+    dispatch(loadFileThumb(0, file)).then((src) => {
+      if (!cancelled) setThumbSrc(src);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, file.primary_entity]);
 
   const showPlaceholder = thumbSrc === undefined || (thumbSrc && imageLoading);
 

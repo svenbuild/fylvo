@@ -364,3 +364,44 @@ check("two accounts see only what is shared with them", async ({ open, dir }) =>
   await tab.at("hello.txt");
   assert.ok(!(await tab.has("private.txt")));
 });
+
+// How a folder is shown, before a test opens it.
+const view = (dir, layout, size = 100) =>
+  admin.api("PATCH", "/file/view", {
+    uri: uri(dir),
+    view: { page_size: size, order: "name", order_direction: "asc", view: layout, thumbnail: true, gallery_width: 220 },
+  });
+// The previews on the page, without the large one that shows while pointing at a small one.
+const previews = () =>
+  [...document.images]
+    .filter((i) => /\/api\/v4\/file\//.test(i.src) && !i.closest(".MuiPopover-root"))
+    .map((i) => i.src);
+
+check("the large preview shows a new version, too", async ({ open, dir }) => {
+  await admin.put(
+    dir + "/picture.png",
+    png(60, 40, () => [200, 0, 0]),
+  );
+  await view(dir, "list");
+  const tab = await open(admin);
+  const large = () => document.querySelector(".MuiPopover-root img[src*='/api/v4/file/']")?.src;
+  await tab.wait(`(${previews})().length == 1`);
+  const { x, y } = await tab.box("picture.png");
+  await tab.page.mouse.move(x, y);
+  await tab.wait(large);
+  const [before] = await tab.page.evaluate(previews);
+  assert.equal(await tab.page.evaluate(large), before);
+  await tab.page.mouse.move(1000, 780);
+  await tab.wait(`!(${large})()`);
+
+  await admin.put(
+    dir + "/picture.png",
+    png(60, 40, () => [0, 0, 200]),
+  );
+  await tab.background("Refresh");
+  await tab.wait(`(${previews})().length == 1 && (${previews})()[0] != ${JSON.stringify(before)}`);
+  await tab.page.mouse.move(x, y);
+  await tab.wait(large);
+  await sleep(500);
+  assert.equal(await tab.page.evaluate(large), (await tab.page.evaluate(previews))[0]);
+});
