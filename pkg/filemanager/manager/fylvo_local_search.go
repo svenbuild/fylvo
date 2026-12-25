@@ -96,11 +96,10 @@ type (
 		// shrinkable: text may have been deleted since all its space was given back.
 		shrinkable bool
 		// unusable: the index is damaged or not one.
-		unusable  bool
-		pause     time.Duration
-		freeSpace func(dir string) int64
-		open      func(root, path string) (*os.File, error)
-		lstat     func(root, path string) (os.FileInfo, error)
+		unusable bool
+		pause    time.Duration
+		open     func(root, path string) (*os.File, error)
+		lstat    func(root, path string) (os.FileInfo, error)
 		// slots are the checks of the sources of hits that run, by slotOf.
 		slots sync.Map
 		// stuck is closed when what apart has left behind ends.
@@ -146,19 +145,15 @@ func StartLocalSearch(ctx context.Context, dep dependency.Dep) <-chan struct{} {
 
 func newLocalSearch(dep dependency.Dep, dir string) *localSearch {
 	return &localSearch{dep: dep, l: dep.Logger().CopyWithPrefix("[LocalSearch]"), dir: dir, wake: make(chan struct{}, 1),
-		touched: map[int]struct{}{}, nextFull: time.Now().Add(localSearchFirstDelay), freeSpace: localindex.FreeSpace, open: openRegular,
-		lstat: lstatRegular}
+		touched: map[int]struct{}{}, nextFull: time.Now().Add(localSearchFirstDelay), open: openRegular, lstat: lstatRegular}
 }
 
 // localSearchMounts is a variable for the tests.
 var localSearchMounts = "/proc/self/mountinfo"
 
-// localSearchOS is a variable for the tests.
-var localSearchOS = runtime.GOOS
-
 func localSearchAvailable(dep dependency.Dep) bool {
 	t := dep.ConfigProvider().Database().Type
-	return localSearchOS == "linux" && (t == conf.SQLiteDB || t == conf.SQLite3DB || t == "")
+	return runtime.GOOS == "linux" && (t == conf.SQLiteDB || t == conf.SQLite3DB || t == "")
 }
 
 // FullTextSearchUsable tells if users can search in the content of files.
@@ -575,14 +570,14 @@ func (p *localSearch) shrink(ctx context.Context, x *localindex.Index) error {
 			return err
 		}
 		p.worked, p.shrinkable = p.worked || more, more
-		rest(ctx, start)
+		rest(ctx, start, localSearchMinPause)
 	}
 	return nil
 }
 
 // room tells if files can be indexed.
 func (p *localSearch) room(x *localindex.Index) error {
-	free, size := p.freeSpace(p.dir), x.Size()
+	free, size := localindex.FreeSpace(p.dir), x.Size()
 	switch {
 	case p.hangs():
 		return errStuck
@@ -672,19 +667,18 @@ func (p *localSearch) reportDue(ctx context.Context, x *localindex.Index, block 
 	return p.report(ctx, x, block)
 }
 
-// begin marks the beginning of a piece of work.
 func (p *localSearch) begin() {
 	p.running.Store(true)
 	p.worked, p.shrinkable = true, true
 }
 
-// rest makes the pause after a piece of work, as long as it took. It returns false when the loop has
-// to end.
-func rest(ctx context.Context, start time.Time) bool {
+// rest makes the pause after a piece of work, as long as it took and at least least. It returns false when
+// the loop has to end.
+func rest(ctx context.Context, start time.Time, least time.Duration) bool {
 	select {
 	case <-ctx.Done():
 		return false
-	case <-time.After(max(localSearchMinPause, time.Since(start))):
+	case <-time.After(max(least, time.Since(start))):
 		return true
 	}
 }
@@ -750,7 +744,7 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		if err := p.reportDue(ctx, x, block); err != nil {
 			return 0, false, err
 		}
-		if !rest(ctx, start) {
+		if !rest(ctx, start, localSearchMinPause) {
 			return 0, false, nil
 		}
 	}
@@ -765,7 +759,7 @@ func (p *localSearch) batch(ctx context.Context, after, to int) (last int, done 
 		if err := x.Delete(ctx, ids...); err != nil {
 			return 0, false, err
 		}
-		if !rest(ctx, start) {
+		if !rest(ctx, start, localSearchMinPause) {
 			return 0, false, nil
 		}
 	}
@@ -806,7 +800,7 @@ func (p *localSearch) changed(ctx context.Context, x *localindex.Index, files []
 		for _, id := range ids {
 			res[id] = true
 		}
-		if !rest(ctx, start) {
+		if !rest(ctx, start, localSearchMinPause) {
 			return res, nil
 		}
 	}

@@ -45,9 +45,6 @@ func loadArchiveSecrets(ctx context.Context, sealed *[]byte, password *string, u
 		if err := json.Unmarshal(plain, secrets); err != nil {
 			return nil, fmt.Errorf("failed to read the passwords of the task: %w", err)
 		}
-		if secrets.Shares == nil {
-			secrets.Shares = map[string]string{}
-		}
 	}
 
 	moved := false

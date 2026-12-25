@@ -13,6 +13,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
+	"github.com/cloudreve/Cloudreve/v4/pkg/thumb"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 )
 
@@ -219,12 +220,7 @@ func (p *thumbPregen) one(ctx context.Context, f *ent.File) bool {
 		p.l.Info("%d thumbnails made, %d failed so far.", p.made, p.failed)
 	}
 
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(max(thumbPregenMinPause, time.Since(start))):
-		return true
-	}
+	return rest(ctx, start, thumbPregenMinPause)
 }
 
 // owner returns the active owner of a file, cached for one batch.
@@ -250,7 +246,7 @@ func (p *thumbPregen) supported(ctx context.Context, name string) bool {
 		return false
 	}
 	switch {
-	case s.BuiltinThumbGeneratorEnabled(ctx) && util.IsInExtensionListExt([]string{"jpg", "jpeg", "png", "gif"}, ext),
+	case s.BuiltinThumbGeneratorEnabled(ctx) && util.IsInExtensionListExt(thumb.BuiltinSupportedExts, ext),
 		s.VipsThumbGeneratorEnabled(ctx) && util.IsInExtensionListExt(s.VipsThumbExts(ctx), ext),
 		s.FFMpegThumbGeneratorEnabled(ctx) && util.IsInExtensionListExt(s.FFMpegThumbExts(ctx), ext),
 		s.MusicCoverThumbGeneratorEnabled(ctx) && util.IsInExtensionListExt(s.MusicCoverThumbExts(ctx), ext),

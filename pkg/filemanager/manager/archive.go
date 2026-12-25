@@ -147,7 +147,7 @@ func (m *manager) ListArchiveFiles(ctx context.Context, uri *fs.URI, entity, zip
 	es.Apply(entitysource.WithContext(ctx))
 	defer es.Close()
 
-	var readerFunc func(ctx context.Context, file io.ReaderAt, size int64, textEncoding encoding.Encoding, password string) ([]ArchivedFile, error)
+	var readerFunc func(file io.ReaderAt, size int64, textEncoding encoding.Encoding, password string) ([]ArchivedFile, error)
 	switch file.Ext() {
 	case "zip":
 		readerFunc = getZipFileList
@@ -158,7 +158,7 @@ func (m *manager) ListArchiveFiles(ctx context.Context, uri *fs.URI, entity, zip
 	}
 
 	sr := io.NewSectionReader(es, 0, targetEntity.Size())
-	fileList, err := readerFunc(ctx, sr, targetEntity.Size(), enc, password)
+	fileList, err := readerFunc(sr, targetEntity.Size(), enc, password)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file list: %w", err)
 	}
@@ -454,7 +454,7 @@ func (m *manager) compressFileToArchive(ctx context.Context, parent string, file
 	return nil
 }
 
-func getZipFileList(ctx context.Context, file io.ReaderAt, size int64, textEncoding encoding.Encoding, _ string) ([]ArchivedFile, error) {
+func getZipFileList(file io.ReaderAt, size int64, textEncoding encoding.Encoding, _ string) ([]ArchivedFile, error) {
 	zr, err := zip.NewReader(file, size)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create zip reader: %w", err)
@@ -495,7 +495,7 @@ var (
 	ErrArchiveWrongPassword = serializer.NewError(serializer.CodeArchiveWrongPassword, "The archive password is wrong", nil)
 )
 
-func get7zFileList(ctx context.Context, file io.ReaderAt, size int64, extEncoding encoding.Encoding, password string) ([]ArchivedFile, error) {
+func get7zFileList(file io.ReaderAt, size int64, extEncoding encoding.Encoding, password string) ([]ArchivedFile, error) {
 	zr, err := sevenzip.NewReaderWithPassword(file, size, password)
 	if err != nil {
 		// Without the right password the reader only fails with a decoding error, the same as

@@ -21,7 +21,7 @@ import (
 const maxFreeNameTries = 100
 
 // maxNameLength is the longest name a file can have, in bytes (see validateFileName).
-const maxNameLength = 255
+const maxNameLength = MaxFileNameLength - 1
 
 // freeName returns an address next to taken that no file has yet: "name (1).ext" and so on.
 func (f *DBFS) freeName(ctx context.Context, navigator Navigator, taken *fs.URI) (*fs.URI, error) {

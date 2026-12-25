@@ -2,7 +2,6 @@ package manager
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"sort"
@@ -43,33 +42,33 @@ func names(list []ArchivedFile) []string {
 func TestSevenZipEncryptedNames(t *testing.T) {
 	r := readTestArchive(t, "enc_names.7z")
 
-	_, err := get7zFileList(context.Background(), r, r.Size(), nil, "")
+	_, err := get7zFileList(r, r.Size(), nil, "")
 	require.Equal(t, serializer.CodeArchiveEncrypted, archiveErrorCode(err))
 
-	_, err = get7zFileList(context.Background(), r, r.Size(), nil, "wrong")
+	_, err = get7zFileList(r, r.Size(), nil, "wrong")
 	require.Equal(t, serializer.CodeArchiveWrongPassword, archiveErrorCode(err))
 
-	list, err := get7zFileList(context.Background(), r, r.Size(), nil, "password")
+	list, err := get7zFileList(r, r.Size(), nil, "password")
 	require.NoError(t, err)
 	require.Equal(t, []string{"b.txt", "docs", "docs/a.txt"}, names(list))
 }
 
 func TestSevenZipEncryptedContentStillListed(t *testing.T) {
 	r := readTestArchive(t, "enc_content.7z")
-	list, err := get7zFileList(context.Background(), r, r.Size(), nil, "")
+	list, err := get7zFileList(r, r.Size(), nil, "")
 	require.NoError(t, err)
 	require.Equal(t, []string{"b.txt", "docs", "docs/a.txt"}, names(list))
 }
 
 func TestSevenZipDamagedIsNoPasswordError(t *testing.T) {
 	garbage := bytes.NewReader([]byte("this is not a 7z archive at all, just some text"))
-	_, err := get7zFileList(context.Background(), garbage, garbage.Size(), nil, "")
+	_, err := get7zFileList(garbage, garbage.Size(), nil, "")
 	require.Error(t, err)
 	require.Zero(t, archiveErrorCode(err))
 
 	r := readTestArchive(t, "enc_names.7z")
 	cut := sectionOf(r, r.Size()-20)
-	_, err = get7zFileList(context.Background(), cut, cut.Size(), nil, "")
+	_, err = get7zFileList(cut, cut.Size(), nil, "")
 	require.Error(t, err)
 	require.Zero(t, archiveErrorCode(err))
 }
@@ -82,7 +81,7 @@ func sectionOf(r *bytes.Reader, size int64) *bytes.Reader {
 
 func TestZipEncryptedContentStillListed(t *testing.T) {
 	r := readTestArchive(t, "enc.zip")
-	list, err := getZipFileList(context.Background(), r, r.Size(), nil, "")
+	list, err := getZipFileList(r, r.Size(), nil, "")
 	require.NoError(t, err)
 	require.Equal(t, []string{"b.txt", "docs", "docs/a.txt"}, names(list))
 }

@@ -371,8 +371,7 @@ func newWalkedFile(parent *File, model *ent.File) *File {
 
 // walk passes the files and everything below them to f, level by level, at most limit entries.
 // Fylvo: f gets the entries of a level one page at a time (at most walkPageSize), and only the
-// folders of a level are kept for the next one (see newWalkedFile). The whole tree used to be
-// held, so memory grew with the size of a folder: copying 20'000 files took 230 MB.
+// folders of a level are kept for the next one (see newWalkedFile).
 func (b *baseNavigator) walk(ctx context.Context, levelFiles []*File, limit, depth int, f WalkFunc) error {
 	if len(levelFiles) == 0 {
 		return nil
