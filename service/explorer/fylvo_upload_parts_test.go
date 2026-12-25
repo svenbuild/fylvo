@@ -71,7 +71,7 @@ func newPartsEnv(t *testing.T, encrypted bool) *partsEnv {
 	policy := e.client.StoragePolicy.GetX(e.ctx, 1)
 	policy.Settings.ChunkSize, policy.Settings.Encryption = 4, encrypted
 	policy.Update().SetDirNameRule(t.TempDir()).SetSettings(policy.Settings).ExecX(e.ctx)
-	e.uri, _ = fs.NewUriFromString("cloudreve://my/parts.txt")
+	e.uri = mustURI(t, "cloudreve://my/parts.txt")
 	e.start(encrypted, "")
 	return e
 }
@@ -82,7 +82,7 @@ func (e *partsEnv) start(encrypted bool, entityType string) {
 	if encrypted {
 		service.EncryptionSupported = []types.Cipher{types.CipherAES256CTR}
 	}
-	// The lock of the completion before is let go a moment after its answer (as in 1.2.0).
+	// The lock of the completion before is let go a moment after its answer.
 	created, err := service.Create(e.as(e.alex))
 	for try := 0; err != nil && strings.Contains(err.Error(), "Lock conflict") && try < 100; try++ {
 		time.Sleep(10 * time.Millisecond)
@@ -293,82 +293,80 @@ func (e *partsEnv) serve(started func(index int)) func(index int, body io.Reader
 func TestRepeatedPartOverHTTP(t *testing.T) {
 	const size, half = 512 << 10, 256 << 10
 	for _, held := range []bool{false, true} {
-		for _, repeated := range []byte{'x'} {
-			for _, failing := range []bool{false, true} {
-				t.Run(fmt.Sprintf("held=%v bytes=%c failing=%v", held, repeated, failing), func(t *testing.T) {
-					e := newPartsEnv(t, false)
-					policy := e.client.StoragePolicy.GetX(e.ctx, 1)
-					policy.Settings.ChunkSize = half
-					policy.Update().SetSettings(policy.Settings).ExecX(e.ctx)
-					e.uri, _ = fs.NewUriFromString("cloudreve://my/big.bin")
-					created, err := (&CreateUploadSessionService{Uri: e.uri.String(), Size: size}).Create(e.as(e.alex))
-					require.NoError(t, err)
-					e.id = created.SessionID
-					reading := make(chan struct{})
-					var parts0 atomic.Int32
-					send := e.serve(func(index int) {
-						if index == 0 && parts0.Add(1) == 2 {
-							close(reading)
-						}
-					})
-					part := func(b byte) []byte { return bytes.Repeat([]byte{b}, half) }
-					require.Zero(t, send(0, bytes.NewReader(part('a')), half))
-
-					// Let in before the completion: its body stops after the first bytes.
-					body, w := io.Pipe()
-					late := make(chan int, 1)
-					go func() { late <- send(0, body, half) }()
-					_, err = w.Write(part('a')[:64<<10])
-					require.NoError(t, err)
-					<-reading
-					finishLate := func() int {
-						_, _ = w.Write(part(repeated)[64<<10:])
-						_ = w.Close()
-						return <-late
+		for _, failing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("held=%v failing=%v", held, failing), func(t *testing.T) {
+				e := newPartsEnv(t, false)
+				policy := e.client.StoragePolicy.GetX(e.ctx, 1)
+				policy.Settings.ChunkSize = half
+				policy.Update().SetSettings(policy.Settings).ExecX(e.ctx)
+				e.uri = mustURI(t, "cloudreve://my/big.bin")
+				created, err := (&CreateUploadSessionService{Uri: e.uri.String(), Size: size}).Create(e.as(e.alex))
+				require.NoError(t, err)
+				e.id = created.SessionID
+				reading := make(chan struct{})
+				var parts0 atomic.Int32
+				send := e.serve(func(index int) {
+					if index == 0 && parts0.Add(1) == 2 {
+						close(reading)
 					}
-
-					completing, goOn := make(chan struct{}), make(chan struct{})
-					var once sync.Once
-					e.client.Entity.Use(func(next ent.Mutator) ent.Mutator {
-						return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
-							once.Do(func() { close(completing) })
-							if held {
-								<-goOn
-							}
-							if failing {
-								return nil, context.Canceled
-							}
-							return next.Mutate(ctx, m)
-						})
-					})
-					last := make(chan int, 1)
-					go func() { last <- send(1, bytes.NewReader(part('b')), half) }()
-					<-completing
-					if held {
-						// The answer comes while the completion runs.
-						code := finishLate()
-						close(goOn)
-						require.Zero(t, code)
-					}
-					code := <-last
-					if failing {
-						require.NotZero(t, code)
-					} else {
-						require.Zero(t, code)
-					}
-					if !held {
-						want := 0
-						if failing {
-							want = serializer.CodeUploadSessionExpired
-						}
-						require.Equal(t, want, finishLate())
-					}
-					if !failing {
-						require.True(t, e.stored() == string(part('a'))+string(part('b')))
-					}
-					require.Equal(t, serializer.CodeUploadSessionExpired, send(0, bytes.NewReader(part('x')), half))
 				})
-			}
+				part := func(b byte) []byte { return bytes.Repeat([]byte{b}, half) }
+				require.Zero(t, send(0, bytes.NewReader(part('a')), half))
+
+				// Let in before the completion: its body stops after the first bytes.
+				body, w := io.Pipe()
+				late := make(chan int, 1)
+				go func() { late <- send(0, body, half) }()
+				_, err = w.Write(part('a')[:64<<10])
+				require.NoError(t, err)
+				<-reading
+				finishLate := func() int {
+					_, _ = w.Write(part('x')[64<<10:])
+					_ = w.Close()
+					return <-late
+				}
+
+				completing, goOn := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				e.client.Entity.Use(func(next ent.Mutator) ent.Mutator {
+					return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+						once.Do(func() { close(completing) })
+						if held {
+							<-goOn
+						}
+						if failing {
+							return nil, context.Canceled
+						}
+						return next.Mutate(ctx, m)
+					})
+				})
+				last := make(chan int, 1)
+				go func() { last <- send(1, bytes.NewReader(part('b')), half) }()
+				<-completing
+				if held {
+					// The answer comes while the completion runs.
+					code := finishLate()
+					close(goOn)
+					require.Zero(t, code)
+				}
+				code := <-last
+				if failing {
+					require.NotZero(t, code)
+				} else {
+					require.Zero(t, code)
+				}
+				if !held {
+					want := 0
+					if failing {
+						want = serializer.CodeUploadSessionExpired
+					}
+					require.Equal(t, want, finishLate())
+				}
+				if !failing {
+					require.True(t, e.stored() == string(part('a'))+string(part('b')))
+				}
+				require.Equal(t, serializer.CodeUploadSessionExpired, send(0, bytes.NewReader(part('x')), half))
+			})
 		}
 	}
 }

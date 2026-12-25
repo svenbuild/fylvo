@@ -19,9 +19,7 @@ import (
 
 // create makes a file among the own files and returns its id as a client sees it.
 func (e *connectedEnv) create(raw string) string {
-	uri, err := fs.NewUriFromString(raw)
-	require.NoError(e.t, err)
-	file, err := manager.NewFileManager(e.dep, e.alex).Create(e.ctx, uri, types.FileTypeFile)
+	file, err := manager.NewFileManager(e.dep, e.alex).Create(e.ctx, mustURI(e.t, raw), types.FileTypeFile)
 	require.NoError(e.t, err)
 	return hashid.EncodeFileID(e.dep.HashIDEncoder(), file.ID())
 }

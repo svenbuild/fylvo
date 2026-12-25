@@ -3,6 +3,7 @@ package explorer
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"io"
 	"net/http"
@@ -14,13 +15,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cloudreve/Cloudreve/v4/ent/group"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
-	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/drive/drivetest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/cloudreve/Cloudreve/v4/pkg/setting"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -55,8 +53,7 @@ func (e *connectedEnv) withOfficeActions(t *testing.T, disabled bool, docx map[t
 
 // set changes a setting of the installation the way the admin area does.
 func (e *connectedEnv) set(t *testing.T, name, value string) {
-	require.NoError(t, e.dep.SettingClient().Set(e.ctx, map[string]string{name: value}))
-	require.NoError(t, e.dep.KV().Delete(setting.KvSettingPrefix, name))
+	deptest.SetSetting(t, e.dep, name, value)
 }
 
 // officeSession opens a session as the web app does.
@@ -74,10 +71,29 @@ func (e *connectedEnv) officeExit(session, token string, body []byte) *httptest.
 }
 
 // officeTemps counts what the server has on its own disk of documents in transit.
-func (e *connectedEnv) officeTemps() int {
+func (e *connectedEnv) officeTemps() int { return e.temps(officeTempName) }
+
+func (e *connectedEnv) temps(prefix string) int {
 	dir := util.DataPath(e.dep.SettingProvider().TempPath(e.ctx))
-	found, _ := filepath.Glob(filepath.Join(dir, officeTempName+"*"))
+	found, _ := filepath.Glob(filepath.Join(dir, prefix+"*"))
 	return len(found)
+}
+
+// openRead opens a document for editing and reads it, as a window of the Office server does.
+func (e *connectedEnv) openRead(path string) (session, token string) {
+	e.t.Helper()
+	res, err := e.officeSession(e.t, path, types.ViewerActionEdit)
+	require.NoError(e.t, err)
+	rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, res.Session.ID, res.Session.AccessToken, nil)
+	require.Equal(e.t, http.StatusOK, rec.Code)
+	return res.Session.ID, res.Session.AccessToken
+}
+
+// namesNow are the names in a folder as the provider has them now.
+func (e *connectedEnv) namesNow(path string) string {
+	e.t.Helper()
+	e.m.Tree().Forget(e.id)
+	return e.names(e.t, e.root+path)
 }
 
 // office makes a call of the Office server: no sign-in, only the token.
@@ -295,14 +311,9 @@ func TestConnectedOfficeTokens(t *testing.T) {
 	untouched()
 
 	// The group loses the permission.
-	g, err := e.client.Group.Query().Where(group.ID(2)).First(e.ctx)
-	require.NoError(t, err)
-	without := make(boolset.BooleanSet, len(*g.Permissions))
-	copy(without, *g.Permissions)
-	boolset.Set(types.GroupPermissionConnectedStorage, false, &without)
-	require.NoError(t, e.client.Group.Update().Where(group.ID(2)).SetPermissions(&without).Exec(e.ctx))
+	e.allowGroup(false)
 	refused(session, token, "group without the permission")
-	require.NoError(t, e.client.Group.Update().Where(group.ID(2)).SetPermissions(g.Permissions).Exec(e.ctx))
+	e.allowGroup(true)
 	untouched()
 	rec, _ = e.office(ConnectedOfficeInfo, http.MethodGet, session, token, nil)
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -390,14 +401,10 @@ func TestConnectedOfficeFileGoneFromItsAddress(t *testing.T) {
 	e := newConnectedEnv(t)
 	e.withOffice(t, false)
 	id := e.sim.AddFile("", "letter.docx", []byte("a letter"))
-	res, err := e.officeSession(t, "/letter.docx", types.ViewerActionEdit)
-	require.NoError(t, err)
-	session, token := res.Session.ID, res.Session.AccessToken
-	rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, session, token, nil)
-	require.Equal(t, http.StatusOK, rec.Code)
+	session, token := e.openRead("/letter.docx")
 
 	e.sim.Delete(id)
-	rec, _ = e.office(ConnectedOfficePut, http.MethodPost, session, token, []byte("an edit"))
+	rec, _ := e.office(ConnectedOfficePut, http.MethodPost, session, token, []byte("an edit"))
 	require.Equal(t, http.StatusConflict, rec.Code)
 	var conflict map[string]int
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &conflict))
@@ -421,40 +428,25 @@ func TestConnectedOfficeLastSaveIsKeptBesideAConflict(t *testing.T) {
 	id := e.sim.AddFile("", "letter.docx", []byte("version one"))
 	folder := e.sim.AddFolder("", "Docs")
 	planID := e.sim.AddFile(folder, "plan.v2.docx", []byte("a plan"))
-	open := func(path string) (session, token string) {
-		t.Helper()
-		res, err := e.officeSession(t, path, types.ViewerActionEdit)
-		require.NoError(t, err)
-		rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, res.Session.ID, res.Session.AccessToken, nil)
-		require.Equal(t, http.StatusOK, rec.Code)
-		return res.Session.ID, res.Session.AccessToken
-	}
-	names := func(path string) string {
-		t.Helper()
-		e.m.Tree().Forget(e.id)
-		res, err := e.list(e.alex, e.root+path, 100, "")
-		require.NoError(t, err)
-		return fileNames(res.Files)
-	}
 	before := e.officeTemps()
 
 	// A last save without a conflict is an ordinary save.
-	session, token := open("/letter.docx")
+	session, token := e.openRead("/letter.docx")
 	rec := e.officeExit(session, token, []byte("version two"))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, []byte("version two"), e.download(e.root+"/letter.docx"))
-	require.Equal(t, "Docs|letter.docx", names(""))
+	require.Equal(t, "Docs|letter.docx", e.namesNow(""))
 
 	// Two windows. The first saves; the second is closed with changes of its own.
-	first, firstToken := open("/letter.docx")
-	second, secondToken := open("/letter.docx")
+	first, firstToken := e.openRead("/letter.docx")
+	second, secondToken := e.openRead("/letter.docx")
 	rec, _ = e.office(ConnectedOfficePut, http.MethodPost, first, firstToken, []byte("from the first window"))
 	require.Equal(t, http.StatusOK, rec.Code)
 	// A save while the window is still open is the conflict the editor asks about.
 	// What it wanted to save is beside the file from that moment on.
 	rec, _ = e.office(ConnectedOfficePut, http.MethodPost, second, secondToken, []byte("from the second window"))
 	require.Equal(t, http.StatusConflict, rec.Code)
-	require.Equal(t, "Docs|letter (conflict).docx|letter.docx", names(""))
+	require.Equal(t, "Docs|letter (conflict).docx|letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("from the second window"), e.download(e.root+"/letter (conflict).docx"))
 	// The window is closed, with a little more in it: that goes into the same copy.
 	rec = e.officeExit(second, secondToken, []byte("from the second window, a little more"))
@@ -462,35 +454,35 @@ func TestConnectedOfficeLastSaveIsKeptBesideAConflict(t *testing.T) {
 	var saved map[string]string
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
 	require.NotEmpty(t, saved["LastModifiedTime"])
-	require.Equal(t, "Docs|letter (conflict).docx|letter.docx", names(""))
+	require.Equal(t, "Docs|letter (conflict).docx|letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("from the first window"), e.download(e.root+"/letter.docx"))
 	require.Equal(t, []byte("from the second window, a little more"), e.download(e.root+"/letter (conflict).docx"))
 
 	// Once more: the name of the first copy is taken, the next one gets a number. The
 	// conflict is found by this very save, not by one before it.
-	third, thirdToken := open("/letter.docx")
+	third, thirdToken := e.openRead("/letter.docx")
 	e.sim.SetContent(id, []byte("changed at the provider"))
 	rec = e.officeExit(third, thirdToken, []byte("from the third window"))
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, "Docs|letter (conflict 2).docx|letter (conflict).docx|letter.docx", names(""))
+	require.Equal(t, "Docs|letter (conflict 2).docx|letter (conflict).docx|letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("from the third window"), e.download(e.root+"/letter (conflict 2).docx"))
 	require.Equal(t, []byte("changed at the provider"), e.download(e.root+"/letter.docx"))
 
 	// The file was renamed while its window was open: for the editor a conflict, and
 	// the copy lies where the file was opened, under the name the file has now.
-	inFolder, inFolderToken := open("/Docs/plan.v2.docx")
+	inFolder, inFolderToken := e.openRead("/Docs/plan.v2.docx")
 	e.sim.Rename(planID, "final plan.docx")
 	rec, _ = e.office(ConnectedOfficePut, http.MethodPost, inFolder, inFolderToken, []byte("an edit"))
 	require.Equal(t, http.StatusConflict, rec.Code)
-	require.Equal(t, "final plan (conflict).docx|final plan.docx", names("/Docs"))
+	require.Equal(t, "final plan (conflict).docx|final plan.docx", e.namesNow("/Docs"))
 	rec = e.officeExit(inFolder, inFolderToken, []byte("an edit, kept"))
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, "final plan (conflict).docx|final plan.docx", names("/Docs"))
+	require.Equal(t, "final plan (conflict).docx|final plan.docx", e.namesNow("/Docs"))
 	require.Equal(t, []byte("a plan"), e.download(e.root+"/Docs/final plan.docx"))
 	require.Equal(t, []byte("an edit, kept"), e.download(e.root+"/Docs/final plan (conflict).docx"))
 
 	// The file is deleted while its window is open: the same.
-	gone, goneToken := open("/letter.docx")
+	gone, goneToken := e.openRead("/letter.docx")
 	e.sim.Delete(id)
 	rec = e.officeExit(gone, goneToken, []byte("all that is left of it"))
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -500,7 +492,7 @@ func TestConnectedOfficeLastSaveIsKeptBesideAConflict(t *testing.T) {
 	require.NoError(t, e.client.User.UpdateOneID(e.alex.ID).SetSettings(&types.UserSetting{Language: "de-CH"}).Exec(e.ctx))
 	e.alex = e.reload(e.alex.ID)
 	briefID := e.sim.AddFile("", "brief.docx", []byte("ein Brief"))
-	german, germanToken := open("/brief.docx")
+	german, germanToken := e.openRead("/brief.docx")
 	e.sim.SetContent(briefID, []byte("anders"))
 	rec = e.officeExit(german, germanToken, []byte("mein Brief"))
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -516,11 +508,7 @@ func TestConnectedOfficeLastSaveSentTwice(t *testing.T) {
 	e := newConnectedEnv(t)
 	e.withOffice(t, false)
 	id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-	res, err := e.officeSession(t, "/letter.docx", types.ViewerActionEdit)
-	require.NoError(t, err)
-	session, token := res.Session.ID, res.Session.AccessToken
-	rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, session, token, nil)
-	require.Equal(t, http.StatusOK, rec.Code)
+	session, token := e.openRead("/letter.docx")
 	e.sim.SetContent(id, []byte("changed at the provider"))
 
 	first := e.officeExit(session, token, []byte("what the user wrote"))
@@ -528,34 +516,24 @@ func TestConnectedOfficeLastSaveSentTwice(t *testing.T) {
 	second := e.officeExit(session, token, []byte("what the user wrote"))
 	require.Equal(t, http.StatusOK, second.Code)
 	require.JSONEq(t, first.Body.String(), second.Body.String())
-	e.m.Tree().Forget(e.id)
-	list, err := e.list(e.alex, e.root, 100, "")
-	require.NoError(t, err)
-	require.Equal(t, "letter (conflict).docx|letter.docx", fileNames(list.Files))
+	require.Equal(t, "letter (conflict).docx|letter.docx", e.namesNow(""))
 
 	// Other content of the same window, before it read the file again, is a newer
 	// state of the same document: it takes the place of the first in the copy.
 	third := e.officeExit(session, token, []byte("what the user wrote, and more"))
 	require.Equal(t, http.StatusOK, third.Code)
-	e.m.Tree().Forget(e.id)
-	list, err = e.list(e.alex, e.root, 100, "")
-	require.NoError(t, err)
-	require.Equal(t, "letter (conflict).docx|letter.docx", fileNames(list.Files))
+	require.Equal(t, "letter (conflict).docx|letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("what the user wrote, and more"), e.download(e.root+"/letter (conflict).docx"))
 
 	// The window reads the file again, and then the first last save comes once more,
 	// late: it is still its copy. It is not stored over the file the window has read
 	// meanwhile.
-	rec, _ = e.office(ConnectedOfficeGet, http.MethodGet, session, token, nil)
+	rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, session, token, nil)
 	require.Equal(t, http.StatusOK, rec.Code)
-	// The first one comes once more, late: still its copy, no third one.
 	late := e.officeExit(session, token, []byte("what the user wrote"))
 	require.Equal(t, http.StatusOK, late.Code)
 	require.JSONEq(t, first.Body.String(), late.Body.String())
-	e.m.Tree().Forget(e.id)
-	list, err = e.list(e.alex, e.root, 100, "")
-	require.NoError(t, err)
-	require.Len(t, list.Files, 2)
+	require.Equal(t, "letter (conflict).docx|letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("changed at the provider"), e.download(e.root+"/letter.docx"))
 	require.Equal(t, []byte("what the user wrote, and more"), e.download(e.root+"/letter (conflict).docx"))
 }
@@ -567,21 +545,6 @@ func TestConnectedOfficeConflictIsKeptAtOnce(t *testing.T) {
 	e := newConnectedEnv(t)
 	e.withOffice(t, false)
 	id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-	open := func(path string) (session, token string) {
-		t.Helper()
-		res, err := e.officeSession(t, path, types.ViewerActionEdit)
-		require.NoError(t, err)
-		rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, res.Session.ID, res.Session.AccessToken, nil)
-		require.Equal(t, http.StatusOK, rec.Code)
-		return res.Session.ID, res.Session.AccessToken
-	}
-	names := func() string {
-		t.Helper()
-		e.m.Tree().Forget(e.id)
-		res, err := e.list(e.alex, e.root, 100, "")
-		require.NoError(t, err)
-		return fileNames(res.Files)
-	}
 	save := func(session, token, body string) int {
 		t.Helper()
 		rec, _ := e.office(ConnectedOfficePut, http.MethodPost, session, token, []byte(body))
@@ -590,15 +553,15 @@ func TestConnectedOfficeConflictIsKeptAtOnce(t *testing.T) {
 	before := e.officeTemps()
 
 	// A save that goes through keeps nothing beside the file.
-	session, token := open("/letter.docx")
+	session, token := e.openRead("/letter.docx")
 	require.Equal(t, http.StatusOK, save(session, token, "version two"))
-	require.Equal(t, "letter.docx", names())
+	require.Equal(t, "letter.docx", e.namesNow(""))
 
 	// The file changes elsewhere. The window saves: the editor is told of the conflict
 	// and asks its user. The window is then closed without another save.
 	e.sim.SetContent(id, []byte("changed at the provider"))
 	require.Equal(t, http.StatusConflict, save(session, token, "what the user wrote"))
-	require.Equal(t, "letter (conflict).docx|letter.docx", names())
+	require.Equal(t, "letter (conflict).docx|letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("what the user wrote"), e.download(e.root+"/letter (conflict).docx"))
 	require.Equal(t, []byte("changed at the provider"), e.download(e.root+"/letter.docx"))
 
@@ -606,12 +569,12 @@ func TestConnectedOfficeConflictIsKeptAtOnce(t *testing.T) {
 	// conflict, and the one copy holds the newest state. The same state sent again
 	// costs no upload.
 	require.Equal(t, http.StatusConflict, save(session, token, "what the user wrote, and more"))
-	require.Equal(t, "letter (conflict).docx|letter.docx", names())
+	require.Equal(t, "letter (conflict).docx|letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("what the user wrote, and more"), e.download(e.root+"/letter (conflict).docx"))
 	uploads := e.sim.Calls(drivetest.CallStart)
 	require.Equal(t, http.StatusConflict, save(session, token, "what the user wrote, and more"))
 	require.Equal(t, uploads, e.sim.Calls(drivetest.CallStart))
-	require.Equal(t, "letter (conflict).docx|letter.docx", names())
+	require.Equal(t, "letter (conflict).docx|letter.docx", e.namesNow(""))
 
 	// The user lets the editor load the document again and works on from there. A
 	// conflict after that is another state, with a copy of its own.
@@ -620,7 +583,7 @@ func TestConnectedOfficeConflictIsKeptAtOnce(t *testing.T) {
 	require.Equal(t, http.StatusOK, save(session, token, "on top of what was loaded"))
 	e.sim.SetContent(id, []byte("changed once more"))
 	require.Equal(t, http.StatusConflict, save(session, token, "a second try"))
-	require.Equal(t, "letter (conflict 2).docx|letter (conflict).docx|letter.docx", names())
+	require.Equal(t, "letter (conflict 2).docx|letter (conflict).docx|letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("what the user wrote, and more"), e.download(e.root+"/letter (conflict).docx"))
 	require.Equal(t, []byte("a second try"), e.download(e.root+"/letter (conflict 2).docx"))
 
@@ -628,36 +591,36 @@ func TestConnectedOfficeConflictIsKeptAtOnce(t *testing.T) {
 	// what the window saves next gets a new one.
 	e.sim.SetContent(e.sim.Find("", "letter (conflict 2).docx"), []byte("somebody's own by now"))
 	require.Equal(t, http.StatusConflict, save(session, token, "a third try"))
-	require.Equal(t, "letter (conflict 2).docx|letter (conflict 3).docx|letter (conflict).docx|letter.docx", names())
+	require.Equal(t, "letter (conflict 2).docx|letter (conflict 3).docx|letter (conflict).docx|letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("somebody's own by now"), e.download(e.root+"/letter (conflict 2).docx"))
 	require.Equal(t, []byte("a third try"), e.download(e.root+"/letter (conflict 3).docx"))
 
 	// A save the Office server marks as holding nothing of its user is the conflict
 	// and no copy.
-	other, otherToken := open("/letter.docx")
+	other, otherToken := e.openRead("/letter.docx")
 	e.sim.SetContent(id, []byte("and again"))
 	e.officeHeaders = map[string]string{"X-COOL-WOPI-IsModifiedByUser": "false"}
 	require.Equal(t, http.StatusConflict, save(other, otherToken, "as it was read"))
 	e.officeHeaders = nil
-	require.Len(t, strings.Split(names(), "|"), 4)
+	require.Len(t, strings.Split(e.namesNow(""), "|"), 4)
 
 	// A copy that is edited and meets a conflict itself gets a further copy of the
 	// file, not a copy of a copy.
 	copyID := e.sim.Find("", "letter (conflict).docx")
 	require.NotEmpty(t, copyID)
-	ofCopy, ofCopyToken := open("/letter (conflict).docx")
+	ofCopy, ofCopyToken := e.openRead("/letter (conflict).docx")
 	e.sim.SetContent(copyID, []byte("the copy changed too"))
 	require.Equal(t, http.StatusConflict, save(ofCopy, ofCopyToken, "an edit of the copy"))
-	require.Equal(t, "letter (conflict 2).docx|letter (conflict 3).docx|letter (conflict 4).docx|letter (conflict).docx|letter.docx", names())
+	require.Equal(t, "letter (conflict 2).docx|letter (conflict 3).docx|letter (conflict 4).docx|letter (conflict).docx|letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("an edit of the copy"), e.download(e.root+"/letter (conflict 4).docx"))
 
 	// The storage is full: nothing can be kept, and the conflict is all there is.
-	full, fullToken := open("/letter.docx")
+	full, fullToken := e.openRead("/letter.docx")
 	e.sim.SetContent(id, []byte("one last change"))
 	e.sim.SetFull(true)
 	require.Equal(t, http.StatusConflict, save(full, fullToken, "not kept"))
 	e.sim.SetFull(false)
-	require.Len(t, strings.Split(names(), "|"), 5)
+	require.Len(t, strings.Split(e.namesNow(""), "|"), 5)
 
 	// Nothing of a document is left on the server's own disk.
 	require.Equal(t, before, e.officeTemps())
@@ -673,10 +636,7 @@ func TestConnectedOfficeLastSaveOfAWindowThatReadNothing(t *testing.T) {
 	require.NoError(t, err)
 	rec := e.officeExit(res.Session.ID, res.Session.AccessToken, []byte("made up"))
 	require.Equal(t, http.StatusConflict, rec.Code)
-	e.m.Tree().Forget(e.id)
-	list, err := e.list(e.alex, e.root, 100, "")
-	require.NoError(t, err)
-	require.Equal(t, "letter.docx", fileNames(list.Files))
+	require.Equal(t, "letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("version one"), e.download(e.root+"/letter.docx"))
 }
 
@@ -686,24 +646,17 @@ func TestConnectedOfficeLastSaveMeetsADeletionMidway(t *testing.T) {
 	e := newConnectedEnv(t)
 	e.withOffice(t, false)
 	id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-	res, err := e.officeSession(t, "/letter.docx", types.ViewerActionEdit)
-	require.NoError(t, err)
-	session, token := res.Session.ID, res.Session.AccessToken
-	rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, session, token, nil)
-	require.Equal(t, http.StatusOK, rec.Code)
+	session, token := e.openRead("/letter.docx")
 
 	e.sim.DeleteOnNextUpload(id)
-	rec = e.officeExit(session, token, []byte("what the user wrote"))
+	rec := e.officeExit(session, token, []byte("what the user wrote"))
 	require.Equal(t, http.StatusOK, rec.Code)
-	e.m.Tree().Forget(e.id)
-	list, err := e.list(e.alex, e.root, 100, "")
-	require.NoError(t, err)
-	require.Equal(t, "letter (conflict).docx", fileNames(list.Files))
+	require.Equal(t, "letter (conflict).docx", e.namesNow(""))
 	require.Equal(t, []byte("what the user wrote"), e.download(e.root+"/letter (conflict).docx"))
 
 	// Without the window closing it is the conflict the editor asks about.
 	other := e.sim.AddFile("", "other.docx", []byte("version one"))
-	res, err = e.officeSession(t, "/other.docx", types.ViewerActionEdit)
+	res, err := e.officeSession(t, "/other.docx", types.ViewerActionEdit)
 	require.NoError(t, err)
 	rec, _ = e.office(ConnectedOfficeGet, http.MethodGet, res.Session.ID, res.Session.AccessToken, nil)
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -746,14 +699,10 @@ func TestConnectedOfficeLastSaveMeetsAChangeMidway(t *testing.T) {
 	e := newConnectedEnv(t)
 	e.withOffice(t, false)
 	id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-	res, err := e.officeSession(t, "/letter.docx", types.ViewerActionEdit)
-	require.NoError(t, err)
-	session, token := res.Session.ID, res.Session.AccessToken
-	rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, session, token, nil)
-	require.Equal(t, http.StatusOK, rec.Code)
+	session, token := e.openRead("/letter.docx")
 
 	e.sim.ChangeOnNextUpload(id, []byte("changed in that moment"))
-	rec = e.officeExit(session, token, []byte("what the user wrote"))
+	rec := e.officeExit(session, token, []byte("what the user wrote"))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, []byte("changed in that moment"), e.download(e.root+"/letter.docx"))
 	require.Equal(t, []byte("what the user wrote"), e.download(e.root+"/letter (conflict).docx"))
@@ -767,29 +716,24 @@ func TestConnectedOfficeLastSaveKeepsToItsFolder(t *testing.T) {
 	e.withOffice(t, false)
 	private := e.sim.AddFolder("", "Private")
 	e.sim.AddFile(private, "letter.docx", []byte("version one"))
-	res, err := e.officeSession(t, "/Private/letter.docx", types.ViewerActionEdit)
-	require.NoError(t, err)
-	session, token := res.Session.ID, res.Session.AccessToken
-	rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, session, token, nil)
-	require.Equal(t, http.StatusOK, rec.Code)
+	session, token := e.openRead("/Private/letter.docx")
 
 	// The folder gets another name: nothing is at the path of the window any more.
 	e.sim.Rename(private, "Archive")
 	e.m.Tree().Forget(e.id)
-	rec, _ = e.office(ConnectedOfficePut, http.MethodPost, session, token, []byte("an edit"))
+	rec, _ := e.office(ConnectedOfficePut, http.MethodPost, session, token, []byte("an edit"))
 	require.Equal(t, http.StatusConflict, rec.Code)
 	rec = e.officeExit(session, token, []byte("an edit"))
 	require.Equal(t, http.StatusConflict, rec.Code)
 
 	// Another folder takes the name, one that others can see into.
-	shared := e.sim.AddFolder("", "Private")
+	e.sim.AddFolder("", "Private")
 	e.m.Tree().Forget(e.id)
 	rec = e.officeExit(session, token, []byte("an edit"))
 	require.Equal(t, http.StatusConflict, rec.Code)
 	list, err := e.list(e.alex, e.root+"/Private", 100, "")
 	require.NoError(t, err)
 	require.Empty(t, list.Files, "nothing was put into the folder that took the name")
-	_ = shared
 	list, err = e.list(e.alex, e.root+"/Archive", 100, "")
 	require.NoError(t, err)
 	require.Equal(t, "letter.docx", fileNames(list.Files))
@@ -804,14 +748,10 @@ func TestConnectedOfficeLastSaveOfALongName(t *testing.T) {
 	long := strings.Repeat("ä", 124) + "x.docx" // 248 + 1 + 5 = 254 bytes
 	require.Len(t, long, 254)
 	id := e.sim.AddFile("", long, []byte("version one"))
-	res, err := e.officeSession(t, "/"+long, types.ViewerActionEdit)
-	require.NoError(t, err)
-	session, token := res.Session.ID, res.Session.AccessToken
-	rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, session, token, nil)
-	require.Equal(t, http.StatusOK, rec.Code)
+	session, token := e.openRead("/" + long)
 	e.sim.SetContent(id, []byte("changed at the provider"))
 
-	rec = e.officeExit(session, token, []byte("what the user wrote"))
+	rec := e.officeExit(session, token, []byte("what the user wrote"))
 	require.Equal(t, http.StatusOK, rec.Code)
 	e.m.Tree().Forget(e.id)
 	list, err := e.list(e.alex, e.root, 100, "")
@@ -836,16 +776,12 @@ func TestConnectedOfficeLastSaveThatCannotBeKept(t *testing.T) {
 	e := newConnectedEnv(t)
 	e.withOffice(t, false)
 	id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-	res, err := e.officeSession(t, "/letter.docx", types.ViewerActionEdit)
-	require.NoError(t, err)
-	session, token := res.Session.ID, res.Session.AccessToken
-	rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, session, token, nil)
-	require.Equal(t, http.StatusOK, rec.Code)
+	session, token := e.openRead("/letter.docx")
 	e.sim.SetContent(id, []byte("changed at the provider"))
 
 	// Changes are switched off for the installation: nothing is written anywhere.
 	t.Setenv(connected.EnvWrite, "")
-	rec = e.officeExit(session, token, []byte("not stored"))
+	rec := e.officeExit(session, token, []byte("not stored"))
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	t.Setenv(connected.EnvWrite, "1")
 
@@ -855,10 +791,7 @@ func TestConnectedOfficeLastSaveThatCannotBeKept(t *testing.T) {
 	require.Equal(t, http.StatusConflict, rec.Code)
 	e.sim.SetFull(false)
 
-	e.m.Tree().Forget(e.id)
-	list, err := e.list(e.alex, e.root, 100, "")
-	require.NoError(t, err)
-	require.Equal(t, "letter.docx", fileNames(list.Files))
+	require.Equal(t, "letter.docx", e.namesNow(""))
 	require.Equal(t, []byte("changed at the provider"), e.download(e.root+"/letter.docx"))
 
 	// A last save of a window nobody typed in (an Office server set up to save on every
@@ -877,7 +810,7 @@ func TestConnectedOfficeLastSaveThatCannotBeKept(t *testing.T) {
 	short.Request.Body = io.NopCloser(bytes.NewReader([]byte("only a part")))
 	short.Request.ContentLength = 500
 	ConnectedOfficePut(short)
-	require.GreaterOrEqual(t, shortRec.Code, 400)
+	require.Equal(t, http.StatusInternalServerError, shortRec.Code)
 	require.Equal(t, before, e.officeTemps())
 
 	// A wrong token gets nothing in, exit save or not.
@@ -888,10 +821,7 @@ func TestConnectedOfficeLastSaveThatCannotBeKept(t *testing.T) {
 	require.NoError(t, err)
 	rec = e.officeExit(view.Session.ID, view.Session.AccessToken, []byte("not stored"))
 	require.Equal(t, http.StatusForbidden, rec.Code)
-	e.m.Tree().Forget(e.id)
-	list, err = e.list(e.alex, e.root, 100, "")
-	require.NoError(t, err)
-	require.Equal(t, "letter.docx", fileNames(list.Files))
+	require.Equal(t, "letter.docx", e.namesNow(""))
 }
 
 // What cannot succeed opens nothing: a kind of file the Office server has no usable
@@ -941,14 +871,10 @@ func TestConnectedOfficeRenamedToAnotherKind(t *testing.T) {
 	e := newConnectedEnv(t)
 	e.withOffice(t, false)
 	id := e.sim.AddFile("", "letter.docx", []byte("a letter"))
-	res, err := e.officeSession(t, "/letter.docx", types.ViewerActionEdit)
-	require.NoError(t, err)
-	session, token := res.Session.ID, res.Session.AccessToken
-	rec, _ := e.office(ConnectedOfficeGet, http.MethodGet, session, token, nil)
-	require.Equal(t, http.StatusOK, rec.Code)
+	session, token := e.openRead("/letter.docx")
 
 	e.sim.Rename(id, "letter.txt")
-	rec, _ = e.office(ConnectedOfficeInfo, http.MethodGet, session, token, nil)
+	rec, _ := e.office(ConnectedOfficeInfo, http.MethodGet, session, token, nil)
 	var info WopiFileInfo
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &info))
 	require.Equal(t, "letter.txt", info.BaseFileName)
@@ -1093,16 +1019,11 @@ func TestConnectedOfficeState(t *testing.T) {
 	require.Equal(t, []byte("more, kept this time"), e.download(got.Copy.Path))
 
 	// A group that may not use connected storages is told so.
-	g, err := e.client.Group.Query().Where(group.ID(2)).First(e.ctx)
-	require.NoError(t, err)
-	without := make(boolset.BooleanSet, len(*g.Permissions))
-	copy(without, *g.Permissions)
-	boolset.Set(types.GroupPermissionConnectedStorage, false, &without)
-	require.NoError(t, e.client.Group.Update().Where(group.ID(2)).SetPermissions(&without).Exec(e.ctx))
+	e.allowGroup(false)
 	e.alex = e.reload(e.alex.ID)
 	_, err = state(e.alex, session)
 	require.Equal(t, serializer.CodeConnectedUnavailable, connectedCode(err))
-	require.NoError(t, e.client.Group.Update().Where(group.ID(2)).SetPermissions(g.Permissions).Exec(e.ctx))
+	e.allowGroup(true)
 	e.alex = e.reload(e.alex.ID)
 	got, err = state(e.alex, session)
 	require.NoError(t, err)
@@ -1135,11 +1056,7 @@ func TestConnectedOfficeViewOfADocumentOfTheProvider(t *testing.T) {
 	id := e.sim.AddNative("", "Letter", "gdoc")
 	e.sim.AddNative("", "Budget", "gsheet")
 	e.sim.AddOther("", "Feedback", "application/vnd.google-apps.form")
-	views := func() int {
-		dir := util.DataPath(e.dep.SettingProvider().TempPath(e.ctx))
-		found, _ := filepath.Glob(filepath.Join(dir, "fylvo-view-*"))
-		return len(found)
-	}
+	views := func() int { return e.temps("fylvo-view-") }
 	before := views()
 
 	// Asked for editing, it is a session that only shows the export.

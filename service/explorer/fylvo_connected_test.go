@@ -7,28 +7,25 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
+	"github.com/cloudreve/Cloudreve/v4/application/dependency/deptest"
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/group"
 	"github.com/cloudreve/Cloudreve/v4/ent/user"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
-	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
-	"github.com/cloudreve/Cloudreve/v4/pkg/connected/connectedtest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/drive"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/drive/drivetest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
-	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -57,21 +54,8 @@ type connectedEnv struct {
 const connectedTestToken = `{"access_token":"access-1","token_type":"Bearer","refresh_token":"refresh-1","expiry":"2099-01-01T00:00:00Z"}`
 
 func newConnectedEnv(t *testing.T) *connectedEnv {
-	logger := logging.NewConsoleLogger(logging.LevelError)
-	kv := cache.NewMemoStore("", logger)
-	client := connectedtest.Database(t, logger, kv)
-	hasher, err := hashid.New("fylvo-test")
-	require.NoError(t, err)
-	dep := dependency.NewDependency(
-		dependency.WithLogger(logger),
-		dependency.WithConfigPath(filepath.Join(t.TempDir(), "conf.ini")),
-		dependency.WithDbClient(client),
-		dependency.WithKV(kv),
-		dependency.WithHashIDEncoder(hasher),
-	)
-	ctx := context.WithValue(context.Background(), dependency.DepCtx{}, dep)
-	ctx = context.WithValue(ctx, logging.LoggerCtx{}, logger)
-
+	ctx, dep := deptest.New(t)
+	client := dep.DBClient()
 	e := &connectedEnv{t: t, ctx: ctx, dep: dep, client: client, sim: drivetest.New(t), thumbDir: filepath.Join(t.TempDir(), "thumbs")}
 	specs := connected.Specs()
 	specs[connected.ProviderDrive].NewProvider = func(_ *http.Client, auth provider.Auth, _ map[string]string) provider.Provider {
@@ -117,15 +101,7 @@ func (e *connectedEnv) as(u *ent.User) *gin.Context {
 }
 
 func (e *connectedEnv) request(u *ent.User, method, target string) (*gin.Context, *httptest.ResponseRecorder) {
-	rec := httptest.NewRecorder()
-	c, engine := gin.CreateTestContext(rec)
-	engine.ContextWithFallback = true
-	c.Request = httptest.NewRequest(method, target, nil)
-	util.WithValue(c, dependency.DepCtx{}, e.dep)
-	if u != nil {
-		util.WithValue(c, inventory.UserCtx{}, u)
-	}
-	return c, rec
+	return deptest.Request(e.dep, u, method, target)
 }
 
 func (e *connectedEnv) list(u *ent.User, uri string, size int, token string) (*ListResponse, error) {
@@ -139,18 +115,34 @@ func (e *connectedEnv) info(u *ent.User, uri string) (*FileResponse, error) {
 // fetch requests the content behind a download address, as a browser would: without a
 // sign-in, with nothing but the address.
 func (e *connectedEnv) fetch(address, rangeHeader string) *httptest.ResponseRecorder {
-	u, err := url.Parse(address)
-	require.NoError(e.t, err)
-	require.True(e.t, strings.HasPrefix(u.Path, connectedContentPath), u.Path)
-	grant, name, _ := strings.Cut(strings.TrimPrefix(u.Path, connectedContentPath), "/")
-
-	c, rec := e.request(nil, http.MethodGet, u.EscapedPath())
+	c, rec := e.granted(http.MethodGet, address, connectedContentPath)
 	if rangeHeader != "" {
 		c.Request.Header.Set("Range", rangeHeader)
 	}
-	c.Params = gin.Params{{Key: "grant", Value: grant}, {Key: "name", Value: name}}
 	ServeConnectedContent(c)
 	return rec
+}
+
+// granted returns a request for an address below path that ends in a grant and a name.
+func (e *connectedEnv) granted(method, address, path string) (*gin.Context, *httptest.ResponseRecorder) {
+	e.t.Helper()
+	u, err := url.Parse(address)
+	require.NoError(e.t, err)
+	require.True(e.t, strings.HasPrefix(u.Path, path), u.Path)
+	grant, name, _ := strings.Cut(strings.TrimPrefix(u.Path, path), "/")
+	c, rec := e.request(nil, method, u.EscapedPath())
+	c.Params = gin.Params{{Key: "grant", Value: grant}, {Key: "name", Value: name}}
+	return c, rec
+}
+
+// allowGroup gives the group of Alex and Sam the right to use connected storages, or takes it.
+func (e *connectedEnv) allowGroup(allowed bool) {
+	e.t.Helper()
+	g, err := e.client.Group.Get(e.ctx, 2)
+	require.NoError(e.t, err)
+	permissions := slices.Clone(*g.Permissions)
+	boolset.Set(types.GroupPermissionConnectedStorage, allowed, &permissions)
+	require.NoError(e.t, g.Update().SetPermissions(&permissions).Exec(e.ctx))
 }
 
 func (e *connectedEnv) urlOf(u *ent.User, uri string, download bool) (string, error) {
@@ -351,14 +343,9 @@ func TestConnectedIsOnlyForItsOwner(t *testing.T) {
 	_, err = e.list(anonymous, e.root, 0, "")
 	require.Equal(t, serializer.CodeConnectedUnavailable, connectedCode(err))
 
-	g, err := e.client.Group.Query().Where(group.ID(2)).First(e.ctx)
-	require.NoError(t, err)
-	permissions := make(boolset.BooleanSet, len(*g.Permissions))
-	copy(permissions, *g.Permissions)
-	boolset.Set(types.GroupPermissionConnectedStorage, false, &permissions)
 	address, err := e.urlOf(e.alex, e.root+"/notes.txt", false)
 	require.NoError(t, err)
-	require.NoError(t, e.client.Group.Update().Where(group.ID(2)).SetPermissions(&permissions).Exec(e.ctx))
+	e.allowGroup(false)
 	_, err = e.list(e.reload(e.alex.ID), e.root, 0, "")
 	require.Equal(t, serializer.CodeConnectedUnavailable, connectedCode(err))
 	require.Equal(t, http.StatusNotFound, e.fetch(address, "").Code, "an address handed out before is dead too")
@@ -599,13 +586,8 @@ func TestConnectedHead(t *testing.T) {
 	e.sim.AddFile("", "notes.txt", []byte("0123456789"))
 	address, err := e.urlOf(e.alex, e.root+"/notes.txt", true)
 	require.NoError(t, err)
-	u, err := url.Parse(address)
-	require.NoError(t, err)
-	grant, name, _ := strings.Cut(strings.TrimPrefix(u.Path, connectedContentPath), "/")
-
 	before := e.sim.Calls(drivetest.CallMedia)
-	c, rec := e.request(nil, http.MethodHead, u.EscapedPath())
-	c.Params = gin.Params{{Key: "grant", Value: grant}, {Key: "name", Value: name}}
+	c, rec := e.granted(http.MethodHead, address, connectedContentPath)
 	ServeConnectedContent(c)
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "10", rec.Header().Get("Content-Length"))

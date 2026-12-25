@@ -30,10 +30,8 @@ func (e *connectedEnv) fylvoPut(u *ent.User, path string, content []byte) {
 	e.t.Helper()
 	fm := manager.NewFileManager(e.dep, u)
 	defer fm.Recycle()
-	uri, err := fs.NewUriFromString("cloudreve://my/" + path)
-	require.NoError(e.t, err)
-	_, err = fm.Update(e.as(u), &fs.UploadRequest{
-		Props: &fs.UploadProps{Uri: uri, Size: int64(len(content))},
+	_, err := fm.Update(e.as(u), &fs.UploadRequest{
+		Props: &fs.UploadProps{Uri: mustURI(e.t, "cloudreve://my/"+path), Size: int64(len(content))},
 		File:  io.NopCloser(strings.NewReader(string(content))),
 	})
 	require.NoError(e.t, err)
@@ -43,9 +41,7 @@ func (e *connectedEnv) fylvoMkdir(u *ent.User, path string) {
 	e.t.Helper()
 	fm := manager.NewFileManager(e.dep, u)
 	defer fm.Recycle()
-	uri, err := fs.NewUriFromString("cloudreve://my/" + path)
-	require.NoError(e.t, err)
-	_, err = fm.Create(e.as(u), uri, types.FileTypeFolder)
+	_, err := fm.Create(e.as(u), mustURI(e.t, "cloudreve://my/"+path), types.FileTypeFolder)
 	require.NoError(e.t, err)
 }
 
@@ -55,11 +51,10 @@ func (e *connectedEnv) fylvoTree(u *ent.User, path string) map[string]string {
 	e.t.Helper()
 	fm := manager.NewFileManager(e.dep, u)
 	defer fm.Recycle()
-	uri, err := fs.NewUriFromString("cloudreve://my/" + path)
-	require.NoError(e.t, err)
+	uri := mustURI(e.t, "cloudreve://my/"+path)
 	root := len(uri.Elements())
 	out := map[string]string{}
-	err = fm.Walk(e.as(u), uri, 100, func(f fs.File, level int) error {
+	err := fm.Walk(e.as(u), uri, 100, func(f fs.File, level int) error {
 		rel := strings.Join(f.Uri(false).Elements()[root:], "/")
 		if rel == "" {
 			return nil
@@ -179,15 +174,7 @@ func TestConnectedCopyFromFylvo(t *testing.T) {
 	require.Len(t, e.driveTree(""), 6)
 
 	// A file of the same name with other content: both are kept.
-	e.fylvoPut(e.alex, "loose (other).txt", []byte("x"))
-	fm := manager.NewFileManager(e.dep, e.alex)
-	uri, _ := fs.NewUriFromString("cloudreve://my/loose.txt")
-	_, err := fm.Update(e.as(e.alex), &fs.UploadRequest{
-		Props: &fs.UploadProps{Uri: uri, Size: 9},
-		File:  io.NopCloser(strings.NewReader("changed!!")),
-	})
-	fm.Recycle()
-	require.NoError(t, err)
+	e.fylvoPut(e.alex, "loose.txt", []byte("changed!!"))
 	status, state = e.runCopy(e.alex, []string{"cloudreve://my/loose.txt"}, e.root, nil)
 	require.Equal(t, task.StatusCompleted, status)
 	require.Equal(t, 1, state.Copied)
@@ -391,8 +378,7 @@ func TestConnectedCopyNamesAndEmptyFiles(t *testing.T) {
 
 	// An empty file of Fylvo, which never had content, into the storage.
 	fm := manager.NewFileManager(e.dep, e.alex)
-	uri, _ := fs.NewUriFromString("cloudreve://my/In/new.txt")
-	_, err := fm.Create(e.as(e.alex), uri, types.FileTypeFile)
+	_, err := fm.Create(e.as(e.alex), mustURI(t, "cloudreve://my/In/new.txt"), types.FileTypeFile)
 	fm.Recycle()
 	require.NoError(t, err)
 	status, state = e.runCopy(e.alex, []string{"cloudreve://my/In/new.txt"}, e.root, nil)

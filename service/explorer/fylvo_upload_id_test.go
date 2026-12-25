@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
@@ -52,10 +51,8 @@ func TestUploadUnderTheIDOfTheClient(t *testing.T) {
 			}
 			content := func(uri string) string {
 				m := manager.NewFileManager(e.dep, e.alex)
-				parsed, err := fs.NewUriFromString(uri)
-				require.NoError(t, err)
 				ctx := e.as(e.alex)
-				file, err := m.Get(ctx, parsed, dbfs.WithFileEntities(), dbfs.WithNotRoot())
+				file, err := m.Get(ctx, mustURI(t, uri), dbfs.WithFileEntities(), dbfs.WithNotRoot())
 				require.NoError(t, err)
 				source, err := m.GetEntitySource(ctx, file.PrimaryEntityID())
 				require.NoError(t, err)

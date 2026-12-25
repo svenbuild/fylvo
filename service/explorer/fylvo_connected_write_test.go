@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -130,9 +131,7 @@ func TestConnectedMove(t *testing.T) {
 	e.sim.AddFile(docs, "b.txt", []byte("taken"))
 	e.sim.AddShortcut("", "Link to Docs", docs)
 	ids := e.idsOf(t, e.root)
-	for path, id := range e.idsOf(t, e.root+"/Docs") {
-		ids[path] = id
-	}
+	maps.Copy(ids, e.idsOf(t, e.root+"/Docs"))
 	a, b := e.root+"/a.txt", e.root+"/b.txt"
 
 	// A copy, and anything that leaves the storage or comes into it, is not offered.
@@ -480,7 +479,7 @@ func TestConnectedCreateOfficeDocument(t *testing.T) {
 	}
 	require.Equal(t, uploads, e.sim.Calls(drivetest.CallStart))
 
-	// Every other kind of file is created empty, as before, and a folder is a folder.
+	// Every other kind of file is created empty.
 	notes, err := create("/notes.txt", true)
 	require.NoError(t, err)
 	require.Zero(t, notes.Size)

@@ -7,10 +7,8 @@ import (
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
-	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/gin-gonic/gin/binding"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,9 +17,7 @@ func TestMoveReplacesTheNamesOfTheQuestion(t *testing.T) {
 	e := newConnectedEnv(t)
 	m := manager.NewFileManager(e.dep, e.alex)
 	create := func(raw string, typ types.FileType) {
-		uri, err := fs.NewUriFromString(raw)
-		require.NoError(t, err)
-		_, err = m.Create(e.ctx, uri, typ)
+		_, err := m.Create(e.ctx, mustURI(t, raw), typ)
 		require.NoError(t, err)
 	}
 	create("cloudreve://my/from", types.FileTypeFolder)
@@ -33,12 +29,7 @@ func TestMoveReplacesTheNamesOfTheQuestion(t *testing.T) {
 		uris = append(uris, fmt.Sprintf(`"cloudreve://my/from/%d.txt"`, i))
 	}
 	move := func(fields string) serializer.Response {
-		service := &MoveFileService{}
-		require.NoError(t, binding.JSON.BindBody([]byte(`{"uris":[`+strings.Join(uris, ",")+`],"dst":"cloudreve://my/to",`+fields+`}`), service))
-		if err := service.Move(e.as(e.alex)); err != nil {
-			return serializer.Err(e.ctx, err)
-		}
-		return serializer.Response{}
+		return e.call("move", `{"uris":[`+strings.Join(uris, ",")+`],"dst":"cloudreve://my/to",`+fields+`}`)
 	}
 
 	question := move(`"report_conflicts":true`)

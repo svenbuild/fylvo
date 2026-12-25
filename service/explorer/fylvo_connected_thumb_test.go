@@ -12,16 +12,13 @@ import (
 	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
-	"github.com/cloudreve/Cloudreve/v4/ent/group"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
-	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/connectedtest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/drive/drivetest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,13 +36,7 @@ func (e *connectedEnv) thumbOf(u *ent.User, uri, entity string) (*FileThumbRespo
 
 // picture loads the address of a preview, as a browser would: without a sign-in.
 func (e *connectedEnv) picture(address string) *httptest.ResponseRecorder {
-	e.t.Helper()
-	u, err := url.Parse(address)
-	require.NoError(e.t, err)
-	require.True(e.t, strings.HasPrefix(u.Path, connectedThumbPath), u.Path)
-	grant, name, _ := strings.Cut(strings.TrimPrefix(u.Path, connectedThumbPath), "/")
-	c, rec := e.request(nil, http.MethodGet, u.EscapedPath())
-	c.Params = gin.Params{{Key: "grant", Value: grant}, {Key: "name", Value: name}}
+	c, rec := e.granted(http.MethodGet, address, connectedThumbPath)
 	ServeConnectedThumb(c)
 	return rec
 }
@@ -268,15 +259,9 @@ func TestConnectedThumbnailAddressIsAGrant(t *testing.T) {
 
 	// The group loses the right to use connected storages: the pictures on disk stay
 	// where they are and are handed to nobody.
-	g, err := e.client.Group.Query().Where(group.ID(2)).First(e.ctx)
-	require.NoError(t, err)
-	permissions := make(boolset.BooleanSet, len(*g.Permissions))
-	copy(permissions, *g.Permissions)
-	boolset.Set(types.GroupPermissionConnectedStorage, false, &permissions)
-	require.NoError(t, e.client.Group.Update().Where(group.ID(2)).SetPermissions(&permissions).Exec(e.ctx))
+	e.allowGroup(false)
 	require.Equal(t, http.StatusNotFound, e.picture(answer.Url).Code)
-	boolset.Set(types.GroupPermissionConnectedStorage, true, &permissions)
-	require.NoError(t, e.client.Group.Update().Where(group.ID(2)).SetPermissions(&permissions).Exec(e.ctx))
+	e.allowGroup(true)
 	require.Equal(t, http.StatusOK, e.picture(answer.Url).Code)
 
 	// A new password ends every address made before it.
