@@ -142,13 +142,7 @@ func (e *uploadEnv) ranges() int {
 	return e.g.Calls("upload")
 }
 
-func payload(n int) []byte {
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = byte(i*7 + i/4099)
-	}
-	return b
-}
+func payload(n int) []byte { return drivetest.Payload(n) }
 
 func (e *uploadEnv) start(path string, size int, r UploadRequest) (*UploadInfo, error) {
 	r.Path, r.Size = path, int64(size)
@@ -173,6 +167,40 @@ func (e *uploadEnv) send(id string, from int, data []byte) (*Row, error) {
 		require.Nil(e.t, row)
 	}
 	return nil, nil
+}
+
+// begin starts the upload of a new file of size bytes and sends its first chunk.
+func (e *uploadEnv) begin(path string, size int) (data []byte, info *UploadInfo) {
+	e.t.Helper()
+	data = payload(size)
+	info, err := e.start(path, size, UploadRequest{})
+	require.NoError(e.t, err)
+	_, err = e.chunk(info.ID, 0, data)
+	require.NoError(e.t, err)
+	return data, info
+}
+
+// answerRange makes the provider take every byte of the ranges that match and answer with status
+// and body, or with no answer for status 0.
+func (e *uploadEnv) answerRange(match func(r *http.Request) bool, status int, body string) {
+	e.http.hook = func(r *http.Request) (*http.Response, error) {
+		if !match(r) {
+			return nil, nil
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		if status == 0 {
+			return nil, errors.New("connection reset")
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}
+}
+
+func isFirstRange(r *http.Request) bool {
+	return r.Method == http.MethodPut && strings.HasPrefix(r.Header.Get("Content-Range"), "bytes 0-")
+}
+
+func lastRangeOf(size int) func(r *http.Request) bool {
+	return func(r *http.Request) bool { return isLastRange(r, size) }
 }
 
 func (e *uploadEnv) upload(path string, data []byte, r UploadRequest) (*Row, error) {
@@ -339,11 +367,7 @@ func TestUploadBrokenChunk(t *testing.T) {
 
 func TestUploadLostReceipt(t *testing.T) {
 	forBoth(t, func(t *testing.T, e *uploadEnv) {
-		data := payload(testChunk + 1000)
-		info, err := e.start("a.bin", len(data), UploadRequest{})
-		require.NoError(t, err)
-		_, err = e.chunk(info.ID, 0, data)
-		require.NoError(t, err)
+		data, info := e.begin("a.bin", testChunk+1000)
 
 		// The answer to the last range gets lost, and the session cannot tell either.
 		e.loseNextAnswer()
@@ -356,7 +380,7 @@ func TestUploadLostReceipt(t *testing.T) {
 				return nil, nil
 			}
 		}
-		_, err = e.chunk(info.ID, 1, data)
+		_, err := e.chunk(info.ID, 1, data)
 		require.Equal(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
 		e.http.hook = nil
 
@@ -378,11 +402,7 @@ func TestUploadLostReceipt(t *testing.T) {
 func TestUploadLostReceiptDriveTells(t *testing.T) {
 	// Drive's session answers with the stored file when it is asked after a lost receipt.
 	e := newUploadEnv(t, ProviderDrive)
-	data := payload(testChunk + 1000)
-	info, err := e.start("a.bin", len(data), UploadRequest{})
-	require.NoError(t, err)
-	_, err = e.chunk(info.ID, 0, data)
-	require.NoError(t, err)
+	data, info := e.begin("a.bin", testChunk+1000)
 	e.loseNextAnswer()
 	row, err := e.chunk(info.ID, 1, data)
 	require.NoError(t, err)
@@ -392,35 +412,21 @@ func TestUploadLostReceiptDriveTells(t *testing.T) {
 }
 
 func TestUploadRefusedByTheProvider(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		fault func(e *uploadEnv)
-		code  int
-	}{
-		{"session forgotten", (*uploadEnv).forgetSessions, serializer.CodeUploadSessionExpired},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			forBoth(t, func(t *testing.T, e *uploadEnv) {
-				data := payload(2*testChunk + 1000)
-				info, err := e.start("a.bin", len(data), UploadRequest{})
-				require.NoError(t, err)
-				_, err = e.chunk(info.ID, 0, data)
-				require.NoError(t, err)
+	forBoth(t, func(t *testing.T, e *uploadEnv) {
+		data, info := e.begin("a.bin", 2*testChunk+1000)
 
-				tc.fault(e)
-				_, err = e.chunk(info.ID, 1, data)
-				require.Equal(t, tc.code, codeOf(err))
-				st := e.status(info.ID)
-				require.Equal(t, UploadFailed, st.State)
-				require.Equal(t, tc.code, codeOf(st.Err))
-				// The upload is over; the client may start a new one.
-				_, err = e.chunk(info.ID, 1, data)
-				require.Equal(t, tc.code, codeOf(err))
-				_, err = e.f.Tree().Resolve(e.ctx, e.conn, "a.bin")
-				require.ErrorIs(t, err, ErrNotFound)
-			})
-		})
-	}
+		e.forgetSessions()
+		_, err := e.chunk(info.ID, 1, data)
+		require.Equal(t, serializer.CodeUploadSessionExpired, codeOf(err))
+		st := e.status(info.ID)
+		require.Equal(t, UploadFailed, st.State)
+		require.Equal(t, serializer.CodeUploadSessionExpired, codeOf(st.Err))
+		// The upload is over; the client may start a new one.
+		_, err = e.chunk(info.ID, 1, data)
+		require.Equal(t, serializer.CodeUploadSessionExpired, codeOf(err))
+		_, err = e.f.Tree().Resolve(e.ctx, e.conn, "a.bin")
+		require.ErrorIs(t, err, ErrNotFound)
+	})
 }
 
 func TestUploadNames(t *testing.T) {
@@ -444,7 +450,7 @@ func TestUploadNames(t *testing.T) {
 		_, err = e.start("nowhere/a.txt", 10, UploadRequest{})
 		require.ErrorIs(t, err, ErrNotFound)
 		_, err = e.start("", 10, UploadRequest{})
-		require.Error(t, err)
+		require.ErrorIs(t, err, ErrNameTaken)
 	})
 }
 
@@ -551,7 +557,7 @@ func TestUploadReplaceChangedMeanwhile(t *testing.T) {
 	}
 }
 
-// Decision 11: a change between the look before the commit and the commit itself. OneDrive
+// A change between the look before the commit and the commit itself. OneDrive
 // refuses the tail by the eTag the session was opened with; Drive takes no condition, and
 // the later save wins.
 func TestUploadReplaceChangedRightBeforeTheTail(t *testing.T) {
@@ -606,11 +612,7 @@ func TestUploadCannotReplaceLinksAndDocuments(t *testing.T) {
 
 func TestUploadCancel(t *testing.T) {
 	forBoth(t, func(t *testing.T, e *uploadEnv) {
-		data := payload(testChunk + 1000)
-		info, err := e.start("a.bin", len(data), UploadRequest{})
-		require.NoError(t, err)
-		_, err = e.chunk(info.ID, 0, data)
-		require.NoError(t, err)
+		data, info := e.begin("a.bin", testChunk+1000)
 
 		require.NoError(t, e.f.CancelUpload(e.ctx, e.conn, info.ID))
 		if e.d != nil {
@@ -619,7 +621,7 @@ func TestUploadCancel(t *testing.T) {
 		st := e.status(info.ID)
 		require.Equal(t, UploadFailed, st.State)
 		require.ErrorIs(t, st.Err, ErrUploadCancelled)
-		_, err = e.chunk(info.ID, 1, data)
+		_, err := e.chunk(info.ID, 1, data)
 		require.ErrorIs(t, err, ErrUploadCancelled)
 		require.NoError(t, e.f.CancelUpload(e.ctx, e.conn, info.ID))
 		_, err = e.f.Tree().Resolve(e.ctx, e.conn, "a.bin")
@@ -670,11 +672,7 @@ func TestUploadBelongsToItsAccount(t *testing.T) {
 
 func TestUploadEndsWithTheConnection(t *testing.T) {
 	forBoth(t, func(t *testing.T, e *uploadEnv) {
-		data := payload(testChunk + 1000)
-		info, err := e.start("a.bin", len(data), UploadRequest{})
-		require.NoError(t, err)
-		_, err = e.chunk(info.ID, 0, data)
-		require.NoError(t, err)
+		data, info := e.begin("a.bin", testChunk+1000)
 
 		require.NoError(t, e.f.Disconnect(context.Background(), 7, e.id))
 		// The session ended with its connection, and the state route no longer tells
@@ -682,7 +680,7 @@ func TestUploadEndsWithTheConnection(t *testing.T) {
 		state, _, endErr := e.f.uploads.byID[info.ID].outcome()
 		require.Equal(t, UploadFailed, state)
 		require.ErrorIs(t, endErr, ErrUploadGone)
-		_, err = e.f.UploadStatus(context.Background(), 7, info.ID)
+		_, err := e.f.UploadStatus(context.Background(), 7, info.ID)
 		require.ErrorIs(t, err, ErrNoStorage)
 		_, err = e.chunk(info.ID, 1, data)
 		require.ErrorIs(t, err, ErrUploadGone)
@@ -745,12 +743,14 @@ func TestUploadReplaceRefusedAtTheStart(t *testing.T) {
 
 		status = http.StatusForbidden
 		info, err = e.start("notes.txt", testChunk, UploadRequest{Replace: true})
-		require.Error(t, err)
+		require.Equal(t, serializer.CodeConnectedItem, codeOf(err))
+		require.Equal(t, ReasonForbidden, ReasonOf(err))
 		require.Nil(t, info)
 
 		// And the same for a new file.
 		info, err = e.start("new.bin", testChunk, UploadRequest{})
-		require.Error(t, err)
+		require.Equal(t, serializer.CodeConnectedItem, codeOf(err))
+		require.Equal(t, ReasonForbidden, ReasonOf(err))
 		require.Nil(t, info)
 		require.Empty(t, e.f.uploads.byID, "no session was kept")
 	})
@@ -792,22 +792,12 @@ func isLastRange(r *http.Request, size int) bool {
 // unknown, and nothing is sent a second time.
 func TestUploadTailHandedOverWithoutAnAnswer(t *testing.T) {
 	forBoth(t, func(t *testing.T, e *uploadEnv) {
-		data := payload(testChunk + 1000)
-		info, err := e.start("a.bin", len(data), UploadRequest{})
-		require.NoError(t, err)
-		_, err = e.chunk(info.ID, 0, data)
-		require.NoError(t, err)
+		data, info := e.begin("a.bin", testChunk+1000)
 
 		// The provider takes every byte of the tail and then the connection breaks. Its
 		// session still says "not complete" when it is asked.
-		e.http.hook = func(r *http.Request) (*http.Response, error) {
-			if isLastRange(r, len(data)) {
-				_, _ = io.Copy(io.Discard, r.Body)
-				return nil, errors.New("connection reset")
-			}
-			return nil, nil
-		}
-		_, err = e.chunk(info.ID, 1, data)
+		e.answerRange(lastRangeOf(len(data)), 0, "")
+		_, err := e.chunk(info.ID, 1, data)
 		require.Equal(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
 		e.http.hook = nil
 		require.Equal(t, UploadUnknown, e.status(info.ID).State)
@@ -822,11 +812,7 @@ func TestUploadTailHandedOverWithoutAnAnswer(t *testing.T) {
 // simply sent again.
 func TestUploadTailNotHandedOver(t *testing.T) {
 	forBoth(t, func(t *testing.T, e *uploadEnv) {
-		data := payload(testChunk + 1000)
-		info, err := e.start("a.bin", len(data), UploadRequest{})
-		require.NoError(t, err)
-		_, err = e.chunk(info.ID, 0, data)
-		require.NoError(t, err)
+		data, info := e.begin("a.bin", testChunk+1000)
 
 		e.http.hook = func(r *http.Request) (*http.Response, error) {
 			if isLastRange(r, len(data)) {
@@ -834,7 +820,7 @@ func TestUploadTailNotHandedOver(t *testing.T) {
 			}
 			return nil, nil
 		}
-		_, err = e.chunk(info.ID, 1, data)
+		_, err := e.chunk(info.ID, 1, data)
 		require.Equal(t, serializer.CodeConnectedBusy, codeOf(err))
 		e.http.hook = nil
 		require.Equal(t, UploadReceiving, e.status(info.ID).State)
@@ -851,11 +837,7 @@ func TestUploadTailNotHandedOver(t *testing.T) {
 func TestUploadFolderRenamedMeanwhile(t *testing.T) {
 	forBoth(t, func(t *testing.T, e *uploadEnv) {
 		e.sim.AddFolder("", "A")
-		data := payload(testChunk + 1000)
-		info, err := e.start("A/file.bin", len(data), UploadRequest{})
-		require.NoError(t, err)
-		_, err = e.chunk(info.ID, 0, data)
-		require.NoError(t, err)
+		data, info := e.begin("A/file.bin", testChunk+1000)
 
 		folder, err := e.f.Tree().Resolve(e.ctx, e.conn, "A")
 		require.NoError(t, err)
@@ -916,11 +898,7 @@ func TestUploadDriveReceiptThatProvesNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newUploadEnv(t, ProviderDrive)
-			data := payload(testChunk + 1000)
-			info, err := e.start("a.bin", len(data), UploadRequest{})
-			require.NoError(t, err)
-			_, err = e.chunk(info.ID, 0, data)
-			require.NoError(t, err)
+			data, info := e.begin("a.bin", testChunk+1000)
 
 			sum := md5.Sum(data)
 			e.http.hook = func(r *http.Request) (*http.Response, error) {
@@ -932,7 +910,7 @@ func TestUploadDriveReceiptThatProvesNothing(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 					Body: io.NopCloser(strings.NewReader(receipt))}, nil
 			}
-			_, err = e.chunk(info.ID, 1, data)
+			_, err := e.chunk(info.ID, 1, data)
 			require.Equal(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
 			require.Equal(t, UploadUnknown, e.status(info.ID).State)
 		})
@@ -988,20 +966,10 @@ func TestNameStaysClosedAfterAnUnclearChange(t *testing.T) {
 // again, and the upload does not end as unknown.
 func TestUploadLastRangeToldToSlowDown(t *testing.T) {
 	forBoth(t, func(t *testing.T, e *uploadEnv) {
-		data := payload(testChunk + 1000)
-		info, err := e.start("a.bin", len(data), UploadRequest{})
-		require.NoError(t, err)
-		_, err = e.chunk(info.ID, 0, data)
-		require.NoError(t, err)
+		data, info := e.begin("a.bin", testChunk+1000)
 
-		e.http.hook = func(r *http.Request) (*http.Response, error) {
-			if !isLastRange(r, len(data)) {
-				return nil, nil
-			}
-			_, _ = io.Copy(io.Discard, r.Body)
-			return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: http.NoBody}, nil
-		}
-		_, err = e.chunk(info.ID, 1, data)
+		e.answerRange(lastRangeOf(len(data)), http.StatusTooManyRequests, "")
+		_, err := e.chunk(info.ID, 1, data)
 		require.Equal(t, serializer.CodeConnectedBusy, codeOf(err))
 		e.http.hook = nil
 		require.Equal(t, UploadReceiving, e.status(info.ID).State)
@@ -1027,11 +995,7 @@ func TestCreateWhereALinkHasTheName(t *testing.T) {
 // with: not for a file whose end never left this server.
 func TestUploadReceiptByAskingAfterAShortTail(t *testing.T) {
 	e := newUploadEnv(t, ProviderDrive)
-	data := payload(testChunk + 1000)
-	info, err := e.start("a.bin", len(data), UploadRequest{})
-	require.NoError(t, err)
-	_, err = e.chunk(info.ID, 0, data)
-	require.NoError(t, err)
+	data, info := e.begin("a.bin", testChunk+1000)
 
 	sum := md5.Sum(data)
 	e.http.hook = func(r *http.Request) (*http.Response, error) {
@@ -1047,7 +1011,7 @@ func TestUploadReceiptByAskingAfterAShortTail(t *testing.T) {
 		}
 		return nil, nil
 	}
-	_, err = e.chunk(info.ID, 1, data)
+	_, err := e.chunk(info.ID, 1, data)
 	require.Equal(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
 	require.Equal(t, UploadUnknown, e.status(info.ID).State)
 }
@@ -1056,23 +1020,19 @@ func TestUploadReceiptByAskingAfterAShortTail(t *testing.T) {
 // provider any more, not a range, not the last one, and no cancel either.
 func TestUploadStopsWhenChangesAreSwitchedOff(t *testing.T) {
 	e := newUploadEnv(t, ProviderDrive)
-	data := payload(2*testChunk + 1000)
-	info, err := e.start("a.bin", len(data), UploadRequest{})
-	require.NoError(t, err)
-	_, err = e.chunk(info.ID, 0, data)
-	require.NoError(t, err)
+	data, info := e.begin("a.bin", 2*testChunk+1000)
 
 	t.Setenv(EnvWrite, "")
 	sent := e.ranges()
 	for index := 1; index <= 2; index++ {
-		_, err = e.chunk(info.ID, index, data)
+		_, err := e.chunk(info.ID, index, data)
 		require.ErrorIs(t, err, ErrUnsupported)
 	}
 	require.NoError(t, e.f.CancelUpload(e.ctx, e.conn, info.ID))
 	require.Equal(t, UploadFailed, e.status(info.ID).State)
 	require.Equal(t, sent, e.ranges(), "no range was sent")
 	require.Zero(t, e.d.Calls(drivetest.CallCancel), "the provider was not told")
-	_, err = e.f.Tree().ResolveNow(e.ctx, e.conn, "a.bin")
+	_, err := e.f.Tree().ResolveNow(e.ctx, e.conn, "a.bin")
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -1091,13 +1051,7 @@ func TestUploadSecondCommitWaitsForAnOpenOutcome(t *testing.T) {
 		}
 
 		// The whole tail of the first leaves, and no answer comes back.
-		e.http.hook = func(r *http.Request) (*http.Response, error) {
-			if isLastRange(r, len(data)) {
-				_, _ = io.Copy(io.Discard, r.Body)
-				return nil, errors.New("connection reset")
-			}
-			return nil, nil
-		}
+		e.answerRange(lastRangeOf(len(data)), 0, "")
 		_, err = e.chunk(first.ID, 1, data)
 		require.Equal(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
 		e.http.hook = nil
@@ -1164,13 +1118,7 @@ func TestUploadOpenOutcomeInTheMiddleClosesTheName(t *testing.T) {
 	data := payload(2*testChunk + 1000)
 	info, err := e.start("a.bin", len(data), UploadRequest{})
 	require.NoError(t, err)
-	e.http.hook = func(r *http.Request) (*http.Response, error) {
-		if r.Method == http.MethodPut && strings.HasPrefix(r.Header.Get("Content-Range"), "bytes 0-") {
-			_, _ = io.Copy(io.Discard, r.Body)
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"id":"x"}`))}, nil
-		}
-		return nil, nil
-	}
+	e.answerRange(isFirstRange, http.StatusOK, `{"id":"x"}`)
 	_, err = e.chunk(info.ID, 0, data)
 	require.Equal(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
 	e.http.hook = nil
@@ -1222,25 +1170,15 @@ func TestUploadLastRangeRefusedForItsToken(t *testing.T) {
 			// Its upload address takes no token, so it cannot be refused for one.
 			t.Skip()
 		}
-		data := payload(testChunk + 1000)
-		info, err := e.start("a.bin", len(data), UploadRequest{})
-		require.NoError(t, err)
-		_, err = e.chunk(info.ID, 0, data)
-		require.NoError(t, err)
+		data, info := e.begin("a.bin", testChunk+1000)
 
-		e.http.hook = func(r *http.Request) (*http.Response, error) {
-			if isLastRange(r, len(data)) {
-				_, _ = io.Copy(io.Discard, r.Body)
-				return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{}, Body: http.NoBody}, nil
-			}
-			return nil, nil
-		}
+		e.answerRange(lastRangeOf(len(data)), http.StatusUnauthorized, "")
 		// No new token: the provider of tokens fails.
 		e.f.provider.tokenAnswer = func(w http.ResponseWriter) bool {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return true
 		}
-		_, err = e.chunk(info.ID, 1, data)
+		_, err := e.chunk(info.ID, 1, data)
 		require.Error(t, err)
 		require.NotEqual(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
 		require.Equal(t, UploadReceiving, e.status(info.ID).State)
@@ -1297,13 +1235,7 @@ func TestUploadOpenOutcomeDropsTheListing(t *testing.T) {
 	page, err = e.f.Tree().List(e.ctx, e.conn, "", Order{By: "name"}, 100, "")
 	require.NoError(t, err)
 	require.Equal(t, "first.txt", rowNames(page.Rows), "still from memory")
-	e.http.hook = func(r *http.Request) (*http.Response, error) {
-		if r.Method == http.MethodPut && strings.HasPrefix(r.Header.Get("Content-Range"), "bytes 0-") {
-			_, _ = io.Copy(io.Discard, r.Body)
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"id":"x"}`))}, nil
-		}
-		return nil, nil
-	}
+	e.answerRange(isFirstRange, http.StatusOK, `{"id":"x"}`)
 	_, err = e.chunk(info.ID, 0, data)
 	require.Equal(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
 	e.http.hook = nil
@@ -1323,13 +1255,7 @@ func TestUploadRefusedRangeLeavesNothingAtTheProvider(t *testing.T) {
 		require.NoError(t, err)
 
 		// The whole first range is read, then: "slow down".
-		e.http.hook = func(r *http.Request) (*http.Response, error) {
-			if r.Method == http.MethodPut && strings.HasPrefix(r.Header.Get("Content-Range"), "bytes 0-") {
-				_, _ = io.Copy(io.Discard, r.Body)
-				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: http.NoBody}, nil
-			}
-			return nil, nil
-		}
+		e.answerRange(isFirstRange, http.StatusTooManyRequests, "")
 		_, err = e.chunk(info.ID, 0, data)
 		require.Equal(t, serializer.CodeConnectedBusy, codeOf(err))
 		e.http.hook = nil
@@ -1374,19 +1300,9 @@ func TestUploadStoredSaysTheProbeWithoutAReceipt(t *testing.T) {
 // and the session is gone. The upload fails, nothing is unknown, the name stays open.
 func TestUploadAddressRefusedAtOneDrive(t *testing.T) {
 	e := newUploadEnv(t, ProviderOneDrive)
-	data := payload(testChunk + 1000)
-	info, err := e.start("a.bin", len(data), UploadRequest{})
-	require.NoError(t, err)
-	_, err = e.chunk(info.ID, 0, data)
-	require.NoError(t, err)
-	e.http.hook = func(r *http.Request) (*http.Response, error) {
-		if isLastRange(r, len(data)) {
-			_, _ = io.Copy(io.Discard, r.Body)
-			return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{}, Body: http.NoBody}, nil
-		}
-		return nil, nil
-	}
-	_, err = e.chunk(info.ID, 1, data)
+	data, info := e.begin("a.bin", testChunk+1000)
+	e.answerRange(lastRangeOf(len(data)), http.StatusUnauthorized, "")
+	_, err := e.chunk(info.ID, 1, data)
 	require.Error(t, err)
 	require.NotEqual(t, serializer.CodeConnectedOutcomeUnknown, codeOf(err))
 	e.http.hook = nil

@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"image"
-	"image/color"
-	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -18,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudreve/Cloudreve/v4/pkg/connected/connectedtest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider"
 	"github.com/stretchr/testify/require"
 )
@@ -25,20 +23,6 @@ import (
 // Previews of files in connected storages: what is kept, and how the provider is asked.
 
 const thumbConn = "aaaaaaaaaaaaaaaa"
-
-// testPicture is a small PNG; different shades give different bytes.
-func testPicture(shade uint8) []byte {
-	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
-	for i := range img.Pix {
-		img.Pix[i] = shade
-	}
-	img.Set(0, 0, color.RGBA{shade, 0, 0, 255})
-	var out bytes.Buffer
-	if err := png.Encode(&out, img); err != nil {
-		panic(err)
-	}
-	return out.Bytes()
-}
 
 // previews is a provider that hands out previews and counts how often it is asked.
 type previews struct {
@@ -68,21 +52,8 @@ func (p *previews) Thumbnail(ctx context.Context, item *provider.Item, size int)
 
 func thumbFixture(t *testing.T) (*Manager, *previews, *Conn, string) {
 	dir := filepath.Join(t.TempDir(), "thumbs")
-	p := &previews{answer: func(*provider.Item, int) ([]byte, error) { return testPicture(1), nil }}
+	p := &previews{answer: func(*provider.Item, int) ([]byte, error) { return connectedtest.Picture(1), nil }}
 	return &Manager{thumbs: newThumbs(dir)}, p, &Conn{ID: thumbConn, P: p}, dir
-}
-
-func kept(t *testing.T, dir string) []string {
-	t.Helper()
-	var names []string
-	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			rel, _ := filepath.Rel(dir, path)
-			names = append(names, filepath.ToSlash(rel))
-		}
-		return nil
-	})
-	return names
 }
 
 func (t *thumbs) get(conn, name string) ([]byte, bool) {
@@ -96,17 +67,16 @@ func TestThumbnailIsFetchedOnceAndKept(t *testing.T) {
 	ctx := context.Background()
 	item := &provider.Item{ID: "file-1", Version: "r:1"}
 
-	require.Empty(t, kept(t, dir), "nothing is made before the first preview")
+	require.Empty(t, connectedtest.Files(dir), "nothing is made before the first preview")
 	data, err := m.Thumbnail(ctx, conn, item, 400)
 	require.NoError(t, err)
-	require.Equal(t, testPicture(1), data)
-	// The second time it comes from disk.
+	require.Equal(t, connectedtest.Picture(1), data)
 	data, err = m.Thumbnail(ctx, conn, item, 400)
 	require.NoError(t, err)
-	require.Equal(t, testPicture(1), data)
+	require.Equal(t, connectedtest.Picture(1), data)
 	require.EqualValues(t, 1, p.calls.Load())
 
-	names := kept(t, dir)
+	names := connectedtest.Files(dir)
 	require.Len(t, names, 1)
 	require.True(t, strings.HasPrefix(names[0], thumbConn+"/"), names[0])
 	require.NotContains(t, names[0], "file-1", "the name on disk tells nothing")
@@ -120,13 +90,13 @@ func TestThumbnailIsFetchedOnceAndKept(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.EqualValues(t, 4, p.calls.Load())
-	require.Len(t, kept(t, dir), 4)
+	require.Len(t, connectedtest.Files(dir), 4)
 
 	// A server that starts on the same folder finds them.
 	restarted := &Manager{thumbs: newThumbs(dir)}
 	data, err = restarted.Thumbnail(ctx, conn, item, 400)
 	require.NoError(t, err)
-	require.Equal(t, testPicture(1), data)
+	require.Equal(t, connectedtest.Picture(1), data)
 	require.EqualValues(t, 4, p.calls.Load())
 
 	// An item whose state the provider does not name has no preview to tie to it, and
@@ -153,7 +123,7 @@ func TestThumbnailThatIsNone(t *testing.T) {
 		"a picture of other kind": func(*provider.Item, int) ([]byte, error) { return []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;"), nil },
 		"nothing":                 func(*provider.Item, int) ([]byte, error) { return nil, nil },
 		"too big": func(*provider.Item, int) ([]byte, error) {
-			return append(testPicture(1), make([]byte, thumbMaxBytes)...), nil
+			return append(connectedtest.Picture(1), make([]byte, thumbMaxBytes)...), nil
 		},
 	} {
 		m, p, conn, dir := thumbFixture(t)
@@ -166,7 +136,7 @@ func TestThumbnailThatIsNone(t *testing.T) {
 		}
 		require.EqualValues(t, 1, p.calls.Load(), name)
 		require.True(t, m.NoThumbnail(conn, item, 400), name)
-		require.Empty(t, kept(t, dir), name)
+		require.Empty(t, connectedtest.Files(dir), name)
 
 		// A new version is asked for again, and so is the old one after a while.
 		require.False(t, m.NoThumbnail(conn, &provider.Item{ID: "file-1", Version: "r:2"}, 400), name)
@@ -190,11 +160,11 @@ func TestThumbnailTroubleIsNotRemembered(t *testing.T) {
 		require.Equal(t, kind, provider.KindOf(err))
 		require.False(t, m.NoThumbnail(conn, item, 400))
 	}
-	require.Empty(t, kept(t, dir))
-	p.answer = func(*provider.Item, int) ([]byte, error) { return testPicture(2), nil }
+	require.Empty(t, connectedtest.Files(dir))
+	p.answer = func(*provider.Item, int) ([]byte, error) { return connectedtest.Picture(2), nil }
 	data, err := m.Thumbnail(context.Background(), conn, item, 400)
 	require.NoError(t, err)
-	require.Equal(t, testPicture(2), data)
+	require.Equal(t, connectedtest.Picture(2), data)
 }
 
 // A preview that arrives while somebody is about to ask for it is not fetched twice:
@@ -227,14 +197,14 @@ func TestThumbnailRefusesAPart(t *testing.T) {
 	item := &provider.Item{ID: "file-1", Version: "r:1"}
 	_, err := m.Thumbnail(context.Background(), conn, item, 400)
 	require.Equal(t, provider.KindBusy, provider.KindOf(err))
-	require.Empty(t, kept(t, dir))
+	require.Empty(t, connectedtest.Files(dir))
 	require.False(t, m.NoThumbnail(conn, item, 400))
 }
 
 type partial struct{ provider.Provider }
 
 func (partial) Thumbnail(context.Context, *provider.Item, int) (*provider.Content, error) {
-	picture := testPicture(1)
+	picture := connectedtest.Picture(1)
 	return &provider.Content{Body: io.NopCloser(bytes.NewReader(picture)), Length: int64(len(picture)), Partial: true}, nil
 }
 
@@ -286,7 +256,7 @@ func TestThumbMissesAreBounded(t *testing.T) {
 func TestThumbCacheIsBounded(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "thumbs")
 	c := newThumbs(dir)
-	picture := testPicture(1)
+	picture := connectedtest.Picture(1)
 	c.limit = int64(len(sealedPicture(picture))) * 10
 	now := time.Unix(1800000000, 0)
 	c.now = func() time.Time { return now }
@@ -296,7 +266,7 @@ func TestThumbCacheIsBounded(t *testing.T) {
 		now = now.Add(time.Second)
 		c.put(thumbConn, name(i), picture)
 	}
-	require.Len(t, kept(t, dir), 10)
+	require.Len(t, connectedtest.Files(dir), 10)
 	// The first one is used again, so the second is the oldest now.
 	now = now.Add(time.Second)
 	_, ok := c.get(thumbConn, name(0))
@@ -304,7 +274,7 @@ func TestThumbCacheIsBounded(t *testing.T) {
 	now = now.Add(time.Second)
 	c.put(thumbConn, name(10), picture)
 
-	left := kept(t, dir)
+	left := connectedtest.Files(dir)
 	require.LessOrEqual(t, len(left), 9, "room is made for more than one")
 	require.Contains(t, left, thumbConn+"/"+name(0))
 	require.Contains(t, left, thumbConn+"/"+name(10))
@@ -315,18 +285,18 @@ func TestThumbCacheIsBounded(t *testing.T) {
 
 	// A picture that alone would not fit, with its checksum, is not kept at all, and
 	// nothing else gives way for it.
-	before := len(kept(t, dir))
+	before := len(connectedtest.Files(dir))
 	for _, size := range []int64{c.limit + 1, c.limit, c.limit - 1} {
 		c.put(thumbConn, "big"+thumbExt, make([]byte, size))
-		require.NotContains(t, kept(t, dir), thumbConn+"/big"+thumbExt)
+		require.NotContains(t, connectedtest.Files(dir), thumbConn+"/big"+thumbExt)
 	}
-	require.Len(t, kept(t, dir), before)
+	require.Len(t, connectedtest.Files(dir), before)
 
 	// Started on a folder that holds more than the bound allows, it tidies up.
 	smaller := newThumbs(dir)
 	smaller.limit = int64(len(sealedPicture(picture))) * 3
 	_, _ = smaller.get(thumbConn, name(0))
-	require.LessOrEqual(t, len(kept(t, dir)), 3)
+	require.LessOrEqual(t, len(connectedtest.Files(dir)), 3)
 }
 
 // When a preview was last used is written to disk now and then, so a restart still
@@ -334,7 +304,7 @@ func TestThumbCacheIsBounded(t *testing.T) {
 func TestThumbCacheRemembersUseOverARestart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "thumbs")
 	c := newThumbs(dir)
-	picture := testPicture(1)
+	picture := connectedtest.Picture(1)
 	now := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
 	c.now = func() time.Time { return now }
 	for _, name := range []string{"a", "b", "c"} {
@@ -374,7 +344,7 @@ func TestThumbCacheRemembersUseOverARestart(t *testing.T) {
 	restarted.limit = int64(len(sealedPicture(picture))) * 2
 	_, ok = restarted.get(thumbConn, "a"+thumbExt)
 	require.True(t, ok)
-	require.Len(t, kept(t, dir), 1, "shrunk to nine tenths of two")
+	require.Len(t, connectedtest.Files(dir), 1, "shrunk to nine tenths of two")
 }
 
 // A start removes what a connection left behind that ended while the server was down
@@ -382,7 +352,7 @@ func TestThumbCacheRemembersUseOverARestart(t *testing.T) {
 func TestThumbCacheStartTidiesUp(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "thumbs")
 	first := newThumbs(dir)
-	picture := testPicture(1)
+	picture := connectedtest.Picture(1)
 	ended, lives := "cccccccccccccccc", "dddddddddddddddd"
 	first.put(ended, "x"+thumbExt, picture)
 	first.put(lives, "x"+thumbExt, picture)
@@ -393,25 +363,25 @@ func TestThumbCacheStartTidiesUp(t *testing.T) {
 	unsure.live = func() ([]string, error) { return nil, errors.New("the database is not there yet") }
 	_, ok := unsure.get(ended, "x"+thumbExt)
 	require.True(t, ok)
-	require.Len(t, kept(t, dir), 3)
+	require.Len(t, connectedtest.Files(dir), 3)
 
 	started := newThumbs(dir)
 	started.live = func() ([]string, error) { return []string{lives}, nil }
 	// The server does this at its start; nobody has asked for a preview yet.
 	(&Manager{thumbs: started}).TidyThumbnails()
-	require.ElementsMatch(t, []string{lives + "/x" + thumbExt, "notes/mine.txt"}, kept(t, dir))
+	require.ElementsMatch(t, []string{lives + "/x" + thumbExt, "notes/mine.txt"}, connectedtest.Files(dir))
 	_, ok = started.get(lives, "x"+thumbExt)
 	require.True(t, ok)
 	_, ok = started.get(ended, "x"+thumbExt)
 	require.False(t, ok)
-	require.ElementsMatch(t, []string{lives + "/x" + thumbExt, "notes/mine.txt"}, kept(t, dir))
+	require.ElementsMatch(t, []string{lives + "/x" + thumbExt, "notes/mine.txt"}, connectedtest.Files(dir))
 	require.Equal(t, int64(len(sealedPicture(picture))), started.total)
 
 	// Switched off, what was kept before goes; a folder that is not ours stays.
 	t.Setenv(EnvThumbCache, "0")
 	off := newThumbs(dir)
 	require.Empty(t, off.dir)
-	require.Equal(t, []string{"notes/mine.txt"}, kept(t, dir))
+	require.Equal(t, []string{"notes/mine.txt"}, connectedtest.Files(dir))
 }
 
 // A preview that cannot be removed still takes its room: it stays counted, and when no
@@ -419,7 +389,7 @@ func TestThumbCacheStartTidiesUp(t *testing.T) {
 func TestThumbCacheCountsWhatItCannotRemove(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "thumbs")
 	c := newThumbs(dir)
-	picture := testPicture(1)
+	picture := connectedtest.Picture(1)
 	one := int64(len(sealedPicture(picture)))
 	c.limit = one * 2
 	now := time.Unix(1800000000, 0)
@@ -472,14 +442,14 @@ func TestThumbCacheEndThenDrop(t *testing.T) {
 	name := thumbName(item, 400)
 
 	m.thumbs.end(thumbConn)
-	require.Len(t, kept(t, dir), 1, "the files wait for the second step")
+	require.Len(t, connectedtest.Files(dir), 1, "the files wait for the second step")
 	_, ok := m.thumbs.get(thumbConn, name)
 	require.False(t, ok, "but nothing of them is served")
-	m.thumbs.put(thumbConn, "late"+thumbExt, testPicture(2))
-	require.Len(t, kept(t, dir), 1, "and nothing more is kept")
+	m.thumbs.put(thumbConn, "late"+thumbExt, connectedtest.Picture(2))
+	require.Len(t, connectedtest.Files(dir), 1, "and nothing more is kept")
 
 	m.thumbs.drop(thumbConn)
-	require.Empty(t, kept(t, dir))
+	require.Empty(t, connectedtest.Files(dir))
 	require.Zero(t, m.thumbs.total)
 }
 
@@ -515,15 +485,15 @@ func TestThumbnailMissEndsWithItsGeneration(t *testing.T) {
 
 	again := &Conn{ID: conn.ID, Generation: conn.Generation + 1, P: p}
 	require.False(t, m.NoThumbnail(again, refused, 400))
-	p.answer = func(*provider.Item, int) ([]byte, error) { return testPicture(5), nil }
+	p.answer = func(*provider.Item, int) ([]byte, error) { return connectedtest.Picture(5), nil }
 	data, err := m.Thumbnail(ctx, again, refused, 400)
 	require.NoError(t, err)
-	require.Equal(t, testPicture(5), data)
+	require.Equal(t, connectedtest.Picture(5), data)
 	require.Equal(t, calls+1, p.calls.Load())
 	// What was kept before is served to the new generation without asking.
 	data, err = m.Thumbnail(ctx, again, fine, 400)
 	require.NoError(t, err)
-	require.Equal(t, testPicture(1), data)
+	require.Equal(t, connectedtest.Picture(1), data)
 	require.Equal(t, calls+1, p.calls.Load())
 }
 
@@ -533,25 +503,21 @@ func TestThumbCacheReadsNoMoreThanAPreview(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "thumbs")
 	conn := filepath.Join(dir, thumbConn)
 	require.NoError(t, os.MkdirAll(conn, 0o700))
-	huge := sealedPicture(append(testPicture(1), make([]byte, thumbMaxBytes)...))
+	huge := sealedPicture(append(connectedtest.Picture(1), make([]byte, thumbMaxBytes)...))
 	require.NoError(t, os.WriteFile(filepath.Join(conn, "huge"+thumbExt), huge, 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(conn, "grows"+thumbExt), sealedPicture(testPicture(1)), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(conn, "grows"+thumbExt), sealedPicture(connectedtest.Picture(1)), 0o600))
 
 	c := newThumbs(dir)
 	_, ok := c.get(thumbConn, "huge"+thumbExt)
 	require.False(t, ok)
-	require.Equal(t, []string{thumbConn + "/grows" + thumbExt}, kept(t, dir), "the start removed it")
+	require.Equal(t, []string{thumbConn + "/grows" + thumbExt}, connectedtest.Files(dir), "the start removed it")
 	// A kept preview that grows behind the server's back.
 	_, ok = c.get(thumbConn, "grows"+thumbExt)
 	require.True(t, ok)
 	require.NoError(t, os.WriteFile(filepath.Join(conn, "grows"+thumbExt), huge, 0o600))
 	_, ok = c.get(thumbConn, "grows"+thumbExt)
 	require.False(t, ok)
-	require.Empty(t, kept(t, dir))
-
-	data, err := readUpTo(filepath.Join(t.TempDir(), "missing"), 10)
-	require.Error(t, err)
-	require.Empty(t, data)
+	require.Empty(t, connectedtest.Files(dir))
 }
 
 // What a crash or a full disk left behind is never taken for a preview.
@@ -559,7 +525,7 @@ func TestThumbCacheServesNothingHalf(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "thumbs")
 	conn := filepath.Join(dir, thumbConn)
 	require.NoError(t, os.MkdirAll(conn, 0o700))
-	picture := testPicture(1)
+	picture := connectedtest.Picture(1)
 	whole := sealedPicture(picture)
 	// A file that was being written, one cut short at its real name, a picture that
 	// was never checked, something that is no picture though its checksum fits, and a
@@ -580,7 +546,7 @@ func TestThumbCacheServesNothingHalf(t *testing.T) {
 		_, ok := c.get(thumbConn, bad)
 		require.False(t, ok, bad)
 	}
-	left := kept(t, dir)
+	left := connectedtest.Files(dir)
 	require.ElementsMatch(t, []string{thumbConn + "/good" + thumbExt, "not-a-connection/x" + thumbExt}, left)
 
 	// A preview changed on disk behind the server's back is dropped, not served: one
@@ -615,10 +581,10 @@ func TestThumbCacheEndsWithTheConnection(t *testing.T) {
 	none := &provider.Item{ID: "file-2", Version: "r:1"}
 	_, err := m.Thumbnail(ctx, conn, none, 400)
 	require.ErrorIs(t, err, ErrNoThumbnail)
-	require.Len(t, kept(t, dir), 2)
+	require.Len(t, connectedtest.Files(dir), 2)
 
 	// A fetch for the connection is at the provider when the connection ends.
-	p.answer = func(*provider.Item, int) ([]byte, error) { return testPicture(3), nil }
+	p.answer = func(*provider.Item, int) ([]byte, error) { return connectedtest.Picture(3), nil }
 	p.entered, p.release = make(chan struct{}, 1), make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
@@ -630,7 +596,7 @@ func TestThumbCacheEndsWithTheConnection(t *testing.T) {
 	close(p.release)
 	require.NoError(t, <-done)
 
-	left := kept(t, dir)
+	left := connectedtest.Files(dir)
 	require.Len(t, left, 1)
 	require.True(t, strings.HasPrefix(left[0], other.ID+"/"))
 	_, err = os.Stat(filepath.Join(dir, thumbConn))

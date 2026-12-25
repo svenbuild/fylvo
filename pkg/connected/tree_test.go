@@ -390,11 +390,10 @@ func TestNativeDocuments(t *testing.T) {
 	doc := p.add("root", provider.Item{Name: "Budget", Native: "gsheet"})
 	real := p.file("root", "Budget", 9)
 	xlsx := p.file("root", "Budget.xlsx", 9)
-	clash := p.add("root", provider.Item{Name: "Plan", Native: "gdoc"})
+	p.add("root", provider.Item{Name: "Plan", Native: "gdoc"})
 	p.file("root", "Plan.gdoc", 4)
 	p.add("root", provider.Item{Name: "Notes", Native: "gdoc"})
 	p.add("root", provider.Item{Name: "Notes.gdoc", Native: "gdoc"})
-	_ = clash
 
 	tree, c, ctx := NewTree(), memConn(p), context.Background()
 	page, err := tree.List(ctx, c, "", Order{By: "name"}, 100, "")
@@ -423,7 +422,7 @@ func TestNativeDocuments(t *testing.T) {
 		t.Fatalf("clash: %v / %v", warmErr, coldErr)
 	}
 	// "Notes.gdoc" is the native "Notes"; the native "Notes.gdoc" shows one extension further.
-	for path := range map[string]bool{"Notes.gdoc": true, "Notes.gdoc.gdoc": true} {
+	for _, path := range []string{"Notes.gdoc", "Notes.gdoc.gdoc"} {
 		warm, cold, warmErr, coldErr := resolveBothWays(t, p, path)
 		if warmErr != nil || coldErr != nil || warm.ID != cold.ID {
 			t.Errorf("Resolve(%q): %v / %v", path, warmErr, coldErr)
@@ -522,14 +521,11 @@ func (p *waitingProvider) Children(ctx context.Context, folderID, page string) (
 	return res, err
 }
 
-// A folder is written to while a listing of it is on its way back from the provider.
-// The listing is from before the write: nobody after it gets it, and it has no next page.
-func TestWriteWhileAFolderIsRead(t *testing.T) {
-	p := &waitingProvider{memProvider: newMem(false), reading: make(chan struct{}), goOn: make(chan struct{})}
-	p.file("root", "old.txt", 1)
-	p.file("root", "other.txt", 1)
-	tree, c, ctx := NewTree(), memConn(p), context.Background()
-
+// writeWhileRead renames "old.txt" to "new.txt" while c lists the root, and tells of the write
+// with changed. Nobody after the write gets the listing from before it.
+func (p *waitingProvider) writeWhileRead(t *testing.T, tree *Tree, c *Conn, changed func()) {
+	t.Helper()
+	ctx := context.Background()
 	first := make(chan *Page, 1)
 	go func() {
 		page, _ := tree.List(ctx, c, "", Order{By: "name"}, 1, "")
@@ -539,7 +535,7 @@ func TestWriteWhileAFolderIsRead(t *testing.T) {
 	p.mu.Lock()
 	p.children["root"][0].Name = "new.txt"
 	p.mu.Unlock()
-	tree.Changed(c, "root")
+	changed()
 	close(p.goOn)
 
 	page := <-first
@@ -553,6 +549,17 @@ func TestWriteWhileAFolderIsRead(t *testing.T) {
 	if err != nil || rowNames(page.Rows) != "new.txt|other.txt" {
 		t.Fatalf("the next listing shows the write: %v %v", page, err)
 	}
+}
+
+// A folder is written to while a listing of it is on its way back from the provider.
+// The listing is from before the write: nobody after it gets it, and it has no next page.
+func TestWriteWhileAFolderIsRead(t *testing.T) {
+	p := &waitingProvider{memProvider: newMem(false), reading: make(chan struct{}), goOn: make(chan struct{})}
+	p.file("root", "old.txt", 1)
+	p.file("root", "other.txt", 1)
+	tree, c := NewTree(), memConn(p)
+
+	p.writeWhileRead(t, tree, c, func() { tree.Changed(c, "root") })
 	if len(tree.reads) != 0 {
 		t.Fatalf("no read is left noted: %d", len(tree.reads))
 	}
@@ -570,38 +577,18 @@ func TestWriteThroughAnotherConnectionOfTheAccount(t *testing.T) {
 	writer := &Conn{ID: "writer", UserID: 2, Provider: ProviderDrive, Generation: 1, AccountKey: "drive|account-1", P: p}
 	stranger := &Conn{ID: "stranger", UserID: 3, Provider: ProviderDrive, Generation: 1, AccountKey: "drive|account-2", P: p}
 
-	first := make(chan *Page, 1)
-	go func() {
-		page, _ := tree.List(ctx, reader, "", Order{By: "name"}, 1, "")
-		first <- page
-	}()
-	<-p.reading
-	p.mu.Lock()
-	p.children["root"][0].Name = "new.txt"
-	p.mu.Unlock()
-	// A write of somebody with another account at the provider is not about this folder.
-	tree.Changed(stranger, "root")
-	tree.Changed(writer, "root")
-	close(p.goOn)
-
-	page := <-first
-	if page == nil || page.Next == "" {
-		t.Fatalf("the listing that began before the write is answered: %+v", page)
-	}
-	if _, err := tree.List(ctx, reader, "", Order{By: "name"}, 1, page.Next); !errors.Is(err, ErrListingGone) {
-		t.Fatalf("its next page is gone, got %v", err)
-	}
-	page, err := tree.List(ctx, reader, "", Order{By: "name"}, 10, "")
-	if err != nil || rowNames(page.Rows) != "new.txt|other.txt" {
-		t.Fatalf("the next listing shows the write: %v %v", page, err)
-	}
+	p.writeWhileRead(t, tree, reader, func() {
+		// A write of somebody with another account at the provider is not about this folder.
+		tree.Changed(stranger, "root")
+		tree.Changed(writer, "root")
+	})
 
 	// And a listing that is in memory is dropped by a write through the other connection.
 	p.mu.Lock()
 	p.children["root"][0].Name = "newer.txt"
 	p.mu.Unlock()
 	tree.Changed(stranger, "root")
-	page, _ = tree.List(ctx, reader, "", Order{By: "name"}, 10, "")
+	page, _ := tree.List(ctx, reader, "", Order{By: "name"}, 10, "")
 	if rowNames(page.Rows) != "new.txt|other.txt" {
 		t.Fatalf("another account changes nothing here: %v", rowNames(page.Rows))
 	}

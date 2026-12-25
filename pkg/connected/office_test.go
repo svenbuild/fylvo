@@ -96,13 +96,10 @@ func TestOfficeEditAndSave(t *testing.T) {
 func TestOfficeConflict(t *testing.T) {
 	forBoth(t, func(t *testing.T, e *uploadEnv) {
 		id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-		s, err := e.openOffice("letter.docx", true)
-		require.NoError(t, err)
-		_, _, err = e.readOffice(s)
-		require.NoError(t, err)
+		s := e.opened("letter.docx", true)
 
 		e.sim.SetContent(id, []byte("changed by somebody else"))
-		_, err = e.saveOffice(s, []byte("my edit"))
+		_, err := e.saveOffice(s, []byte("my edit"))
 		require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
 		_, err = e.saveOffice(s, []byte("my edit"))
 		require.Equal(t, serializer.CodeStaleVersion, codeOf(err), "asking again changes nothing")
@@ -134,14 +131,11 @@ func TestOfficeConflict(t *testing.T) {
 func TestOfficeFileReplacedUnderItsName(t *testing.T) {
 	forBoth(t, func(t *testing.T, e *uploadEnv) {
 		id := e.sim.AddFile("", "letter.docx", []byte("the old one"))
-		s, err := e.openOffice("letter.docx", true)
-		require.NoError(t, err)
-		_, _, err = e.readOffice(s)
-		require.NoError(t, err)
+		s := e.opened("letter.docx", true)
 
 		e.sim.Rename(id, "old letter.docx")
 		e.sim.AddFile("", "letter.docx", []byte("another file"))
-		_, err = e.saveOffice(s, []byte("my edit"))
+		_, err := e.saveOffice(s, []byte("my edit"))
 		require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
 		require.Equal(t, []byte("another file"), e.content("letter.docx"))
 		require.Equal(t, []byte("the old one"), e.content("old letter.docx"))
@@ -157,15 +151,18 @@ func TestOfficeReadChecksTheBytes(t *testing.T) {
 		s, err := e.openOffice("letter.docx", true)
 		require.NoError(t, err)
 
-		// The provider serves other bytes of the same length.
-		e.http.hook = func(r *http.Request) (*http.Response, error) {
-			if !isContent(r) {
-				return nil, nil
+		serve := func(content []byte) {
+			e.http.hook = func(r *http.Request) (*http.Response, error) {
+				if !isContent(r) {
+					return nil, nil
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: int64(len(content)),
+					Body: io.NopCloser(bytes.NewReader(content))}, nil
 			}
-			other := bytes.Repeat([]byte{'x'}, len(data))
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: int64(len(other)),
-				Body: io.NopCloser(bytes.NewReader(other))}, nil
 		}
+
+		// The provider serves other bytes of the same length.
+		serve(bytes.Repeat([]byte{'x'}, len(data)))
 		got, begun, err := e.readOffice(s)
 		require.ErrorIs(t, err, ErrOfficeBroken)
 		require.True(t, begun)
@@ -175,14 +172,7 @@ func TestOfficeReadChecksTheBytes(t *testing.T) {
 		require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
 
 		// The provider serves fewer bytes than the file has.
-		e.http.hook = func(r *http.Request) (*http.Response, error) {
-			if !isContent(r) {
-				return nil, nil
-			}
-			short := data[:len(data)-10]
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: int64(len(short)),
-				Body: io.NopCloser(bytes.NewReader(short))}, nil
-		}
+		serve(data[:len(data)-10])
 		got, _, err = e.readOffice(s)
 		require.ErrorIs(t, err, ErrOfficeBroken)
 		require.Less(t, len(got), len(data)-10)
@@ -226,10 +216,7 @@ func TestOfficeWhatCanBeOpened(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnsupported)
 
 	// A session opened for viewing does not save either.
-	view, err := e.openOffice("plain.docx", false)
-	require.NoError(t, err)
-	_, _, err = e.readOffice(view)
-	require.NoError(t, err)
+	view := e.opened("plain.docx", false)
 	_, err = e.saveOffice(view, []byte("x"))
 	require.ErrorIs(t, err, ErrUnsupported)
 
@@ -330,27 +317,12 @@ func TestOfficeReadSecondLook(t *testing.T) {
 		s, err := e.openOffice("letter.docx", true)
 		require.NoError(t, err)
 
-		redirected := false
-		e.http.hook = func(r *http.Request) (*http.Response, error) {
-			if !isContent(r) && !redirected {
-				return nil, nil
-			}
-			// The provider hands out the bytes of the old version, all of them, and
-			// then the file changes: before the second look is answered.
-			res, err := e.http.base.RoundTrip(r)
-			if err != nil || res.StatusCode != http.StatusOK {
-				// OneDrive sends the reader on to another address for the bytes.
-				redirected = err == nil && res.StatusCode >= 300 && res.StatusCode < 400
-				return res, err
-			}
-			redirected = false
-			defer res.Body.Close()
-			old, err := io.ReadAll(res.Body)
-			require.NoError(t, err)
+		// The provider hands out the bytes of the old version, all of them, and
+		// then the file changes: before the second look is answered.
+		e.onContent(func(old []byte) []byte {
 			e.sim.SetContent(id, []byte("changed in that moment"))
-			res.Body = io.NopCloser(bytes.NewReader(old))
-			return res, nil
-		}
+			return old
+		})
 		got, begun, err := e.readOffice(s)
 		require.ErrorIs(t, err, ErrOfficeBroken)
 		require.True(t, begun)
@@ -364,15 +336,8 @@ func TestOfficeReadSecondLook(t *testing.T) {
 	})
 }
 
-// Without a checksum from the provider nothing would show that the bytes are the ones
-// of the version: such a file is not opened.
-func TestOfficeNeedsAChecksum(t *testing.T) {
-	e := newUploadEnv(t, ProviderDrive)
-	id := e.sim.AddFile("", "letter.docx", []byte("a letter"))
-	s, err := e.openOffice("letter.docx", true)
-	require.NoError(t, err)
-
-	// From now on the provider tells the state of the file without its checksum.
+// hideChecksum makes the provider tell the state of a file without its checksum.
+func (e *uploadEnv) hideChecksum(id string) {
 	e.http.hook = func(r *http.Request) (*http.Response, error) {
 		if !isItemLook(r, id) {
 			return nil, nil
@@ -383,13 +348,26 @@ func TestOfficeNeedsAChecksum(t *testing.T) {
 		}
 		defer res.Body.Close()
 		var item map[string]any
-		require.NoError(t, json.NewDecoder(res.Body).Decode(&item))
+		require.NoError(e.t, json.NewDecoder(res.Body).Decode(&item))
 		delete(item, "md5Checksum")
 		body, _ := json.Marshal(item)
 		res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 		res.Header.Del("Content-Length")
 		return res, nil
 	}
+}
+
+// Without a checksum from the provider nothing would show that the bytes are the ones
+// of the version: such a file is not opened.
+func TestOfficeNeedsAChecksum(t *testing.T) {
+	e := newUploadEnv(t, ProviderDrive)
+	id := e.sim.AddFile("", "letter.docx", []byte("a letter"))
+	s, err := e.openOffice("letter.docx", true)
+	require.NoError(t, err)
+
+	// From now on the provider tells the state of the file without its checksum.
+	e.hideChecksum(id)
+
 	_, err = e.openOffice("letter.docx", true)
 	require.Equal(t, serializer.CodeConnectedUnsupported, codeOf(err))
 	var out bytes.Buffer
@@ -452,6 +430,26 @@ func TestUploadReplaceNamesItsItem(t *testing.T) {
 	require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
 }
 
+// opened opens a document and reads it, as an editor does.
+func (e *uploadEnv) opened(path string, edit bool) *OfficeSession {
+	e.t.Helper()
+	s, err := e.openOffice(path, edit)
+	require.NoError(e.t, err)
+	_, _, err = e.readOffice(s)
+	require.NoError(e.t, err)
+	return s
+}
+
+// beginPinned starts a save to the item id at path and sends its first chunk.
+func (e *uploadEnv) beginPinned(path, id string, data []byte) *UploadInfo {
+	e.t.Helper()
+	info, err := e.start(path, len(data), UploadRequest{Replace: true, PreviousRequired: true, Item: id})
+	require.NoError(e.t, err)
+	_, err = e.chunk(info.ID, 0, data)
+	require.NoError(e.t, err)
+	return info
+}
+
 // The address of a save that names its item has to lead to it until the commit: a
 // folder that was moved away, or the item under another spelling of its name, is a
 // conflict then, so the editor reads again before anything is stored.
@@ -460,21 +458,13 @@ func TestUploadPinnedToItsAddress(t *testing.T) {
 	folder := e.sim.AddFolder("", "Docs")
 	id := e.sim.AddFile(folder, "Letter.docx", []byte("version one"))
 	data := payload(testChunk + 1000)
-	begin := func() *UploadInfo {
-		info, err := e.start("Docs/Letter.docx", len(data), UploadRequest{Replace: true, PreviousRequired: true, Item: id})
-		require.NoError(t, err)
-		_, err = e.chunk(info.ID, 0, data)
-		require.NoError(t, err)
-		return info
-	}
-
-	info := begin()
+	info := e.beginPinned("Docs/Letter.docx", id, data)
 	e.sim.Rename(id, "letter.docx")
 	_, err := e.chunk(info.ID, 1, data)
 	require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
 	e.sim.Rename(id, "Letter.docx")
 
-	info = begin()
+	info = e.beginPinned("Docs/Letter.docx", id, data)
 	e.sim.Rename(folder, "Elsewhere")
 	_, err = e.chunk(info.ID, 1, data)
 	require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
@@ -486,27 +476,9 @@ func TestUploadPinnedToItsAddress(t *testing.T) {
 func TestOfficeSaveWithoutAChecksumForAMoment(t *testing.T) {
 	e := newUploadEnv(t, ProviderDrive)
 	id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-	s, err := e.openOffice("letter.docx", true)
-	require.NoError(t, err)
-	_, _, err = e.readOffice(s)
-	require.NoError(t, err)
-	e.http.hook = func(r *http.Request) (*http.Response, error) {
-		if !isItemLook(r, id) {
-			return nil, nil
-		}
-		res, err := e.http.base.RoundTrip(r)
-		if err != nil {
-			return nil, err
-		}
-		defer res.Body.Close()
-		var item map[string]any
-		require.NoError(t, json.NewDecoder(res.Body).Decode(&item))
-		delete(item, "md5Checksum")
-		body, _ := json.Marshal(item)
-		res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
-		res.Header.Del("Content-Length")
-		return res, nil
-	}
+	s := e.opened("letter.docx", true)
+	e.hideChecksum(id)
+
 	_, edit, err := e.f.OfficeInfo(e.ctx, e.conn, s)
 	require.NoError(t, err)
 	require.True(t, edit)
@@ -524,16 +496,8 @@ func TestUploadPinnedAtTheCommit(t *testing.T) {
 	folder := d.sim.AddFolder("", "Docs")
 	id := d.sim.AddFile(folder, "Letter.docx", []byte("version one"))
 	data := payload(testChunk + 1000)
-	begin := func() *UploadInfo {
-		info, err := d.start("Docs/Letter.docx", len(data), UploadRequest{Replace: true, PreviousRequired: true, Item: id})
-		require.NoError(t, err)
-		_, err = d.chunk(info.ID, 0, data)
-		require.NoError(t, err)
-		return info
-	}
-
 	// Renamed when the commit looks at the item itself, after it found it by its name.
-	info := begin()
+	info := d.beginPinned("Docs/Letter.docx", id, data)
 	d.http.hook = func(r *http.Request) (*http.Response, error) {
 		if isItemLook(r, id) {
 			d.sim.Rename(id, "Letter (1).docx")
@@ -547,7 +511,7 @@ func TestUploadPinnedAtTheCommit(t *testing.T) {
 	d.sim.Rename(id, "Letter.docx")
 
 	// A second folder of the name beside the first.
-	info = begin()
+	info = d.beginPinned("Docs/Letter.docx", id, data)
 	d.sim.AddFolder("", "Docs")
 	_, err = d.chunk(info.ID, 1, data)
 	require.Equal(t, serializer.CodeStaleVersion, codeOf(err))
@@ -587,10 +551,7 @@ func TestUnmarked(t *testing.T) {
 func TestOfficeCopyOutlivesItsRequest(t *testing.T) {
 	forBoth(t, func(t *testing.T, e *uploadEnv) {
 		id := e.sim.AddFile("", "letter.docx", []byte("version one"))
-		s, err := e.openOffice("letter.docx", true)
-		require.NoError(t, err)
-		_, _, err = e.readOffice(s)
-		require.NoError(t, err)
+		s := e.opened("letter.docx", true)
 		e.sim.SetContent(id, []byte("changed by somebody else"))
 
 		leave, err := e.f.OfficeEnter(e.ctx, s)

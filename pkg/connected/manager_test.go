@@ -101,12 +101,11 @@ func (f *managerFixture) connect(t *testing.T, userID int, reconnect string) (*S
 		return nil, err
 	}
 	state, code := f.provider.consent(t, address)
-	finishOut, err := f.Callback(ctx, state, cookie, code, "")
-	finish := finishOut.Finish
+	out, err := f.Callback(ctx, state, cookie, code, "")
 	if err != nil {
 		return nil, err
 	}
-	return f.Finish(ctx, userID, finish, "")
+	return f.Finish(ctx, userID, out.Finish, "")
 }
 
 func codeOf(err error) int {
@@ -172,8 +171,7 @@ func TestProviderSetup(t *testing.T) {
 func TestConnectListRenameDisconnect(t *testing.T) {
 	f := newManagerFixture(t)
 	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
+	f.setUp(t)
 
 	storage, err := f.connect(t, 7, "")
 	require.NoError(t, err)
@@ -237,8 +235,7 @@ func TestConnectListRenameDisconnect(t *testing.T) {
 func TestReconnect(t *testing.T) {
 	f := newManagerFixture(t)
 	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
+	f.setUp(t)
 
 	storage, err := f.connect(t, 7, "")
 	require.NoError(t, err)
@@ -272,15 +269,13 @@ func TestReconnect(t *testing.T) {
 	require.NoError(t, err)
 	stateA, codeA := f.provider.consent(t, addressA)
 	stateB, codeB := f.provider.consent(t, addressB)
-	finishAOut, err := f.Callback(ctx, stateA, cookieA, codeA, "")
-	finishA := finishAOut.Finish
+	outA, err := f.Callback(ctx, stateA, cookieA, codeA, "")
 	require.NoError(t, err)
-	finishBOut, err := f.Callback(ctx, stateB, cookieB, codeB, "")
-	finishB := finishBOut.Finish
+	outB, err := f.Callback(ctx, stateB, cookieB, codeB, "")
 	require.NoError(t, err)
-	_, err = f.Finish(ctx, 7, finishA, "")
+	_, err = f.Finish(ctx, 7, outA.Finish, "")
 	require.NoError(t, err)
-	_, err = f.Finish(ctx, 7, finishB, "")
+	_, err = f.Finish(ctx, 7, outB.Finish, "")
 	require.Error(t, err)
 	require.Equal(t, ReasonExpired, ReasonOf(err))
 	row, err = f.storages.Get(ctx, 7, storage.ID)
@@ -304,8 +299,7 @@ func (f *managerFixture) SetProviderForTest(ctx context.Context, publicID string
 func TestRevokeOnlyWhenSafe(t *testing.T) {
 	f := newManagerFixture(t)
 	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
+	f.setUp(t)
 
 	first, err := f.connect(t, 7, "")
 	require.NoError(t, err)
@@ -323,10 +317,9 @@ func TestRevokeOnlyWhenSafe(t *testing.T) {
 
 	// That sign-in still completes with a working token.
 	state, code := f.provider.consent(t, address)
-	finishOut, err := f.Callback(ctx, state, cookie, code, "")
-	finish := finishOut.Finish
+	out, err := f.Callback(ctx, state, cookie, code, "")
 	require.NoError(t, err)
-	third, err := f.Finish(ctx, 9, finish, "")
+	third, err := f.Finish(ctx, 9, out.Finish, "")
 	require.NoError(t, err)
 
 	require.NoError(t, f.Disconnect(ctx, 9, third.ID))
@@ -336,8 +329,7 @@ func TestRevokeOnlyWhenSafe(t *testing.T) {
 func TestDisconnectUser(t *testing.T) {
 	f := newManagerFixture(t)
 	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
+	f.setUp(t)
 
 	storage, err := f.connect(t, 7, "")
 	require.NoError(t, err)
@@ -360,19 +352,17 @@ func TestDisconnectUser(t *testing.T) {
 func TestNothingStoredForAnAccountBeingDeleted(t *testing.T) {
 	f := newManagerFixture(t)
 	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
+	f.setUp(t)
 
 	address, cookie, err := f.Authorize(ctx, 7, ProviderDrive, "", testRedirect)
 	require.NoError(t, err)
 	state, code := f.provider.consent(t, address)
-	finishOut, err := f.Callback(ctx, state, cookie, code, "")
-	finish := finishOut.Finish
+	out, err := f.Callback(ctx, state, cookie, code, "")
 	require.NoError(t, err)
 
 	gone := f.Leaving(7)
 	require.NoError(t, f.DisconnectUser(ctx, 7))
-	_, err = f.Finish(ctx, 7, finish, "")
+	_, err = f.Finish(ctx, 7, out.Finish, "")
 	require.Error(t, err)
 	list, err := f.List(ctx, 7)
 	require.NoError(t, err)
@@ -395,8 +385,7 @@ func TestNothingStoredForAnAccountBeingDeleted(t *testing.T) {
 func TestRevokeHoldsNothingUpButSignIns(t *testing.T) {
 	f := newManagerFixture(t)
 	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
+	f.setUp(t)
 	storage, err := f.connect(t, 7, "")
 	require.NoError(t, err)
 
@@ -420,8 +409,7 @@ func TestRevokeHoldsNothingUpButSignIns(t *testing.T) {
 func TestSavingAViewKeepsTheStatus(t *testing.T) {
 	f := newManagerFixture(t)
 	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
+	f.setUp(t)
 	storage, err := f.connect(t, 7, "")
 	require.NoError(t, err)
 
@@ -442,8 +430,7 @@ func TestSavingAViewKeepsTheStatus(t *testing.T) {
 func TestStillConnected(t *testing.T) {
 	f := newManagerFixture(t)
 	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
+	f.setUp(t)
 	storage, err := f.connect(t, 7, "")
 	require.NoError(t, err)
 

@@ -49,24 +49,10 @@ func TestOpenCopy(t *testing.T) {
 
 		// The file changes after the provider handed out the old bytes: the end of them
 		// is not handed out.
-		redirected := false
-		e.http.hook = func(req *http.Request) (*http.Response, error) {
-			if !isContent(req) && !redirected {
-				return nil, nil
-			}
-			res, err := e.http.base.RoundTrip(req)
-			if err != nil || res.StatusCode != http.StatusOK {
-				redirected = err == nil && res.StatusCode >= 300 && res.StatusCode < 400
-				return res, err
-			}
-			redirected = false
-			defer res.Body.Close()
-			old, err := io.ReadAll(res.Body)
-			require.NoError(t, err)
+		e.onContent(func(old []byte) []byte {
 			e.sim.SetContent(id, []byte("changed in that moment"))
-			res.Body = io.NopCloser(bytes.NewReader(old))
-			return res, nil
-		}
+			return old
+		})
 		r, err = e.f.OpenCopy(e.ctx, e.conn, row)
 		require.NoError(t, err)
 		got, err = io.ReadAll(r)
@@ -76,22 +62,7 @@ func TestOpenCopy(t *testing.T) {
 		e.http.hook = nil
 
 		// A provider that ends early.
-		e.http.hook = func(req *http.Request) (*http.Response, error) {
-			if !isContent(req) && !redirected {
-				return nil, nil
-			}
-			res, err := e.http.base.RoundTrip(req)
-			if err != nil || res.StatusCode != http.StatusOK {
-				redirected = err == nil && res.StatusCode >= 300 && res.StatusCode < 400
-				return res, err
-			}
-			redirected = false
-			defer res.Body.Close()
-			all, err := io.ReadAll(res.Body)
-			require.NoError(t, err)
-			res.Body = io.NopCloser(bytes.NewReader(all[:len(all)/2]))
-			return res, nil
-		}
+		e.onContent(func(all []byte) []byte { return all[:len(all)/2] })
 		row, err = e.f.Tree().ResolveNow(e.ctx, e.conn, "big.bin")
 		require.NoError(t, err)
 		r, err = e.f.OpenCopy(e.ctx, e.conn, row)
@@ -101,14 +72,35 @@ func TestOpenCopy(t *testing.T) {
 		require.NoError(t, r.Close())
 		e.http.hook = nil
 
-		// Folders, links and documents of the provider are not opened this way.
-		folder := e.sim.AddFolder("", "Docs")
-		_ = folder
+		// A folder is not opened this way.
+		e.sim.AddFolder("", "Docs")
 		dir, err := e.f.Tree().ResolveNow(e.ctx, e.conn, "Docs")
 		require.NoError(t, err)
 		_, err = e.f.OpenCopy(e.ctx, e.conn, dir)
 		require.ErrorIs(t, err, ErrUnsupported)
 	})
+}
+
+// onContent passes the bytes of files the provider sends through with, once they are all there.
+func (e *uploadEnv) onContent(with func(content []byte) []byte) {
+	redirected := false
+	e.http.hook = func(r *http.Request) (*http.Response, error) {
+		if !isContent(r) && !redirected {
+			return nil, nil
+		}
+		res, err := e.http.base.RoundTrip(r)
+		if err != nil || res.StatusCode != http.StatusOK {
+			// OneDrive sends the reader on to another address for the bytes.
+			redirected = err == nil && res.StatusCode >= 300 && res.StatusCode < 400
+			return res, err
+		}
+		redirected = false
+		defer res.Body.Close()
+		content, err := io.ReadAll(res.Body)
+		require.NoError(e.t, err)
+		res.Body = io.NopCloser(bytes.NewReader(with(content)))
+		return res, nil
+	}
 }
 
 // A document of the provider is exported, and the export checked against its version.
@@ -122,7 +114,7 @@ func TestOpenExport(t *testing.T) {
 	got, err := io.ReadAll(body)
 	require.NoError(t, err)
 	require.NoError(t, body.Close())
-	require.NotEmpty(t, got)
+	require.Equal(t, "export of "+row.ID+" as application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", string(got))
 
 	// The document changes while it is exported: the end of the export says so.
 	id := row.ID
@@ -140,7 +132,7 @@ func TestOpenExport(t *testing.T) {
 	body, err = e.f.OpenExport(e.ctx, e.conn, row, "xlsx")
 	require.NoError(t, err)
 	_, err = io.ReadAll(body)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrNoStorage)
 	require.NoError(t, body.Close())
 	e.http.hook = nil
 	e.d.AddNative("", "Budget", "gsheet")
@@ -149,8 +141,7 @@ func TestOpenExport(t *testing.T) {
 
 	_, err = e.f.OpenExport(e.ctx, e.conn, row, "docx")
 	require.ErrorIs(t, err, ErrUnsupported)
-	plain := e.d.AddFile("", "notes.txt", []byte("notes"))
-	_ = plain
+	e.d.AddFile("", "notes.txt", []byte("notes"))
 	file, err := e.f.Tree().ResolveNow(e.ctx, e.conn, "notes.txt")
 	require.NoError(t, err)
 	_, err = e.f.OpenExport(e.ctx, e.conn, file, "pdf")

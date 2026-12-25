@@ -20,8 +20,7 @@ func init() { _ = os.Setenv(EnvWrite, "1") }
 func oneDriveConn(t *testing.T) (*managerFixture, *graphtest.Server, *Conn, context.Context) {
 	f := newManagerFixture(t)
 	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
+	f.setUp(t)
 	s := graphtest.New(t)
 	f.specs[ProviderDrive].NewProvider = func(_ *http.Client, auth provider.Auth, _ map[string]string) provider.Provider {
 		return graph.New(graph.Options{Auth: auth, DriveID: s.DriveID(), BaseURL: s.URL()})

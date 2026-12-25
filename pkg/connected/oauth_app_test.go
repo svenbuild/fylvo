@@ -426,9 +426,9 @@ func TestManagerAppSignIn(t *testing.T) {
 	require.Equal(t, ReasonNotConfigured, ReasonOf(err))
 	f.setUp(t)
 	_, _, err = f.AuthorizeApp(ctx, 7, ProviderDrive, "", "not-a-challenge")
-	require.Equal(t, serializer.CodeParamErr, appCodeOf(err))
+	require.Equal(t, serializer.CodeParamErr, codeOf(err))
 	_, _, err = f.AuthorizeApp(ctx, 7, "dropbox", "", appChallenge)
-	require.Equal(t, serializer.CodeParamErr, appCodeOf(err))
+	require.Equal(t, serializer.CodeParamErr, codeOf(err))
 	_, _, err = f.AuthorizeApp(ctx, 7, ProviderDrive, "aaaaaaaaaaaaaaaa", appChallenge)
 	require.ErrorIs(t, err, ErrNoStorage)
 	f.gone = map[int]bool{9: true}
@@ -484,14 +484,6 @@ func TestManagerAppSignIn(t *testing.T) {
 	require.NoError(t, f.Disconnect(ctx, 7, storage.ID))
 	_, err = f.Finish(ctx, 7, code, appVerifier)
 	require.ErrorIs(t, err, ErrNoStorage)
-}
-
-func appCodeOf(err error) int {
-	var app serializer.AppError
-	if errors.As(err, &app) {
-		return app.Code
-	}
-	return -1
 }
 
 // Two finishes of the same code at the same time store once, and both get the storage.
@@ -664,7 +656,7 @@ func TestManagerAppReconnect(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.Finish(ctx, 7, code, appVerifier)
 	require.Equal(t, "overtaken", ReasonOf(err))
-	require.Equal(t, serializer.CodeParamErr, appCodeOf(err))
+	require.Equal(t, serializer.CodeParamErr, codeOf(err))
 	// Used up: no repeat.
 	_, err = f.Finish(ctx, 7, code, appVerifier)
 	require.Equal(t, ReasonExpired, ReasonOf(err))
@@ -722,7 +714,7 @@ func TestManagerAppReconnectStoredButUnanswered(t *testing.T) {
 	require.NoError(t, err)
 	f.storages = renewLosesItsAnswer{working}
 	_, err = f.Finish(ctx, 7, code, appVerifier)
-	require.Equal(t, serializer.CodeDBError, appCodeOf(err))
+	require.Equal(t, serializer.CodeDBError, codeOf(err))
 	f.storages = working
 
 	again, err := f.Finish(ctx, 7, code, appVerifier)

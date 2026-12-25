@@ -66,7 +66,7 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 		sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 		if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != challenge ||
 			r.PostForm.Get("client_id") != "client-id" || r.PostForm.Get("client_secret") != "client-secret" ||
-			r.PostForm.Get("redirect_uri") != "https://cloud.example.com/api/v4/fylvo/connected/callback" {
+			r.PostForm.Get("redirect_uri") != testRedirect {
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": "secret detail"})
 			return
@@ -120,7 +120,7 @@ func testFlow(t *testing.T) (*Flow, *fakeProvider, Client) {
 		return identifyDrive(ctx, call, p.URL)
 	}
 	flow := NewFlow(map[string]*Spec{ProviderDrive: spec}, p.Client())
-	client := Client{ID: "client-id", Secret: "client-secret", Redirect: "https://cloud.example.com/api/v4/fylvo/connected/callback"}
+	client := Client{ID: "client-id", Secret: "client-secret", Redirect: testRedirect}
 	return flow, p, client
 }
 

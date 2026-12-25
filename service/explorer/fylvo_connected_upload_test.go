@@ -52,14 +52,6 @@ func (e *connectedEnv) download(uri string) []byte {
 	return rec.Body.Bytes()
 }
 
-func uploadPayload(n int) []byte {
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = byte(i*13 + i/7001)
-	}
-	return b
-}
-
 func TestConnectedUpload(t *testing.T) {
 	e := newConnectedEnv(t)
 	e.sim.CheckRanges(true)
@@ -76,7 +68,7 @@ func TestConnectedUpload(t *testing.T) {
 	require.Zero(t, list.StoragePolicy.MaxSize)
 	require.Zero(t, list.StoragePolicy.ChunkConcurrency)
 
-	data := uploadPayload(connected.UploadChunkSize + 5000)
+	data := drivetest.Payload(connected.UploadChunkSize + 5000)
 	uri := e.root + "/Docs/big.bin"
 	session, err := (&CreateUploadSessionService{Uri: uri, Size: int64(len(data))}).Create(e.as(e.alex))
 	require.NoError(t, err)
@@ -124,7 +116,7 @@ func TestConnectedUpload(t *testing.T) {
 	require.Equal(t, 2, e.sim.Calls(drivetest.CallRange))
 
 	// A new version of it, naming the version it replaces.
-	newer := uploadPayload(3000)
+	newer := drivetest.Payload(3000)
 	session, err = (&CreateUploadSessionService{Uri: uri, Size: int64(len(newer)), EntityType: "version", Previous: file.PrimaryEntity}).Create(e.as(e.alex))
 	require.NoError(t, err)
 	replaced, err := e.sendChunks(e.alex, session.SessionID, newer)
@@ -206,7 +198,6 @@ func TestConnectedPutContent(t *testing.T) {
 	// A body that ends early: the upload is cancelled, nothing is stored.
 	c := e.withBody(e.alex, http.MethodPut, []byte("short"))
 	c.Request.Header.Set("Content-Length", "50")
-	c.Request.Body = io.NopCloser(bytes.NewReader([]byte("short")))
 	_, err = (&FileUpdateService{Uri: e.root + "/cut.txt"}).PutContent(c, nil)
 	require.Error(t, err)
 	require.Equal(t, "notes.txt", e.names(t, e.root))
@@ -227,7 +218,7 @@ func TestOrdinaryUploadsKeepTheirPath(t *testing.T) {
 // The state of an upload is told as long as the storage is connected as it was.
 func TestConnectedUploadStateEndsWithTheConnection(t *testing.T) {
 	e := newConnectedEnv(t)
-	data := uploadPayload(1000)
+	data := drivetest.Payload(1000)
 	session, err := (&CreateUploadSessionService{Uri: e.root + "/a.bin", Size: int64(len(data))}).Create(e.as(e.alex))
 	require.NoError(t, err)
 	_, err = e.sendChunks(e.alex, session.SessionID, data)
@@ -257,7 +248,7 @@ func TestConnectedPutContentNeedsALength(t *testing.T) {
 // A chunk has to say how long it is, and be that long.
 func TestConnectedChunkNeedsItsLength(t *testing.T) {
 	e := newConnectedEnv(t)
-	data := uploadPayload(1000)
+	data := drivetest.Payload(1000)
 	session, err := (&CreateUploadSessionService{Uri: e.root + "/a.bin", Size: int64(len(data))}).Create(e.as(e.alex))
 	require.NoError(t, err)
 

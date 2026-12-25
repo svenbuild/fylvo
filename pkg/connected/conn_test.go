@@ -27,8 +27,7 @@ func (f *managerFixture) withProvider(p provider.Provider) *[]provider.Auth {
 
 func connectedFixture(t *testing.T) (*managerFixture, *Storage, *[]provider.Auth) {
 	f := newManagerFixture(t)
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(context.Background(), ProviderDrive, "client-id", &secret))
+	f.setUp(t)
 	auths := f.withProvider(newMem(false))
 	storage, err := f.connect(t, 7, "")
 	require.NoError(t, err)
@@ -231,13 +230,8 @@ func TestErrorMapping(t *testing.T) {
 // A provider that refuses a token it has just handed out: the storage shows as one that
 // has to be connected again, as the calls say.
 func TestRefusedFreshTokenMarksReconnect(t *testing.T) {
-	f := newManagerFixture(t)
+	f, storage, auths := connectedFixture(t)
 	ctx := context.Background()
-	secret := "client-secret"
-	require.NoError(t, f.SetProvider(ctx, ProviderDrive, "client-id", &secret))
-	auths := f.withProvider(newMem(false))
-	storage, err := f.connect(t, 7, "")
-	require.NoError(t, err)
 	_, _, done, err := f.Use(ctx, 7, storage.ID)
 	require.NoError(t, err)
 	defer done()

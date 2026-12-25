@@ -1,10 +1,6 @@
 package explorer
 
 import (
-	"bytes"
-	"image"
-	"image/color"
-	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,6 +17,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected"
+	"github.com/cloudreve/Cloudreve/v4/pkg/connected/connectedtest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/connected/provider/drive/drivetest"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
@@ -30,16 +27,6 @@ import (
 
 // Fylvo: previews of files in a connected storage, from the route down to a simulated
 // Google Drive.
-
-func testPNG(shade uint8) []byte {
-	img := image.NewRGBA(image.Rect(0, 0, 6, 6))
-	img.Set(1, 1, color.RGBA{shade, shade, 0, 255})
-	var out bytes.Buffer
-	if err := png.Encode(&out, img); err != nil {
-		panic(err)
-	}
-	return out.Bytes()
-}
 
 func (e *connectedEnv) thumb(u *ent.User, uri string) (*FileThumbResponse, error) {
 	return (&FileThumbService{Uri: uri}).Get(e.as(u))
@@ -79,25 +66,15 @@ func (e *connectedEnv) reconnect() {
 }
 
 // keptPreviews are the files in the folder where previews are kept.
-func (e *connectedEnv) keptPreviews() []string {
-	var names []string
-	_ = filepath.WalkDir(e.thumbDir, func(path string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			rel, _ := filepath.Rel(e.thumbDir, path)
-			names = append(names, filepath.ToSlash(rel))
-		}
-		return nil
-	})
-	return names
-}
+func (e *connectedEnv) keptPreviews() []string { return connectedtest.Files(e.thumbDir) }
 
 func TestConnectedThumbnail(t *testing.T) {
 	e := newConnectedEnv(t)
-	photo := e.sim.AddFile("", "photo.png", testPNG(1))
+	photo := e.sim.AddFile("", "photo.png", connectedtest.Picture(1))
 	e.sim.AddFile("", "notes.txt", []byte("notes"))
 	e.sim.AddFolder("", "Photos")
 	sheet := e.sim.AddNative("", "Budget", "gsheet")
-	e.sim.SetThumbnail(sheet, testPNG(9))
+	e.sim.SetThumbnail(sheet, connectedtest.Picture(9))
 	e.sim.AddShortcut("", "to photo", photo)
 
 	// The listing tells for which rows a client asks: for every file that is not
@@ -137,7 +114,7 @@ func TestConnectedThumbnail(t *testing.T) {
 	// The picture, for the client to keep for a day at most.
 	rec := e.picture(answer.Url)
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, testPNG(1), rec.Body.Bytes())
+	require.Equal(t, connectedtest.Picture(1), rec.Body.Bytes())
 	require.Equal(t, "image/png", rec.Header().Get("Content-Type"))
 	require.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
 	require.Regexp(t, `^private, max-age=(86400|8\d{4})$`, rec.Header().Get("Cache-Control"))
@@ -146,7 +123,7 @@ func TestConnectedThumbnail(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		rec = e.picture(answer.Url)
 		require.Equal(t, http.StatusOK, rec.Code)
-		require.Equal(t, testPNG(1), rec.Body.Bytes())
+		require.Equal(t, connectedtest.Picture(1), rec.Body.Bytes())
 	}
 	require.Equal(t, 1, e.sim.Calls(drivetest.CallThumbnail))
 	kept := e.keptPreviews()
@@ -158,12 +135,12 @@ func TestConnectedThumbnail(t *testing.T) {
 	require.NoError(t, err)
 	rec = e.picture(answer.Url)
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, testPNG(9), rec.Body.Bytes())
+	require.Equal(t, connectedtest.Picture(9), rec.Body.Bytes())
 
 	// A picture reached through a shortcut to a folder is not of the storage itself: no
 	// preview, in the listing as in the answer.
 	inside := e.sim.AddFolder("", "Album")
-	e.sim.AddFile(inside, "inside.png", testPNG(4))
+	e.sim.AddFile(inside, "inside.png", connectedtest.Picture(4))
 	e.sim.AddShortcut("", "to album", inside)
 	e.m.Tree().Forget(e.id)
 	through, err := e.list(e.alex, e.root+"/to album", 100, "")
@@ -174,7 +151,7 @@ func TestConnectedThumbnail(t *testing.T) {
 	require.Equal(t, serializer.CodeEntityNotExist, connectedCode(err))
 	direct, err := e.thumb(e.alex, e.root+"/Album/inside.png")
 	require.NoError(t, err)
-	require.Equal(t, testPNG(4), e.picture(direct.Url).Body.Bytes())
+	require.Equal(t, connectedtest.Picture(4), e.picture(direct.Url).Body.Bytes())
 
 	// No preview: the answer that makes a client stop asking for that version.
 	for _, path := range []string{"/notes.txt", "/Photos", "/to photo"} {
@@ -192,7 +169,7 @@ func TestConnectedThumbnail(t *testing.T) {
 // "not found", and the next question for its address says so without asking Drive again.
 func TestConnectedThumbnailThatIsNotThere(t *testing.T) {
 	e := newConnectedEnv(t)
-	photo := e.sim.AddFile("", "photo.png", testPNG(1))
+	photo := e.sim.AddFile("", "photo.png", connectedtest.Picture(1))
 	answer, err := e.thumb(e.alex, e.root+"/photo.png")
 	require.NoError(t, err)
 	e.sim.SetThumbnail(photo, nil)
@@ -210,8 +187,7 @@ func TestConnectedThumbnailThatIsNotThere(t *testing.T) {
 	require.Empty(t, e.keptPreviews())
 
 	// The provider is slow or says "later": nothing is remembered, the client comes back.
-	other := e.sim.AddFile("", "other.png", testPNG(2))
-	_ = other
+	e.sim.AddFile("", "other.png", connectedtest.Picture(2))
 	answer, err = e.thumb(e.alex, e.root+"/other.png")
 	require.NoError(t, err)
 	e.sim.RefuseThumbnails(http.StatusTooManyRequests)
@@ -222,14 +198,14 @@ func TestConnectedThumbnailThatIsNotThere(t *testing.T) {
 	e.sim.RefuseThumbnails(0)
 	rec = e.picture(answer.Url)
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, testPNG(2), rec.Body.Bytes())
+	require.Equal(t, connectedtest.Picture(2), rec.Body.Bytes())
 }
 
 // The connection ends while its picture is on the way from the provider: the request
 // that was let in before gets nothing, and nothing is kept.
 func TestConnectedThumbnailEndsWithTheConnectionMidway(t *testing.T) {
 	e := newConnectedEnv(t)
-	e.sim.AddFile("", "photo.png", testPNG(1))
+	e.sim.AddFile("", "photo.png", connectedtest.Picture(1))
 	answer, err := e.thumb(e.alex, e.root+"/photo.png")
 	require.NoError(t, err)
 	var once sync.Once
@@ -252,15 +228,15 @@ func TestConnectedThumbnailEndsWithTheConnectionMidway(t *testing.T) {
 // the password of the account, with the right of its group, and with the connection.
 func TestConnectedThumbnailAddressIsAGrant(t *testing.T) {
 	e := newConnectedEnv(t)
-	photo := e.sim.AddFile("", "photo.png", testPNG(1))
-	e.sim.AddFile("", "second.png", testPNG(2))
+	photo := e.sim.AddFile("", "photo.png", connectedtest.Picture(1))
+	e.sim.AddFile("", "second.png", connectedtest.Picture(2))
 	answer, err := e.thumb(e.alex, e.root+"/photo.png")
 	require.NoError(t, err)
 	second, err := e.thumb(e.alex, e.root+"/second.png")
 	require.NoError(t, err)
 	require.NotEqual(t, answer.Url, second.Url)
 	require.Equal(t, http.StatusOK, e.picture(answer.Url).Code)
-	require.Equal(t, testPNG(2), e.picture(second.Url).Body.Bytes())
+	require.Equal(t, connectedtest.Picture(2), e.picture(second.Url).Body.Bytes())
 
 	// Not the address of a download, and the other way round.
 	download, err := e.urlOf(e.alex, e.root+"/photo.png", false)
@@ -282,13 +258,13 @@ func TestConnectedThumbnailAddressIsAGrant(t *testing.T) {
 
 	// New content: the listing tells a new state, and the address is another one. The
 	// old address goes on showing the old state.
-	e.sim.SetContent(photo, testPNG(3))
+	e.sim.SetContent(photo, connectedtest.Picture(3))
 	e.m.Tree().Forget(e.id)
 	changed, err := e.thumb(e.alex, e.root+"/photo.png")
 	require.NoError(t, err)
 	require.NotEqual(t, answer.Url, changed.Url)
-	require.Equal(t, testPNG(3), e.picture(changed.Url).Body.Bytes())
-	require.Equal(t, testPNG(1), e.picture(answer.Url).Body.Bytes())
+	require.Equal(t, connectedtest.Picture(3), e.picture(changed.Url).Body.Bytes())
+	require.Equal(t, connectedtest.Picture(1), e.picture(answer.Url).Body.Bytes())
 
 	// The group loses the right to use connected storages: the pictures on disk stay
 	// where they are and are handed to nobody.
@@ -339,7 +315,7 @@ func TestConnectedThumbnailAddressIsAGrant(t *testing.T) {
 // or is told that its row is old, never the picture of another version.
 func TestConnectedThumbnailOfTheVersionShown(t *testing.T) {
 	e := newConnectedEnv(t)
-	photo := e.sim.AddFile("", "photo.png", testPNG(1))
+	photo := e.sim.AddFile("", "photo.png", connectedtest.Picture(1))
 	e.sim.AddFile("", "notes.txt", []byte("notes"))
 	e.sim.AddFolder("", "Photos")
 
@@ -367,7 +343,7 @@ func TestConnectedThumbnailOfTheVersionShown(t *testing.T) {
 
 	// The file changes at the provider, and the server reads the folder again while the
 	// client still shows its old row.
-	e.sim.SetContent(photo, testPNG(2))
+	e.sim.SetContent(photo, connectedtest.Picture(2))
 	e.m.Tree().Forget(e.id)
 	_, err = e.thumbOf(e.alex, e.root+"/photo.png", shown)
 	require.Equal(t, serializer.CodeStaleVersion, connectedCode(err))
@@ -382,7 +358,7 @@ func TestConnectedThumbnailOfTheVersionShown(t *testing.T) {
 	named, err = e.thumbOf(e.alex, e.root+"/photo.png", renewed)
 	require.NoError(t, err)
 	require.Equal(t, latest.Url, named.Url)
-	require.Equal(t, testPNG(2), e.picture(named.Url).Body.Bytes())
+	require.Equal(t, connectedtest.Picture(2), e.picture(named.Url).Body.Bytes())
 
 	// A version that is not this file's is old too, whatever else is true of the row:
 	// a made-up one, that of another file, one for a row that has none.
