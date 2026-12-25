@@ -15,12 +15,11 @@ import {
   CloudUpload as UploadIcon,
   CloudDownload as DownloadIcon,
 } from "@mui/icons-material";
-import { invoke } from "@tauri-apps/api/core";
-import { message } from "@tauri-apps/plugin-dialog";
 import TimeAgo from "react-timeago";
 import { useTranslation } from "react-i18next";
 import type { TaskWithProgress, TaskRecord } from "./types";
 import { formatBytes, getFileName, getParentFolderName } from "./utils";
+import { openRecent } from "./openRecent";
 import FileIcon from "./FileIcon";
 
 interface TaskItemProps {
@@ -48,14 +47,6 @@ export default function TaskItem({ task, isActive = false }: TaskItemProps) {
     }
     const unitKey = value === 1 ? unit : `${unit}s`;
     return t(`timeAgo.${unitKey}${suffix === "ago" ? "Ago" : "FromNow"}`, `${value} ${unitKey} ${suffix}`, { value });
-  };
-
-  const openTarget = async (parent = false) => {
-    try {
-      await invoke("open_recent_file", { path: task.local_path, parent });
-    } catch (error) {
-      await message(String(error), { kind: "error" });
-    }
   };
 
   const getStatusBadge = () => {
@@ -100,7 +91,7 @@ export default function TaskItem({ task, isActive = false }: TaskItemProps) {
       id={`task-${task.id}`}
       secondaryAction={!isActive && (
         <IconButton size="small" aria-label={t("popup.openFolder")} title={parentFolderName}
-          onClick={() => void openTarget(true)}>
+          onClick={() => void openRecent(task.local_path, true)}>
           <FolderIcon fontSize="small" />
         </IconButton>
       )}
@@ -140,7 +131,7 @@ export default function TaskItem({ task, isActive = false }: TaskItemProps) {
         primary={
           isActive ? <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>{fileName}</Typography> :
             <Link component="button" variant="body2" underline="hover" color="text.primary"
-              onClick={() => void openTarget()}
+              onClick={() => void openRecent(task.local_path)}
               sx={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 500 }}>
               {fileName}
             </Link>

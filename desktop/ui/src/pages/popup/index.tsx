@@ -17,13 +17,13 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { message } from "@tauri-apps/plugin-dialog";
 import { platform } from "@tauri-apps/plugin-os";
 import { useTranslation } from "react-i18next";
 import Settings from "../../common/icons/Settings";
 import FylvoLogo from "../../common/FylvoLogo";
 import type { StatusSummary } from "./types";
 import DriveChips from "./DriveChips";
+import { openRecent } from "./openRecent";
 import TaskItem from "./TaskItem";
 
 export default function Popup() {
@@ -139,14 +139,6 @@ export default function Popup() {
   const syncingCount = (summary?.active_tasks.length ?? 0) +
     visibleDrives.reduce((count, drive) => count + (drive.vfs?.changes_waiting ?? 0), 0);
 
-  const openFolder = async (path: string) => {
-    try {
-      await invoke("open_recent_file", { path });
-    } catch (error) {
-      await message(String(error), { kind: "error" });
-    }
-  };
-
   return (
     <Box
       sx={{
@@ -185,7 +177,7 @@ export default function Popup() {
           </Box>
           <Box>
             {(selected ?? (drives.length === 1 ? drives[0] : undefined)) && (
-              <IconButton size="small" onClick={() => void openFolder((selected ?? drives[0]).sync_path)}
+              <IconButton size="small" onClick={() => void openRecent((selected ?? drives[0]).sync_path)}
                 aria-label={t("popup.openFolder")} title={t("popup.openFolder")}>
                 <FolderOpenIcon fontSize="small" />
               </IconButton>

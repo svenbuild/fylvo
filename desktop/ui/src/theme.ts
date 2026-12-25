@@ -47,16 +47,12 @@ const fylvoOptions: ThemeOptions = {
   typography: {
     fontFamily: FONT,
     fontSize: 13,
-    h4: { fontSize: "1.25rem", fontWeight: 600, letterSpacing: "-0.01em" },
     h5: { fontSize: "1.125rem", fontWeight: 600, letterSpacing: "-0.01em" },
     h6: { fontSize: "0.9375rem", fontWeight: 600 },
-    subtitle1: { fontSize: "0.875rem", fontWeight: 500 },
-    subtitle2: { fontSize: "0.8125rem", fontWeight: 600 },
     body1: { fontSize: "0.8125rem" },
     body2: { fontSize: "0.8125rem" },
     button: { fontSize: "0.8125rem", fontWeight: 500, textTransform: "none" },
     caption: { fontSize: "0.75rem" },
-    overline: { fontSize: "0.6875rem", fontWeight: 600, letterSpacing: "0.06em" },
   },
   components: {
     MuiCssBaseline: {
@@ -121,19 +117,14 @@ const fylvoOptions: ThemeOptions = {
     MuiIconButton: {
       styleOverrides: { root: { borderRadius: RADIUS } },
     },
-    MuiToggleButton: {
-      styleOverrides: { root: { textTransform: "none" } },
-    },
     MuiPaper: {
       styleOverrides: {
         root: { backgroundImage: "none" },
-        outlined: ({ theme }) => ({ borderColor: theme.palette.divider }),
       },
     },
     MuiCard: {
       styleOverrides: {
         root: ({ theme }) => ({
-          backgroundImage: "none",
           boxShadow: "none",
           backgroundColor: isDark(theme) ? "#0A0A0A" : "#ffffff",
           border: `1px solid ${theme.palette.divider}`,
@@ -160,7 +151,6 @@ const fylvoOptions: ThemeOptions = {
     },
     MuiMenu: {
       styleOverrides: {
-        paper: ({ theme }) => ({ ...floating(theme), borderRadius: 10 }),
         list: { padding: "4px 0" },
       },
     },
@@ -238,5 +228,5 @@ const fylvoOptions: ThemeOptions = {
   },
 };
 
-export const createAppTheme = (mode: "light" | "dark" = "light") =>
+export const createAppTheme = (mode: "light" | "dark") =>
   createTheme({ ...fylvoOptions, palette: { mode, ...palettes[mode] } });

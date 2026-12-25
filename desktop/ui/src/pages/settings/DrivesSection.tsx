@@ -500,7 +500,7 @@ export default function DrivesSection() {
                 {drive.mode === "drive" && <VirtualDriveRow drive={drive} onChanged={fetchDrives} />}
 
                 {/* Fylvo: held mass deletions */}
-                {drive.held_deletions?.map((held) => (
+                {drive.held_deletions.map((held) => (
                   <Alert
                     key={held.side}
                     severity="warning"
@@ -582,7 +582,7 @@ export default function DrivesSection() {
         <SecondaryButton startIcon={<AddIcon />} onClick={handleAddDrive}>
           {t("popup.newDrive")}
         </SecondaryButton>
-        {/* Fylvo (Linux): one click to also get the files as a drive (files loaded when opened). */}
+        {/* Fylvo (Linux): the same window, in which a virtual drive is preselected. */}
         {isLinux && drives.some((d) => d.mode !== "drive") && !drives.some((d) => d.mode === "drive") && (
           <SecondaryButton onClick={handleAddDrive}>
             {t("settings.vfs.mountAsDrive")}

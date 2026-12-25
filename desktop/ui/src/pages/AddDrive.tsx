@@ -580,7 +580,7 @@ function AddDrive({ mode = "add", restart }: AddDriveProps) {
                   required
                 />
 
-                {!isReauthorize && isLinux && (
+                {isLinux && (
                   <RadioGroup
                     value={driveMode}
                     onChange={(e) => setDriveMode(e.target.value as DriveMode)}
@@ -657,11 +657,9 @@ function AddDrive({ mode = "add", restart }: AddDriveProps) {
                   {t("addDrive.finish")}
                 </Button>
 
-                {!isReauthorize && (
-                  <Button variant="text" size="large" fullWidth onClick={handleBack}>
-                    {t("addDrive.back")}
-                  </Button>
-                )}
+                <Button variant="text" size="large" fullWidth onClick={handleBack}>
+                  {t("addDrive.back")}
+                </Button>
               </Box>
             </>
           ) : pageState === "waiting" ? (
