@@ -208,7 +208,13 @@ impl Drive {
         if !version.is_empty() {
             request.entity = Some(version.to_string());
         }
-        let answer = self.client.get_file_url(&request).await.map_err(|e| self.api_failed(&e))?;
+        let answer = tokio::time::timeout(STALL, self.client.get_file_url(&request))
+            .await
+            .map_err(|_| {
+                self.note_failure(Errno::ENETUNREACH);
+                Errno::EIO
+            })?
+            .map_err(|e| self.api_failed(&e))?;
         let url = answer.urls.first().map(|u| u.url.clone()).ok_or(Errno::EIO)?;
         let until = chrono::DateTime::parse_from_rfc3339(&answer.expires)
             .ok()

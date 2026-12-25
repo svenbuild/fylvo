@@ -367,6 +367,8 @@ async fn restore(State(server): Shared, Json(request): Json<Value>) -> Response 
 }
 
 async fn file_url(State(server): Shared, Json(request): Json<Value>) -> Response {
+    server.note("url", "");
+    server.wait_if_stuck("url").await;
     let name = name_of(request["uris"][0].as_str().unwrap());
     ok(json!({ "urls": [{ "url": format!("{}/raw/{name}", server.url) }], "expires": DATE }))
 }

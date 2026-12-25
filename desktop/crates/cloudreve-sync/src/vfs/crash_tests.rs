@@ -228,3 +228,24 @@ async fn a_change_that_was_synced_survives_a_power_cut() {
     let (next, ino) = again(&server, after.path()).await;
     assert!(read(&next, ino, 0).await.unwrap() == b"mine");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "waits 30 seconds"]
+async fn a_server_that_never_gives_the_address_does_not_block_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::start().await;
+    server.put("a.txt", &text(), "v1");
+    let (drive, ino) = start(&server, dir.path()).await;
+    server.lock().stuck.insert("url");
+    let reading = tokio::spawn({
+        let drive = drive.clone();
+        async move { read(&drive, ino, 0).await }
+    });
+    while server.count("url") == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    server.lock().stuck.clear();
+    let data = tokio::time::timeout(Duration::from_secs(45), reading).await.expect("it waits for ever").unwrap().unwrap();
+    assert!(data == text().as_bytes()[..1000]);
+}
