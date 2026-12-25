@@ -3,6 +3,7 @@ package dbfs
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -25,12 +26,7 @@ func refused(t *testing.T, err error) []string {
 	}
 	var ae *serializer.AggregateError
 	require.True(t, errors.As(err, &ae), "%v", err)
-	var paths []string
-	for path := range ae.Raw() {
-		paths = append(paths, path)
-	}
-	slices.Sort(paths)
-	return paths
+	return slices.Sorted(maps.Keys(ae.Raw()))
 }
 
 // Fylvo: many files at once go to the trash, come back and are deleted like one by one: each with its own
@@ -42,9 +38,7 @@ func TestManyFilesGoToTheTrashAndComeBack(t *testing.T) {
 	folders := map[string]int{}
 	for _, names := range [][]string{{"Many"}, {"Many", "A"}, {"Many", "B #1"}, {"Many", "B #1", "deep"}} {
 		e.mkdir(owner, at(names...).String())
-		f, err := e.as(e.owner).Get(e.ctx, at(names...))
-		require.NoError(t, err)
-		folders[at(names...).Path()] = f.ID()
+		folders[at(names...).Path()] = e.id(at(names...).String())
 	}
 	day := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC).Local()
 	const count = 2200

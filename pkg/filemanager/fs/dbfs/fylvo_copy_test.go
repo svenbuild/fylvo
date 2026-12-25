@@ -22,12 +22,7 @@ func TestCopyKeepsWhatBelongsToTheFiles(t *testing.T) {
 	e.mkdir(owner, "cloudreve://my/From")
 	e.mkdir(owner, "cloudreve://my/From/Sub")
 	e.mkdir(owner, "cloudreve://my/To")
-	get := func(path string) int {
-		f, err := e.as(e.owner).Get(e.ctx, e.uri(path))
-		require.NoError(t, err)
-		return f.ID()
-	}
-	from, sub := get("cloudreve://my/From"), get("cloudreve://my/From/Sub")
+	from, sub := e.id("cloudreve://my/From"), e.id("cloudreve://my/From/Sub")
 	policy := e.client.StoragePolicy.Query().FirstX(e.ctx)
 	session := uuid.Must(uuid.NewV4())
 	store := func(size int64, kind types.EntityType, upload *uuid.UUID, files ...*ent.File) *ent.Entity {
@@ -75,7 +70,7 @@ func TestCopyKeepsWhatBelongsToTheFiles(t *testing.T) {
 	require.NoError(t, e.moveOrCopy(owner, []string{"cloudreve://my/From"}, "cloudreve://my/To", true))
 	require.Equal(t, used+size, e.reload(e.owner).Storage)
 
-	target := map[int]int{from: get("cloudreve://my/To/From"), sub: get("cloudreve://my/To/From/Sub")}
+	target := map[int]int{from: e.id("cloudreve://my/To/From"), sub: e.id("cloudreve://my/To/From/Sub")}
 	for i, source := range sources {
 		if i%50 != 0 && i > 5 && i < count-5 {
 			continue

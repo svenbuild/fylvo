@@ -205,10 +205,9 @@ func TestShortcutsAreChangedByTheirOwnID(t *testing.T) {
 // A version belongs to its file: another file at the path never gets or loses it.
 func TestVersionsOfAnotherFileAreRefused(t *testing.T) {
 	e := newSharedFolderEnv(t)
-	version := types.EntityTypeVersion
 	first, err := e.as(e.owner).Get(e.ctx, e.uri(expDoc), WithFileEntities())
 	require.NoError(t, err)
-	require.NoError(t, e.tryUploadVersion(e.as(e.owner), e.uri(expDoc), 20, &version))
+	require.NoError(t, e.tryUploadVersion(e.as(e.owner), e.uri(expDoc), 20))
 	e.replace("renamed")
 	now := e.state(expDoc)
 	for _, remove := range []bool{false, true} {

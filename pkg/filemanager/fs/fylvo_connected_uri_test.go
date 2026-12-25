@@ -45,7 +45,7 @@ func TestConnectedUriRefusedByDefault(t *testing.T) {
 	}
 }
 
-// Everything else parses as before.
+// Ordinary addresses parse the same with both parsers.
 func TestOtherUrisUnchanged(t *testing.T) {
 	for _, address := range []string{
 		"cloudreve://my",

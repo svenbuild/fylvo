@@ -2,7 +2,6 @@ package dbfs
 
 import (
 	"testing"
-	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/ent/file"
@@ -10,7 +9,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,12 +32,7 @@ func (e *sharedFolderEnv) rename(f fs.FileSystem, raw, name string) error {
 }
 
 func (e *sharedFolderEnv) moveOrCopy(f fs.FileSystem, raws []string, dst string, isCopy bool) error {
-	uris := make([]*fs.URI, 0, len(raws))
-	for _, raw := range raws {
-		uris = append(uris, e.uri(raw))
-	}
-	_, err := f.MoveOrCopy(e.ctx, uris, e.uri(dst), isCopy)
-	return err
+	return e.moveOrCopyWith(f, raws, dst, isCopy, "", false)
 }
 
 func TestCreateRefusesACaseTwin(t *testing.T) {
@@ -185,8 +178,7 @@ func TestExistingTwinsStayUsable(t *testing.T) {
 	require.NoError(t, err)
 
 	// A new version of a twin works.
-	version := types.EntityTypeVersion
-	require.NoError(t, e.tryUploadVersion(owner, e.uri("cloudreve://my/Shared/Doc.txt"), 3, &version))
+	require.NoError(t, e.tryUploadVersion(owner, e.uri("cloudreve://my/Shared/Doc.txt"), 3))
 
 	// The admin may change a twin, but not give a name another spelling of one in its folder.
 	twin, err := e.client.File.Query().Where(file.Name("doc.txt")).Only(e.ctx)
@@ -229,9 +221,7 @@ func TestRacingUploadsMakeNoTwins(t *testing.T) {
 	first := e.asInterleaved(e.owner, "Foto.jpg", func() {
 		require.NoError(t, e.tryUpload(e.as(e.editor), e.shared("/foto.jpg"), 1, nil))
 	})
-	session, err := first.PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-		Uri: e.uri("cloudreve://my/Shared/Foto.jpg"), Size: 1, UploadSessionID: uuid.Must(uuid.NewV4()).String(), ExpireAt: time.Now().Add(time.Hour),
-	}})
+	session, err := first.PrepareUpload(e.ctx, uploadOf(e.uri("cloudreve://my/Shared/Foto.jpg"), 1))
 	require.Nil(t, session)
 	requireCode(t, err, serializer.CodeNameCaseTaken)
 

@@ -154,17 +154,25 @@ func (e *sharedFolderEnv) mkdir(f fs.FileSystem, raw string) {
 	require.NoError(e.t, err)
 }
 
+// uploadOf is the request for a new upload.
+func uploadOf(target *fs.URI, size int64) *fs.UploadRequest {
+	return &fs.UploadRequest{Props: &fs.UploadProps{
+		Uri: target, Size: size, UploadSessionID: uuid.Must(uuid.NewV4()).String(), ExpireAt: time.Now().Add(time.Hour),
+	}}
+}
+
+// uploadVersionOf is the request for a new version of a file.
+func uploadVersionOf(target *fs.URI, size int64) *fs.UploadRequest {
+	version, upload := types.EntityTypeVersion, uploadOf(target, size)
+	upload.Props.EntityType = &version
+	return upload
+}
+
 // tryUpload creates a file the way an upload does, without any content on disk.
 func (e *sharedFolderEnv) tryUpload(f fs.FileSystem, target *fs.URI, size int64, metadata map[string]string) error {
-	session, err := f.PrepareUpload(e.ctx, &fs.UploadRequest{
-		Props: &fs.UploadProps{
-			Uri:             target,
-			Size:            size,
-			UploadSessionID: uuid.Must(uuid.NewV4()).String(),
-			ExpireAt:        time.Now().Add(time.Hour),
-			Metadata:        metadata,
-		},
-	})
+	upload := uploadOf(target, size)
+	upload.Props.Metadata = metadata
+	session, err := f.PrepareUpload(e.ctx, upload)
 	if err != nil {
 		return err
 	}
@@ -178,7 +186,11 @@ func (e *sharedFolderEnv) upload(f fs.FileSystem, raw string, size int64) {
 }
 
 func (e *sharedFolderEnv) names(f fs.FileSystem, target *fs.URI) ([]string, error) {
-	_, res, err := f.List(e.ctx, target, fs.WithPageSize(100))
+	return namesWith(e.ctx, f, target)
+}
+
+func namesWith(ctx context.Context, f fs.FileSystem, target *fs.URI) ([]string, error) {
+	_, res, err := f.List(ctx, target, fs.WithPageSize(100))
 	if err != nil {
 		return nil, err
 	}
@@ -353,11 +365,7 @@ func TestReaderCannotChangeAnything(t *testing.T) {
 			return f.PreValidateUpload(e.ctx, e.shared(""), fs.PreValidateFile{Name: "new.txt", Size: 1})
 		}},
 		"overwrite a file": {notSupported, func(f fs.FileSystem) error {
-			version := types.EntityTypeVersion
-			_, err := f.PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-				Uri: e.shared("/doc.txt"), Size: 1, UploadSessionID: uuid.Must(uuid.NewV4()).String(),
-				ExpireAt: time.Now().Add(time.Hour), EntityType: &version,
-			}})
+			_, err := f.PrepareUpload(e.ctx, uploadVersionOf(e.shared("/doc.txt"), 1))
 			return err
 		}},
 		"rename": {notSupported, func(f fs.FileSystem) error {
@@ -411,9 +419,7 @@ func TestReaderCannotChangeAnything(t *testing.T) {
 func TestUploadCannotBeFinishedAfterLosingTheRight(t *testing.T) {
 	e := newSharedFolderEnv(t)
 
-	session, err := e.as(e.editor).PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-		Uri: e.shared("/late.txt"), Size: 1, UploadSessionID: uuid.Must(uuid.NewV4()).String(), ExpireAt: time.Now().Add(time.Hour),
-	}})
+	session, err := e.as(e.editor).PrepareUpload(e.ctx, uploadOf(e.shared("/late.txt"), 1))
 	require.NoError(t, err)
 
 	_, err = e.client.Share.UpdateOne(e.share).SetProps(&types.ShareProps{
@@ -428,9 +434,7 @@ func TestUploadCannotBeFinishedAfterLosingTheRight(t *testing.T) {
 
 func TestCancelledUploadLeavesAFileThatTookItsPlace(t *testing.T) {
 	e := newSharedFolderEnv(t)
-	session, err := e.as(e.editor).PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-		Uri: e.shared("/fresh.txt"), Size: 1, UploadSessionID: uuid.Must(uuid.NewV4()).String(), ExpireAt: time.Now().Add(time.Hour),
-	}})
+	session, err := e.as(e.editor).PrepareUpload(e.ctx, uploadOf(e.shared("/fresh.txt"), 1))
 	require.NoError(t, err)
 
 	// The lock of the upload runs out, and the owner puts a file of their own at that place.
@@ -464,7 +468,7 @@ func TestSingleFileShareShowsOnlyThatFile(t *testing.T) {
 	require.Error(t, err)
 	_, err = e.as(e.outsider).Get(e.ctx, e.uri(base+"/sub"))
 	require.Error(t, err)
-	require.Error(t, e.tryUpload(e.as(e.outsider), e.uri(base+"/planted.txt"), 1, nil))
+	require.ErrorContains(t, e.tryUpload(e.as(e.outsider), e.uri(base+"/planted.txt"), 1, nil), notSupported)
 
 	// A member list on a share of a single file never gives the right to edit.
 	_, err = e.client.Share.UpdateOne(link).SetProps(&types.ShareProps{
@@ -472,9 +476,9 @@ func TestSingleFileShareShowsOnlyThatFile(t *testing.T) {
 		Members:    []types.ShareMember{{UserID: e.editor.ID, CanEdit: true}},
 	}).Save(e.ctx)
 	require.NoError(t, err)
-	require.Error(t, e.tryUpload(e.as(e.editor), e.uri(base+"/planted.txt"), 1, nil))
+	require.ErrorContains(t, e.tryUpload(e.as(e.editor), e.uri(base+"/planted.txt"), 1, nil), notSupported)
 	_, _, err = e.as(e.editor).Rename(e.ctx, e.uri(base+"/doc.txt"), "renamed.txt")
-	require.Error(t, err)
+	require.ErrorContains(t, err, notSupported)
 }
 
 func TestMemberSharesStayOutOfProfiles(t *testing.T) {
@@ -527,11 +531,7 @@ func TestUploadLinkLetsVisitorsAddButNotChange(t *testing.T) {
 		// A name that is taken: the upload goes next to the file, whether the visitor asks
 		// for a new file or for a new version of the one that is there.
 		require.NoError(t, e.tryUpload(e.as(visitor), at("/doc.txt"), 7, nil), visitor.Nick)
-		version := types.EntityTypeVersion
-		session, err := e.as(visitor).PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-			Uri: at("/doc.txt"), Size: 7, UploadSessionID: uuid.Must(uuid.NewV4()).String(),
-			ExpireAt: time.Now().Add(time.Hour), EntityType: &version,
-		}})
+		session, err := e.as(visitor).PrepareUpload(e.ctx, uploadVersionOf(at("/doc.txt"), 7))
 		require.NoError(t, err, visitor.Nick)
 		require.NotEqual(t, "doc.txt", session.Props.Uri.Name(), visitor.Nick)
 		_, err = e.as(visitor).CompleteUpload(e.ctx, session)
@@ -647,15 +647,7 @@ func TestLinkSetToHideItsFolderHidesItAtOnce(t *testing.T) {
 	open := func() ([]string, error) {
 		f := e.as(e.outsider)
 		defer f.Recycle()
-		_, res, err := f.List(hinted, at(""), fs.WithPageSize(100))
-		if err != nil {
-			return nil, err
-		}
-		names := make([]string, 0, len(res.Files))
-		for _, file := range res.Files {
-			names = append(names, file.Name())
-		}
-		return names, nil
+		return namesWith(hinted, f, at(""))
 	}
 
 	for i := 0; i < 2; i++ {
@@ -773,11 +765,8 @@ func TestCopyBetweenOwnFilesAndSharedFolder(t *testing.T) {
 	// takes the current version only, older versions stay with the owner.
 	_, err = e.client.User.UpdateOne(e.owner).SetSettings(&types.UserSetting{VersionRetention: true}).Save(e.ctx)
 	require.NoError(t, err)
-	version := types.EntityTypeVersion
 	editor = e.as(e.editor)
-	session, err := editor.PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-		Uri: e.shared("/doc.txt"), Size: 10, UploadSessionID: uuid.Must(uuid.NewV4()).String(), ExpireAt: time.Now().Add(time.Hour), EntityType: &version,
-	}})
+	session, err := editor.PrepareUpload(e.ctx, uploadVersionOf(e.shared("/doc.txt"), 10))
 	require.NoError(t, err)
 	_, err = editor.CompleteUpload(e.ctx, session)
 	require.NoError(t, err)

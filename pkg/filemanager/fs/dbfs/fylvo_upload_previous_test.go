@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
@@ -13,7 +12,6 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
-	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,11 +60,9 @@ func (e *sharedFolderEnv) version(raw string) string {
 // conditionalUpload uploads a new version of target that replaces previous only. With
 // required, a missing target fails instead of being created.
 func (e *sharedFolderEnv) conditionalUpload(f fs.FileSystem, target *fs.URI, size int64, previous string, required ...bool) (*fs.UploadSession, error) {
-	version := types.EntityTypeVersion
-	session, err := f.PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-		Uri: target, Size: size, UploadSessionID: uuid.Must(uuid.NewV4()).String(), ExpireAt: time.Now().Add(time.Hour),
-		EntityType: &version, PreviousVersion: previous, PreviousRequired: len(required) > 0 && required[0],
-	}})
+	upload := uploadVersionOf(target, size)
+	upload.Props.PreviousVersion, upload.Props.PreviousRequired = previous, len(required) > 0 && required[0]
+	session, err := f.PrepareUpload(e.ctx, upload)
 	if err != nil {
 		return nil, err
 	}
@@ -89,8 +85,7 @@ func TestConditionalUploadFailsWhenReplacedBeforeItsLock(t *testing.T) {
 
 	// Between the read and the lock of the phone, the editor uploads a new version.
 	phone := e.asInterleaved(e.owner, "doc.txt", func() {
-		version := types.EntityTypeVersion
-		require.NoError(t, e.tryUploadVersion(e.as(e.editor), e.shared("/doc.txt"), 20, &version))
+		require.NoError(t, e.tryUploadVersion(e.as(e.editor), e.shared("/doc.txt"), 20))
 	})
 
 	_, err := e.conditionalUpload(phone, e.uri("cloudreve://my/Shared/doc.txt"), 30, previous)
@@ -147,16 +142,8 @@ func TestConditionalUploadReplacesItsVersion(t *testing.T) {
 	requireCode(t, err, serializer.CodeNoPermissionErr)
 }
 
-func (e *sharedFolderEnv) tryUploadVersion(f fs.FileSystem, target *fs.URI, size int64, entityType *types.EntityType) error {
-	session, err := f.PrepareUpload(e.ctx, &fs.UploadRequest{Props: &fs.UploadProps{
-		Uri: target, Size: size, UploadSessionID: uuid.Must(uuid.NewV4()).String(), ExpireAt: time.Now().Add(time.Hour),
-		EntityType: entityType,
-	}})
-	if err != nil {
-		return err
-	}
-
-	_, err = f.CompleteUpload(e.ctx, session)
+func (e *sharedFolderEnv) tryUploadVersion(f fs.FileSystem, target *fs.URI, size int64) error {
+	_, err := e.conditionalUpload(f, target, size, "")
 	return err
 }
 

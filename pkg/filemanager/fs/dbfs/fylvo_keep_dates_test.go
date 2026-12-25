@@ -12,11 +12,12 @@ import (
 // copying, tagging and the trash keep it.
 
 func (e *sharedFolderEnv) changedAt(raw string) time.Time {
-	_, updated := e.dates(e.as(e.owner), raw)
-	return updated
+	file, err := e.as(e.owner).Get(e.ctx, e.uri(raw))
+	require.NoError(e.t, err)
+	return file.UpdatedAt()
 }
 
-func TestFileTrashedBeforeThisChangeStillComesBack(t *testing.T) {
+func TestFileTrashedWithoutAKeptDateStillComesBack(t *testing.T) {
 	e := newSharedFolderEnv(t)
 	owner := e.as(e.owner)
 	e.upload(owner, "cloudreve://my/a.txt", 10)
@@ -26,7 +27,7 @@ func TestFileTrashedBeforeThisChangeStillComesBack(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, trash.Files, 1)
 	trashed := trash.Files[0].(*File)
-	// As if it had been deleted by the build before: no kept date.
+	// Old trash entries have no kept date.
 	require.NoError(t, e.fileClient.RemoveMetadata(e.ctx, trashed.Model, MetadataRestoreModifiedAt))
 	deletedAt := trashed.UpdatedAt()
 

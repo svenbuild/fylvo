@@ -75,8 +75,6 @@ func TestFolderSummary(t *testing.T) {
 		}
 	}
 
-	empty := folder(parents[1], "empty", false)
-	require.NotZero(t, empty)
 	got, err := e.as(e.owner).Get(e.ctx, e.uri("cloudreve://my/Sum/shortcut"), WithLoadFolderSummary())
 	require.NoError(t, err)
 	require.Zero(t, got.FolderSummary().Files)

@@ -34,12 +34,6 @@ func (e *sharedFolderEnv) importFile(f fs.FileSystem, raw string, size int64, mo
 	return err
 }
 
-func (e *sharedFolderEnv) dates(f fs.FileSystem, raw string) (created, updated time.Time) {
-	file, err := f.Get(e.ctx, e.uri(raw), WithFileEntities())
-	require.NoError(e.t, err)
-	return file.CreatedAt(), file.UpdatedAt()
-}
-
 func requireSameTime(t *testing.T, want, got time.Time, what string) {
 	t.Helper()
 	require.Equal(t, want.Unix(), got.Unix(), "%s: want %s, got %s", what, want, got)
@@ -48,7 +42,6 @@ func requireSameTime(t *testing.T, want, got time.Time, what string) {
 // A file on disk that an imported file uses stays known after a rename, in the trash and while it
 // waits to be recycled after a delete for good, so that a second import does not register it again
 // (two files on one file on disk: deleting one for good would delete the content of the other).
-// The skip itself was checked with a real second import.
 func TestImportedSourceStaysKnown(t *testing.T) {
 	e := newSharedFolderEnv(t)
 	require.NoError(t, e.importFile(e.as(e.owner), "cloudreve://my/Import/a.txt", 10, diskDate))

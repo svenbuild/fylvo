@@ -3,6 +3,7 @@ package manager
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"sort"
 	"testing"
@@ -67,16 +68,10 @@ func TestSevenZipDamagedIsNoPasswordError(t *testing.T) {
 	require.Zero(t, archiveErrorCode(err))
 
 	r := readTestArchive(t, "enc_names.7z")
-	cut := sectionOf(r, r.Size()-20)
+	cut := io.NewSectionReader(r, 0, r.Size()-20)
 	_, err = get7zFileList(cut, cut.Size(), nil, "")
 	require.Error(t, err)
 	require.Zero(t, archiveErrorCode(err))
-}
-
-func sectionOf(r *bytes.Reader, size int64) *bytes.Reader {
-	b := make([]byte, size)
-	_, _ = r.ReadAt(b, 0)
-	return bytes.NewReader(b)
 }
 
 func TestZipEncryptedContentStillListed(t *testing.T) {

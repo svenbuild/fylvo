@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A ZIP made in the cloud holds every file as it is, whichever level its first bytes led to, in the
-// same format as before and not bigger than with the packer of the standard library.
+// A ZIP made in the cloud holds every file as it is, whichever level its first bytes led to, deflated and
+// not bigger than with the packer of the standard library.
 func TestMadeArchiveHoldsTheFiles(t *testing.T) {
 	e := newSearchEnv(t)
 	r := rand.New(rand.NewSource(1))
@@ -65,6 +65,5 @@ func TestMadeArchiveHoldsTheFiles(t *testing.T) {
 		if entry.Name != "Pack/packed first" { // the start is what counts
 			require.LessOrEqual(t, float64(entry.CompressedSize64), 1.02*float64(before.Len())+20, entry.Name)
 		}
-		t.Logf("%s: %d, was %d", entry.Name, entry.CompressedSize64, before.Len())
 	}
 }

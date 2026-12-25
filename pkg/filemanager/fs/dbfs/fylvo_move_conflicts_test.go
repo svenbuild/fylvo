@@ -41,9 +41,7 @@ func (e *sharedFolderEnv) trashNames() []string {
 }
 
 func (e *sharedFolderEnv) id(raw string) int {
-	file, err := e.as(e.owner).Get(e.ctx, e.uri(raw))
-	require.NoError(e.t, err)
-	return file.ID()
+	return e.fileID(e.as(e.owner), raw)
 }
 
 func TestMoveReportsTakenNamesAndChangesNothing(t *testing.T) {
