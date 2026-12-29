@@ -6,6 +6,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/inventory/types"
+	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
 	"github.com/cloudreve/Cloudreve/v4/pkg/boolset"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
@@ -81,7 +82,14 @@ func (service *ListDavAccountsService) List(c *gin.Context) (*ListDavAccountResp
 		return nil, serializer.NewError(serializer.CodeDBError, "Failed to list dav accounts", err)
 	}
 
-	return BuildListDavAccountResponse(res, hasher), nil
+	accounts := BuildListDavAccountResponse(res, hasher)
+	// Fylvo: with the password an app could read files. One that may only see the accounts gets none.
+	if auth.CheckScope(c, types.ScopeDavAccountWrite) != nil {
+		for i := range accounts.Accounts {
+			accounts.Accounts[i].Password = ""
+		}
+	}
+	return accounts, nil
 }
 
 type (

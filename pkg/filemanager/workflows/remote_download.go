@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/cluster"
 	"github.com/cloudreve/Cloudreve/v4/pkg/downloader"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
+	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs/dbfs"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/manager"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
@@ -180,7 +182,7 @@ func (m *RemoteDownloadTask) createDownloadTask(ctx context.Context, dep depende
 	// node's URLValidation policy, with the operator-configured site URL
 	// host(s) always added to the allowlist. We don't validate SrcFileUri
 	// resolution because that's a Cloudreve-internal entity URL pointing at
-	// the user's own torrent file.
+	// the user's own torrent file. Fylvo: checkTorrentFile looks into that file.
 	if m.state.SrcUri != "" {
 		opt := buildSSRFOptions(ctx, dep, m.node.Settings(ctx))
 		if err := request.ValidateExternalURL(ctx, m.state.SrcUri, opt); err != nil {
@@ -196,9 +198,15 @@ func (m *RemoteDownloadTask) createDownloadTask(ctx context.Context, dep depende
 		}
 
 		fm := manager.NewFileManager(dep, user)
+		entity, err := checkTorrentFile(ctx, fm, uri, buildSSRFOptions(ctx, dep, m.node.Settings(ctx)))
+		if err != nil {
+			return task.StatusError, err
+		}
+
 		expire := time.Now().Add(dep.SettingProvider().EntityUrlValidDuration(ctx))
 		torrentUrls, _, err := fm.GetEntityUrls(ctx, []manager.GetEntityUrlArgs{
-			{URI: uri},
+			// Fylvo: the version that was checked, the file may have a new one by now.
+			{URI: uri, PreferredEntityID: hashid.EncodeEntityID(dep.HashIDEncoder(), entity.ID())},
 		}, fs.WithUrlExpire(&expire))
 		if err != nil {
 			return task.StatusError, fmt.Errorf("failed to get torrent entity urls: %w", err)
@@ -220,6 +228,43 @@ func (m *RemoteDownloadTask) createDownloadTask(ctx context.Context, dep depende
 	m.state.Handle = handle
 	m.state.Phase = RemoteDownloadTaskPhaseMonitor
 	return task.StatusSuspending, nil
+}
+
+// maxTorrentSize is the largest torrent file that is read. Those of very large torrents have about 10 MB.
+const maxTorrentSize = 32 << 20
+
+// checkTorrentFile Fylvo: looks at the addresses in the torrent file at uri, see request.ValidateTorrent. It
+// returns the version of the file it has looked at.
+func checkTorrentFile(ctx context.Context, fm manager.FileManager, uri *fs.URI, opt request.SSRFOptions) (fs.Entity, error) {
+	file, err := fm.Get(ctx, uri, dbfs.WithFileEntities(), dbfs.WithRequiredCapabilities(dbfs.NavigatorCapabilityDownloadFile))
+	if err != nil {
+		return nil, fmt.Errorf("failed to get torrent file: %w", err)
+	}
+	entity := file.PrimaryEntity()
+	if opt.Disabled {
+		return entity, nil
+	}
+	if entity.Size() > maxTorrentSize {
+		return nil, fmt.Errorf("torrent rejected: file is too large (%w)", queue.CriticalErr)
+	}
+
+	source, err := fm.GetEntitySource(ctx, 0, fs.WithEntity(entity))
+	if err != nil {
+		return nil, fmt.Errorf("failed to open torrent file: %w", err)
+	}
+	defer source.Close()
+
+	data, err := io.ReadAll(io.LimitReader(source, maxTorrentSize))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read torrent file: %w", err)
+	}
+	if err := request.ValidateTorrent(ctx, data, opt); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("torrent rejected: %s (%w)", err, queue.CriticalErr)
+	}
+	return entity, nil
 }
 
 // buildSSRFOptions composes the SSRF policy for a download: the assigned

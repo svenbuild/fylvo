@@ -16,6 +16,9 @@ import (
 // link-local, cloud metadata, multicast, etc.) or uses a non-allowed scheme.
 var ErrUnsafeURL = errors.New("URL is not allowed")
 
+// errNoSuchName Fylvo: the name does not exist (see ValidateTorrent).
+var errNoSuchName = errors.New("no such name")
+
 var downloadAllowedSchemes = map[string]struct{}{
 	"http":   {},
 	"https":  {},
@@ -104,7 +107,16 @@ func ValidateExternalURL(ctx context.Context, raw string, opt SSRFOptions) error
 		return validateMagnet(ctx, u, opt)
 	}
 
+	if hidesHost(u) {
+		return fmt.Errorf("address with an unclear host: %w", ErrUnsafeURL)
+	}
 	return validateHost(ctx, u.Hostname(), opt)
+}
+
+// hidesHost Fylvo: in http://8.8.8.8:?@127.0.0.1/ the host ends at the "?" here, but aria2 takes all before
+// the "@" as user and password and asks 127.0.0.1. The same with "#".
+func hidesHost(u *url.URL) bool {
+	return u.Path == "" && strings.Contains(u.RawQuery+u.Fragment, "@")
 }
 
 func validateMagnet(ctx context.Context, u *url.URL, opt SSRFOptions) error {
@@ -112,7 +124,7 @@ func validateMagnet(ctx context.Context, u *url.URL, opt SSRFOptions) error {
 	for _, key := range []string{"tr", "ws", "xs", "as"} {
 		for _, v := range q[key] {
 			sub, err := url.Parse(strings.TrimSpace(v))
-			if err != nil {
+			if err != nil || hidesHost(sub) {
 				return fmt.Errorf("magnet %s=%q: %w", key, v, ErrUnsafeURL)
 			}
 			if sub.Hostname() == "" {
@@ -141,7 +153,8 @@ func validateHost(ctx context.Context, host string, opt SSRFOptions) error {
 		}
 	}
 
-	lowered := strings.ToLower(host)
+	// Fylvo: "localhost." is the same name.
+	lowered := strings.TrimSuffix(strings.ToLower(host), ".")
 	if _, banned := bannedHostnames[lowered]; banned {
 		return fmt.Errorf("hostname %q is local: %w", host, ErrUnsafeURL)
 	}
@@ -160,6 +173,9 @@ func validateHost(ctx context.Context, host string, opt SSRFOptions) error {
 		resolver = net.DefaultResolver
 	}
 	addrs, err := resolver.LookupIPAddr(ctx, host)
+	if dnsErr := (*net.DNSError)(nil); errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		return fmt.Errorf("resolve %q: %w (%w)", host, ErrUnsafeURL, errNoSuchName)
+	}
 	if err != nil {
 		return fmt.Errorf("resolve %q: %w", host, ErrUnsafeURL)
 	}
