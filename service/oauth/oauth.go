@@ -63,6 +63,13 @@ func (s *GrantService) Get(c *gin.Context) (*GrantResponse, error) {
 	user := inventory.UserFromContext(c)
 	kv := dep.KV()
 	oAuthClient := dep.OAuthClientClient()
+
+	// Fylvo: only a full sign-in may give an app access. An app with a few rights could otherwise
+	// get itself all of them in the name of another app.
+	if err := auth.RequireFullSignIn(c); err != nil {
+		return nil, err
+	}
+
 	if s.CodeChallenge != "" && s.CodeChallengeMethod == "" {
 		s.CodeChallengeMethod = "S256"
 	}

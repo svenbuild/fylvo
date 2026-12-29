@@ -74,6 +74,11 @@ func (f *DBFS) PreValidateUpload(ctx context.Context, dst *fs.URI, files ...fs.P
 }
 
 func (f *DBFS) PrepareUpload(ctx context.Context, req *fs.UploadRequest, opts ...fs.Option) (*fs.UploadSession, error) {
+	// Fylvo: a negative size would lower the storage the user is counted for.
+	if req.Props.Size < 0 {
+		return nil, serializer.NewError(serializer.CodeParamErr, "File size cannot be negative", nil)
+	}
+
 	// Get navigator.
 	requiredCaps := []NavigatorCapability{NavigatorCapabilityUploadFile, NavigatorCapabilityLockFile}
 	if req.Props.EntityType != nil && *req.Props.EntityType == types.EntityTypeThumbnail {

@@ -15,6 +15,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/inventory"
 	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
 	"github.com/cloudreve/Cloudreve/v4/pkg/cache"
+	"github.com/cloudreve/Cloudreve/v4/pkg/util"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -154,4 +155,25 @@ func TestFylvoDesktopConsentRequiresPKCE(t *testing.T) {
 	}
 	require.Zero(t, client.grants)
 	require.Zero(t, kv.writes)
+}
+
+// An app with a few rights must not get itself more of them in the name of another app.
+func TestConsentNeedsAFullSignIn(t *testing.T) {
+	for _, scoped := range []bool{false, true} {
+		client := &oauthTestClient{app: &ent.OAuthClient{RedirectUris: []string{"http://127.0.0.1/callback"}, Scopes: []string{"openid", "Files.Write"}}}
+		kv := &oauthTestCache{}
+		c := oauthTestContext(client, kv)
+		if scoped {
+			util.WithValue(c, auth.ScopeContextKey{}, []string{"openid", "Files.Read"})
+		}
+		s := GrantService{ClientID: "client", RedirectURI: "http://127.0.0.1:49152/callback", Scope: "openid Files.Write"}
+		_, err := s.Get(c)
+		if scoped {
+			require.Error(t, err)
+			require.Zero(t, client.grants+kv.writes, "nothing is given")
+		} else {
+			require.NoError(t, err)
+			require.Equal(t, 1, client.grants)
+		}
+	}
 }

@@ -333,6 +333,15 @@ func GetScopesFromContext(ctx context.Context) (bool, []string) {
 	return true, scopes
 }
 
+// RequireFullSignIn Fylvo: refuses the token of an app, whatever its rights are. For what would give
+// it more rights than it has.
+func RequireFullSignIn(ctx context.Context) error {
+	if scoped, _ := GetScopesFromContext(ctx); scoped {
+		return serializer.NewError(serializer.CodeInsufficientScope, "This needs a full sign-in", nil)
+	}
+	return nil
+}
+
 func CheckScope(c *gin.Context, requiredScopes ...string) error {
 	hasScopes, tokenScopes := GetScopesFromContext(c)
 	if !hasScopes {

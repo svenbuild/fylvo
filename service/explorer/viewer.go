@@ -308,6 +308,8 @@ func (service *WopiService) PutContent(c *gin.Context, isPutRelative bool) error
 
 	subService := FileUpdateService{
 		Uri: fileUri,
+		// Fylvo: the editor was opened for one file. "Save as" must not replace another one.
+		CreateOnly: isPutRelative,
 	}
 	if expected := c.GetHeader(wopi.ExpectedVersionHeader); expected != "" && !isPutRelative {
 		// Fylvo: only over that version, and never a file that is gone meanwhile.
@@ -328,6 +330,9 @@ func (service *WopiService) PutContent(c *gin.Context, isPutRelative bool) error
 			case serializer.CodeStaleVersion, serializer.CodeUploadTargetGone:
 				c.Status(http.StatusConflict)
 				c.Header(wopi.ServerErrorHeader, "document changed in storage")
+			case serializer.CodeObjectExist, serializer.CodeNameCaseTaken:
+				c.Status(http.StatusConflict)
+				c.Header(wopi.ServerErrorHeader, "a file with this name exists")
 			case 0:
 				c.Status(http.StatusOK)
 			default:

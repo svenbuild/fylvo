@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/pkg/filemanager/fs"
 )
 
@@ -66,6 +67,34 @@ func TestParseOverwrite(t *testing.T) {
 			}
 			if got != test.want {
 				t.Fatalf("unexpected overwrite value: %v", got)
+			}
+		})
+	}
+}
+
+func TestStripPrefixStaysInRoot(t *testing.T) {
+	root := "cloudreve://my/restricted"
+	u := &ent.User{Edges: ent.UserEdges{DavAccounts: []*ent.DavAccount{{URI: root}}}}
+	base := mustWebDAVTestURI(t, root)
+
+	// The path arrives decoded: /dav/%2e%2e/x is /dav/../x here.
+	for _, p := range []string{"/dav/../x", "/dav/a/../../x", "/dav/..", "/dav/a/.."} {
+		t.Run(p, func(t *testing.T) {
+			_, target, status, err := stripPrefix(p, u)
+			if err == nil || status == http.StatusOK || target != nil {
+				t.Fatalf("path %q was accepted: status %d, target %v", p, status, target)
+			}
+		})
+	}
+
+	for _, p := range []string{"/dav/a/...b", "/dav/"} {
+		t.Run(p, func(t *testing.T) {
+			_, target, status, err := stripPrefix(p, u)
+			if err != nil || status != http.StatusOK {
+				t.Fatalf("path %q was refused: status %d, %v", p, status, err)
+			}
+			if !target.EqualOrIsDescendantOf(base, "") {
+				t.Fatalf("path %q left the root: %s", p, target)
 			}
 		})
 	}

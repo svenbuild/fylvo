@@ -328,6 +328,8 @@ type (
 		PreviousRequired bool `form:"previous_required"`
 		// Fylvo: the id of the file to replace, see fs.UploadProps.
 		FileID string `form:"file_id"`
+		// Fylvo: never replace a file that is there. Set by the server only.
+		CreateOnly bool `form:"-"`
 	}
 )
 
@@ -380,7 +382,11 @@ func (service *FileUpdateService) PutContent(c *gin.Context, ls fs.LockSession) 
 	if ls != nil {
 		ctx = fs.LockSessionToContext(c, ls)
 	}
-	res, err := m.Update(ctx, fileData)
+	var opts []fs.Option
+	if service.CreateOnly {
+		opts = append(opts, fs.WithNoEntityType())
+	}
+	res, err := m.Update(ctx, fileData, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update file: %w", err)
 	}

@@ -174,6 +174,8 @@ const (
 // RedactLevelUser) and the `expose_user_email` setting is enabled.
 func BuildUserRedacted(ctx context.Context, u *ent.User, level int, idEncoder hashid.Encoder) User {
 	userRaw := BuildUser(u, idEncoder)
+	// Fylvo: the mail address of a blocked account is not shown. The name stays, for lists of people.
+	active := u.Status == user.StatusActive
 
 	user := User{
 		ID:                  userRaw.ID,
@@ -187,7 +189,7 @@ func BuildUserRedacted(ctx context.Context, u *ent.User, level int, idEncoder ha
 		user.Group = RedactedGroup(userRaw.Group)
 	}
 
-	if level == RedactLevelUser && dependency.FromContext(ctx).SettingProvider().ExposeUserEmail(ctx) {
+	if level == RedactLevelUser && active && dependency.FromContext(ctx).SettingProvider().ExposeUserEmail(ctx) {
 		user.Email = userRaw.Email
 	}
 

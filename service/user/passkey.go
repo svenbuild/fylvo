@@ -9,6 +9,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/application/dependency"
 	"github.com/cloudreve/Cloudreve/v4/ent"
 	"github.com/cloudreve/Cloudreve/v4/inventory"
+	"github.com/cloudreve/Cloudreve/v4/pkg/auth"
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/cloudreve/Cloudreve/v4/pkg/serializer"
 	"github.com/cloudreve/Cloudreve/v4/pkg/util"
@@ -157,6 +158,11 @@ func (s *FinishPasskeyLoginService) FinishPasskeyLogin(c *gin.Context) (*ent.Use
 }
 
 func PreparePasskeyRegister(c *gin.Context) (*protocol.CredentialCreation, error) {
+	// Fylvo: whoever has a passkey can sign in with it, with all rights.
+	if err := auth.RequireFullSignIn(c); err != nil {
+		return nil, err
+	}
+
 	dep := dependency.FromContext(c)
 	userClient := dep.UserClient()
 	u := inventory.UserFromContext(c)
@@ -209,6 +215,10 @@ type (
 )
 
 func (s *FinishPasskeyRegisterService) FinishPasskeyRegister(c *gin.Context) (*Passkey, error) {
+	if err := auth.RequireFullSignIn(c); err != nil {
+		return nil, err
+	}
+
 	dep := dependency.FromContext(c)
 	kv := dep.KV()
 	u := inventory.UserFromContext(c)

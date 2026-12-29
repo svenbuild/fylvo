@@ -383,7 +383,16 @@ func (m *RemoteDownloadTask) masterTransfer(ctx context.Context, dep dependency.
 			wg.Done()
 		}()
 
-		fileStream, err := os.Open(src)
+		if !staysInFolder(file.Name) {
+			m.l.Warning("File name %q leads out of the download folder.", file.Name)
+			atomic.AddInt64(&uploadProgress.Current, file.Size)
+			atomic.AddInt64(&failed, 1)
+			ae.Add(file.Name, errNameLeavesFolder)
+			return
+		}
+
+		// Fylvo: not through a link that leads out of the folder either.
+		fileStream, err := os.OpenInRoot(filepath.FromSlash(m.state.Status.SavePath), filepath.FromSlash(file.Name))
 		if err != nil {
 			m.l.Warning("Failed to open file %s: %s", src, err.Error())
 			atomic.AddInt64(&uploadProgress.Current, file.Size)
@@ -471,6 +480,12 @@ func (m *RemoteDownloadTask) validateFiles(ctx context.Context, dep dependency.D
 	})
 	if len(selectedFiles) == 0 {
 		return fmt.Errorf("no selected file found in download task")
+	}
+
+	for _, f := range selectedFiles {
+		if !staysInFolder(f.Name) {
+			return fmt.Errorf("%q: %w", f.Name, errNameLeavesFolder)
+		}
 	}
 
 	validateArgs := lo.Map(selectedFiles, func(f downloader.TaskFile, _ int) fs.PreValidateFile {
@@ -572,4 +587,12 @@ func (m *RemoteDownloadTask) Progress(ctx context.Context) queue.Progresses {
 func sanitizeFileName(name string) string {
 	r := strings.NewReplacer("\\", "_", ":", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_")
 	return r.Replace(name)
+}
+
+var errNameLeavesFolder = errors.New("file name leads out of the download folder")
+
+// staysInFolder Fylvo: whoever made a torrent chooses the names in it. One with ".." would read
+// another file of this server and store it outside the chosen folder.
+func staysInFolder(name string) bool {
+	return !lo.Contains(strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }), "..")
 }
