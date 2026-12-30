@@ -132,7 +132,7 @@ export default defineConfig({
           Object.values(bundle).map(async (file) => {
             const content = Buffer.from(file.type == "chunk" ? file.code : file.source);
             const wanted = /^assets\/.*\.(js|css)$/.test(file.fileName) && !/\.worker-|\/(mapbox|codemirror|AdminBundle|ImageEditor)-/.test(file.fileName);
-            if (wanted && content.length > 1024 && content.length < 1700000) {
+            if (wanted && content.length > 1024 && content.length < 2000000) {
               const params = { [constants.BROTLI_PARAM_SIZE_HINT]: content.length };
               const packed = await promisify(brotliCompress)(content, { params });
               await fs.writeFile(resolve(__dirname, outputOptions.dir, file.fileName + ".br"), packed);

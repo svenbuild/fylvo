@@ -35,7 +35,7 @@ rustPlatform.buildRustPackage {
 
   yarnOfflineCache = fetchYarnDeps {
     yarnLock = ../ui/yarn.lock;
-    hash = "sha256-Qx1S03wPyIrvOeCIiVDAt3n9Cn3pmPj7u2FjpLg2v5w=";
+    hash = "sha256-NEsWK1i6K45nIP6fu99VIIDc1eu3LW1Az4GWbMIz548=";
   };
   dontYarnInstallDeps = true;
   postConfigure = ''

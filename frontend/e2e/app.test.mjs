@@ -239,6 +239,19 @@ check("while a folder opens, nothing happens to the files before it", async ({ o
   assert.deepEqual(await admin.names(dir + "/outer"), ["inner"]);
 });
 
+check("back and forward go one folder each", async ({ open, dir }) => {
+  await admin.folder(dir + "/inner");
+  await admin.put(dir + "/outside.txt", "x");
+  await admin.put(dir + "/inner/inside.txt", "x");
+  const tab = await open(admin);
+  await tab.click("inner", null, { count: 2 });
+  await tab.at("inside.txt");
+  await tab.page.goBack();
+  await tab.at("outside.txt");
+  await tab.page.goForward();
+  await tab.at("inside.txt");
+});
+
 check("a double click opens one folder, not also the one inside at the same place", async ({ open, dir }) => {
   await admin.folder(dir + "/outer");
   await admin.folder(dir + "/outer/inner");

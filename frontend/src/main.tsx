@@ -14,7 +14,8 @@ const start = () =>
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <Provider store={store}>
       <NuqsAdapter>
-        <RouterProvider router={router}></RouterProvider>
+        {/* Fylvo: as a transition, the page still shows the address before and goes to the new one again and again. */}
+        <RouterProvider router={router} useTransitions={false}></RouterProvider>
       </NuqsAdapter>
     </Provider>,
   );

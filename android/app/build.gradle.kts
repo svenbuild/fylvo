@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.svenbuild.fylvo.android"
         minSdk = 28
         targetSdk = 36
-        versionCode = 23
-        versionName = "1.8.3"
+        versionCode = 24
+        versionName = "1.8.4"
     }
 
     // Fylvo ships English and German only; keep libraries from adding other languages.
@@ -135,6 +135,10 @@ dependencies {
     // In-app video/audio preview. 1.11 needs Kotlin 2.2; stay on 1.10 until the Kotlin plugin moves.
     implementation("androidx.media3:media3-exoplayer:1.10.1")
     implementation("androidx.media3:media3-ui:1.10.1")
+    // Fylvo: media3 asks for 33.3.1, which has GHSA-xxph-c9ww-hj94.
+    constraints {
+        implementation("com.google.guava:guava:33.7.2-android")
+    }
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

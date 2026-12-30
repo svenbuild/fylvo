@@ -11,6 +11,10 @@ function ErrorBoundary() {
     <div style={{ padding: 16 }}>
       <h1 style={{ color: "#a4a4a4", margin: "5px 0px" }}>:(</h1>
       <h2 style={{ margin: "15px 0px" }}>{t("common:renderError")}</h2>
+      {/* Fylvo: a page whose code did not load is only asked for again after a reload. */}
+      <p>
+        <button onClick={() => window.location.reload()}>{t("application:fileManager.refresh")}</button>
+      </p>
       {!!error && (
         <details>
           <summary>{t("common:errorDetails")}</summary>
